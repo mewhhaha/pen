@@ -38,10 +38,6 @@ fn make_unproj(inv_size: vec2f) -> LinearUnproj {
   );
 }
 
-fn depth_at(pixel: vec2i, last: vec2i) -> f32 {
-  return textureLoad(scene_depth, clamp(pixel, vec2i(0), last), 0);
-}
-
 fn is_sky(depth: f32, reversed_z: bool) -> bool {
   return select(depth >= 1.0, depth <= 0.0, reversed_z);
 }
@@ -53,21 +49,38 @@ fn view_at(pixel: vec2f, depth: f32, u: LinearUnproj) -> vec3f {
   return vec3f(xy.x, xy.y, z) * inv_w;
 }
 
-fn neighbour(pixel: vec2f, step: vec2i, last: vec2i, u: LinearUnproj) -> vec3f {
-  return view_at(pixel + vec2f(step), depth_at(vec2i(pixel) + step, last), u);
+// Depth belongs to the centre of the texel that was read. Reconstructing it
+// at the unsnapped ray position makes a sloped plane occlude itself in the
+// pattern of the sampling jitter.
+fn sample_view(pixel: vec2i, last: vec2i, u: LinearUnproj) -> vec3f {
+  let texel = clamp(pixel, vec2i(0), last);
+  return view_at(vec2f(texel) + vec2f(0.5), textureLoad(scene_depth, texel, 0), u);
 }
 
 fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
   return 0.25 * (-cos(2.0 * theta - gamma) + cos_g + 2.0 * theta * sin_g);
 }
 
+// Rotate each pixel's horizon slices and offset their starts without a
+// repeating screen-space direction on broad surfaces.
+fn sample_jitter(pixel: vec2u) -> vec2f {
+  var bits = (pixel.x * 0x8da6b343u) ^ (pixel.y * 0xd8163841u);
+  bits ^= bits >> 16u;
+  bits *= 0x7feb352du;
+  bits ^= bits >> 15u;
+  bits *= 0x846ca68bu;
+  bits ^= bits >> 16u;
+  return vec2f(f32(bits & 65535u), f32(bits >> 16u)) / 65536.0;
+}
+
 @fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let last = vec2i(occlusion.size.xy) - 1;
   let inv_size = 1.0 / occlusion.size.xy;
   let scale = select(vec2f(1.0), occlusion.size.zw, occlusion.size.z > 0.0 && occlusion.size.w > 0.0);
-  let full_pos = position.xy * scale;
+  let texel = min(vec2i(position.xy * scale), last);
+  let full_pos = vec2f(texel) + vec2f(0.5);
   let reversed_z = occlusion.settings.w > 0.5;
-  let depth = depth_at(vec2i(full_pos), last);
+  let depth = textureLoad(scene_depth, texel, 0);
   if (is_sky(depth, reversed_z)) {
     return vec4f(1.0);
   }
@@ -76,13 +89,17 @@ fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
   let view_dir = normalize(-middle);
 
   // Edge-preserving view-space normal from the closer neighbour on each axis.
-  let right = neighbour(full_pos, vec2i(1, 0), last, unproj) - middle;
-  let left = middle - neighbour(full_pos, vec2i(-1, 0), last, unproj);
-  let down = neighbour(full_pos, vec2i(0, 1), last, unproj) - middle;
-  let up = middle - neighbour(full_pos, vec2i(0, -1), last, unproj);
-  let across = select(left, right, abs(right.z) < abs(left.z));
-  let along = select(up, down, abs(down.z) < abs(up.z));
-  var normal = normalize(cross(across, along));
+  let right = sample_view(texel + vec2i(1, 0), last, unproj) - middle;
+  let left = middle - sample_view(texel + vec2i(-1, 0), last, unproj);
+  let down = sample_view(texel + vec2i(0, 1), last, unproj) - middle;
+  let up = middle - sample_view(texel + vec2i(0, -1), last, unproj);
+  let across = select(left, right, texel.x == 0 || (texel.x < last.x && abs(right.z) < abs(left.z)));
+  let along = select(up, down, texel.y == 0 || (texel.y < last.y && abs(down.z) < abs(up.z)));
+  let crossed = cross(across, along);
+  if (dot(crossed, crossed) < 1e-16) {
+    return vec4f(1.0);
+  }
+  var normal = normalize(crossed);
   if (dot(normal, view_dir) < 0.0) {
     normal = -normal;
   }
@@ -90,21 +107,18 @@ fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
   let radius = occlusion.settings.x;
   let inv_radius = 1.0 / max(radius, 1e-6);
   let bias = occlusion.settings.z;
-  let bias2 = bias * bias;
   let max_r = radius * 1.5;
   let max_r2 = max_r * max_r;
   let proj_scale = abs(occlusion.projection[1][1]) * 0.5 * occlusion.size.y;
   let screen_radius = clamp(radius * proj_scale / max(-middle.z, 0.05), 2.0, 64.0);
 
-  // Interleaved gradient noise rotates the 3 horizon slices and jitters step starts.
-  let ign = fract(52.9829189 * fract(dot(floor(position.xy), vec2f(0.06711056, 0.00583715))));
-  let step_jitter = fract(ign * 7.319);
+  let jitter = sample_jitter(vec2u(position.xy));
 
   let slices = 3;
   let steps = 4;
   var visibility = 0.0;
   for (var s = 0; s < slices; s++) {
-    let phi = (f32(s) + ign) * (PI / f32(slices));
+    let phi = (f32(s) + jitter.x) * (PI / f32(slices));
     let dir_px = vec2f(cos(phi), sin(phi));
     // Screen +Y maps to view -Y.
     let slice_view = vec3f(dir_px.x, -dir_px.y, 0.0);
@@ -130,16 +144,19 @@ fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
     var max_cos_pos = -1.0;
     var max_cos_neg = -1.0;
     for (var step = 0; step < steps; step++) {
-      let frac = (f32(step) + 0.35 + 0.65 * step_jitter) / f32(steps);
+      let frac = (f32(step) + 0.35 + 0.65 * jitter.y) / f32(steps);
       let offset_px = dir_px * max(screen_radius * frac * frac, f32(step + 1));
 
+      // A texel hit must rise above the surface's tangent plane to occlude
+      // it. This also covers the small angular deviation from snapping a
+      // step to the depth buffer's pixel grid.
       // +side horizon search
-      let p_pos = full_pos + offset_px;
-      let d_pos = depth_at(vec2i(p_pos), last);
+      let p_pos = clamp(vec2i(full_pos + offset_px), vec2i(0), last);
+      let d_pos = textureLoad(scene_depth, p_pos, 0);
       if (!is_sky(d_pos, reversed_z)) {
-        let delta = view_at(p_pos, d_pos, unproj) - middle;
+        let delta = view_at(vec2f(p_pos) + vec2f(0.5), d_pos, unproj) - middle;
         let dist2 = dot(delta, delta);
-        if (dist2 > bias2 && dist2 < max_r2) {
+        if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
           let falloff = clamp((radius - dist) * inv_radius, 0.0, 1.0);
@@ -149,12 +166,12 @@ fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
       }
 
       // -side horizon search
-      let p_neg = full_pos - offset_px;
-      let d_neg = depth_at(vec2i(p_neg), last);
+      let p_neg = clamp(vec2i(full_pos - offset_px), vec2i(0), last);
+      let d_neg = textureLoad(scene_depth, p_neg, 0);
       if (!is_sky(d_neg, reversed_z)) {
-        let delta = view_at(p_neg, d_neg, unproj) - middle;
+        let delta = view_at(vec2f(p_neg) + vec2f(0.5), d_neg, unproj) - middle;
         let dist2 = dot(delta, delta);
-        if (dist2 > bias2 && dist2 < max_r2) {
+        if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
           let falloff = clamp((radius - dist) * inv_radius, 0.0, 1.0);

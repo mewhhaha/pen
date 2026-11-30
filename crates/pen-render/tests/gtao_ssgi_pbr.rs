@@ -259,6 +259,30 @@ fn gtao_darkens_concave_corners_and_ssgi_bleeds_red_floor_onto_white_wall() {
         bleed_after > bleed_before + 8.0,
         "SSGI must bleed red bounce onto neutral wall: before={wall_no_gi:?} (R-B={bleed_before:.1}), after={wall_with_gi:?} (R-B={bleed_after:.1})"
     );
+
+    // Away from its edges an isolated sloped plane has no occluders. Its
+    // continuous view-space surface must not pick up the AO sampling pattern.
+    f.draws.truncate(1);
+    let mut plane = translate_scale(0.0, 0.0, -12.0, 1.0, 1.0, 1.0);
+    plane[2] = 2.0;
+    plane[6] = -1.3;
+    f.draws[0].transform = plane;
+    f.view = IDENTITY;
+    f.quality.ssgi = false;
+    f.quality.occlusion = false;
+    renderer.submit(&f, &catalog, &mut target).unwrap();
+    let open_plane = pixels(&device, &queue, &target.0);
+    f.quality.occlusion = true;
+    renderer.submit(&f, &catalog, &mut target).unwrap();
+    let sampled_plane = pixels(&device, &queue, &target.0);
+    let mut darkest = 0;
+    for y in 82..110 {
+        for x in 82..110 {
+            let at = y * 192 + x;
+            darkest = darkest.max(open_plane[at][0].saturating_sub(sampled_plane[at][0]));
+        }
+    }
+    assert!(darkest <= 3, "the middle of a sloped plane must stay unoccluded, maximum darkening: {darkest}");
 }
 
 #[test]

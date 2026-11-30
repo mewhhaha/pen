@@ -1309,7 +1309,7 @@ pub fn validate_asset_key(key: &str) -> Result<()> {
 // Browser jobs wait on multiplexed HTTP requests. Allow more of them to
 // overlap while still bounding background work ahead of on-demand loads.
 #[cfg(target_arch = "wasm32")]
-const PREFETCHING: usize = 16;
+const PREFETCHING: usize = 32;
 #[cfg(not(target_arch = "wasm32"))]
 const PREFETCHING: usize = 4;
 

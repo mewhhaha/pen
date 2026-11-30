@@ -2,10 +2,11 @@
 
 ## Current status
 
-The browser catalog prefetch limit is 16. In two headless Chromium comparisons
-of the same Gdev export with 50 ms added per HTTP/2 response, the menu reached
-readiness in 10.0–10.3 s with 16 jobs and 17.6–44.3 s with four. Both hosts
-requested the same 600 distinct asset files. Native uses four jobs.
+The browser catalog prefetch limit is 32. In headless Chromium with 50 ms added
+per HTTP/3 response, Gdev reached its menu in 10.7–11.3 s at 32 jobs and 10.9 s
+at 256 jobs. Peak concurrent asset requests were 52 and 256, respectively.
+At 50 Mbps with 80 ms added per response, 32, 48, and 64 reached the menu in
+13.9, 13.9, and 13.4 s. Native uses four jobs.
 
 `pen run --headless --no-wasm-cache` compiles the game in memory with Wasmtime
 for sandboxed verification. The flag skips both native code caches; ordinary

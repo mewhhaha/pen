@@ -6,7 +6,7 @@
 // - 3x3 dilated auto-reactive mask from opaque backdrop vs. translucent/particle/ribbon delta
 // - Geometric previous-depth disocclusion via 2x2 footprint check against `prev_lock.g`
 // - Dedicated thin-feature lock status (`lock_out` MRT) with immediate release on disocclusion/luma shift
-// - 3x3 Lanczos-2 rational sub-pixel reconstruction with anti-ringing clamp in upscale mode
+// - 3x3 quadratic sub-pixel reconstruction in upscale mode
 // - 5-tap Catmull-Rom history resampling + sample-count convergence up to `phase_count` (72) in `history.a`
 struct Taa {
   // This frame's jittered clip space back into the world.
@@ -60,12 +60,12 @@ fn rgb(color: vec3f) -> vec3f {
   return vec3f(color.x + color.y - color.z, color.x + color.z, color.x - color.y - color.z);
 }
 
-// Exact AMD FSR 2 rational Lanczos-2 window approximation (zero trig, sharp sub-pixel energy).
-fn lanczos2_approx(x: f32) -> f32 {
-  let x2 = min(x * x, 4.0);
-  let a = 0.4 * x2 - 1.0;
-  let b = 0.25 * x2 - 1.0;
-  return (1.5625 * a * a - 0.5625) * (b * b);
+// A quadratic reconstruction kernel fits the three loaded taps exactly.
+// Its outer weight reaches zero when the nearest input pixel changes.
+fn reconstruction_weight(x: f32) -> f32 {
+  let distance = abs(x);
+  let edge = max(1.5 - distance, 0.0);
+  return select(0.5 * edge * edge, 0.75 - distance * distance, distance < 0.5);
 }
 
 // Scale-invariant geometric depth disocclusion test against the current 3x3 [lo_d, hi_d] depth
@@ -142,14 +142,14 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   let inv_pre_exp = 1.0 / pre_exp;
 
   // 3x3 neighbourhood statistics, nearest-depth velocity dilation (Forward-Z & Reversed-Z),
-  // 3x3 dilated auto-reactive mask, motion divergence check, and Lanczos-2 sub-pixel accumulation.
+  // 3x3 dilated auto-reactive mask, motion divergence check, and quadratic sub-pixel accumulation.
   var low = vec3f(1e9);
   var high = vec3f(-1e9);
   var mean = vec3f(0.0);
   var square = vec3f(0.0);
   var middle = vec3f(0.0);
-  var lanczos_yc = vec3f(0.0);
-  var lanczos_w = 0.0;
+  var reconstructed = vec3f(0.0);
+  var reconstruction_sum = 0.0;
   let center_depth = textureLoad(depth, pixel, 0);
   var nearest = center_depth;
   var nearest_at = pixel;
@@ -161,7 +161,8 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
 
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
-      let at = clamp(pixel + vec2i(x, y), vec2i(0), scene_last);
+      let tap = pixel + vec2i(x, y);
+      let at = clamp(tap, vec2i(0), scene_last);
       let raw_pre = max(textureLoad(current, at, 0).rgb, vec3f(0.0)) * pre_exp;
       let color = ycocg(squeezed(raw_pre));
       if (x == 0 && y == 0) {
@@ -182,10 +183,10 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
       }
 
       if (is_upscale) {
-        let delta = (vec2f(at) + vec2f(0.5)) - in_pos;
-        let w = lanczos2_approx(delta.x) * lanczos2_approx(delta.y);
-        lanczos_yc += color * w;
-        lanczos_w += w;
+        let delta = (vec2f(tap) + vec2f(0.5)) - in_pos;
+        let w = reconstruction_weight(delta.x) * reconstruction_weight(delta.y);
+        reconstructed += color * w;
+        reconstruction_sum += w;
       }
 
       let d = select(textureLoad(depth, at, 0), center_depth, x == 0 && y == 0);
@@ -207,11 +208,9 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
       }
     }
   }
-  if (is_upscale && abs(lanczos_w) > 1e-4) {
-    middle = clamp(lanczos_yc / lanczos_w, low, high);
-  } else if (is_upscale) {
-    let fallback_pre = max(textureSampleLevel(current, filtering, sample_uv, 0.0).rgb, vec3f(0.0)) * pre_exp;
-    middle = clamp(ycocg(squeezed(fallback_pre)), low, high);
+  if (is_upscale) {
+    // The nearest tap has positive weight even at the viewport edge.
+    middle = clamp(reconstructed / reconstruction_sum, low, high);
   }
   mean /= 9.0;
 

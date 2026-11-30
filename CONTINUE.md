@@ -2,6 +2,16 @@
 
 ## Current status
 
+FSR reconstructs each output pixel with a continuous three-tap quadratic
+kernel per axis. In the fixed-camera NVIDIA colony replay, mean absolute
+differences with Ray Traced enabled dropped from 1.44 to 1.22 levels per
+color channel in FSR Quality and from 1.47 to 1.20 in Performance. Tracing
+at the FSR input resolution further reduced these to 1.14 and 1.09, but
+sustained 1600×900 Ultra and FSR Quality ran at 119–172 fps instead of 296 fps
+in bounded headless runs. The shader change keeps the existing tracing grid.
+Gdev Main passed all six checks with native renderer SHA-256
+`4f51b944c46923adcea767655f5c1457c5249af2fe8eb41cbe5a367da4d897a7`.
+
 Pen now discards temporal color history on lighting mode changes and includes
 the projection jitter in SVGF and ReSTIR reprojection. In the native NVIDIA
 Vulkan colony replay with FSR Quality, mean viewport brightness changed by

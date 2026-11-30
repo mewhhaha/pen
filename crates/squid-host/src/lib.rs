@@ -200,8 +200,10 @@ impl GuestModule {
         Self::new_with_aot(engine, wasm, cache, true)
     }
 
+    /// Compiles with Wasmtime regardless of AOT settings. Pass `None` to compile in memory.
+    /// A cache path must meet the same trust requirements as in [`GuestModule::new`].
     #[cfg(feature = "compiler")]
-    fn new_wasmtime(engine: &Engine, wasm: &[u8], cache: Option<&Path>) -> Result<GuestModule> {
+    pub fn new_wasmtime(engine: &Engine, wasm: &[u8], cache: Option<&Path>) -> Result<GuestModule> {
         let abi = Arc::new(read_abi(wasm)?);
         let shape = read_memory_shape(wasm)?;
         validate_memory_shape(&shape)?;

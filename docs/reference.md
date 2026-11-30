@@ -516,6 +516,9 @@ pen run --size 1920x1080 --record clip.mp4 --frames 600
   clock: every frame is exactly `1/fps` of game time (60 unless `--fps`), so
   runs and recordings are repeatable whatever the frame rate. It needs
   `--frames`, a script or a replay to know when to stop.
+- `pen run --headless --no-wasm-cache` compiles the game in memory with Wasmtime
+  each time. Use it when the sandbox cannot supply a trusted compiled-code
+  cache directory. Usual runs still validate cache ownership and permissions.
 - Before the clock starts, headless runs and recordings settle: they draw the
   first frame until every asset has loaded and faded in and the loading veil is
   gone (`--no-settle` skips it). After that a frame depends only on game time

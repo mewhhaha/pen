@@ -2,6 +2,15 @@
 
 ## Current status
 
+`pen run --headless --no-wasm-cache` compiles the game in memory with Wasmtime
+for sandboxed verification. The flag skips both native code caches; ordinary
+runs still require their cache paths to be trusted. A release build from
+`b301f55` plus this change (binary SHA-256
+`08fd60656bad92b8ca9fbdc45fc6bf6aeacb8569d492c2e55e5b778c8577decb`)
+passed Bernard's NVIDIA Vulkan screenshot smoke with `PEN_WTIME_AOT=1` and
+untrusted cache paths, leaving both Wasm caches absent. The default run
+rejected the same untrusted directory.
+
 Pen `v0.1.8` (`8323b16`, Linux tools bundle published on GitHub Releases) shipped
 six performance batches across `pen-render`, `pen-runtime`, `pen`, and `pen-web`
 (frame staging ring, retained-scene delta slots + incremental TLAS, 1D flattened

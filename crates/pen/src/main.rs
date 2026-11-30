@@ -275,8 +275,8 @@ fn load_module(engine: &wasmtime::Engine, game: &Path, cache: bool, measure_syst
     load_module_with(engine, game, cache, measure_systems, false)
 }
 
-/// Like [`load_module`], but prefers `wtime-aot` for `pen run` builds when
-/// available (disable with `PEN_WTIME_AOT=0`).
+/// Like [`load_module`], but prefers `wtime-aot` for cached `pen run` builds
+/// when available (disable with `PEN_WTIME_AOT=0`).
 fn load_run_module(engine: &wasmtime::Engine, game: &Path, cache: bool, measure_systems: bool) -> Result<GuestModule> {
     load_module_with(engine, game, cache, measure_systems, true)
 }
@@ -313,6 +313,7 @@ fn load_module_with(
     {
         let path = game.join("game.wasm");
         let wasm = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        let run_uncached = prefer_aot && !cache;
         let cache = if cache { cache_dir().map(|directory| directory.join("wasm")) } else { None };
         let started = Instant::now();
         #[cfg(feature = "compiler")]
@@ -331,7 +332,9 @@ fn load_module_with(
             return GuestModule::traced(engine, &wasm, cache.as_deref(), squid_host::SystemTrace::live());
         }
         let _ = measure_systems;
-        let module = if prefer_aot {
+        let module = if run_uncached {
+            GuestModule::new_wasmtime(engine, &wasm, None)?
+        } else if prefer_aot {
             GuestModule::new_run(engine, &wasm, cache.as_deref())?
         } else {
             GuestModule::new(engine, &wasm, cache.as_deref())?
@@ -709,7 +712,7 @@ fn play(args: &Args, game: Game, dev: bool, steam: bool, checkout: Option<&Path>
     // Development recompiles after every edit, reusing unchanged functions.
     let engine = if dev { squid_host::dev_engine()? } else { squid_host::engine()? };
     let module = if !dev {
-        load_run_module(&engine, &game.directory, true, checkout.is_some())?
+        load_run_module(&engine, &game.directory, !args.flag("--no-wasm-cache"), checkout.is_some())?
     } else {
         load_module(&engine, &game.directory, false, checkout.is_some())?
     };

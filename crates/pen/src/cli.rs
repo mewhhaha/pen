@@ -792,6 +792,13 @@ const OPTIONS: &[OptionSpec] = &[
         about: "no window; draw offscreen (steady clock, 60 fps unless --fps)",
     },
     OptionSpec {
+        name: "--no-wasm-cache",
+        value: "",
+        commands: &["run"],
+        place: Place::Play,
+        about: "compile the game's Wasm in memory with Wasmtime, skipping native code caches",
+    },
+    OptionSpec {
         name: "--size",
         value: "WxH",
         commands: PLAY,

@@ -1306,8 +1306,11 @@ pub fn validate_asset_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-// Assets fetched ahead of need, a few at a time, so they never hold up what a
-// frame asks for.
+// Browser jobs wait on multiplexed HTTP requests. Allow more of them to
+// overlap while still bounding background work ahead of on-demand loads.
+#[cfg(target_arch = "wasm32")]
+const PREFETCHING: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
 const PREFETCHING: usize = 4;
 
 pub(crate) struct Slot<T> {

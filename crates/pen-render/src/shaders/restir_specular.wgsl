@@ -207,7 +207,7 @@ fn spec_motion(pixel: vec2i, g: SpecSurface, r: SpecReservoir) -> vec4f {
   if (u.flags.z != 0u) {
     let motion_px = input_pixel(pixel, vec2i(textureDimensions(motion_tex, 0)));
     let mv = textureLoad(motion_tex, motion_px, 0).xy;
-    if (all(abs(mv) < vec2f(100.0))) { surface_motion = mv; }
+    if (all(abs(mv) < vec2f(100.0))) { surface_motion = mv + u.jitter_delta.xy; }
   }
   var parallax_motion = surface_motion;
   if (r.sample_meta.x > 0.0 && prev_clip.w > EPS) {

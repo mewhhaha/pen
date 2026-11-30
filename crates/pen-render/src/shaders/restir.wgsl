@@ -4,6 +4,7 @@ struct RestirUniform {
   prev_view_projection: mat4x4f,
   camera_and_clear: vec4f,
   previous_camera: vec4f,
+  jitter_delta: vec4f,
   sun_and_max_distance: vec4f,
   sun_color_and_bias: vec4f,
   sky_zenith_and_bounce: vec4f,
@@ -166,7 +167,7 @@ fn history_pixel(pixel: vec2i, geometry: Geometry) -> vec2i {
     mv = textureLoad(motion_tex, input_pixel(pixel, dims), 0).xy;
   }
   if (abs(mv.x) < 100.0) {
-    uv -= mv;
+    uv -= mv + u.jitter_delta.xy;
   } else {
     let clip = u.prev_view_projection * vec4f(geometry.pos, 1.0);
     if (!(clip.w > 1e-8)) { return vec2i(-1); }

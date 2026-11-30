@@ -122,6 +122,7 @@ struct SvgfPrepUniform {
   inv_vp: mat4x4f,
   prev_vp: mat4x4f,
   cam_and_clear: vec4f, // xyz = camera world pos, w = depth_clear (1.0 ForwardZ, 0.0 ReversedZ)
+  jitter_delta: vec4f,  // xy = current minus previous jitter in screen UV
   dims: vec4u,          // x = out_width, y = out_height, z = has_prev_vp (0 or 1), w = flags (bit0: velocity, bit1: thin_gbuf)
 };
 
@@ -245,7 +246,7 @@ fn prep(@builtin(global_invocation_id) id: vec3u) {
     let v_px = clamp(vec2i((vec2f(px) + vec2f(0.5)) * vec2f(v_dims) / vec2f(out_dims)), vec2i(0), v_dims - vec2i(1));
     let obj_v = textureLoad(velocity_tex, v_px, 0).xy;
     if (abs(obj_v.x) < 100.0 && abs(obj_v.y) < 100.0) {
-      mv = obj_v;
+      mv = obj_v + u.jitter_delta.xy;
       used_obj_vel = true;
     }
   }
@@ -298,6 +299,7 @@ struct SvgfPrepUniform {
     inv_vp: [f32; 16],
     prev_vp: [f32; 16],
     cam_and_clear: [f32; 4],
+    jitter_delta: [f32; 4],
     dims: [u32; 4],
 }
 
@@ -339,6 +341,14 @@ struct SvgfRtBuffers {
     prep_bgs: [Option<([wgpu::TextureView; 5], wgpu::BindGroup)>; 2],
 }
 
+struct RtFrame {
+    index: u64,
+    tier: u32,
+    ddgi: bool,
+    view_projection: Matrix,
+    jitter_uv: [f32; 2],
+}
+
 pub(super) struct SvgfRtState {
     prep_pipe: wgpu::ComputePipeline,
     prep_bgl: wgpu::BindGroupLayout,
@@ -346,7 +356,7 @@ pub(super) struct SvgfRtState {
     diffuse: SvgfMultiDenoiser,
     refl: SvgfDenoiser,
     buffers: Option<SvgfRtBuffers>,
-    prev_vp: Option<[f32; 16]>,
+    previous: Option<RtFrame>,
 }
 
 impl SvgfRtState {
@@ -424,14 +434,14 @@ impl SvgfRtState {
             diffuse: SvgfMultiDenoiser::new(device),
             refl: SvgfDenoiser::new(device),
             buffers: None,
-            prev_vp: None,
+            previous: None,
         }
     }
 
     pub(super) fn reset_history(&mut self) {
         self.diffuse.reset_history();
         self.refl.reset_history();
-        self.prev_vp = None;
+        self.previous = None;
     }
 }
 
@@ -629,6 +639,7 @@ impl State {
         frame: &RenderFrame,
         frames_count: u64,
         active_proj: &Matrix,
+        jitter_uv: [f32; 2],
         scene_view: &wgpu::TextureView,
         depth_only: &wgpu::TextureView,
         velocity_view: Option<&wgpu::TextureView>,
@@ -673,6 +684,22 @@ impl State {
         let local_lights = pack_rt_local_lights(frame);
 
         let tier = frame.quality.ray_tracing;
+        // A disabled or resized RT pass cannot reuse buffers from an earlier lighting mode.
+        let previous = wired.rt_history.svgf_rt.as_ref().and_then(|state| {
+            state.previous.as_ref().filter(|previous| {
+                !frame.exposure.cut
+                    && previous.index + 1 == frames_count
+                    && previous.tier == tier
+                    && previous.ddgi == ddgi_active
+                    && state.buffers.as_ref().is_some_and(|buffers| buffers.size == rt_size)
+            })
+        });
+        let has_prev = previous.is_some();
+        let prev_vp = previous.map_or(active_vp, |previous| previous.view_projection);
+        // The shared motion texture has unjittered velocities. RT histories live on the jittered
+        // render grid, unlike the resolved FSR history.
+        let jitter_delta = previous
+            .map_or([0.0; 2], |previous| [jitter_uv[0] - previous.jitter_uv[0], jitter_uv[1] - previous.jitter_uv[1]]);
         let use_restir_di = tier >= 3 && thin_gbuffer.is_some() && has_active_point_spot_lights(frame);
         let use_restir_gi = tier >= 3 && !ddgi_active && thin_gbuffer.is_some();
         let use_restir_specular = tier >= 3 && thin_gbuffer.is_some();
@@ -750,14 +777,12 @@ impl State {
         if (use_restir_di || use_restir_gi || use_restir_specular)
             && let Some((gbuf_nr, gbuf_am, gbuf_depth)) = thin_gbuffer
         {
-            let restir_has_prev =
-                wired.rt_history.svgf_rt.as_ref().is_some_and(|s| s.prev_vp.is_some()) && !frame.exposure.cut;
-            let restir_prev_vp = wired.rt_history.svgf_rt.as_ref().and_then(|s| s.prev_vp).unwrap_or(active_vp);
             let frame_idx = u32::try_from(frames_count & 0xffff_ffff).unwrap_or(0);
             if use_restir_di || use_restir_gi {
                 let restir_params = RestirParams {
                     view_projection: active_vp,
-                    prev_view_projection: restir_prev_vp,
+                    prev_view_projection: prev_vp,
+                    jitter_delta,
                     camera_pos,
                     depth_clear,
                     sun_direction,
@@ -770,7 +795,7 @@ impl State {
                     frame_index: frame_idx,
                     enable_di: use_restir_di,
                     enable_gi: use_restir_gi,
-                    reset_history: !restir_has_prev,
+                    reset_history: !has_prev,
                     gi_bounce_scale: 1.0,
                 };
                 // When ReSTIR DI is active, supply ONLY point/spot lights so LTC area lights (still shaded
@@ -805,7 +830,8 @@ impl State {
                 // local glossy reflections, sun/local-light specular hits, and SHaRC/DDGI bounce shine.
                 let spec_params = RestirSpecularParams {
                     view_projection: active_vp,
-                    prev_view_projection: restir_prev_vp,
+                    prev_view_projection: prev_vp,
+                    jitter_delta,
                     camera_pos,
                     depth_clear,
                     sun_direction,
@@ -817,7 +843,7 @@ impl State {
                     visibility_mask: u32::MAX,
                     frame_index: frame_idx,
                     max_roughness: 0.72,
-                    reset_history: !restir_has_prev,
+                    reset_history: !has_prev,
                     gi_bounce_scale: 1.0,
                 };
                 let spec_inputs = RestirSpecularInputs {
@@ -862,12 +888,12 @@ impl State {
                 });
                 svgf.reset_history();
             }
-            let has_prev = svgf.prev_vp.is_some() && !frame.exposure.cut;
             let prep_flags = u32::from(velocity_view.is_some()) | (u32::from(thin_gbuffer.is_some()) << 1);
             let prep_u = SvgfPrepUniform {
                 inv_vp,
-                prev_vp: svgf.prev_vp.unwrap_or(active_vp),
+                prev_vp,
                 cam_and_clear: [camera_pos[0], camera_pos[1], camera_pos[2], depth_clear],
+                jitter_delta: [jitter_delta[0], jitter_delta[1], 0.0, 0.0],
                 dims: [rt_size.0, rt_size.1, u32::from(has_prev), prep_flags],
             };
             queue.write_buffer(&svgf.prep_u, 0, bytemuck::bytes_of(&prep_u));
@@ -998,7 +1024,8 @@ impl State {
                 denoised_refl = svgf.refl.output_view().cloned();
             }
             bufs.parity = prev;
-            svgf.prev_vp = Some(active_vp);
+            svgf.previous =
+                Some(RtFrame { index: frames_count, tier, ddgi: ddgi_active, view_projection: active_vp, jitter_uv });
             let has_csm = !frame.cascades.is_empty() && frame.shadow.texels > 0;
             wired.composite_ray_tracing(
                 device,

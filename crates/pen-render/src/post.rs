@@ -809,6 +809,14 @@ impl Post {
         self.jittered.map(|(projection, _)| projection)
     }
 
+    /// How far the begun frame's raster samples moved in normalized screen coordinates.
+    #[cfg(feature = "render-rt")]
+    pub fn jitter_uv(&self, size: (u32, u32)) -> [f32; 2] {
+        self.jittered.map_or([0.0; 2], |(_, offset)| {
+            [crate::matrix::narrow(offset.0 / f64::from(size.0)), crate::matrix::narrow(offset.1 / f64::from(size.1))]
+        })
+    }
+
     /// Previous frame's unjittered view-projection matrix, if one has been drawn.
     pub fn previous_vp(&self) -> Option<Matrix> {
         self.previous_vp
@@ -851,6 +859,17 @@ impl Post {
             let _ = subsurface;
             false
         };
+        let lighting_changed = self.quality.is_some_and(|previous| {
+            previous.ray_tracing != quality.ray_tracing
+                || previous.ssgi != quality.ssgi
+                || previous.ddgi != quality.ddgi
+        });
+        let upscale_changed = self.quality.is_some_and(|previous| previous.upscale != quality.upscale);
+        let reset_history = frame.exposure.cut || lighting_changed || upscale_changed;
+        if lighting_changed {
+            // Meter the new lighting immediately so the old mode's exposure cannot flash on screen.
+            self.exposure.reset();
+        }
         self.quality = Some(quality);
         self.size = size;
         self.translucent = translucent;
@@ -921,7 +940,7 @@ impl Post {
                     && prev.key.taa
                     && prev.key.taa_width == taa_width
                     && prev.key.taa_height == taa_height
-                    && !frame.exposure.cut
+                    && !reset_history
                 {
                     prev.histories.zip(prev.locks)
                 } else {
@@ -1015,7 +1034,7 @@ impl Post {
                 split: None,
                 subsurface: None,
             });
-        } else if frame.exposure.cut {
+        } else if reset_history {
             self.memory.cut();
             self.previous_vp = None;
         }

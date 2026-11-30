@@ -1124,6 +1124,7 @@ impl State {
                 frame,
                 self.frames,
                 &active_proj_for_trails,
+                self.post.as_ref().unwrap().jitter_uv(targets.size),
                 &targets.scene,
                 &targets.depth_only,
                 vel_view,

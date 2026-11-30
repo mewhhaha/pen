@@ -42,6 +42,7 @@ struct RestirUniform {
   prev_view_projection: mat4x4f,
   camera_and_clear: vec4f,
   previous_camera: vec4f,
+  jitter_delta: vec4f,
   sun_and_max_distance: vec4f,
   sun_color_and_bias: vec4f,
   sky_zenith_and_bounce: vec4f,
@@ -174,6 +175,8 @@ pub struct RestirParams {
     /// Current and previous column-major WebGPU view-projection matrices.
     pub view_projection: [f32; 16],
     pub prev_view_projection: [f32; 16],
+    /// Current minus previous projection jitter in screen UV, added to unjittered object motion.
+    pub jitter_delta: [f32; 2],
     pub camera_pos: [f32; 3],
     pub depth_clear: f32,
     /// World-space direction toward the sun.
@@ -212,6 +215,7 @@ struct Uniform {
     prev_view_projection: [f32; 16],
     camera_and_clear: [f32; 4],
     previous_camera: [f32; 4],
+    jitter_delta: [f32; 4],
     sun_and_max_distance: [f32; 4],
     sun_color_and_bias: [f32; 4],
     sky_zenith_and_bounce: [f32; 4],
@@ -715,6 +719,7 @@ impl RestirRenderer {
             prev_view_projection: params.prev_view_projection,
             camera_and_clear: pack(params.camera_pos, params.depth_clear),
             previous_camera: pack(frame.previous_camera, 0.0),
+            jitter_delta: [params.jitter_delta[0], params.jitter_delta[1], 0.0, 0.0],
             sun_and_max_distance: pack(sun, params.max_ray_distance),
             sun_color_and_bias: pack(params.sun_color, params.normal_bias),
             sky_zenith_and_bounce: pack(params.sky_zenith, params.gi_bounce_scale.max(0.0)),
@@ -919,6 +924,7 @@ mod tests {
         RestirParams {
             view_projection: FLOOR_VP,
             prev_view_projection: FLOOR_VP,
+            jitter_delta: [0.0; 2],
             camera_pos: [0.0, 12.0, 0.0],
             depth_clear: 0.0,
             sun_direction: [0.0, 1.0, 0.0],

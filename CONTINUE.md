@@ -2,6 +2,15 @@
 
 ## Current status
 
+Pen now discards temporal color history on lighting mode changes and includes
+the projection jitter in SVGF and ReSTIR reprojection. In the native NVIDIA
+Vulkan colony replay with FSR Quality, mean viewport brightness changed by
+20.9 levels on the 8-bit RGB scale over the first eight samples after enabling
+Ray Traced. It changed by 1.6 levels with the fix. Some local shimmer remains
+during camera movement. All six Squid first-frame checks passed with the Gdev
+`130e014` guest and the tested Pen binary (SHA-256
+`9804ca1800133b9c2c4f22c776b3cb5bd8149e5783d1a73ca1ad287a73f1bd7e`).
+
 The browser catalog prefetch limit is 32. In headless Chromium with 50 ms added
 per HTTP/3 response, Gdev reached its menu in 10.7–11.3 s at 32 jobs and 10.9 s
 at 256 jobs. Peak concurrent asset requests were 52 and 256, respectively.

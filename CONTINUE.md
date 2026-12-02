@@ -2,6 +2,15 @@
 
 ## Current status
 
+With 4× MSAA, FSR now moves the coverage pattern by one sample spacing.
+In 12 consecutive stationary Gdev gameplay frames at 1600×900 and 144 Hz on
+the RTX 4080 SUPER, with FSR Quality and Ray Traced enabled, the depot's mean
+absolute RGB change fell from 3.01 to 1.64 levels and the rock base's from
+3.88 to 2.48. Sampling fog density at cell centres also reduced the hillside
+variation in the volumetric shading mode from 5.54 to 0.05 levels. The
+volumetric GPU suite passed 13 tests and the Gdev first-frame runner passed
+all six checks.
+
 FSR reconstructs each output pixel with a continuous three-tap quadratic
 kernel per axis. In the fixed-camera NVIDIA colony replay, mean absolute
 differences with Ray Traced enabled dropped from 1.44 to 1.22 levels per

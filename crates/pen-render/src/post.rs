@@ -1060,7 +1060,11 @@ impl Post {
             self.jittered = taa.then(|| {
                 self.jitters += 1;
                 let phases = crate::taa::fsr_jitter_phase_count(width, taa_width);
-                let offset = crate::taa::jitter_for(self.jitters, phases);
+                let (x, y) = crate::taa::jitter_for(self.jitters, phases);
+                // MSAA already covers subpixel positions within each input pixel.
+                // During upscaling move its pattern by one sample spacing.
+                let spacing = if taa_width > width { 1.0 / f64::from(samples) } else { 1.0 };
+                let offset = (x * spacing, y * spacing);
                 (crate::taa::jittered(&frame.projection, offset, (width, height)), offset)
             });
         }

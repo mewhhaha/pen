@@ -318,6 +318,22 @@ fn relative(a: f64, b: f64) -> f64 {
 }
 
 #[test]
+fn a_stationary_camera_sees_steady_optical_depth_at_a_fog_boundary() {
+    let Some(mut rig) = Rig::new("steady_boundary", 32) else { return };
+    let view = camera([0.0, 1.5, 0.0], [0.0, 1.5, -10.0], 1.6, 0.5);
+    let fog = Fog { radius: 15.0, edge: 0.25, density: 0.04, height: 100.0, distance: 90.0, ..Fog::default() };
+    let frame = mist_frame(&view, fog, 1);
+    rig.settle(&frame, 16);
+    let depth = |rig: &Rig| rig.volume(VolumeLayer::Integrated).at(40, 22, 24)[3];
+    let reference = depth(&rig);
+    assert!(reference > 0.1);
+    for _ in 0..16 {
+        rig.draw(&frame);
+        assert!(relative(f64::from(depth(&rig)), f64::from(reference)) < 0.01);
+    }
+}
+
+#[test]
 fn a_homogeneous_mist_has_the_analytic_transmittance_and_ambient_in_scatter() {
     let Some(mut rig) = Rig::new("homogeneous", 64) else {
         eprintln!("no GPU adapter; skipping");
@@ -590,8 +606,8 @@ fn height_mist_has_the_analytic_exponential_optical_depth_along_a_slanted_ray() 
                 let length = depth(reach, 64, f64::from(k)) * slant;
                 let expected = height_optical_depth(density, height, view.eye, direction, length);
                 let got = f64::from(integral.at(x, y, k)[3]);
-                // The grid takes the mist at one point of each slice (the jitter walks it over
-                // the slice, and the average is the integral to second order): a few parts in a
+                // The grid samples the mist at the centre of each slice.
+                // The midpoint integral is accurate to a few parts in a
                 // thousand of the whole, and never more than a slice's share of the quadrature.
                 let error = (got - expected).abs() / expected.max(0.05);
                 worst = worst.max(error);
@@ -1326,40 +1342,6 @@ fn fbm_value3(seed: u32, octaves: u32, p: V3) -> f64 {
     sum / total
 }
 
-/// Where the sample of frame `index`'s jitter sits in froxel (x, y, k): the point of the world.
-fn jittered_point(
-    view: &Camera,
-    grid: (u32, u32),
-    slices: u32,
-    reach: f64,
-    (x, y, k): (u32, u32, u32),
-    jitter: [f64; 3],
-) -> V3 {
-    let (u, v) =
-        ((f64::from(x) + 0.5 + jitter[0]) / f64::from(grid.0), (f64::from(y) + 0.5 + jitter[1]) / f64::from(grid.1));
-    let (nx, ny) = (u * 2.0 - 1.0, 1.0 - v * 2.0);
-    let ray = [nx / view.scale.0, ny / view.scale.1, -1.0];
-    let along = depth(reach, slices, f64::from(k) + 0.5 + jitter[2]);
-    std::array::from_fn(|i| {
-        view.eye[i] + along * (ray[0] * view.right[i] + ray[1] * view.up[i] + ray[2] * view.back[i])
-    })
-}
-
-/// The jitter frame `index` of the volume takes (the Halton (2, 3, 5) points).
-fn jitter_of(index: u64) -> [f64; 3] {
-    let halton = |mut index: u64, base: u64| {
-        let (mut result, mut fraction) = (0.0f32, 1.0f32);
-        while index > 0 {
-            fraction /= base as f32;
-            result += fraction * (index % base) as f32;
-            index /= base;
-        }
-        f64::from(result) - 0.5
-    };
-    let index = index % 16 + 1;
-    [halton(index, 2), halton(index, 3), halton(index, 5)]
-}
-
 #[test]
 fn the_mists_noise_follows_inks_reference_and_the_games_drift() {
     let Some(mut rig) = Rig::new("noise", 64) else {
@@ -1392,31 +1374,20 @@ fn the_mists_noise_follows_inks_reference_and_the_games_drift() {
             rig.draw(&frame);
             assert!(!rig.renderer.stats().volume_history);
             let injected = rig.volume(VolumeLayer::Injected);
-            // The frame's jitter is one of the sixteen: the reference at the right one matches.
-            let mut best = (f64::MAX, 0);
-            for candidate in 0..16u64 {
-                let mut worst = 0.0f64;
-                for &(x, y, k) in &probes {
-                    let k = k.min(slices - 1);
-                    let (x, y) = (x.min(grid.0 - 1), y.min(grid.1 - 1));
-                    let p = jittered_point(&view, grid, slices, reach, (x, y, k), jitter_of(candidate));
-                    let q = [
-                        (p[0] + f64::from(drift[0])) / scale,
-                        (p[1] + f64::from(drift[1])) / scale,
-                        (p[2] + f64::from(drift[2])) / scale,
-                    ];
-                    let want = density * (1.0 + amount * fbm_value3(0, octaves, q)).max(0.0);
-                    worst = worst.max((f64::from(injected.at(x, y, k)[3]) - want).abs() / density);
-                }
-                if worst < best.0 {
-                    best = (worst, candidate);
-                }
+            let mut worst = 0.0f64;
+            for &(x, y, k) in &probes {
+                let k = k.min(slices - 1);
+                let (x, y) = (x.min(grid.0 - 1), y.min(grid.1 - 1));
+                let p = froxel_centre(&view, grid, slices, reach, x, y, k);
+                let q = [
+                    (p[0] + f64::from(drift[0])) / scale,
+                    (p[1] + f64::from(drift[1])) / scale,
+                    (p[2] + f64::from(drift[2])) / scale,
+                ];
+                let want = density * (1.0 + amount * fbm_value3(0, octaves, q)).max(0.0);
+                worst = worst.max((f64::from(injected.at(x, y, k)[3]) - want).abs() / density);
             }
-            eprintln!(
-                "tier {tier} drift {drift:?}: the jitter {} matches the noise within {:.2e} of the density",
-                best.1, best.0
-            );
-            assert!(best.0 < 2e-3, "the noise against its reference: {}", best.0);
+            assert!(worst < 2e-3, "tier {tier} drift {drift:?}: noise differs from its reference by {worst:.2e}");
         }
         // The same drift, the same mist; a different drift, another one.
         let still = build([0.0, 0.0, 0.0], tier);
@@ -1434,7 +1405,6 @@ fn the_mists_noise_follows_inks_reference_and_the_games_drift() {
                 / p.texels.len() as f64
         };
         eprintln!("drift: same {:.2e}, moved {:.2e}", difference(&a, &c), difference(&a, &b));
-        // (The same drift settles to the same mist but for where the jitter sequence stands.)
         assert!(
             difference(&a, &c) * 4.0 < difference(&a, &b) && difference(&a, &b) > 1e-3,
             "a drift carries the noise"

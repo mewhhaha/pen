@@ -247,7 +247,9 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
   let centre = world_at(centre_uv, volume_depth(cell.z + 0.5));
   let depth = volume_depth(cell.z + 0.5 + volume.jitter.z);
   let point = world_at(sample_uv, depth);
-  let medium = medium_at(point);
+  // Extinction sets the optical depth of the entire column. Sample the medium
+  // at the cell centre so temporal lighting samples cannot make its thickness pulse.
+  let medium = medium_at(centre);
   var current = vec4f(0.0);
   if (medium.extinction > 0.0000001 || any(medium.emitted > vec3f(0.0))) {
     let direction = normalize(point - atmosphere.camera.xyz);

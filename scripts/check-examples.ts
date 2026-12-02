@@ -2,7 +2,7 @@
 // Build pen-codegen first. SQUIDC and PEN_CODEGEN may select matching candidates.
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createZigProjectCompiler } from "../../squid-lang/host/zig_project_client.ts";
+import { createProjectCompiler } from "../../squid-lang/host/project_client.ts";
 import { instantiateGuest } from "../../squid-lang/host/guest.ts";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const squid = resolve(root, "../squid-lang");
@@ -47,7 +47,7 @@ for (
   if (needsInk) imports["ink/"] = inkLib + "/";
   for (const test of [...tests, null]) {
     const fixture = resolve(project, "src/test_fixture.sq");
-    const compiler = await createZigProjectCompiler({
+    const compiler = await createProjectCompiler({
       executable: Deno.env.get("SQUIDC") ??
         resolve(squid, "compiler-goose/build/squidc-goose"),
       entry: test ? fixture : resolve(project, "src/main.sq"),

@@ -1,7 +1,7 @@
 //! A session with `squidc serve-project`: one compiler process, opened on one
 //! program and asked to build it again and again (squid-lang's
 //! `docs/compiler/PROJECT_PROTOCOL.md`, version 1, whose reference client is
-//! `compiler/zig_project_client.ts`).
+//! `host/project_client.ts`).
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use crate::settings::{self, Settings};
 use crate::{Build, Diagnostic, Files, GuestRunner, Overlay, Program};
 
 /// The protocol's name and version, as the compiler's hello gives them.
-const PROTOCOL: &str = "squid-zig-project";
+const PROTOCOL: &str = "squid-project";
 const VERSION: u64 = 1;
 /// The largest frame either side sends, and the largest metadata in one.
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
@@ -674,7 +674,7 @@ mod tests {
         unable["capabilities"] = json!(["project-build"]);
         let other = format!(r#"{{"expectedIdentity": "{}"}}"#, "cd".repeat(32));
         for (hello, settings, refusal) in [
-            (old, "{}", "is not one of squid-zig-project version 1"),
+            (old, "{}", "is not one of squid-project version 1"),
             (unable, "{}", "cannot do utf8_bytes"),
             (hello(), other.as_str(), "not the expected"),
         ] {

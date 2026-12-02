@@ -347,6 +347,7 @@ struct RtFrame {
     ddgi: bool,
     view_projection: Matrix,
     jitter_uv: [f32; 2],
+    lighting: [[f32; 3]; 4],
 }
 
 pub(super) struct SvgfRtState {
@@ -695,6 +696,25 @@ impl State {
             })
         });
         let has_prev = previous.is_some();
+        // The FSR/MSAA grid holds still at rest. Let diffuse light integrate more
+        // samples there, while disocclusions still reject history per pixel.
+        let stable_grid = tier < 3
+            && samples > 1
+            && frame.quality.upscale
+            && frame.quality.scale < 1.0
+            && previous.is_some_and(|old| old.view_projection == active_vp);
+        let diffuse_alpha = if stable_grid { 0.025 } else { 0.1 };
+        // An abrupt change to the sun or sky invalidates accumulated diffuse light even
+        // where depth and normals still match. Small daylight changes retain history.
+        let lighting = [sun_direction, sun_color, sky_zenith, sky_horizon];
+        let lighting_cut = stable_grid
+            && previous.is_some_and(|old| {
+                old.lighting
+                    .iter()
+                    .flatten()
+                    .zip(lighting.iter().flatten())
+                    .any(|(a, b)| (a - b).abs() > 0.25 * a.abs().max(b.abs()).max(0.1))
+            });
         let prev_vp = previous.map_or(active_vp, |previous| previous.view_projection);
         // The shared motion texture has unjittered velocities. RT histories live on the jittered
         // render grid, unlike the resolved FSR history.
@@ -951,10 +971,10 @@ impl State {
             let gi_ch = if tier >= 2 && !ddgi_active {
                 raw_gi.as_ref().map(|gv| SvgfMultiChannel {
                     noisy_signal: gv,
-                    min_alpha: 0.1,
+                    min_alpha: diffuse_alpha,
                     phi_color: 4.5,
                     atrous_iterations: 3,
-                    reset_history: !has_prev,
+                    reset_history: !has_prev || lighting_cut,
                 })
             } else {
                 None
@@ -974,10 +994,10 @@ impl State {
                 channels: [
                     Some(SvgfMultiChannel {
                         noisy_signal: &sao_raw_view,
-                        min_alpha: 0.1,
+                        min_alpha: diffuse_alpha,
                         phi_color: defaults.phi_color,
                         atrous_iterations: 3,
-                        reset_history: !has_prev,
+                        reset_history: !has_prev || lighting_cut,
                     }),
                     gi_ch,
                     di_ch,
@@ -987,7 +1007,7 @@ impl State {
                 normal: &bufs.normal[curr].view,
                 prev_normal: &bufs.normal[prev].view,
                 motion: &bufs.motion.view,
-                max_history: defaults.max_history,
+                max_history: if stable_grid { 48.0 } else { defaults.max_history },
                 depth_threshold: defaults.depth_threshold,
                 normal_threshold: defaults.normal_threshold,
                 phi_normal: defaults.phi_normal,
@@ -1024,8 +1044,14 @@ impl State {
                 denoised_refl = svgf.refl.output_view().cloned();
             }
             bufs.parity = prev;
-            svgf.previous =
-                Some(RtFrame { index: frames_count, tier, ddgi: ddgi_active, view_projection: active_vp, jitter_uv });
+            svgf.previous = Some(RtFrame {
+                index: frames_count,
+                tier,
+                ddgi: ddgi_active,
+                view_projection: active_vp,
+                jitter_uv,
+                lighting,
+            });
             let has_csm = !frame.cascades.is_empty() && frame.shadow.texels > 0;
             wired.composite_ray_tracing(
                 device,

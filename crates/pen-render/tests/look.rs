@@ -1460,4 +1460,20 @@ fn taa_fsr_pre_exposure_depth_disocclusion_and_easu_fxaa_witness() {
         top_green > 0.72 && bot_black < 0.05,
         "EASU + FXAA coexistence must render clean upscaled edges: top={top_green}, bot={bot_black}"
     );
+
+    // A stationary MSAA edge must hold throughout the temporal upscaler's sampling cycle.
+    f_easu.quality.taa = true;
+    f_easu.quality.fxaa = false;
+    f_easu.quality.msaa = 4;
+    settle(&mut renderer, &f_easu, &catalog, &mut target, 1);
+    for _ in 0..64 {
+        renderer.submit(&f_easu, &catalog, &mut target).unwrap();
+    }
+    let still = target.read(&device, &queue);
+    for phase in 0..32 {
+        renderer.submit(&f_easu, &catalog, &mut target).unwrap();
+        let image = target.read(&device, &queue);
+        let drift = image.iter().zip(&still).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(drift <= 1, "stationary MSAA edge shifted by {drift} levels at phase {phase}");
+    }
 }

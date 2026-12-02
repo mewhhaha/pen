@@ -1050,7 +1050,11 @@ fn gpu_render_frame_drives_oit_ray_tracing_ddgi_and_temporal_upscale() {
 
     let mut rt_tier2 = rt_dark_tier1.clone();
     rt_tier2.quality.ray_tracing = 2;
-    renderer.submit(&rt_tier2, &catalog, &mut target).unwrap();
+    // The diffuse bounce traces one ray per pixel per frame. Measure the colour
+    // after the denoiser integrates it, independent of the asset-loading frame count.
+    for _ in 0..32 {
+        renderer.submit(&rt_tier2, &catalog, &mut target).unwrap();
+    }
     let px_rt2 = common::middle(&device, &queue, &target.0);
     assert!(
         px_rt2[0] > px_rt2[2].saturating_add(40) && px_rt2[0] > px_dark_rt1[0].saturating_add(40),

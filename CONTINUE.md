@@ -2,6 +2,14 @@
 
 ## Current status
 
+At a fixed camera, temporal upscaling with MSAA now centres the projection.
+Ray Traced mode accumulates more diffuse samples on this stationary grid and
+discards them on a sudden sun or sky change. In 24 consecutive frames of the
+saved Gdev world (FSR Quality, 4× MSAA, Ray Traced, 1600×900, 144 Hz on an
+RTX 4080 SUPER), mean absolute RGB change fell from 1.65 to 0.11 at the depot
+and from 2.50 to 0.42 at the rock base. An unlit stationary edge now holds
+within one 8-bit level across all 32 phases at 2× upscaling.
+
 With 4× MSAA, FSR now moves the coverage pattern by one sample spacing.
 In 12 consecutive stationary Gdev gameplay frames at 1600×900 and 144 Hz on
 the RTX 4080 SUPER, with FSR Quality and Ray Traced enabled, the depot's mean

@@ -1054,15 +1054,20 @@ impl Post {
             let diffusion = self.diffusion(built_ins);
             self.targets.as_mut().unwrap().subsurface = Some(diffusion);
         }
-        // The scene's samples move within their pixels from frame to frame across an FSR-scaled Halton cycle.
         #[cfg(feature = "render-taa")]
         {
             self.jittered = taa.then(|| {
                 self.jitters += 1;
+                // MSAA supplies subpixel coverage even with a fixed projection. Keep that
+                // pattern centred at rest so thin stationary edges stay on the same pixels.
+                if taa_width > width && samples > 1 {
+                    let camera = multiply(&frame.projection, &frame.view);
+                    if self.memory.previous().is_none_or(|previous| previous == camera) {
+                        return (frame.projection, (0.0, 0.0));
+                    }
+                }
                 let phases = crate::taa::fsr_jitter_phase_count(width, taa_width);
                 let (x, y) = crate::taa::jitter_for(self.jitters, phases);
-                // MSAA already covers subpixel positions within each input pixel.
-                // During upscaling move its pattern by one sample spacing.
                 let spacing = if taa_width > width { 1.0 / f64::from(samples) } else { 1.0 };
                 let offset = (x * spacing, y * spacing);
                 (crate::taa::jittered(&frame.projection, offset, (width, height)), offset)

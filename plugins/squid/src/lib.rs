@@ -35,6 +35,8 @@
 //! - `inferenceBudget`: positive U32 work limit for module inference and
 //!   associated evidence, passed to `squidc --inference-budget`; absent uses
 //!   the compiler default.
+//! - `runtimeIndexChecks`: let the Wasm emitter check unproven indexed accesses
+//!   at runtime. Strict static proofs remain the default.
 //! - `storage`: optional object of `temporaryBytes`, `growerBytes`,
 //!   `persistentBytes`, `transportBytes` and `ownerCapacity`, forwarded to the
 //!   project-open request. Byte budgets must be positive U32 multiples of 16;

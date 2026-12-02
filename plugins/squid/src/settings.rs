@@ -43,6 +43,8 @@ pub struct Settings {
     pub semantic_workers: Option<u32>,
     /// Explicit inference/evidence work limit; absent uses the compiler default.
     pub inference_budget: Option<u32>,
+    /// Check indexed accesses at runtime when static proofs are unavailable.
+    pub runtime_index_checks: bool,
     /// Explicit scoped-storage budgets; absent fields use compiler defaults.
     pub storage: Option<Value>,
     /// The only compiler identity (64 lowercase hex digits) to accept.
@@ -170,7 +172,7 @@ impl Settings {
         let Value::Object(fields) = value else {
             return Err("the settings are not a JSON object".into());
         };
-        const KNOWN: [&str; 14] = [
+        const KNOWN: [&str; 15] = [
             "program",
             "imports",
             "std",
@@ -179,6 +181,7 @@ impl Settings {
             "codegenTier",
             "semanticWorkers",
             "inferenceBudget",
+            "runtimeIndexChecks",
             "storage",
             "expectedIdentity",
             "nativeAssets",
@@ -233,6 +236,11 @@ impl Settings {
             Some(Value::String(identity)) if is_identity(identity) => Some(identity.clone()),
             Some(_) => return Err("the settings' `expectedIdentity` is not 64 lowercase hex digits".into()),
         };
+        let runtime_index_checks = match fields.get("runtimeIndexChecks") {
+            None => false,
+            Some(Value::Bool(enabled)) => *enabled,
+            Some(_) => return Err("the settings' `runtimeIndexChecks` is not a boolean".into()),
+        };
         let test_mode = match fields.get("testMode") {
             None => false,
             Some(Value::Bool(enabled)) => *enabled,
@@ -249,6 +257,7 @@ impl Settings {
             codegen_tier,
             semantic_workers,
             inference_budget,
+            runtime_index_checks,
             storage: storage(fields.get("storage"))?,
             expected_identity,
             native_assets: native_assets(fields.get("nativeAssets"), root)?,
@@ -261,7 +270,7 @@ impl Settings {
     /// Serializes a copy of these settings suitable for compiling a Stage-0
     /// generator module (keeps `program`, `imports`, `std`, `prelude`,
     /// `dependencies`, `codegenTier`, `semanticWorkers`, `inferenceBudget`,
-    /// `storage`, `expectedIdentity`; enables `testMode` so Stage-0 `@panic`
+    /// `runtimeIndexChecks`, `storage`, `expectedIdentity`; enables `testMode` so Stage-0 `@panic`
     /// and array bounds traps carry full `squid:traps` v1 source spans; omits
     /// `nativeAssets`, `generators`, and `tests`).
     pub fn for_stage0_json(&self) -> String {
@@ -298,6 +307,9 @@ impl Settings {
         if let Some(budget) = self.inference_budget {
             map.insert("inferenceBudget".into(), Value::from(budget));
         }
+        if self.runtime_index_checks {
+            map.insert("runtimeIndexChecks".into(), Value::Bool(true));
+        }
         if let Some(storage) = &self.storage {
             map.insert("storage".into(), storage.clone());
         }
@@ -310,6 +322,9 @@ impl Settings {
     /// The compiler's arguments.
     pub fn args(&self) -> Vec<String> {
         let mut args = vec!["serve-project".to_string()];
+        if self.runtime_index_checks {
+            args.push("--runtime-index-checks".into());
+        }
         if let Some(workers) = self.semantic_workers {
             args.extend(["--semantic-workers".to_string(), workers.to_string()]);
         }
@@ -675,6 +690,17 @@ mod tests {
         for invalid in ["0", "-1", "1.5", "4294967296", "true"] {
             assert!(Settings::parse(&format!(r#"{{"inferenceBudget":{invalid}}}"#), "/project").is_err());
         }
+    }
+
+    #[test]
+    fn runtime_index_checks_are_explicit_and_preserved_for_generators() {
+        let strict = Settings::parse("{}", "/project").unwrap();
+        assert_eq!(strict.args(), ["serve-project"]);
+        let runtime = Settings::parse(r#"{"runtimeIndexChecks":true}"#, "/project").unwrap();
+        assert_eq!(runtime.args(), ["serve-project", "--runtime-index-checks"]);
+        let generator = Settings::parse(&runtime.for_stage0_json(), "/project").unwrap();
+        assert_eq!(generator.args(), ["serve-project", "--runtime-index-checks", "--test"]);
+        assert!(Settings::parse(r#"{"runtimeIndexChecks":"true"}"#, "/project").is_err());
     }
 
     #[test]

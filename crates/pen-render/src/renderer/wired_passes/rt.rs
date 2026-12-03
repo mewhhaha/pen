@@ -52,14 +52,44 @@ struct RtCompUniform {
   let m_d = select(1.0 - d, d, rev_z);
   var gbuf_match = false;
   var displaced_w = 1.0;
+  var g_dims = dims;
   var g_px = p;
   if (cfg.has_gbuf > 0.5) {
-    let g_dims = vec2i(textureDimensions(gbuf_albedo_metallic, 0));
+    g_dims = vec2i(textureDimensions(gbuf_albedo_metallic, 0));
     g_px = clamp(vec2i((vec2f(p) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
     let g_d = textureLoad(gbuf_depth_tex, g_px, 0);
     let m_g = select(1.0 - g_d, g_d, rev_z);
     let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
     gbuf_match = rel_g <= 0.015;
+    // Detect foreground surfaces excluded from thin_gbuffer (e.g. swaying foliage blades)
+    // even at far camera distances where blade height is < 0.2% of camera depth. On any
+    // mesh rasterized into thin_gbuffer, 4x MSAA nearest depth stays bounded by either the
+    // continuous 3x3 thin_gbuffer neighborhood or a nearer silhouette neighbor within 3x3.
+    var fg_w = 1.0;
+    if (abs(g_d - cfg.depth_clear) > 0.00001 && m_d > m_g) {
+      var m_g_max_cont = m_g;
+      var min_sil_rel = 1.0;
+      for (var gy = -1; gy <= 1; gy++) {
+        for (var gx = -1; gx <= 1; gx++) {
+          let ngp = clamp(g_px + vec2i(gx, gy), vec2i(0), g_dims - vec2i(1));
+          let ngd = textureLoad(gbuf_depth_tex, ngp, 0);
+          if (abs(ngd - cfg.depth_clear) > 0.00001) {
+            let m_ng = select(1.0 - ngd, ngd, rev_z);
+            let step_rel = abs(m_ng - m_g) / max(max(m_ng, m_g), 1e-5);
+            if (step_rel < 0.004) {
+              m_g_max_cont = max(m_g_max_cont, m_ng);
+            } else if (m_ng > m_g) {
+              let sil_rel = abs(m_d - m_ng) / max(max(m_d, m_ng), 1e-5);
+              min_sil_rel = min(min_sil_rel, sil_rel);
+            }
+          }
+        }
+      }
+      let m_cont_bound = m_g + 0.65 * max(m_g_max_cont - m_g, 0.0);
+      let cont_excess = max(m_d - m_cont_bound, 0.0) / max(m_d, 1e-5);
+      let fg_excess = min(cont_excess, min_sil_rel);
+      fg_w = 1.0 - smoothstep(0.00035, 0.0014, fg_excess);
+    }
     // Check immediate same-object neighbors (±1 px, requiring at least 2 displaced neighbors)
     // so vertex-animated surfaces (gnorps crossing their rest-pose plane, or grass roots)
     // fade smoothly back to clean forward shading without isolated 1-px blades marking static
@@ -86,7 +116,7 @@ struct RtCompUniform {
       }
     }
     let eff_rel_g = max(rel_g, top2_rel_g);
-    displaced_w = 1.0 - smoothstep(0.002, 0.012, eff_rel_g);
+    displaced_w = min(fg_w, 1.0 - smoothstep(0.002, 0.012, eff_rel_g));
     if (displaced_w <= 0.001) {
       return vec4f(0.0, 0.0, 0.0, 0.0);
     }
@@ -120,7 +150,19 @@ struct RtCompUniform {
       for (var ox = 0; ox < 2; ox++) {
         let hp = clamp(base_h + vec2i(ox, oy), vec2i(0), rt_dims - vec2i(1));
         let fp = clamp(vec2i((vec2f(hp) + vec2f(0.5)) * vec2f(dims) / vec2f(rt_dims)), vec2i(0), dims - vec2i(1));
-        let dh = textureLoad(depth_tex, fp, 0).r;
+        var dh = textureLoad(depth_tex, fp, 0).r;
+        if (cfg.has_gbuf > 0.5) {
+          let g_fp = clamp(vec2i((vec2f(hp) + vec2f(0.5)) * vec2f(g_dims) / vec2f(rt_dims)), vec2i(0), g_dims - vec2i(1));
+          let g_dh = textureLoad(gbuf_depth_tex, g_fp, 0);
+          if (abs(g_dh - cfg.depth_clear) > 0.00001) {
+            let m_dh_s = select(1.0 - dh, dh, rev_z);
+            let m_dh_g = select(1.0 - g_dh, g_dh, rev_z);
+            let rel_dh = abs(m_dh_s - m_dh_g) / max(max(m_dh_s, m_dh_g), 1e-5);
+            if (rel_dh <= 0.015 || m_dh_s > m_dh_g) {
+              dh = g_dh;
+            }
+          }
+        }
         let bw = select(1.0 - frac.x, frac.x, ox == 1) * select(1.0 - frac.y, frac.y, oy == 1);
         let m_dh = select(1.0 - dh, dh, rev_z);
         let rel_dz = abs(m_d - m_dh) / max(max(m_d, m_dh), 1e-5);
@@ -218,8 +260,8 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
     out_dims.x == depth_dims.x && out_dims.y == depth_dims.y,
   );
   let d_s = textureLoad(depth_tex, d_px, 0).r;
-  textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));
   if (abs(d_s - u.cam_and_clear.w) <= 0.00001) {
+    textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));
     textureStore(out_nr, px, vec4f(0.0, 1.0, 0.0, 1.0));
     textureStore(out_am, px, vec4f(0.0, 0.0, 0.0, 0.0));
     return;
@@ -236,11 +278,18 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   let m_g = select(1.0 - d_g, d_g, rev_z);
   let rel_dz = abs(m_s - m_g) / max(max(m_s, m_g), 1e-5);
   let nr = textureLoad(gbuf_nr, g_px, 0);
-  if (rel_dz <= 0.015 && dot(nr.xyz, nr.xyz) >= 0.01) {
+  let g_valid = abs(d_g - u.cam_and_clear.w) > 0.00001 && dot(nr.xyz, nr.xyz) >= 0.01;
+  // Use thin_gbuffer's stable pixel-center depth whenever it matches scene depth or sits
+  // directly behind a thin_gbuffer-excluded / forward-displaced foreground surface (e.g.
+  // swaying grass blades or animated limbs), preventing foreground jitter from polluting
+  // half-res RT/ReSTIR/SVGF buffers and neighboring static ground pixels.
+  if (g_valid && (rel_dz <= 0.015 || m_s > m_g)) {
+    textureStore(out_depth, px, vec4f(d_g, 0.0, 0.0, 1.0));
     textureStore(out_nr, px, nr);
     textureStore(out_am, px, textureLoad(gbuf_am, g_px, 0));
     return;
   }
+  textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));
   // Custom vertex shaders (animated characters, displaced geometry) can move vertices away from
   // the un-displaced thin G-buffer; reconstruct geometric normals from scene depth and keep a
   // matte fallback so neither background nor phantom rest-pose materials bleed across depth edges.
@@ -1135,11 +1184,12 @@ impl State {
 
         let tlas = wired.tlas_gpu.as_ref().unwrap();
         let rt = wired.ray_tracer.get_or_insert_with(|| TlasRayTracer::new(device));
+        let rt_depth = synced_gbuf.as_ref().map_or(&depth_r32f, |(_, _, sd)| sd);
         rt.trace_with_scene_gbuffer_sharc(
             device,
             encoder,
             tlas,
-            &depth_r32f,
+            rt_depth,
             rt_size,
             &params,
             &local_lights,
@@ -1266,7 +1316,7 @@ impl State {
             let curr = bufs.parity;
             let prev = 1 - curr;
             let refl_bind = raw_refl.as_ref().unwrap_or(&sao_raw_view);
-            let prep_views = [&depth_r32f, vel_bind, &sao_raw_view, refl_bind, gbuf_nr_bind];
+            let prep_views = [rt_depth, vel_bind, &sao_raw_view, refl_bind, gbuf_nr_bind];
             let prep_hit = matches!(
                 &bufs.prep_bgs[curr],
                 Some((cached, _)) if cached.iter().zip(prep_views.iter()).all(|(a, b)| a == *b)
@@ -1277,7 +1327,7 @@ impl State {
                     layout: &svgf.prep_bgl,
                     entries: &[
                         wgpu::BindGroupEntry { binding: 0, resource: svgf.prep_u.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&depth_r32f) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(rt_depth) },
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: wgpu::BindingResource::TextureView(&bufs.depth[curr].view),

@@ -293,7 +293,12 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   // Luma-stability, clip-distance, and geometric depth disocclusion detection.
   let clip_dist = length(hist_yc_raw - remembered);
   let luma_instability = clamp(abs(hist_yc_raw.x - middle.x) / max(max(hist_yc_raw.x, middle.x), 0.12), 0.0, 1.0);
-  let disocc = clamp(max(depth_disocc, clip_dist * 4.0 + vel_div * 0.5), 0.0, 1.0);
+  // Geometric depth disocclusion and velocity divergence signal true new surfaces; moderate color
+  // clipping on a static pixel (e.g. jitter across sub-pixel crevices) is already bounded by
+  // `remembered` and should not wipe sample-count history back to frame 1 every step.
+  let geom_disocc = clamp(max(depth_disocc, vel_div * 0.65), 0.0, 1.0);
+  let color_disocc = smoothstep(0.10, 0.40, clip_dist) * 0.55;
+  let disocc = max(geom_disocc, color_disocc);
 
   // Dedicated thin-feature lock status: locks high-contrast static micro-edges to stop sub-pixel
   // shimmer, and releases immediately on disocclusion, reactive VFX, motion divergence, or light jumps.
@@ -321,10 +326,10 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
     let prox = exp(-2.8 * dot(center_delta, center_delta));
     let steady = clamp((1.0 / phase_count) * (0.65 + 1.35 * prox), 1.0 / 72.0, 0.45);
     alpha = max(1.0 / max(next_accum, 1.0), steady);
-    // Gate luma instability on actual departure from the clipped neighborhood or disocclusion
-    // so residual RT luminance variance and static sub-pixel jitter do not inflate alpha.
-    let luma_resp = luma_instability * clamp(max(clip_dist * 6.0, max(depth_disocc, vel_div)), 0.0, 1.0);
-    alpha = mix(alpha, 0.55, luma_resp * 0.45);
+    // Gate luma instability on geometric/velocity disocclusion or large neighborhood departure
+    // so residual RT luminance variance and sub-pixel jitter do not inflate alpha.
+    let luma_resp = luma_instability * clamp(max(smoothstep(0.10, 0.35, clip_dist), max(depth_disocc, vel_div)), 0.0, 1.0);
+    alpha = mix(alpha, 0.50, luma_resp * 0.45);
   } else if (active_reactive > 0.01 || vel_div > 0.01 || depth_disocc > 0.01) {
     alpha = max(alpha, 1.0 / max(next_accum, 1.0));
   }

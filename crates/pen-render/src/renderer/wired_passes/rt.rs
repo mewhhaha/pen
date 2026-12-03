@@ -701,13 +701,10 @@ impl State {
             })
         });
         let has_prev = previous.is_some();
-        // The FSR/MSAA grid holds still at rest. Let diffuse light integrate more
-        // samples there, while disocclusions still reject history per pixel.
-        let stable_grid = tier < 3
-            && samples > 1
-            && frame.quality.upscale
-            && frame.quality.scale < 1.0
-            && previous.is_some_and(|old| old.view_projection == active_vp);
+        // The multisampled grid holds still at rest for both FSR and native TAA.
+        // Let diffuse light integrate more samples there while disocclusions and
+        // sudden lighting changes still invalidate history per pixel.
+        let stable_grid = samples > 1 && previous.is_some_and(|old| old.view_projection == active_vp);
         let diffuse_alpha = if stable_grid { 0.025 } else { 0.05 };
         // An abrupt change to the sun or sky invalidates accumulated diffuse light even
         // where depth and normals still match. Small daylight changes retain history.

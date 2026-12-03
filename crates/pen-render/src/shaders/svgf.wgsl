@@ -78,15 +78,15 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
 
   let adaptive_hit_dist = (u.dims.w & 4u) != 0u;
   let noisy = textureLoad(curr_noisy, px, 0);
-  let sample_c = finite_rgb(noisy.rgb);
+  var sample_c = finite_rgb(noisy.rgb);
   let hit_dist = select(0.0, finite_clamp(noisy.a, 65504.0), adaptive_hit_dist);
   let z_c = textureLoad(curr_depth, px, 0).r;
   let n_raw = textureLoad(curr_normal, px, 0);
   let n_l2 = dot(n_raw.xyz, n_raw.xyz);
   let n_c = select(vec3f(0.0, 1.0, 0.0), n_raw.xyz * inverseSqrt(n_l2), n_l2 > 1e-8);
   let rough_c = clamp(n_raw.w, 0.04, 1.0);
-  let lum_c = finite_clamp(luminance(sample_c), 240.0);
-  let moments_c = vec2f(lum_c, lum_c * lum_c);
+  var lum_c = finite_clamp(luminance(sample_c), 240.0);
+  var moments_c = vec2f(lum_c, lum_c * lum_c);
 
   var acc_color = sample_c;
   var acc_moments = moments_c;
@@ -148,13 +148,13 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
       hist_m /= sum_w;
       hist_l /= sum_w;
 
-      // Specular mode: 3x3 YCoCg variance neighborhood clamping eliminates mirror ghosting
-      // when reflected objects or dynamic lights move across reflective surfaces.
+      // Specular mode: suppress isolated 1-pixel Monte Carlo fireflies against consistent 3x3
+      // neighbors, then apply 3x3 YCoCg variance neighborhood clamping to eliminate mirror ghosting.
       if (spec_mode) {
-        let yc_center = rgb_to_ycocg(max(sample_c, vec3f(0.0)));
-        var yc_m1 = yc_center;
-        var yc_m2 = yc_center * yc_center;
-        var yc_w = 1.0;
+        var nbr_m1 = vec3f(0.0);
+        var nbr_m2 = vec3f(0.0);
+        var nbr_w = 0.0;
+        var nbr_max_lum = 0.0;
         for (var dy = -1; dy <= 1; dy++) {
           for (var dx = -1; dx <= 1; dx++) {
             if (dx == 0 && dy == 0) {
@@ -164,13 +164,27 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
             let z_q = textureLoad(curr_depth, q, 0).r;
             let n_q = load_normal(curr_normal, q);
             if (is_consistent(z_c, z_q, n_c, n_q)) {
-              let yc = rgb_to_ycocg(max(finite_rgb(textureLoad(curr_noisy, q, 0).rgb), vec3f(0.0)));
-              yc_m1 += yc;
-              yc_m2 += yc * yc;
-              yc_w += 1.0;
+              let rgb_q = max(finite_rgb(textureLoad(curr_noisy, q, 0).rgb), vec3f(0.0));
+              nbr_max_lum = max(nbr_max_lum, finite_clamp(luminance(rgb_q), 240.0));
+              let yc = rgb_to_ycocg(rgb_q);
+              nbr_m1 += yc;
+              nbr_m2 += yc * yc;
+              nbr_w += 1.0;
             }
           }
         }
+        if (nbr_w >= 2.0) {
+          let ref_lum = max(max(nbr_max_lum * 2.0, luminance(hist_c) * 2.5), 0.35);
+          if (lum_c > ref_lum) {
+            sample_c *= ref_lum / max(lum_c, 1e-5);
+            lum_c = ref_lum;
+            moments_c = vec2f(lum_c, lum_c * lum_c);
+          }
+        }
+        let yc_center = rgb_to_ycocg(max(sample_c, vec3f(0.0)));
+        let yc_m1 = nbr_m1 + yc_center;
+        let yc_m2 = nbr_m2 + yc_center * yc_center;
+        let yc_w = nbr_w + 1.0;
         let mu = yc_m1 / yc_w;
         let sigma = sqrt(max(yc_m2 / yc_w - mu * mu, vec3f(0.0)));
         let gamma = mix(1.15, 2.25, rough_c);

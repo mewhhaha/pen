@@ -25,10 +25,27 @@ ${transfer}
 ${grade}
 ${tonedWgsl}
 
-fn marked(uv: vec2f) -> bool {
+fn mark_at(pixel: vec2i) -> f32 {
+  var count = 0.0;
+  for (var s = 0; s < ${marks_samples}; s++) {
+    count += select(0.0, 1.0, (textureLoad(marks, pixel, s).x & 1u) != 0u);
+  }
+  return count / f32(${marks_samples});
+}
+
+fn marked_coverage(uv: vec2f) -> f32 {
   let size = present.split.zw;
-  let pixel = clamp(vec2i(uv * size), vec2i(0), vec2i(size) - 1);
-  return (textureLoad(marks, pixel, 0).x & 1u) != 0u;
+  let last = vec2i(size) - vec2i(1);
+  // Align unjittered screen UV with the scene's jittered stencil buffer and filter smoothly
+  // across the 2x2 footprint so chromatic aberration silhouettes never strobe under TAA jitter.
+  let pos = uv * size + present.bloom.zw - vec2f(0.5);
+  let p0 = vec2i(floor(pos));
+  let f = clamp(pos - vec2f(p0), vec2f(0.0), vec2f(1.0));
+  let m00 = mark_at(clamp(p0, vec2i(0), last));
+  let m10 = mark_at(clamp(p0 + vec2i(1, 0), vec2i(0), last));
+  let m01 = mark_at(clamp(p0 + vec2i(0, 1), vec2i(0), last));
+  let m11 = mark_at(clamp(p0 + vec2i(1, 1), vec2i(0), last));
+  return mix(mix(m00, m10, f.x), mix(m01, m11, f.x), f.y);
 }
 
 // --- AMD FidelityFX FSR 1 EASU (12-Tap Edge-Adaptive Spatial Upsampling) ---
@@ -219,12 +236,13 @@ fn shade(uv: vec2f) -> vec3f {
   for (var channel = 0u; channel < 2u; channel++) {
     let offset = select(split, -split, channel == 0u);
     let sample_uv = uv + offset;
-    if (marked(sample_uv)) {
+    let cov = marked_coverage(sample_uv);
+    if (cov > 0.0) {
       let sample_rgb = fetch(sample_uv);
       if (channel == 0u) {
-        red = sample_rgb.r;
+        red = mix(red, sample_rgb.r, cov);
       } else {
-        blue = sample_rgb.b;
+        blue = mix(blue, sample_rgb.b, cov);
       }
     }
   }

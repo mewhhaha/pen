@@ -135,6 +135,7 @@ pub(crate) fn present_shader(samples: u32, display: &crate::Display) -> String {
     let toned_full = format!("{toned}\n{}", crate::tonemap::TONEMAP_SUITE_WGSL);
     PRESENT_SHADER
         .replace("${marks_texture}", if samples > 1 { "texture_multisampled_2d<u32>" } else { "texture_2d<u32>" })
+        .replace("${marks_samples}", &samples.max(1).to_string())
         .replace("${fullscreen}", FULLSCREEN)
         .replace("${transfer}", TRANSFER_WGSL)
         .replace("${grade}", GRADE_WGSL)
@@ -1060,8 +1061,9 @@ impl Post {
             self.jittered = taa.then(|| {
                 self.jitters += 1;
                 // MSAA supplies subpixel coverage even with a fixed projection. Keep that
-                // pattern centred at rest so thin stationary edges stay on the same pixels.
-                if taa_width > width && samples > 1 {
+                // pattern centred at rest and step within one sample spacing during motion
+                // so thin stationary edges stay steady for both FSR upscaling and native TAA.
+                if samples > 1 {
                     let camera = multiply(&frame.projection, &frame.view);
                     if self.memory.previous().is_none_or(|previous| previous == camera) {
                         return (frame.projection, (0.0, 0.0));
@@ -1069,7 +1071,7 @@ impl Post {
                 }
                 let phases = crate::taa::fsr_jitter_phase_count(width, taa_width);
                 let (x, y) = crate::taa::jitter_for(self.jitters, phases);
-                let spacing = if taa_width > width { 1.0 / f64::from(samples) } else { 1.0 };
+                let spacing = 1.0 / f64::from(samples);
                 let offset = (x * spacing, y * spacing);
                 (crate::taa::jittered(&frame.projection, offset, (width, height)), offset)
             });
@@ -1666,8 +1668,8 @@ impl Post {
                 height as f32,
                 if levels > 0 { BLOOM_INTENSITY / levels as f32 } else { 0.0 },
                 1.0 - BLOOM_INTENSITY,
-                0.0,
-                0.0f32,
+                crate::matrix::narrow(offset.0),
+                crate::matrix::narrow(offset.1),
             ]),
         );
         // The exposure, fixed or metered, and the grade, for the present pass.

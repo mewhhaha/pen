@@ -160,18 +160,20 @@ fn oct_decode(encoded: vec2f) -> vec3f {
 }
 
 fn history_pixel(pixel: vec2i, geometry: Geometry) -> vec2i {
-  var uv = geometry.uv;
+  let center_uv = (vec2f(pixel) + 0.5) / vec2f(extent());
+  var uv = center_uv;
   var mv = vec2f(100.0, 0.0);
   if (u.flags.z != 0u) {
     let dims = vec2i(textureDimensions(motion_tex, 0));
     mv = textureLoad(motion_tex, input_pixel(pixel, dims), 0).xy;
   }
   if (abs(mv.x) < 100.0) {
-    uv -= mv + u.jitter_delta.xy;
+    uv = center_uv - (mv + u.jitter_delta.xy);
   } else {
     let clip = u.prev_view_projection * vec4f(geometry.pos, 1.0);
     if (!(clip.w > 1e-8)) { return vec2i(-1); }
-    uv = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+    let prev_geom_uv = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+    uv = center_uv - (geometry.uv - prev_geom_uv);
   }
   if (!all(uv >= vec2f(0.0)) || !all(uv < vec2f(1.0))) { return vec2i(-1); }
   let prev = vec2i(uv * vec2f(extent()));

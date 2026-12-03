@@ -250,21 +250,26 @@ fn prep(@builtin(global_invocation_id) id: vec3u) {
       used_obj_vel = true;
     }
   }
-  if (!used_obj_vel && u.dims.z != 0u) {
-    let curr_uv = (vec2f(d_px) + vec2f(0.5)) / vec2f(f32(depth_dims.x), f32(depth_dims.y));
+  var static_mv = mv;
+  var has_static_mv = false;
+  let curr_uv = (vec2f(d_px) + vec2f(0.5)) / vec2f(f32(depth_dims.x), f32(depth_dims.y));
+  if (u.dims.z != 0u) {
     let pclip = u.prev_vp * vec4f(c.pos, 1.0);
     if (abs(pclip.w) > 1e-6) {
       let pndc = pclip.xy / pclip.w;
       let prev_uv = vec2f(pndc.x * 0.5 + 0.5, 0.5 - pndc.y * 0.5);
-      mv = curr_uv - prev_uv;
+      static_mv = curr_uv - prev_uv;
+      has_static_mv = true;
+      if (!used_obj_vel) {
+        mv = static_mv;
+      }
     }
   }
   let hit_dist = max(textureLoad(rt_refl_tex, px, 0).a, 0.0);
   // Specular virtual hit-point parallax reprojection: virtual reflected image sits at (cam_dist + hit_dist)
-  // along the incoming view ray; blend toward surface motion as surface roughness increases.
+  // along the incoming view ray; add parallax delta onto surface motion so moving-object velocity still works.
   var spec_mv = mv;
-  if (!used_obj_vel && u.dims.z != 0u && hit_dist > 1e-3 && hit_dist < 50.0) {
-    let curr_uv = (vec2f(d_px) + vec2f(0.5)) / vec2f(f32(depth_dims.x), f32(depth_dims.y));
+  if (has_static_mv && hit_dist > 1e-3 && hit_dist < 50.0) {
     let virt_pos = u.cam_and_clear.xyz - view_dir * (dist + hit_dist);
     let vclip = u.prev_vp * vec4f(virt_pos, 1.0);
     if (abs(vclip.w) > 1e-6) {
@@ -272,7 +277,7 @@ fn prep(@builtin(global_invocation_id) id: vec3u) {
       let prev_vuv = vec2f(vndc.x * 0.5 + 0.5, 0.5 - vndc.y * 0.5);
       let virt_mv = curr_uv - prev_vuv;
       let mirror_w = clamp((1.0 - mat_rough) * (1.0 - mat_rough), 0.0, 1.0);
-      spec_mv = mix(mv, virt_mv, mirror_w);
+      spec_mv = mix(mv, mv + (virt_mv - static_mv), mirror_w);
     }
   }
   textureStore(out_depth, px, vec4f(min(dist, 65000.0), 0.0, 0.0, 1.0));
@@ -703,18 +708,17 @@ impl State {
             && frame.quality.upscale
             && frame.quality.scale < 1.0
             && previous.is_some_and(|old| old.view_projection == active_vp);
-        let diffuse_alpha = if stable_grid { 0.025 } else { 0.1 };
+        let diffuse_alpha = if stable_grid { 0.025 } else { 0.05 };
         // An abrupt change to the sun or sky invalidates accumulated diffuse light even
         // where depth and normals still match. Small daylight changes retain history.
         let lighting = [sun_direction, sun_color, sky_zenith, sky_horizon];
-        let lighting_cut = stable_grid
-            && previous.is_some_and(|old| {
-                old.lighting
-                    .iter()
-                    .flatten()
-                    .zip(lighting.iter().flatten())
-                    .any(|(a, b)| (a - b).abs() > 0.25 * a.abs().max(b.abs()).max(0.1))
-            });
+        let lighting_cut = previous.is_some_and(|old| {
+            old.lighting
+                .iter()
+                .flatten()
+                .zip(lighting.iter().flatten())
+                .any(|(a, b)| (a - b).abs() > 0.25 * a.abs().max(b.abs()).max(0.1))
+        });
         let prev_vp = previous.map_or(active_vp, |previous| previous.view_projection);
         // The shared motion texture has unjittered velocities. RT histories live on the jittered
         // render grid, unlike the resolved FSR history.

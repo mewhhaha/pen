@@ -274,12 +274,18 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
     depth_disocc = min(min(d00, d10), min(d01, d11));
   }
 
-  // Tighten variance box around reactive particles/glass, diverging silhouettes, and depth disocclusions.
-  let gamma = mix(1.25, 0.80, max(max(reactive, vel_div), depth_disocc));
-  let spread = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0))) * gamma;
-
   let hist_rgba = history_at_rgba(was);
   let hist_yc_raw = ycocg(squeezed(hist_rgba.rgb * pre_exp));
+  // Auto-reactive compares final color to the opaque backdrop, so static translucent overlays
+  // (ground/earth decals) always look reactive even when history agrees with the 3x3 neighborhood.
+  // Gate reactivity on actual neighborhood departure or geometric/velocity disocclusion.
+  let aabb_dist = length(hist_yc_raw - clipped(hist_yc_raw, low, high));
+  let active_reactive = reactive * clamp(max(aabb_dist * 12.0, max(vel_div, depth_disocc)), 0.0, 1.0);
+
+  // Tighten variance box around active reactive VFX, diverging silhouettes, and depth disocclusions.
+  let gamma = mix(1.25, 0.80, max(max(active_reactive, vel_div), depth_disocc));
+  let spread = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0))) * gamma;
+
   let clip_lo = max(low, mean - spread);
   let clip_hi = min(high, mean + spread);
   let remembered = clipped(hist_yc_raw, clip_lo, clip_hi);
@@ -293,17 +299,20 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   // shimmer, and releases immediately on disocclusion, reactive VFX, motion divergence, or light jumps.
   let local_contrast = high.x - low.x;
   let prev_lock_str = select(0.0, clamp(prev_lock_val.r, 0.0, 1.0), prev_lock_val.a > 0.5);
-  let lock_luma_jump = select(0.0, abs(prev_lock_val.b - middle.x), prev_lock_val.a > 0.5);
-  let lock_break = max(max(depth_disocc, reactive), max(vel_div, smoothstep(0.08, 0.22, lock_luma_jump)));
+  let lock_luma_jump = select(0.0, abs(prev_lock_val.b - remembered.x), prev_lock_val.a > 0.5);
+  let lock_break = max(
+    max(depth_disocc, active_reactive),
+    max(vel_div, max(smoothstep(0.08, 0.22, lock_luma_jump), smoothstep(0.04, 0.14, aabb_dist))),
+  );
   let eff_lock = prev_lock_str * (1.0 - lock_break);
   let thin_feature = smoothstep(0.10, 0.30, local_contrast)
-    * (1.0 - reactive)
+    * (1.0 - active_reactive)
     * (1.0 - depth_disocc)
     * (1.0 - vel_div)
-    * (1.0 - luma_instability);
+    * (1.0 - smoothstep(0.02, 0.10, aabb_dist));
   let next_lock = clamp(eff_lock * 0.92 + thin_feature * 0.28, 0.0, 1.0) * (1.0 - lock_break);
 
-  let prev_accum = hist_rgba.a * phase_count * (1.0 - 0.85 * max(disocc, reactive));
+  let prev_accum = hist_rgba.a * phase_count * (1.0 - 0.85 * max(disocc, active_reactive));
   let next_accum = min(prev_accum + 1.0, phase_count);
   var alpha = taa.blend.z;
   if (is_upscale) {
@@ -312,18 +321,22 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
     let prox = exp(-2.8 * dot(center_delta, center_delta));
     let steady = clamp((1.0 / phase_count) * (0.65 + 1.35 * prox), 1.0 / 72.0, 0.45);
     alpha = max(1.0 / max(next_accum, 1.0), steady);
-    alpha = mix(alpha, 0.65, luma_instability * 0.45);
-  } else if (reactive > 0.01 || vel_div > 0.01 || depth_disocc > 0.01) {
+    // Gate luma instability on actual departure from the clipped neighborhood or disocclusion
+    // so residual RT luminance variance and static sub-pixel jitter do not inflate alpha.
+    let luma_resp = luma_instability * clamp(max(clip_dist * 6.0, max(depth_disocc, vel_div)), 0.0, 1.0);
+    alpha = mix(alpha, 0.55, luma_resp * 0.45);
+  } else if (active_reactive > 0.01 || vel_div > 0.01 || depth_disocc > 0.01) {
     alpha = max(alpha, 1.0 / max(next_accum, 1.0));
   }
   // Locked static thin features hold temporal history tighter; depth disocclusions drop stale history fast.
   alpha = mix(alpha, max(1.0 / phase_count, 0.02), eff_lock * 0.55);
   alpha = max(alpha, depth_disocc * 0.90);
-  alpha = clamp(mix(alpha, 0.85, reactive * 0.82), 1.0 / 72.0, 0.95);
+  alpha = clamp(mix(alpha, 0.85, active_reactive * 0.82), 1.0 / 72.0, 0.95);
 
-  let out_rgb = unsqueezed(rgb(mix(remembered, middle, alpha))) * inv_pre_exp;
+  let blended = mix(remembered, middle, alpha);
+  let out_rgb = unsqueezed(rgb(blended)) * inv_pre_exp;
   return TaaOut(
     vec4f(out_rgb, clamp(next_accum / phase_count, 1.0 / phase_count, 1.0)),
-    vec4f(next_lock, center_depth, middle.x, 1.0),
+    vec4f(next_lock, center_depth, blended.x, 1.0),
   );
 }

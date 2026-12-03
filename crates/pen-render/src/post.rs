@@ -940,6 +940,7 @@ impl Post {
                     && prev.key.taa
                     && prev.key.taa_width == taa_width
                     && prev.key.taa_height == taa_height
+                    && prev.key.samples == samples
                     && !reset_history
                 {
                     prev.histories.zip(prev.locks)

@@ -33,6 +33,7 @@ struct RtCompUniform {
 @group(0) @binding(4) var<uniform> cfg: RtCompUniform;
 @group(0) @binding(5) var gbuf_albedo_metallic: texture_2d<f32>;
 @group(0) @binding(6) var di_tex: texture_2d<f32>;
+@group(0) @binding(7) var gbuf_depth_tex: texture_depth_2d;
 
 @vertex fn vs(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4f {
   let x = f32((idx << 1u) & 2u) * 2.0 - 1.0;
@@ -78,8 +79,10 @@ struct RtCompUniform {
         let fp = clamp(vec2i((vec2f(hp) + vec2f(0.5)) * vec2f(dims) / vec2f(rt_dims)), vec2i(0), dims - vec2i(1));
         let dh = textureLoad(depth_tex, fp, 0).r;
         let bw = select(1.0 - frac.x, frac.x, ox == 1) * select(1.0 - frac.y, frac.y, oy == 1);
-        let dz = abs(d - dh);
-        let dw = 1.0 / (1.0 + dz * 400.0);
+        let m_d = select(1.0 - d, d, cfg.depth_clear < 0.5);
+        let m_dh = select(1.0 - dh, dh, cfg.depth_clear < 0.5);
+        let rel_dz = abs(m_d - m_dh) / max(max(m_d, m_dh), 1e-5);
+        let dw = 1.0 / (1.0 + rel_dz * rel_dz * 400.0);
         let w = bw * dw + 1e-5;
         s_sum += textureLoad(sao_tex, hp, 0) * w;
         if (cfg.refl_weight > 0.0) {
@@ -107,13 +110,152 @@ struct RtCompUniform {
   if (cfg.gi_weight > 0.0 && cfg.gi_demodulated > 0.5) {
     let g_dims = vec2i(textureDimensions(gbuf_albedo_metallic, 0));
     let g_px = clamp(vec2i((vec2f(p) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
-    let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
-    gi *= max(g_am.rgb, vec3f(0.0)) * (1.0 - clamp(g_am.w, 0.0, 1.0));
+    let g_d = textureLoad(gbuf_depth_tex, g_px, 0);
+    let m_d = select(1.0 - d, d, cfg.depth_clear < 0.5);
+    let m_g = select(1.0 - g_d, g_d, cfg.depth_clear < 0.5);
+    let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
+    if (rel_g <= 0.015) {
+      let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
+      gi *= max(g_am.rgb, vec3f(0.0)) * (1.0 - clamp(g_am.w, 0.0, 1.0));
+    } else {
+      gi *= vec3f(0.8);
+    }
   }
   let bounce = refl * cfg.refl_weight + gi * cfg.gi_weight + di * cfg.di_weight;
   // Single-pass blend (`One + OneMinusSrcAlpha`) combines shadow/AO attenuation and bounce:
   // dst' = bounce + dst * (atten * (1 - occlude)) = bounce + dst * (1 - alpha).
   return vec4f(bounce, 1.0 - atten * (1.0 - occlude));
+}
+"#;
+
+const GBUF_SYNC_WGSL: &str = r#"
+struct GbufSyncUniform {
+  inv_vp: mat4x4f,
+  cam_and_clear: vec4f,
+  dims: vec4u,
+};
+
+@group(0) @binding(0) var<uniform> u: GbufSyncUniform;
+@group(0) @binding(1) var depth_tex: texture_2d<f32>;
+@group(0) @binding(2) var gbuf_depth_tex: texture_depth_2d;
+@group(0) @binding(3) var gbuf_nr: texture_2d<f32>;
+@group(0) @binding(4) var gbuf_am: texture_2d<f32>;
+@group(0) @binding(5) var out_nr: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var out_am: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var out_depth: texture_storage_2d<r32float, write>;
+
+struct SyncWorldPt {
+  pos: vec3f,
+  valid: bool,
+};
+
+fn sync_load_world(px: vec2i, dims: vec2i) -> SyncWorldPt {
+  if (px.x < 0 || px.y < 0 || px.x >= dims.x || px.y >= dims.y) {
+    return SyncWorldPt(vec3f(0.0), false);
+  }
+  let d = textureLoad(depth_tex, px, 0).r;
+  if (abs(d - u.cam_and_clear.w) <= 0.00001) {
+    return SyncWorldPt(vec3f(0.0), false);
+  }
+  let ndc = vec2f(
+    (f32(px.x) + 0.5) / f32(dims.x) * 2.0 - 1.0,
+    1.0 - (f32(px.y) + 0.5) / f32(dims.y) * 2.0,
+  );
+  let clip = u.inv_vp * vec4f(ndc, d, 1.0);
+  if (abs(clip.w) <= 1e-6) {
+    return SyncWorldPt(vec3f(0.0), false);
+  }
+  return SyncWorldPt(clip.xyz / clip.w, true);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
+  let out_dims = vec2i(i32(u.dims.x), i32(u.dims.y));
+  let px = vec2i(id.xy);
+  if (px.x >= out_dims.x || px.y >= out_dims.y) {
+    return;
+  }
+  let depth_dims = vec2i(textureDimensions(depth_tex, 0));
+  let d_px = select(
+    clamp(vec2i((vec2f(px) + vec2f(0.5)) * vec2f(depth_dims) / vec2f(out_dims)), vec2i(0), depth_dims - vec2i(1)),
+    px,
+    out_dims.x == depth_dims.x && out_dims.y == depth_dims.y,
+  );
+  let d_s = textureLoad(depth_tex, d_px, 0).r;
+  textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));
+  if (abs(d_s - u.cam_and_clear.w) <= 0.00001) {
+    textureStore(out_nr, px, vec4f(0.0, 1.0, 0.0, 1.0));
+    textureStore(out_am, px, vec4f(0.0, 0.0, 0.0, 0.0));
+    return;
+  }
+  let g_dims = vec2i(textureDimensions(gbuf_nr, 0));
+  let g_px = select(
+    clamp(vec2i((vec2f(px) + vec2f(0.5)) * vec2f(g_dims) / vec2f(out_dims)), vec2i(0), g_dims - vec2i(1)),
+    px,
+    out_dims.x == g_dims.x && out_dims.y == g_dims.y,
+  );
+  let d_g = textureLoad(gbuf_depth_tex, g_px, 0);
+  let rev_z = u.cam_and_clear.w < 0.5;
+  let m_s = select(1.0 - d_s, d_s, rev_z);
+  let m_g = select(1.0 - d_g, d_g, rev_z);
+  let rel_dz = abs(m_s - m_g) / max(max(m_s, m_g), 1e-5);
+  let nr = textureLoad(gbuf_nr, g_px, 0);
+  if (rel_dz <= 0.015 && dot(nr.xyz, nr.xyz) >= 0.01) {
+    textureStore(out_nr, px, nr);
+    textureStore(out_am, px, textureLoad(gbuf_am, g_px, 0));
+    return;
+  }
+  // Custom vertex shaders (animated characters, displaced geometry) can move vertices away from
+  // the un-displaced thin G-buffer; reconstruct geometric normals from scene depth and keep a
+  // matte fallback so neither background nor phantom rest-pose materials bleed across depth edges.
+  let c = sync_load_world(d_px, depth_dims);
+  var n = vec3f(0.0, 1.0, 0.0);
+  if (c.valid) {
+    let sr = sync_load_world(d_px + vec2i(1, 0), depth_dims);
+    let sl = sync_load_world(d_px - vec2i(1, 0), depth_dims);
+    let sd = sync_load_world(d_px + vec2i(0, 1), depth_dims);
+    let su = sync_load_world(d_px - vec2i(0, 1), depth_dims);
+    var dx = vec3f(1.0, 0.0, 0.0);
+    var has_dx = true;
+    if (sr.valid && sl.valid) {
+      let dr = sr.pos - c.pos;
+      let dl = c.pos - sl.pos;
+      dx = select(dl, dr, dot(dr, dr) < dot(dl, dl));
+    } else if (sr.valid) {
+      dx = sr.pos - c.pos;
+    } else if (sl.valid) {
+      dx = c.pos - sl.pos;
+    } else {
+      has_dx = false;
+    }
+    var dy = vec3f(0.0, 0.0, 1.0);
+    var has_dy = true;
+    if (sd.valid && su.valid) {
+      let dd = sd.pos - c.pos;
+      let du = c.pos - su.pos;
+      dy = select(du, dd, dot(dd, dd) < dot(du, du));
+    } else if (sd.valid) {
+      dy = sd.pos - c.pos;
+    } else if (su.valid) {
+      dy = c.pos - su.pos;
+    } else {
+      has_dy = false;
+    }
+    if (has_dx && has_dy) {
+      let raw_n = cross(dx, dy);
+      let area2 = dot(raw_n, raw_n);
+      let ref2 = dot(dx, dx) * dot(dy, dy);
+      if (area2 > 1e-12 * ref2 && ref2 > 0.0) {
+        n = raw_n * inverseSqrt(area2);
+      }
+    }
+    let to_cam = u.cam_and_clear.xyz - c.pos;
+    if (dot(n, to_cam) < 0.0) {
+      n = -n;
+    }
+  }
+  textureStore(out_nr, px, vec4f(n, 0.99));
+  textureStore(out_am, px, vec4f(0.8, 0.8, 0.8, 0.0));
 }
 "#;
 
@@ -300,6 +442,14 @@ struct RtCompUniform {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct GbufSyncUniform {
+    inv_vp: [f32; 16],
+    cam_and_clear: [f32; 4],
+    dims: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct SvgfPrepUniform {
     inv_vp: [f32; 16],
     prev_vp: [f32; 16],
@@ -312,7 +462,7 @@ pub(super) struct RtCompositePipelines {
     combined_bgl: wgpu::BindGroupLayout,
     combined_pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
-    combined_bg: Option<([wgpu::TextureView; 6], wgpu::BindGroup)>,
+    combined_bg: Option<([wgpu::TextureView; 7], wgpu::BindGroup)>,
 }
 
 struct SvgfTex {
@@ -322,13 +472,17 @@ struct SvgfTex {
 
 impl SvgfTex {
     fn new(device: &wgpu::Device, label: &str, size: (u32, u32)) -> Self {
+        Self::with_format(device, label, size, wgpu::TextureFormat::Rgba16Float)
+    }
+
+    fn with_format(device: &wgpu::Device, label: &str, size: (u32, u32), format: wgpu::TextureFormat) -> Self {
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
@@ -342,8 +496,12 @@ struct SvgfRtBuffers {
     depth: [SvgfTex; 2],
     normal: [SvgfTex; 2],
     motion: SvgfTex,
+    sync_nr: SvgfTex,
+    sync_am: SvgfTex,
+    sync_depth: SvgfTex,
     parity: usize,
     prep_bgs: [Option<([wgpu::TextureView; 5], wgpu::BindGroup)>; 2],
+    sync_bg: Option<([wgpu::TextureView; 4], wgpu::BindGroup)>,
 }
 
 struct RtFrame {
@@ -356,6 +514,9 @@ struct RtFrame {
 }
 
 pub(super) struct SvgfRtState {
+    sync_pipe: wgpu::ComputePipeline,
+    sync_bgl: wgpu::BindGroupLayout,
+    sync_u: wgpu::Buffer,
     prep_pipe: wgpu::ComputePipeline,
     prep_bgl: wgpu::BindGroupLayout,
     prep_u: wgpu::Buffer,
@@ -377,6 +538,16 @@ impl SvgfRtState {
             },
             count: None,
         };
+        let depth_tex = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
         let wo_tex = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -387,6 +558,61 @@ impl SvgfRtState {
             },
             count: None,
         };
+        let wo_r32f = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::StorageTexture {
+                access: wgpu::StorageTextureAccess::WriteOnly,
+                format: wgpu::TextureFormat::R32Float,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+        let sync_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("rt_gbuf_sync_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(size_of::<GbufSyncUniform>() as u64),
+                    },
+                    count: None,
+                },
+                ro_tex(1),
+                depth_tex(2),
+                ro_tex(3),
+                ro_tex(4),
+                wo_tex(5),
+                wo_tex(6),
+                wo_r32f(7),
+            ],
+        });
+        let sync_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rt_gbuf_sync_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(GBUF_SYNC_WGSL.into()),
+        });
+        let sync_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("rt_gbuf_sync_pl"),
+            bind_group_layouts: &[Some(&sync_bgl)],
+            immediate_size: 0,
+        });
+        let sync_pipe = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("rt_gbuf_sync_pipe"),
+            layout: Some(&sync_pl),
+            module: &sync_module,
+            entry_point: Some("sync_gbuf"),
+            compilation_options: Default::default(),
+            cache: crate::pipeline_cache::active().as_ref(),
+        });
+        let sync_u = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("rt_gbuf_sync_u"),
+            size: size_of::<GbufSyncUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let prep_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("svgf_rt_prep_bgl"),
             entries: &[
@@ -434,6 +660,9 @@ impl SvgfRtState {
             mapped_at_creation: false,
         });
         Self {
+            sync_pipe,
+            sync_bgl,
+            sync_u,
             prep_pipe,
             prep_bgl,
             prep_u,
@@ -474,6 +703,16 @@ impl WiredPasses {
                 },
                 count: None,
             };
+            let depth_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            };
             let combined_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("rt_combined_comp_bgl"),
                 entries: &[
@@ -484,6 +723,7 @@ impl WiredPasses {
                     u_entry(4),
                     tex_entry(5),
                     tex_entry(6),
+                    depth_entry(7),
                 ],
             });
             let combined_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -554,6 +794,7 @@ impl WiredPasses {
         gi_view: Option<&wgpu::TextureView>,
         di_view: Option<&wgpu::TextureView>,
         gbuf_albedo_metallic: Option<&wgpu::TextureView>,
+        gbuf_depth: Option<&wgpu::TextureView>,
         gi_demodulated: bool,
         tier: u32,
         depth_clear: f32,
@@ -561,7 +802,9 @@ impl WiredPasses {
         has_csm: bool,
     ) {
         let dummy_gbuf = self.dummy_rgba16f_view(device);
+        let dummy_depth32 = self.dummy_depth32_view(device);
         let gbuf_am_bind = gbuf_albedo_metallic.unwrap_or(&dummy_gbuf);
+        let gbuf_depth_bind = gbuf_depth.unwrap_or(&dummy_depth32);
         let has_bounce = tier >= 2 && refl_view.is_some();
         let rv = if has_bounce { refl_view.unwrap() } else { &dummy_gbuf };
         let gv = if has_bounce { gi_view.unwrap_or(rv) } else { &dummy_gbuf };
@@ -578,7 +821,7 @@ impl WiredPasses {
             _pad: [0.0; 2],
         };
         queue.write_buffer(&comp.uniform, 0, bytemuck::bytes_of(&cfg));
-        let key_views = [depth_r32f, rv, gv, sao_view, gbuf_am_bind, di_bind];
+        let key_views = [depth_r32f, rv, gv, sao_view, gbuf_am_bind, di_bind, gbuf_depth_bind];
         let hit = matches!(
             &comp.combined_bg,
             Some((cached, _)) if cached.iter().zip(key_views.iter()).all(|(a, b)| a == *b)
@@ -595,6 +838,7 @@ impl WiredPasses {
                     wgpu::BindGroupEntry { binding: 4, resource: comp.uniform.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(gbuf_am_bind) },
                     wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(di_bind) },
+                    wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(gbuf_depth_bind) },
                 ],
             });
             comp.combined_bg = Some((key_views.map(Clone::clone), bg));
@@ -773,6 +1017,84 @@ impl State {
             normal_bias: 0.015,
             visibility_mask: u32::MAX,
         };
+        let svgf = wired.rt_history.svgf_rt.get_or_insert_with(|| Box::new(SvgfRtState::new(device)));
+        let resized = !matches!(&svgf.buffers, Some(b) if b.size == rt_size);
+        if resized {
+            svgf.buffers = Some(SvgfRtBuffers {
+                size: rt_size,
+                depth: [
+                    SvgfTex::new(device, "svgf_rt_depth_0", rt_size),
+                    SvgfTex::new(device, "svgf_rt_depth_1", rt_size),
+                ],
+                normal: [
+                    SvgfTex::new(device, "svgf_rt_normal_0", rt_size),
+                    SvgfTex::new(device, "svgf_rt_normal_1", rt_size),
+                ],
+                motion: SvgfTex::new(device, "svgf_rt_motion", rt_size),
+                sync_nr: SvgfTex::new(device, "rt_sync_nr", rt_size),
+                sync_am: SvgfTex::new(device, "rt_sync_am", rt_size),
+                sync_depth: SvgfTex::with_format(device, "rt_sync_depth", rt_size, wgpu::TextureFormat::R32Float),
+                parity: 0,
+                prep_bgs: [None, None],
+                sync_bg: None,
+            });
+            svgf.reset_history();
+        }
+        let synced_gbuf = if let Some((gbuf_nr, gbuf_am, gbuf_depth)) = thin_gbuffer {
+            let sync_u = GbufSyncUniform {
+                inv_vp,
+                cam_and_clear: [camera_pos[0], camera_pos[1], camera_pos[2], depth_clear],
+                dims: [rt_size.0, rt_size.1, 0, 0],
+            };
+            queue.write_buffer(&svgf.sync_u, 0, bytemuck::bytes_of(&sync_u));
+            let bufs = svgf.buffers.as_mut().unwrap();
+            let sync_views = [&depth_r32f, gbuf_depth, gbuf_nr, gbuf_am];
+            let sync_hit = matches!(
+                &bufs.sync_bg,
+                Some((cached, _)) if cached.iter().zip(sync_views.iter()).all(|(a, b)| a == *b)
+            );
+            if !sync_hit {
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("rt_gbuf_sync_bg"),
+                    layout: &svgf.sync_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: svgf.sync_u.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&depth_r32f) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(gbuf_depth) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(gbuf_nr) },
+                        wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(gbuf_am) },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&bufs.sync_nr.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: wgpu::BindingResource::TextureView(&bufs.sync_am.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 7,
+                            resource: wgpu::BindingResource::TextureView(&bufs.sync_depth.view),
+                        },
+                    ],
+                });
+                bufs.sync_bg = Some((sync_views.map(Clone::clone), bg));
+            }
+            let (_, sync_bg) = bufs.sync_bg.as_ref().unwrap();
+            {
+                let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::Scene);
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("rt_gbuf_sync"),
+                    timestamp_writes: ts.compute(),
+                });
+                pass.set_pipeline(&svgf.sync_pipe);
+                pass.set_bind_group(0, sync_bg, &[]);
+                pass.dispatch_workgroups(rt_size.0.div_ceil(8), rt_size.1.div_ceil(8), 1);
+            }
+            Some((bufs.sync_nr.view.clone(), bufs.sync_am.view.clone(), bufs.sync_depth.view.clone()))
+        } else {
+            None
+        };
+
         let tlas = wired.tlas_gpu.as_ref().unwrap();
         let rt = wired.ray_tracer.get_or_insert_with(|| TlasRayTracer::new(device));
         rt.trace_with_scene_gbuffer_sharc(
@@ -785,7 +1107,7 @@ impl State {
             &local_lights,
             ddgi_packed_buf,
             true,
-            thin_gbuffer.map(|(nr, am, _)| (nr, am)),
+            synced_gbuf.as_ref().map(|(nr, am, _)| (nr, am)),
             sharc_ref,
         )?;
         let raw_sao = rt.shadow_ao_view().cloned();
@@ -796,10 +1118,12 @@ impl State {
         let mut gi_demodulated = false;
 
         if (use_restir_di || use_restir_gi || use_restir_specular)
-            && let Some((gbuf_nr, gbuf_am, gbuf_depth)) = thin_gbuffer
+            && let Some((sync_nr, sync_am, sync_depth)) = synced_gbuf.as_ref()
         {
             let frame_idx = u32::try_from(frames_count & 0xffff_ffff).unwrap_or(0);
             if use_restir_di || use_restir_gi {
+                // Zero primary sky on additive composite so forward sky ambient is never double-counted
+                // (RTAO already attenuates sky occlusion); ReSTIR GI adds local surface/emissive bounce.
                 let restir_params = RestirParams {
                     view_projection: active_vp,
                     prev_view_projection: prev_vp,
@@ -808,8 +1132,8 @@ impl State {
                     depth_clear,
                     sun_direction,
                     sun_color,
-                    sky_zenith,
-                    sky_horizon,
+                    sky_zenith: [0.0; 3],
+                    sky_horizon: [0.0; 3],
                     max_ray_distance: 64.0,
                     normal_bias: 0.015,
                     visibility_mask: u32::MAX,
@@ -829,9 +1153,9 @@ impl State {
                     &local_lights[..local_lights.len().min(RESTIR_MAX_LIGHTS)]
                 };
                 let restir_inputs = RestirInputs {
-                    depth: gbuf_depth,
-                    normal_roughness: gbuf_nr,
-                    albedo_metallic: gbuf_am,
+                    depth: sync_depth,
+                    normal_roughness: sync_nr,
+                    albedo_metallic: sync_am,
                     motion: velocity_view,
                     ddgi_packed: ddgi_packed_buf,
                     sharc: sharc_ref,
@@ -868,9 +1192,9 @@ impl State {
                     gi_bounce_scale: 1.0,
                 };
                 let spec_inputs = RestirSpecularInputs {
-                    depth: gbuf_depth,
-                    normal_roughness: gbuf_nr,
-                    albedo_metallic: gbuf_am,
+                    depth: sync_depth,
+                    normal_roughness: sync_nr,
+                    albedo_metallic: sync_am,
                     motion: velocity_view,
                     ddgi_buf: ddgi_packed_buf,
                     sharc: sharc_ref,
@@ -889,26 +1213,8 @@ impl State {
             let dummy_vel = wired.dummy_velocity_view(device);
             let dummy_gbuf = wired.dummy_rgba16f_view(device);
             let vel_bind = velocity_view.unwrap_or(&dummy_vel);
-            let gbuf_nr_bind = thin_gbuffer.map_or(&dummy_gbuf, |(nr, _, _)| nr);
-            let svgf = wired.rt_history.svgf_rt.get_or_insert_with(|| Box::new(SvgfRtState::new(device)));
-            let resized = !matches!(&svgf.buffers, Some(b) if b.size == rt_size);
-            if resized {
-                svgf.buffers = Some(SvgfRtBuffers {
-                    size: rt_size,
-                    depth: [
-                        SvgfTex::new(device, "svgf_rt_depth_0", rt_size),
-                        SvgfTex::new(device, "svgf_rt_depth_1", rt_size),
-                    ],
-                    normal: [
-                        SvgfTex::new(device, "svgf_rt_normal_0", rt_size),
-                        SvgfTex::new(device, "svgf_rt_normal_1", rt_size),
-                    ],
-                    motion: SvgfTex::new(device, "svgf_rt_motion", rt_size),
-                    parity: 0,
-                    prep_bgs: [None, None],
-                });
-                svgf.reset_history();
-            }
+            let gbuf_nr_bind = synced_gbuf.as_ref().map_or(&dummy_gbuf, |(nr, _, _)| nr);
+            let svgf = wired.rt_history.svgf_rt.as_mut().unwrap();
             let prep_flags = u32::from(velocity_view.is_some()) | (u32::from(thin_gbuffer.is_some()) << 1);
             let prep_u = SvgfPrepUniform {
                 inv_vp,
@@ -1009,7 +1315,7 @@ impl State {
                 prev_normal: &bufs.normal[prev].view,
                 motion: &bufs.motion.view,
                 max_history: if stable_grid { 48.0 } else { defaults.max_history },
-                depth_threshold: defaults.depth_threshold,
+                depth_threshold: 0.015,
                 normal_threshold: defaults.normal_threshold,
                 phi_normal: defaults.phi_normal,
                 phi_depth: defaults.phi_depth,
@@ -1025,6 +1331,7 @@ impl State {
             {
                 let refl_params = SvgfParams {
                     min_alpha: 0.12,
+                    depth_threshold: 0.015,
                     phi_color: 4.0,
                     atrous_iterations: 3,
                     reset_history: !has_prev,
@@ -1065,6 +1372,7 @@ impl State {
                 denoised_gi.as_ref(),
                 denoised_di.as_ref(),
                 thin_gbuffer.map(|(_, am, _)| am),
+                thin_gbuffer.map(|(_, _, d)| d),
                 gi_demodulated,
                 tier,
                 depth_clear,

@@ -86,7 +86,10 @@ fn depth_disocc_bracket(prev_d: f32, lo_d: f32, hi_d: f32, rev_z: bool, tol_scal
   let m_max = max(m_a, m_b);
   let clamped = clamp(m_prev, m_min, m_max);
   let diff = abs(m_prev - clamped);
-  let tol = max(tol_scale * max(m_prev, m_max), 0.004);
+  // In reversed-Z (d = near / z), depth values at 20-100m are ~0.001-0.005, so use a tiny
+  // floor there instead of 0.004 which masked all mid-range moving-object disocclusions.
+  let min_tol = select(0.004, 1e-5, rev_z);
+  let tol = max(tol_scale * max(m_prev, m_max), min_tol);
   return smoothstep(tol, tol * 3.0, diff);
 }
 
@@ -278,12 +281,22 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   let prev_lock_val = mix(mix(l00, l10, lf.x), mix(l01, l11, lf.x), lf.y);
 
   var depth_disocc = 0.0;
+  let is_jittered = any(abs(taa.blend.xy) > vec2f(1e-6));
   if (l00.a > 0.5 && l10.a > 0.5 && l01.a > 0.5 && l11.a > 0.5) {
     let d00 = depth_disocc_bracket(l00.g, expected_near, expected_far, rev_z, depth_tol_scale);
     let d10 = depth_disocc_bracket(l10.g, expected_near, expected_far, rev_z, depth_tol_scale);
     let d01 = depth_disocc_bracket(l01.g, expected_near, expected_far, rev_z, depth_tol_scale);
     let d11 = depth_disocc_bracket(l11.g, expected_near, expected_far, rev_z, depth_tol_scale);
     depth_disocc = min(min(d00, d10), min(d01, d11));
+    // When the camera and jitter are stationary, exact center-pixel depth matches to half-float
+    // precision on static geometry; any >0.5% relative jump flags a moving object without
+    // relying on motion vectors (eliminating ghost trails behind small moving characters).
+    if (!is_jittered && all(abs(was - uv) * out_size < vec2f(0.15))) {
+      let m_prev_c = select(1.0 - prev_lock_val.g, prev_lock_val.g, rev_z);
+      let m_curr_c = select(1.0 - center_depth, center_depth, rev_z);
+      let rel_c = abs(m_prev_c - m_curr_c) / max(max(m_prev_c, m_curr_c), 1e-5);
+      depth_disocc = max(depth_disocc, smoothstep(0.005, 0.016, rel_c));
+    }
   }
 
   let hist_rgba = history_at_rgba(was);
@@ -307,7 +320,6 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
 
   // Luma-stability, clip-distance, and geometric depth disocclusion detection.
   let clip_dist = length(hist_yc_raw - remembered);
-  let is_jittered = any(abs(taa.blend.xy) > vec2f(1e-6));
   let sample_color = select(
     middle,
     mix(middle, center_color, smoothstep(0.05, 0.45, hit_w) * (1.0 - max(depth_disocc, active_reactive))),

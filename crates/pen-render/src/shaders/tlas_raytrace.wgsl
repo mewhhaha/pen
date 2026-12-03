@@ -645,9 +645,11 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
       if (h.hit) {
         let hp = ray_origin + d_ray * h.t;
         gi_acc += shade_hit(hp, h, sun_dir, sun_color, bias, mask);
-      } else {
+      } else if (!use_mat_gbuf) {
         gi_acc += eval_sky(d_ray);
       }
+      // When compositing additively onto forward PBR (`use_mat_gbuf`), forward sky ambient
+      // already supplies open-sky irradiance (attenuated by RTAO); add local bounce hits only.
     }
     // Cosine-weighted hemisphere PDF = cos(theta)/PI; multiplying by PI cancels 1/PI.
     gi_acc = (gi_acc / f32(gi_samples)) * max(u.bias_and_refl.z, 0.0);

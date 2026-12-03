@@ -268,6 +268,8 @@ pub(super) struct WiredPasses {
     pub dummy_vel: Option<(wgpu::Texture, wgpu::TextureView)>,
     #[cfg_attr(not(feature = "render-rt"), allow(dead_code))]
     pub dummy_rgba16f: Option<(wgpu::Texture, wgpu::TextureView)>,
+    #[cfg_attr(not(feature = "render-rt"), allow(dead_code))]
+    pub dummy_depth32: Option<(wgpu::Texture, wgpu::TextureView)>,
     blit_shared: Option<BlitShared>,
     blit_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     blit_bg: Option<(wgpu::TextureView, wgpu::BindGroup)>,
@@ -432,6 +434,25 @@ impl WiredPasses {
             self.dummy_rgba16f = Some((tex, view));
         }
         self.dummy_rgba16f.as_ref().unwrap().1.clone()
+    }
+
+    #[cfg_attr(not(feature = "render-rt"), allow(dead_code))]
+    pub fn dummy_depth32_view(&mut self, device: &wgpu::Device) -> wgpu::TextureView {
+        if self.dummy_depth32.is_none() {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("wired_dummy_depth32"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            self.dummy_depth32 = Some((tex, view));
+        }
+        self.dummy_depth32.as_ref().unwrap().1.clone()
     }
 
     /// Resolves a multisampled (or 1x `Depth24PlusStencil8`) depth view into a cached 1x

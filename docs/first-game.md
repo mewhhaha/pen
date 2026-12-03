@@ -102,8 +102,8 @@ const step = func (world: World) -> (input: protocol.Input) => return do:
 `ResizeArray codec.MeshDraw` parameter, and appends the cube's mesh draw:
 
 ```squid
-  @storage.truncate draws 0
-  @storage.push draws { mesh: meshes.cube, material: materials.cube, transform: turned world.angle }
+  draws := @storage.truncate self 0
+  draws := @storage.push self { mesh: meshes.cube, material: materials.cube, transform: turned world.angle }
 ```
 
 Matrices are column-major (`x`, `y`, `z`, `w` are columns), as WGSL reads
@@ -117,7 +117,7 @@ Put a second cube beside the first, standing still: append another draw in
 `view`, after the existing cube, and save.
 
 ```squid
-  @storage.push draws { mesh: meshes.cube, material: materials.cube, transform: moved 2.6 0.0 (-3.0) }
+  draws := @storage.push self { mesh: meshes.cube, material: materials.cube, transform: moved 2.6 0.0 (-3.0) }
 ```
 
 Give it a colour of its own. A material is a JSON file naming its shader,

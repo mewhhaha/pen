@@ -255,7 +255,7 @@ mod tests {
             assert!(canonical.contains(&format!("let {name}_start:")), "missing {name}");
         }
         assert!(!canonical.contains("RenderFrame"));
-        assert!(canonical.contains("@storage.push stream.extras canonical[at + index]"));
+        assert!(canonical.contains("stream.extras := @storage.push self canonical[at + index]"));
         // A writer takes the stream over and returns it; a child record goes to its pool.
         assert!(canonical.contains("stream := inset_draw_into canonical stream"));
         assert!(canonical.contains("func inset_draw_into (canonical: #[F32]) -> (stream: own Stream): Stream =>\n  let at = stream.at\n  let base = stream.children.length"));
@@ -285,7 +285,7 @@ mod tests {
         assert!(canonical.contains("  if present == 1:"));
         let environment = model.header.iter().find(|field| field.key == "sky.environment").unwrap().laid.offset;
         assert!(canonical.contains(&format!("    stream.output[{environment}] := canonical[at] + 1.0")));
-        assert!(canonical.contains("    @storage.push output 0.0"));
+        assert!(canonical.contains("    output := @storage.push self 0.0"));
     }
 
     #[test]

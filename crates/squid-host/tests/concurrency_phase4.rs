@@ -527,7 +527,7 @@ func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
 func var_row (n: U32): #[U32] =>
   let out: #[U32] = #[]
   for i in 0..n:
-    @storage.push out (@u32.add n i)
+    out := @storage.push self (@u32.add n i)
   return out
 
 #kernel func var_k (n: U32): #[U32] => return var_row n
@@ -698,7 +698,7 @@ func alloc_class_blocks (class_words: U32) -> (blocks: U32): U32 =>
   for i in 0..blocks:
     let arr: #[U32] = #[]
     for j in 0..class_words:
-      @storage.push arr (@u32.add i j)
+      arr := @storage.push self (@u32.add i j)
     sum := @u32.add sum arr[0]
   return sum
 
@@ -724,7 +724,7 @@ func touch_stack (n: U32): U32 =>
 #kernel func drift_var (n: U32): #[U32] =>
   let out: #[U32] = #[]
   for i in 0..n:
-    @storage.push out i
+    out := @storage.push self i
   return out
 
 // Witness (6): context replacement + rollback preserving rev 1 (with start-time static pool!)
@@ -736,7 +736,7 @@ func prep_ctx (w: #[U32]): #[U32] =>
   let big: #[U32] = #[]
   let n = if w.length > 0 then w[0] else 1
   for i in 0..n:
-    @storage.push big (@u32.add i STATIC_POOL[0])
+    big := @storage.push self (@u32.add i STATIC_POOL[0])
   return big
 
 func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>

@@ -1549,9 +1549,9 @@ func decode_input_into values -> (events: own #[Event]) =>
   let state_count = lanes.integer (values.at (4)) max_state_floats
   let state_start = frame_header_floats + event_count * event_floats
   use lanes.require (values.length == state_start + state_count)
-  @storage.truncate events 0
+  events := @storage.truncate self 0
   for index in 0 .. event_count:
-    @storage.push events (decode_event values (frame_header_floats + index * event_floats))
+    events := @storage.push self (decode_event values (frame_header_floats + index * event_floats))
   return $Input {
     state: values.view state_start (state_start + state_count),
     elapsed, width, height,

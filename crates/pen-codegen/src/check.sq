@@ -89,20 +89,20 @@ func report (checks: #[Check]) : #[F32] =>
     if not found.passed:
       failed := failed + 1
   let packet: #[F32] = #[]
-  @storage.push packet (U32.to_f32 checks.length)
-  @storage.push packet (U32.to_f32 failed)
+  packet := @storage.push self (U32.to_f32 checks.length)
+  packet := @storage.push self (U32.to_f32 failed)
   for i in 0 .. checks.length:
     let found = checks[i]
     if not found.passed:
-      @storage.push packet (U32.to_f32 (i + 1))
-      @storage.push packet 4.0
-      @storage.push packet (U32.to_f32 found.lane)
-      @storage.push packet (U32.to_f32 found.expected_length)
-      @storage.push packet found.expected_low
-      @storage.push packet found.expected_high
-      @storage.push packet 4.0
-      @storage.push packet (U32.to_f32 found.lane)
-      @storage.push packet (U32.to_f32 found.actual_length)
-      @storage.push packet found.actual_low
-      @storage.push packet found.actual_high
+      packet := @storage.push self (U32.to_f32 (i + 1))
+      packet := @storage.push self 4.0
+      packet := @storage.push self (U32.to_f32 found.lane)
+      packet := @storage.push self (U32.to_f32 found.expected_length)
+      packet := @storage.push self found.expected_low
+      packet := @storage.push self found.expected_high
+      packet := @storage.push self 4.0
+      packet := @storage.push self (U32.to_f32 found.lane)
+      packet := @storage.push self (U32.to_f32 found.actual_length)
+      packet := @storage.push self found.actual_low
+      packet := @storage.push self found.actual_high
   return packet

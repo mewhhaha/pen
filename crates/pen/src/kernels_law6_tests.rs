@@ -280,7 +280,7 @@ func present_world (own access) -> (presentation: app.Presentation) =>
   // canonical render packets stay 100% identical between Worker ON and Worker OFF!
   access.frame.settings[0].lighting.clear := math.vec4 (access.sim[1] * 0.01) (access.sim[2] * 0.01) (access.sim[5] * 0.001) 1.0
   // Emit a 1-lane canonical draw reflecting sim state.
-  @storage.push access.frame.draws ($render.Draw {{
+  access.frame.draws := @storage.push self ($render.Draw {{
     mesh: 0, material: 0,
     matrix: math.Mat4.identity,
     parameters: $Some (math.vec4 access.sim[0] access.sim[1] access.sim[3] access.sim[6]),
@@ -289,16 +289,16 @@ func present_world (own access) -> (presentation: app.Presentation) =>
   return access
 
 func encode_state_fn access -> (dst: own #[F32]): #[F32] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   // Save Schema 26 payload: canonical sim + clock + services (NEVER kernel_transport or prewarm_entries!)
   for i in 0 .. access.sim.length:
-    @storage.push dst access.sim[i]
-  @storage.push dst (U32.to_f32 access.clock[0].tick)
-  @storage.push dst access.clock[0].remainder
+    dst := @storage.push self access.sim[i]
+  dst := @storage.push self (U32.to_f32 access.clock[0].tick)
+  dst := @storage.push self access.clock[0].remainder
   let svc_lanes = services.encode access.services
-  @storage.push dst (U32.to_f32 svc_lanes.length)
+  dst := @storage.push self (U32.to_f32 svc_lanes.length)
   for v in svc_lanes:
-    @storage.push dst v
+    dst := @storage.push self v
   // Append ephemeral telemetry ONLY if we expose a separate SaveScene (op 5) for test inspection!
   return dst
 
@@ -319,12 +319,12 @@ func decode_state_fn (own access) -> (values: #[F32]) =>
 // Operation::SnapshotScene (op 5) exposes ephemeral prewarm metrics so tests can
 // FIRST assert `prewarm_hits > 0 && sync_routes_skipped > 0` without polluting Save 26!
 func encode_telemetry access -> (dst: own #[F32]): #[F32] =>
-  @storage.truncate dst 0
-  @storage.push dst (U32.to_f32 (colony_paths.prewarm_hits access.colony_paths))
-  @storage.push dst (U32.to_f32 (colony_paths.sync_routes_skipped access.colony_paths))
-  @storage.push dst (if kernel_transport.cap_active access.kernel_transport then 1.0 else 0.0)
-  @storage.push dst (U32.to_f32 access.colony_paths.prewarm_entries.length)
-  @storage.push dst (U32.to_f32 access.colony_paths.regions.length)
+  dst := @storage.truncate self 0
+  dst := @storage.push self (U32.to_f32 (colony_paths.prewarm_hits access.colony_paths))
+  dst := @storage.push self (U32.to_f32 (colony_paths.sync_routes_skipped access.colony_paths))
+  dst := @storage.push self (if kernel_transport.cap_active access.kernel_transport then 1.0 else 0.0)
+  dst := @storage.push self (U32.to_f32 access.colony_paths.prewarm_entries.length)
+  dst := @storage.push self (U32.to_f32 access.colony_paths.regions.length)
   return dst
 
 func decode_telemetry (own access) -> (values: #[F32]) =>
@@ -350,16 +350,16 @@ func emit_kernels_fn (own access) -> (canonical_count: U32) -> (admitted: own #[
       let batch: #[F32] = #[]
       let cnt: U32 = 0
       if not (colony_paths.has_prewarm access.colony_paths (kernel.f32_bits q0_ox) (kernel.f32_bits q0_oz) (kernel.f32_bits q0_tx) (kernel.f32_bits q0_tz) gh):
-        @storage.push batch q0_ox
-        @storage.push batch q0_oz
-        @storage.push batch q0_tx
-        @storage.push batch q0_tz
+        batch := @storage.push self q0_ox
+        batch := @storage.push self q0_oz
+        batch := @storage.push self q0_tx
+        batch := @storage.push self q0_tz
         cnt := cnt + 1
       if not (colony_paths.has_prewarm access.colony_paths (kernel.f32_bits q1_ox) (kernel.f32_bits q1_oz) (kernel.f32_bits q1_tx) (kernel.f32_bits q1_tz) gh):
-        @storage.push batch q1_ox
-        @storage.push batch q1_oz
-        @storage.push batch q1_tx
-        @storage.push batch q1_tz
+        batch := @storage.push self q1_ox
+        batch := @storage.push self q1_oz
+        batch := @storage.push self q1_tx
+        batch := @storage.push self q1_tz
         cnt := cnt + 1
       if cnt > 0:
         let (_, next_kt2) = kernel_transport.enqueue_batch access.kernel_transport kid bh gh cnt (&batch[0..batch.length])
@@ -370,7 +370,7 @@ func emit_kernels_fn (own access) -> (canonical_count: U32) -> (admitted: own #[
       access.kernel_transport := next_kt
       admitted := next_admitted
       for i in 0 .. access.kernel_transport.payload.length:
-        @storage.push payload_out access.kernel_transport.payload[i]
+        payload_out := @storage.push self access.kernel_transport.payload[i]
   return (access, admitted, payload_out)
 
 func init_world (own access) =>

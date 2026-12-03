@@ -262,7 +262,7 @@ fn input(model: &Model) -> Vec<String> {
         "  let state_count = lanes.integer (values.at (4)) {}",
         s(&model.protocol["state"]["max"]["limit"]).to_lowercase()
     ));
-    out.extend("  let state_start = frame_header_floats + event_count * event_floats\n  use lanes.require (values.length == state_start + state_count)\n  @storage.truncate events 0\n  for index in 0 .. event_count:\n    @storage.push events (decode_event values (frame_header_floats + index * event_floats))\n  return $Input {\n    state: values.view state_start (state_start + state_count),\n    elapsed, width, height,\n    events,\n  }".lines().map(str::to_owned));
+    out.extend("  let state_start = frame_header_floats + event_count * event_floats\n  use lanes.require (values.length == state_start + state_count)\n  events := @storage.truncate self 0\n  for index in 0 .. event_count:\n    events := @storage.push self (decode_event values (frame_header_floats + index * event_floats))\n  return $Input {\n    state: values.view state_start (state_start + state_count),\n    elapsed, width, height,\n    events,\n  }".lines().map(str::to_owned));
     out
 }
 // Emit schema offsets directly into the named packet destination.
@@ -283,14 +283,14 @@ fn append_fields(out: &mut Vec<String>, fields: &[Laid], row: &str, indent: &str
     for field in fields {
         let (locals, values) = encode(&field.field, &field_path(row, field), &field.name);
         out.extend(locals.into_iter().map(|line| format!("{indent}{line}")));
-        out.extend(values.into_iter().map(|value| format!("{indent}@storage.push encoded ({value})")));
+        out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
     }
 }
 
 fn render_views(model: &Model) -> Vec<String> {
     let mut out = vec![String::new(),
         "func encode_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
-        "  @storage.truncate encoded 0".into(),
+        "  encoded := @storage.truncate self 0".into(),
         "  return append_render_views packet collections project context encoded".into(),
         "func append_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
         "  let start = encoded.length".into()];
@@ -323,7 +323,7 @@ fn render_views(model: &Model) -> Vec<String> {
             }
         };
         out.extend(locals.into_iter().map(|line| format!("  {line}")));
-        out.extend(values.into_iter().map(|value| format!("  @storage.push encoded ({value})")));
+        out.extend(values.into_iter().map(|value| format!("  encoded := @storage.push self ({value})")));
     }
     for section in &model.sections {
         let name = s(&section.section["name"]);
@@ -341,7 +341,7 @@ fn render_views(model: &Model) -> Vec<String> {
         }
         let indent = view_rows(&mut out, section);
         if kind(&section.section) == "lanes" {
-            out.push(format!("{indent}@storage.push encoded source"));
+            out.push(format!("{indent}encoded := @storage.push self source"));
         } else if name == "draws" || name == "inset_draws" {
             out.push(format!("{indent}let (mesh, material) = project.draw_metadata context source"));
             let matrix = (0..16).map(|i| format!("m{i}")).collect::<Vec<_>>();
@@ -355,7 +355,7 @@ fn render_views(model: &Model) -> Vec<String> {
                     "tail" => vec!["U32.to_f32 (project.extra_count context source)".into()],
                     _ => unreachable!(),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}@storage.push encoded ({value})")));
+                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
             }
         } else if name == "sprites" {
             out.push(format!(
@@ -371,7 +371,7 @@ fn render_views(model: &Model) -> Vec<String> {
                     "parameters" => ["p0", "p1", "p2", "p3"].map(str::to_owned).to_vec(),
                     _ => unreachable!("unexpected sprite field {}", field.name),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}@storage.push encoded ({value})")));
+                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
             }
         } else if name == "instances" {
             out.push(format!(
@@ -387,7 +387,7 @@ fn render_views(model: &Model) -> Vec<String> {
                     "optional" => ["present", "p0", "p1", "p2", "p3"].map(str::to_owned).to_vec(),
                     _ => unreachable!("unexpected instance field {}", field.name),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}@storage.push encoded ({value})")));
+                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
             }
         } else {
             let row = singular(name);
@@ -404,14 +404,14 @@ fn render_views(model: &Model) -> Vec<String> {
                 let rest = s(&section.section["record"]["rest"]["name"]);
                 out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
                 if section.item.is_some() {
-                    out.push(format!("{indent}@storage.push encoded (U32.to_f32 count)"));
+                    out.push(format!("{indent}encoded := @storage.push self (U32.to_f32 count)"));
                 }
                 out.push(format!("{indent}for i in 0 .. count:"));
                 out.push(format!("{indent}  let item = {row}.{rest}.at i"));
                 if let Some(layout) = &section.item {
                     append_fields(&mut out, &layout.fields, "item", &format!("{indent}  "));
                 } else {
-                    out.push(format!("{indent}  @storage.push encoded item"));
+                    out.push(format!("{indent}  encoded := @storage.push self item"));
                 }
             }
         }
@@ -504,9 +504,9 @@ fn render_meshes(model: &Model) -> Vec<String> {
         "// Flat mesh draws (no parameters/extras) and sounds, into the packet it is given and returns.".to_owned(),
         "type MeshDraw = { mesh: U32, material: U32, transform: types.Mat4 }".to_owned(),
         "func encode_mesh_frame (packet: types.RenderHeader) -> (draws: &[MeshDraw]) -> (sounds: &[types.Sound]) -> (encoded: own #[F32]) =>".to_owned(),
-        "  @storage.truncate encoded 0".to_owned(),
+        "  encoded := @storage.truncate self 0".to_owned(),
         format!("  for 0 .. (protocol.packet_header_floats + draws.length * {} + sounds.length * {}):", draws.lanes, sounds.lanes),
-        "    @storage.push encoded 0.0".to_owned()];
+        "    encoded := @storage.push self 0.0".to_owned()];
     for entry in &model.header {
         let field = &entry.laid;
         let values = match kind(&field.field) {

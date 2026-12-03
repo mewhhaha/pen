@@ -349,7 +349,7 @@ fn stream_field(out: &mut Vec<String>, field: &Laid, pool: &str, indent: &str) {
             out.push(format!("{indent}  at := at + 1"));
             out.push(format!("{indent}  stream.{pool}[base + {offset}] := U32.to_f32 (count / {unit})"));
             out.push(format!("{indent}  for index in 0 .. count:"));
-            out.push(format!("{indent}    @storage.push stream.extras canonical[at + index]"));
+            out.push(format!("{indent}    stream.extras := @storage.push self canonical[at + index]"));
             out.push(format!("{indent}  at := at + count"));
         }
         "children" => {
@@ -384,7 +384,7 @@ fn stream_record(entry: &Section) -> Vec<String> {
         "  let at = stream.at".to_owned(),
         format!("  let base = stream.{pool}.length"),
         format!("  for 0 .. {width}:"),
-        format!("    @storage.push stream.{pool} 0.0"),
+        format!("    stream.{pool} := @storage.push self 0.0"),
     ];
     for field in fields {
         stream_field(&mut out, field, pool, "  ");
@@ -399,12 +399,12 @@ fn stream_record(entry: &Section) -> Vec<String> {
         if let Some(layout) = &entry.item {
             out.push(format!("    let base = stream.{pool}.length"));
             out.push(format!("    for 0 .. {}:", layout.lanes));
-            out.push(format!("      @storage.push stream.{pool} 0.0"));
+            out.push(format!("      stream.{pool} := @storage.push self 0.0"));
             for field in &layout.fields {
                 stream_field(&mut out, field, pool, "    ");
             }
         } else {
-            out.push(format!("    @storage.push stream.{pool} canonical[at]"));
+            out.push(format!("    stream.{pool} := @storage.push self canonical[at]"));
             out.push("    at := at + 1".to_owned());
         }
     }
@@ -446,9 +446,9 @@ fn render_stream(model: &Model) -> Vec<String> {
         "// Canonical render values streamed into the packet it is given and returns.".to_owned(),
         "func render_packet_from_canonical (canonical: #[F32]) -> (output: own #[F32]): #[F32] =>".to_owned(),
         "  lanes.finite canonical".to_owned(),
-        "  @storage.truncate output 0".to_owned(),
+        "  output := @storage.truncate self 0".to_owned(),
         "  for 0 .. protocol.packet_header_floats:".to_owned(),
-        "    @storage.push output 0.0".to_owned(),
+        "    output := @storage.push self 0.0".to_owned(),
         "  let children: #[F32] = #[]".to_owned(),
         "  let extras: #[F32] = #[]".to_owned(),
         "  let stream: Stream = { at: 0, output, children, extras }".to_owned(),
@@ -481,13 +481,13 @@ fn render_stream(model: &Model) -> Vec<String> {
         match kind(&entry.section) {
             "trailing" => {
                 out.push("  for value in stream.extras:".to_owned());
-                out.push("    @storage.push stream.output value".to_owned());
+                out.push("    stream.output := @storage.push self value".to_owned());
             }
             _ if entry.owner.is_some() => {
                 let width = entry.fixed.as_ref().unwrap().lanes;
                 out.push(format!("  let {name}_count: U32 = stream.children.length / {width}"));
                 out.push("  for value in stream.children:".to_owned());
-                out.push("    @storage.push stream.output value".to_owned());
+                out.push("    stream.output := @storage.push self value".to_owned());
             }
             "lanes" => {
                 out.push(format!("  let {name}_count: U32 = 0"));
@@ -502,7 +502,7 @@ fn render_stream(model: &Model) -> Vec<String> {
                 out.push(format!("{indent}{name}_count := lanes.integer canonical[at] lanes.max_integer"));
                 out.push(format!("{indent}at := at + 1"));
                 out.push(format!("{indent}for index in 0 .. {name}_count:"));
-                out.push(format!("{indent}  @storage.push stream.output canonical[at + index]"));
+                out.push(format!("{indent}  stream.output := @storage.push self canonical[at + index]"));
                 out.push(format!("{indent}at := at + {name}_count"));
             }
             _ => {

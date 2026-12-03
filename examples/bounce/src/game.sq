@@ -163,8 +163,8 @@ const markers = func (bounces: U32) => return
 
 // What the world looks like, and the blip of a bounce.
 const view = func (world: World) -> (hit: Bool) -> (input: extensions.Input) -> (draws: own #[codec.MeshDraw]) -> (sounds_out: own #[types.Sound]) =>
-  @storage.truncate draws 0
-  @storage.truncate sounds_out 0
+  draws := @storage.truncate self 0
+  sounds_out := @storage.truncate self 0
   let drawn = frame.header schema
   drawn.view := camera
   drawn.projection := perspective 1.8 (input.width / input.height)
@@ -172,13 +172,13 @@ const view = func (world: World) -> (hit: Bool) -> (input: extensions.Input) -> 
   drawn.ambient := $types.Vector { x: 0.3, y: 0.32, z: 0.36 }
   drawn.light_direction := $types.Vector { x: -0.35, y: -1.0, z: -0.5 }
   let ball = draw meshes.ball materials.ball (placed world.x 0.0 world.z radius radius radius)
-  @storage.push draws ball
+  draws := @storage.push self ball
   for item in yard_draws:
-    @storage.push draws item
+    draws := @storage.push self item
   for item in markers world.bounces:
-    @storage.push draws item
+    draws := @storage.push self item
   if hit:
-    @storage.push sounds_out ($types.Sound { clip: sounds.bounce, bus: 0, gain: 0.5, pan: world.x / yard, pitch: 1.0, lowpass: 24000.0, reverb: 0.0 })
+    sounds_out := @storage.push self ($types.Sound { clip: sounds.bounce, bus: 0, gain: 0.5, pan: world.x / yard, pitch: 1.0, lowpass: 24000.0, reverb: 0.0 })
   return (drawn, draws, sounds_out)
 
 // One frame: the events, then the ball rolls on (a tenth of a second at

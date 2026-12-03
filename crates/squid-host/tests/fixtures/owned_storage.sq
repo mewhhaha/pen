@@ -12,7 +12,7 @@ io const failing = func (value: U32) => @u32.div value 0
 io const large_result = func (count: U32) =>
   let output: #[U32] = #[]
   for i in 0 .. count:
-    @storage.push output (@u32.add i 1)
+    output := @storage.push self (@u32.add i 1)
   return output
 io const repeated = func (count: U32) =>
   let sum = 0

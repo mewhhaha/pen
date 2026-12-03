@@ -269,16 +269,16 @@ func apply_event (world: own World) -> (event: events.Event) : World =>
           let (next_ed, restored_nodes) = editor.exit_play world.editor_state world.pie_snapshot world.nodes
           world.editor_state := next_ed
           world.nodes := restored_nodes
-          @storage.truncate world.pie_snapshot.nodes 0
+          world.pie_snapshot.nodes := @storage.truncate self 0
           world.pie_snapshot.active := false
           world.play_time := 0.0
           world.chime_pending := true
         else:
           let (next_ed, snap) = editor.enter_play world.editor_state (&world.nodes[0..world.nodes.length])
           world.editor_state := next_ed
-          @storage.truncate world.pie_snapshot.nodes 0
+          world.pie_snapshot.nodes := @storage.truncate self 0
           for i in 0 .. snap.nodes.length:
-            @storage.push world.pie_snapshot.nodes snap.nodes[i]
+            world.pie_snapshot.nodes := @storage.push self snap.nodes[i]
           world.pie_snapshot.active := snap.active
           world.play_time := 0.0
           world.chime_pending := true
@@ -491,7 +491,7 @@ func gizmo_style () : editor.GizmoStyle => $editor.GizmoStyle {
 }
 
 func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
-  @storage.push frame.sprites ($render.Sprite {
+  frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: w, height: h,
     u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
     color: col,
@@ -509,7 +509,7 @@ func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: mat
   let cell = 1.0 / 8.0
   let u0 = U32.to_f32 gx * cell
   let v0 = U32.to_f32 gy * cell
-  @storage.push frame.sprites ($render.Sprite {
+  frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: 7.0 * scale, height: 8.0 * scale,
     u0, v0, u1: u0 + cell, v1: v0 + cell,
     color: col,
@@ -641,8 +641,8 @@ func emit_hud_sprites (world: World) -> (resolved: &[scene_graph.WorldNode]) -> 
   return frame
 
 func emit_ui_tree (world: World) -> (ui_labels: own #[U32]) -> (ui_nodes: own #[tree.StoredNode]) : (#[U32], #[tree.StoredNode]) =>
-  @storage.truncate ui_labels 0
-  @storage.truncate ui_nodes 0
+  ui_labels := @storage.truncate self 0
+  ui_nodes := @storage.truncate self 0
   let bar = $tree.Node {
     id: 100, parent: 0, role: vocab.role_toolbar,
     name: &lbl_toolbar[0..7], description: &no_txt_codes[0..0], value_text: &no_txt_codes[0..0],
@@ -749,7 +749,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
         let fi = wn.id - 7
         let sway = (gusts[fi] - 0.5) * 0.18 + fres[fi] * 0.04
         mat4.yx := mat4.yx + sway
-      @storage.push frame.draws ($render.Draw {
+      frame.draws := @storage.push self ($render.Draw {
         mesh: wn.mesh,
         material: wn.material,
         matrix: mat4,
@@ -760,7 +760,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
   // LTC rectangular ceiling softbox light + stained-glass cookie spotlight projector.
   let area_softbox_gain = if world.night_lights then 0.02 else 6.5
   let area_cookie_gain = if world.night_lights then 0.35 else 10.0
-  @storage.push frame.area_lights ($render.AreaLight {
+  frame.area_lights := @storage.push self ($render.AreaLight {
     kind: render.area_light_rect,
     position: math.vec3 0.0 5.4 0.5,
     right: math.right,
@@ -773,7 +773,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
     cookie_material: 0,
     two_sided: false,
   })
-  @storage.push frame.area_lights ($render.AreaLight {
+  frame.area_lights := @storage.push self ($render.AreaLight {
     kind: 3,
     position: math.vec3 3.2 4.6 1.8,
     right: (math.vec3 (-0.5) 0.0 0.866).normalized,
@@ -829,7 +829,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
           pos := math.vec3 (ca * r) ly (sa * r)
           tint := if li % 2 == 0 then math.vec3 0.04 0.20 0.12 else math.vec3 0.18 0.06 0.24
           reach := 4.8
-      @storage.push frame.lights ($render.PointLight {
+      frame.lights := @storage.push self ($render.PointLight {
         position: pos,
         radius: reach,
         intensity: tint,
@@ -841,7 +841,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
       })
 
   // Deferred PBR floor emblem decal (albedo + normal + ORM + cyan glow).
-  @storage.push frame.pbr_decals ($render.PbrDecal {
+  frame.pbr_decals := @storage.push self ($render.PbrDecal {
     material: materials.decal,
     matrix: transform.matrix (make_pose 0.0 0.0 2.6 1.55 0.35 1.55),
     albedo: math.vec4 1.0 1.0 1.0 1.0,
@@ -885,14 +885,14 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
     for g in 0 .. 24:
       let ga = U32.to_f32 g * 0.26179939
       let rad = 5.4 + U32.to_f32 (g % 3) * 0.35
-      @storage.push grass_vals (cos ga * rad)
-      @storage.push grass_vals 0.0
-      @storage.push grass_vals (sin ga * rad)
-      @storage.push grass_vals (0.85 + U32.to_f32 (g % 4) * 0.15)
-      @storage.push grass_vals ga
-      @storage.push grass_vals (U32.to_f32 g * 0.7)
-      @storage.push grass_vals 0.08
-      @storage.push grass_vals (0.85 + U32.to_f32 (g % 5) * 0.06)
+      grass_vals := @storage.push self (cos ga * rad)
+      grass_vals := @storage.push self 0.0
+      grass_vals := @storage.push self (sin ga * rad)
+      grass_vals := @storage.push self (0.85 + U32.to_f32 (g % 4) * 0.15)
+      grass_vals := @storage.push self ga
+      grass_vals := @storage.push self (U32.to_f32 g * 0.7)
+      grass_vals := @storage.push self 0.08
+      grass_vals := @storage.push self (0.85 + U32.to_f32 (g % 5) * 0.06)
     frame := render.push_extension env_foliage_ext_tag (&grass_vals[0..grass_vals.length]) self
 
   // Live 2D Editor HUD & Inspector overlay.
@@ -946,22 +946,22 @@ func save (world: World) : #[F32] =>
   ]
   for i in 0 .. world.nodes.length:
     let n = world.nodes[i]
-    @storage.push out (U32.to_f32 n.id)
-    @storage.push out (if n.parent == scene_graph.no_parent then (-1.0) else U32.to_f32 n.parent)
-    @storage.push out n.local.position.x
-    @storage.push out n.local.position.y
-    @storage.push out n.local.position.z
-    @storage.push out n.local.rotation.x
-    @storage.push out n.local.rotation.y
-    @storage.push out n.local.rotation.z
-    @storage.push out n.local.rotation.w
-    @storage.push out n.local.scale.x
-    @storage.push out n.local.scale.y
-    @storage.push out n.local.scale.z
-    @storage.push out (if n.visible then 1.0 else 0.0)
-    @storage.push out (U32.to_f32 n.mesh)
-    @storage.push out (U32.to_f32 n.material)
-    @storage.push out (U32.to_f32 n.tag)
+    out := @storage.push self (U32.to_f32 n.id)
+    out := @storage.push self (if n.parent == scene_graph.no_parent then (-1.0) else U32.to_f32 n.parent)
+    out := @storage.push self n.local.position.x
+    out := @storage.push self n.local.position.y
+    out := @storage.push self n.local.position.z
+    out := @storage.push self n.local.rotation.x
+    out := @storage.push self n.local.rotation.y
+    out := @storage.push self n.local.rotation.z
+    out := @storage.push self n.local.rotation.w
+    out := @storage.push self n.local.scale.x
+    out := @storage.push self n.local.scale.y
+    out := @storage.push self n.local.scale.z
+    out := @storage.push self (if n.visible then 1.0 else 0.0)
+    out := @storage.push self (U32.to_f32 n.mesh)
+    out := @storage.push self (U32.to_f32 n.material)
+    out := @storage.push self (U32.to_f32 n.tag)
   return out
 
 func restore (lanes_in: &[F32]) : World =>
@@ -999,7 +999,7 @@ func restore (lanes_in: &[F32]) : World =>
         rotation: math.Quat.normalized ($math.Quat { x: lanes_in[o + 5], y: lanes_in[o + 6], z: lanes_in[o + 7], w: lanes_in[o + 8] }),
         scale: math.vec3 lanes_in[o + 9] lanes_in[o + 10] lanes_in[o + 11],
       }
-      @storage.push nodes ($scene_graph.Node {
+      nodes := @storage.push self ($scene_graph.Node {
         id: F32.to_u32 (max 0.0 lanes_in[o]),
         parent,
         local,
@@ -1123,9 +1123,9 @@ func pack_world (w: own World) : (WorldScalars, #[scene_graph.Node], #[editor.Hi
   return (scalars, nodes, commands, pie_nodes)
 
 func copy_nodes_into (dst: own #[scene_graph.Node]) -> (src: &[scene_graph.Node]) : #[scene_graph.Node] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 // Keep every field on loop-carried `Access` a pre-allocated owner handle (or constant)
@@ -1154,8 +1154,8 @@ func make_terrain_cells () : #[F32] =>
   let out: #[F32] = #[]
   for z in 0 .. 4:
     for x in 0 .. 4:
-      @storage.push out (U32.to_f32 x)
-      @storage.push out (U32.to_f32 z)
+      out := @storage.push self (U32.to_f32 x)
+      out := @storage.push self (U32.to_f32 z)
   return out
 
 func init_access () : Access =>
@@ -1208,8 +1208,8 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       let fresh = create ()
       access.world_scalars[0] := pack_world_scalars fresh
       access.world_nodes := copy_nodes_into self (&fresh.nodes[0..fresh.nodes.length])
-      @storage.truncate access.world_history 0
-      @storage.truncate access.world_pie 0
+      access.world_history := @storage.truncate self 0
+      access.world_pie := @storage.truncate self 0
       outgoing := program.append (save fresh) self
     2 => do:
       access.frame := render.begin_frame self
@@ -1257,7 +1257,7 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       access.world_pie := wp
       let base_floats = measure_current_frame access
       let svc_count = access.service_output.length
-      @storage.truncate access.kernel_out 0
+      access.kernel_out := @storage.truncate self 0
       let (next_kt, next_kout) = host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
       access.kernels := next_kt
       access.kernel_out := next_kout
@@ -1281,8 +1281,8 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       let restored = restore payload
       access.world_scalars[0] := pack_world_scalars restored
       access.world_nodes := copy_nodes_into self (&restored.nodes[0..restored.nodes.length])
-      @storage.truncate access.world_history 0
-      @storage.truncate access.world_pie 0
+      access.world_history := @storage.truncate self 0
+      access.world_pie := @storage.truncate self 0
       outgoing := program.append (save restored) self
     5 => do:
       let encoded = editor.encode_scene (&access.world_nodes[0..access.world_nodes.length])
@@ -1291,8 +1291,8 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       if let $Some loaded = editor.decode_scene payload:
         let next_sel = if loaded.length > 1 then $Some loaded[1].id else if loaded.length > 0 then $Some loaded[0].id else $Nothing
         access.world_nodes := copy_nodes_into self (&loaded[0..loaded.length])
-        @storage.truncate access.world_history 0
-        @storage.truncate access.world_pie 0
+        access.world_history := @storage.truncate self 0
+        access.world_pie := @storage.truncate self 0
         let s = access.world_scalars[0]
         s.history_cursor := 0
         s.history_limit := 64

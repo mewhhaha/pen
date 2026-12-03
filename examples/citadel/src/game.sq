@@ -405,20 +405,20 @@ func apply_event (world: own World) -> (ev: events.Event) : World =>
         let w = world.width
         let h = world.height
         let fresh = create ()
-        @storage.truncate world.sentinels 0
+        world.sentinels := @storage.truncate self 0
         for i in 0 .. fresh.sentinels.length:
-          @storage.push world.sentinels fresh.sentinels[i]
-        @storage.truncate world.shards 0
+          world.sentinels := @storage.push self fresh.sentinels[i]
+        world.shards := @storage.truncate self 0
         for i in 0 .. fresh.shards.length:
-          @storage.push world.shards fresh.shards[i]
-        @storage.truncate world.trail 0
-        @storage.truncate world.fx_bursts 0
-        @storage.truncate world.bt_mem 0
+          world.shards := @storage.push self fresh.shards[i]
+        world.trail := @storage.truncate self 0
+        world.fx_bursts := @storage.truncate self 0
+        world.bt_mem := @storage.truncate self 0
         for i in 0 .. fresh.bt_mem.length:
-          @storage.push world.bt_mem fresh.bt_mem[i]
-        @storage.truncate world.crowd_sep 0
+          world.bt_mem := @storage.push self fresh.bt_mem[i]
+        world.crowd_sep := @storage.truncate self 0
         for i in 0 .. fresh.crowd_sep.length:
-          @storage.push world.crowd_sep fresh.crowd_sep[i]
+          world.crowd_sep := @storage.push self fresh.crowd_sep[i]
         world.time := fresh.time
         world.last_dt := fresh.last_dt
         world.width := w
@@ -722,7 +722,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
             world.recoil := feel.kick_recoil (math.vec3 0.0 0.8 4.0) self
             world.sfx_hit := true
             world.sfx_hit_pos := s.position
-            @storage.push world.fx_bursts ($FxBurst {
+            world.fx_bursts := @storage.push self ($FxBurst {
               position: s.position + math.vec3 0.0 0.35 0.0,
               age: 0.0,
               duration: 0.45,
@@ -735,14 +735,14 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
     let wb = eval_hero_world_bones world
     let blade_aff = hero_blade_world_affine world wb
     let tip = transform.point3 blade_aff (math.vec3 0.0 0.0 (-1.3))
-    @storage.push world.trail tip
+    world.trail := @storage.push self tip
     if world.trail.length > 8:
       for k in 1 .. world.trail.length:
         world.trail[k - 1] := world.trail[k]
-      @storage.truncate world.trail 8
+      world.trail := @storage.truncate self 8
   else:
     if world.trail.length > 0:
-      @storage.truncate world.trail 0
+      world.trail := @storage.truncate self 0
 
   // Tick Sentinel AI Behavior Trees + apply crowd separation (`steer_crowd` kernel or local).
   let n_nodes = sentinel_bt.nodes.length
@@ -756,7 +756,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
       let mem_start = i * n_nodes
       let sub_mem: #[bt.Slot] = #[]
       for k in 0 .. n_nodes:
-        @storage.push sub_mem world.bt_mem[mem_start + k]
+        sub_mem := @storage.push self world.bt_mem[mem_start + k]
       let chosen_mode = 0
       let check_cond = func (cid: U32) : Bool =>
         if cid == 1:
@@ -820,7 +820,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
         world.score := world.score + 150
         world.sfx_pickup := true
         world.sfx_pickup_pos := sh.position
-        @storage.push world.fx_bursts ($FxBurst {
+        world.fx_bursts := @storage.push self ($FxBurst {
           position: sh.position,
           age: 0.0,
           duration: 0.5,
@@ -836,7 +836,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
     if b.age < b.duration:
       world.fx_bursts[keep_fx] := b
       keep_fx := self + 1
-  @storage.truncate world.fx_bursts keep_fx
+  world.fx_bursts := @storage.truncate self keep_fx
 
   // Check victory: all sentinels defeated AND all 3 arcane shards collected!
   if alive_sentinel_count world == 0 and collected_shard_count world == world.shards.length:
@@ -851,7 +851,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
 // --- HUD Sprite & Bitmap Text Helpers ---
 
 func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
-  @storage.push frame.sprites ($render.Sprite {
+  frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: w, height: h,
     u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
     color: col,
@@ -869,7 +869,7 @@ func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: mat
   let cell = 1.0 / 8.0
   let u0 = U32.to_f32 gx * cell
   let v0 = U32.to_f32 gy * cell
-  @storage.push frame.sprites ($render.Sprite {
+  frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: 7.0 * scale, height: 8.0 * scale,
     u0, v0, u1: u0 + cell, v1: v0 + cell,
     color: col,
@@ -982,8 +982,8 @@ func emit_hud (world: World) -> (frame: own render.FrameAccess) : render.FrameAc
   return frame
 
 func emit_ui_tree (world: World) -> (ui_labels: own #[U32]) -> (ui_nodes: own #[tree.StoredNode]) : (#[U32], #[tree.StoredNode]) =>
-  @storage.truncate ui_labels 0
-  @storage.truncate ui_nodes 0
+  ui_labels := @storage.truncate self 0
+  ui_nodes := @storage.truncate self 0
   let hud = $tree.Node {
     id: 10, parent: 0, role: vocab.role_status,
     name: &c_lbl_hud[0..3], description: &c_no_txt[0..0], value_text: &c_no_txt[0..0],
@@ -1017,7 +1017,7 @@ func box_mat (px: F32) -> (py: F32) -> (pz: F32) -> (sx: F32) -> (sy: F32) -> (s
   })
 
 func push_draw (mesh: U32) -> (material: U32) -> (matrix: math.Mat4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
-  @storage.push frame.draws ($render.Draw {
+  frame.draws := @storage.push self ($render.Draw {
     mesh,
     material,
     matrix,
@@ -1137,7 +1137,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
   if world.trail.length >= 2:
     for i in 0 .. world.trail.length:
       let frac = U32.to_f32 (i + 1) / U32.to_f32 world.trail.length
-      @storage.push frame.ribbons ($render.RibbonPoint {
+      frame.ribbons := @storage.push self ($render.RibbonPoint {
         ribbon: 1,
         material: materials.flare,
         additive: true,
@@ -1152,7 +1152,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
     let b = world.fx_bursts[i]
     let c0 = if b.gold then math.vec4 1.0 0.82 0.25 1.0 else math.vec4 0.3 0.95 1.0 1.0
     let c1 = if b.gold then math.vec4 1.0 0.25 0.05 0.0 else math.vec4 0.2 0.45 1.0 0.0
-    @storage.push frame.emitters ($render.Emitter {
+    frame.emitters := @storage.push self ($render.Emitter {
       material: materials.flare,
       matrix: box_mat b.position.x b.position.y b.position.z 1.0 1.0 1.0,
       seed: b.seed,
@@ -1178,7 +1178,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
     })
 
   // 7. LTC Arena Lighting + Deferred Floor Rune PBR Decal.
-  @storage.push frame.area_lights ($render.AreaLight {
+  frame.area_lights := @storage.push self ($render.AreaLight {
     kind: render.area_light_disk,
     position: math.vec3 0.0 5.5 0.0,
     right: math.right,
@@ -1191,7 +1191,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
     cookie_material: 0,
     two_sided: false,
   })
-  @storage.push frame.pbr_decals ($render.PbrDecal {
+  frame.pbr_decals := @storage.push self ($render.PbrDecal {
     material: materials.rune,
     matrix: box_mat 0.0 0.42 0.0 2.1 0.35 2.1,
     albedo: math.vec4 1.0 1.0 1.0 1.0,
@@ -1225,14 +1225,14 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
   for g in 0 .. 28:
     let ga = U32.to_f32 g * 0.22439947
     let rad = 7.4 + U32.to_f32 (g % 3) * 0.32
-    @storage.push grass_vals (cos ga * rad)
-    @storage.push grass_vals 0.0
-    @storage.push grass_vals (sin ga * rad)
-    @storage.push grass_vals (0.85 + U32.to_f32 (g % 4) * 0.16)
-    @storage.push grass_vals ga
-    @storage.push grass_vals (U32.to_f32 g * 0.6)
-    @storage.push grass_vals 0.1
-    @storage.push grass_vals (0.85 + U32.to_f32 (g % 5) * 0.05)
+    grass_vals := @storage.push self (cos ga * rad)
+    grass_vals := @storage.push self 0.0
+    grass_vals := @storage.push self (sin ga * rad)
+    grass_vals := @storage.push self (0.85 + U32.to_f32 (g % 4) * 0.16)
+    grass_vals := @storage.push self ga
+    grass_vals := @storage.push self (U32.to_f32 g * 0.6)
+    grass_vals := @storage.push self 0.1
+    grass_vals := @storage.push self (0.85 + U32.to_f32 (g % 5) * 0.05)
   frame := render.push_extension env_foliage_ext_tag (&grass_vals[0..grass_vals.length]) self
 
   // 9. Live HUD & Modal overlay.
@@ -1390,21 +1390,21 @@ func save (world: World) : #[F32] =>
   ]
   for i in 0 .. world.sentinels.length:
     let s = world.sentinels[i]
-    @storage.push out (U32.to_f32 s.id)
-    @storage.push out s.position.x
-    @storage.push out s.position.y
-    @storage.push out s.position.z
-    @storage.push out s.velocity.x
-    @storage.push out s.velocity.y
-    @storage.push out s.velocity.z
-    @storage.push out (U32.to_f32 s.hp)
-    @storage.push out (if s.alive then 1.0 else 0.0)
-    @storage.push out s.patrol_phase
+    out := @storage.push self (U32.to_f32 s.id)
+    out := @storage.push self s.position.x
+    out := @storage.push self s.position.y
+    out := @storage.push self s.position.z
+    out := @storage.push self s.velocity.x
+    out := @storage.push self s.velocity.y
+    out := @storage.push self s.velocity.z
+    out := @storage.push self (U32.to_f32 s.hp)
+    out := @storage.push self (if s.alive then 1.0 else 0.0)
+    out := @storage.push self s.patrol_phase
   for i in 0 .. world.shards.length:
     let sh = world.shards[i]
-    @storage.push out (if sh.collected then 1.0 else 0.0)
-  @storage.push out (if world.acoustics_enabled then 1.0 else 0.0)
-  @storage.push out world.beacon_timer
+    out := @storage.push self (if sh.collected then 1.0 else 0.0)
+  out := @storage.push self (if world.acoustics_enabled then 1.0 else 0.0)
+  out := @storage.push self world.beacon_timer
   return out
 
 func restore (lanes_in: &[F32]) : World =>
@@ -1601,33 +1601,33 @@ func pack_world (w: own World) -> (last_crowd_hash: kernel.Hash64) : (WorldScala
   return (scalars, sentinels, shards, trail, fx_bursts, bt_mem, crowd_sep)
 
 func copy_sentinels_into (dst: own #[Sentinel]) -> (src: &[Sentinel]) : #[Sentinel] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 func copy_shards_into (dst: own #[Shard]) -> (src: &[Shard]) : #[Shard] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 func copy_vec3_into (dst: own #[Vec3]) -> (src: &[Vec3]) : #[Vec3] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 func copy_fx_into (dst: own #[FxBurst]) -> (src: &[FxBurst]) : #[FxBurst] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 func copy_bt_into (dst: own #[bt.Slot]) -> (src: &[bt.Slot]) : #[bt.Slot] =>
-  @storage.truncate dst 0
+  dst := @storage.truncate self 0
   for i in 0 .. src.length:
-    @storage.push dst (src.at i)
+    dst := @storage.push self (src.at i)
   return dst
 
 // Keep every field on loop-carried `Access` a pre-allocated owner handle so Squid's
@@ -1749,15 +1749,15 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       // Offload 4-sentinel crowd separation batch to Pen's worker pool when CAP is ready.
       let positions: #[Vec3] = #[]
       for i in 0 .. w.sentinels.length:
-        @storage.push positions w.sentinels[i].position
+        positions := @storage.push self w.sentinels[i].position
       let wire = kernel_kits.crowd_ctx_pack (&positions[0..positions.length]) 6.0
       let hash = kernel.fnv1a64_f32s (&wire[0..wire.length])
       let agents: #[F32] = #[]
       for i in 0 .. positions.length:
-        @storage.push agents positions[i].x
-        @storage.push agents positions[i].y
-        @storage.push agents positions[i].z
-        @storage.push agents 2.8
+        agents := @storage.push self positions[i].x
+        agents := @storage.push self positions[i].y
+        agents := @storage.push self positions[i].z
+        agents := @storage.push self 2.8
       let (queued, next_kt) = kernel_kits.dispatch_batch access.kernels crowd_kernel hash (&wire[0..wire.length]) positions.length (&agents[0..agents.length])
       access.kernels := next_kt
       let next_hash = if queued then hash else last_hash
@@ -1780,7 +1780,7 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       access.crowd_sep := crowd_sep
       let base_floats = measure_current_frame access
       let svc_count = access.service_output.length
-      @storage.truncate access.kernel_out 0
+      access.kernel_out := @storage.truncate self 0
       let (next_kt2, next_kout) = host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
       access.kernels := next_kt2
       access.kernel_out := next_kout

@@ -49,13 +49,13 @@ const perspective = func (focal: F32) => func (aspect: F32) =>
 
 // What the world looks like: the cube, five units in front of the eye.
 const view = func (world: World) -> (input: protocol.Input) -> (draws: own #[codec.MeshDraw]) =>
-  @storage.truncate draws 0
+  draws := @storage.truncate self 0
   let drawn = frame.header schema
   drawn.view := moved 0.0 0.0 (-5.0)
   drawn.projection := perspective 2.0 (input.width / input.height)
   drawn.clear := $types.Color { r: 0.08, g: 0.1, b: 0.14, a: 1.0 }
   drawn.light_direction := $types.Vector { x: -0.4, y: -1.0, z: -0.6 }
-  @storage.push draws { mesh: meshes.cube, material: materials.cube, transform: turned world.angle }
+  draws := @storage.push self { mesh: meshes.cube, material: materials.cube, transform: turned world.angle }
   return (drawn, draws)
 
 // One frame: the arrows pressed change the speed, and the cube turns on.

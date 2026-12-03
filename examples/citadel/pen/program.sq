@@ -17,7 +17,7 @@ const load_scene: U32 = 6
 func append values -> (destination: own #[F32]): #[F32] =>
   let count = values.length
   for i in 0 .. count:
-    @storage.push destination (values.at i)
+    destination := @storage.push self (values.at i)
   return destination
 func valid_state values =>
   if values.length > protocol.max_state_floats:
@@ -32,8 +32,8 @@ func valid_state values =>
 // writes its response lanes AFTER the echoed operation, and returns both.
 // `acknowledge access published` repairs presentation caches.
 func run execute -> acknowledge -> (own access) -> (schema: U32) -> (scenes: Bool) -> (incoming: own #[F32]) -> (outgoing: own #[F32]) -> (host: #[F32] -> #[F32] ! { Foreign }) : Unit ! { Foreign } =>
-  @storage.truncate incoming 0
-  @storage.truncate outgoing 0
+  incoming := @storage.truncate self 0
+  outgoing := @storage.truncate self 0
   outgoing := append #[magic, version, U32.to_f32 schema, lanes.bit scenes] self
   let initialized = false
   for ever:
@@ -41,15 +41,15 @@ func run execute -> acknowledge -> (own access) -> (schema: U32) -> (scenes: Boo
     lanes.require (following.length >= 2)
     let published = lanes.integer following[0] 1 == 1
     acknowledge access published
-    @storage.truncate incoming 0
+    incoming := @storage.truncate self 0
     incoming := append following self
     let operation = lanes.integer incoming[1] 6
     if operation == stop:
       return ()
     lanes.require (initialized or operation == create or operation == restore)
     lanes.require (scenes or (operation != scene and operation != load_scene))
-    @storage.truncate outgoing 0
-    @storage.push outgoing (U32.to_f32 operation)
+    outgoing := @storage.truncate self 0
+    outgoing := @storage.push self (U32.to_f32 operation)
     let (next_access, next_outgoing) = execute (own access) operation (&incoming[2..incoming.length]) (own outgoing)
     access := next_access
     outgoing := next_outgoing

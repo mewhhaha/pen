@@ -141,7 +141,7 @@ pub fn emit(model: &Model, header: &[String]) -> String {
         "func append_extra (context: Context) -> (at: U32) -> (encoded: own #[F32]): #[F32] =>".to_owned(),
         "  let first = extra_start context at".to_owned(),
         "  for lane in 0 .. extra_count context at * 4:".to_owned(),
-        "    @storage.push encoded context.packet[first + lane]".to_owned(),
+        "    encoded := @storage.push self context.packet[first + lane]".to_owned(),
         "  return encoded".to_owned(),
         "func sprite_rect (context: Context) -> (at: U32) =>".to_owned(),
         "  let packet: #[F32] = context.packet".to_owned(),
@@ -249,7 +249,7 @@ pub fn emit(model: &Model, header: &[String]) -> String {
                     format!("  let {name}: #[U32] = #[]"),
                     format!("  let at = {name}_start"),
                     format!("  for 0 .. {name}_count:"),
-                    format!("    @storage.push {name} at"),
+                    format!("    {name} := @storage.push self at"),
                     format!("    at := at + {width} + {length}"),
                 ]);
             }

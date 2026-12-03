@@ -49,9 +49,9 @@ func decode_input_into values -> (events: own #[Event]) =>
   let state_count = lanes.integer (values.at (4)) protocol.max_state_floats
   let state_start = protocol.frame_header_floats + event_count * protocol.event_floats
   use lanes.require (values.length == state_start + state_count)
-  @storage.truncate events 0
+  events := @storage.truncate self 0
   for index in 0 .. event_count:
-    @storage.push events (decode_event values (protocol.frame_header_floats + index * protocol.event_floats))
+    events := @storage.push self (decode_event values (protocol.frame_header_floats + index * protocol.event_floats))
   return $Input {
     state: values.view state_start (state_start + state_count),
     elapsed, width, height,
@@ -64,9 +64,9 @@ type Score is data = $Score { bounces: U32, speed: F32 }
 const score_floats = 2
 // Append the tag, length and these Scores to a caller-owned extension packet.
 func append_score (records: #[Score]) -> (packet: own #[F32]): #[F32] =>
-  @storage.push packet (U32.to_f32 score_tag)
-  @storage.push packet (U32.to_f32 (records.length * score_floats))
+  packet := @storage.push self (U32.to_f32 score_tag)
+  packet := @storage.push self (U32.to_f32 (records.length * score_floats))
   for record in records:
-    @storage.push packet (U32.to_f32 record.bounces)
-    @storage.push packet (record.speed)
+    packet := @storage.push self (U32.to_f32 record.bounces)
+    packet := @storage.push self (record.speed)
   return packet

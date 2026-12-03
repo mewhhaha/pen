@@ -60,12 +60,19 @@ fn rgb(color: vec3f) -> vec3f {
   return vec3f(color.x + color.y - color.z, color.x + color.z, color.x - color.y - color.z);
 }
 
-// A quadratic reconstruction kernel fits the three loaded taps exactly.
-// Its outer weight reaches zero when the nearest input pixel changes.
+// Anti-ringing Lanczos (a = 1.5) reconstruction kernel fits the three loaded taps:
+// w(0) = 1 and w(1) = 0 for sharp interpolation, reaching zero continuously at |x| = 1.5.
 fn reconstruction_weight(x: f32) -> f32 {
   let distance = abs(x);
-  let edge = max(1.5 - distance, 0.0);
-  return select(0.5 * edge * edge, 0.75 - distance * distance, distance < 0.5);
+  if (distance < 1e-4) {
+    return 1.0;
+  }
+  if (distance >= 1.5) {
+    return 0.0;
+  }
+  let pix = 3.14159265 * distance;
+  let pix_a = pix / 1.5;
+  return (sin(pix) / pix) * (sin(pix_a) / pix_a);
 }
 
 // Scale-invariant geometric depth disocclusion test against the current 3x3 [lo_d, hi_d] depth

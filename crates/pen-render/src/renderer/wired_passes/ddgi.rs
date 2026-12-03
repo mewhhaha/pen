@@ -263,10 +263,11 @@ impl State {
             let entry = &scratch.ready[ready_idx];
             let mat = &entry.material.material;
             // Non-emissive materials that opt out of casting shadows (such as billboarded/swaying
-            // grass or decorative cards) should not cast misaligned static RT self-shadows either.
+            // grass or decorative cards) or static ray tracing (custom vertex-animated meshes)
+            // should not cast misaligned static RT self-shadows either.
             let is_emissive =
                 mat.surface.emissive_strength > 1.0 || (!mat.lit && super::super::thin_gbuffer::uses_builtin_shader(mat));
-            if !mat.casts_shadow() && !is_emissive {
+            if !mat.raytrace || (!mat.casts_shadow() && !is_emissive) {
                 continue;
             }
             let item = &scratch.items[entry.item];

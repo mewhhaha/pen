@@ -713,7 +713,7 @@ impl ThinGbuffer {
             }
             let mat = &entry.material.material;
             let is_emissive = mat.surface.emissive_strength > 1.0 || (!mat.lit && uses_builtin_shader(mat));
-            if !mat.casts_shadow() && !is_emissive {
+            if !mat.raytrace || (!mat.casts_shadow() && !is_emissive) {
                 continue;
             }
             let offset = u32::try_from(slot as u64 * self.stride).expect("thin gbuffer draw offset fits a u32");
@@ -1028,7 +1028,7 @@ impl ThinGbuffer {
             }
             let mat = &entry.material.material;
             let is_emissive = mat.surface.emissive_strength > 1.0 || (!mat.lit && uses_builtin_shader(mat));
-            if !mat.casts_shadow() && !is_emissive {
+            if !mat.raytrace || (!mat.casts_shadow() && !is_emissive) {
                 continue;
             }
             let offset = u32::try_from(slot as u64 * self.stride).expect("thin gbuffer draw offset fits a u32");

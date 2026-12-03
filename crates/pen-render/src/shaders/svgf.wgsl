@@ -180,22 +180,34 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
             lum_c = ref_lum;
             moments_c = vec2f(lum_c, lum_c * lum_c);
           }
+        } else if (hist_l >= 2.0) {
+          let ref_lum = max(luminance(hist_c) * 2.0, 0.35);
+          if (lum_c > ref_lum) {
+            sample_c *= ref_lum / max(lum_c, 1e-5);
+            lum_c = ref_lum;
+            moments_c = vec2f(lum_c, lum_c * lum_c);
+          }
         }
-        let yc_center = rgb_to_ycocg(max(sample_c, vec3f(0.0)));
-        let yc_m1 = nbr_m1 + yc_center;
-        let yc_m2 = nbr_m2 + yc_center * yc_center;
-        let yc_w = nbr_w + 1.0;
-        let mu = yc_m1 / yc_w;
-        let sigma = sqrt(max(yc_m2 / yc_w - mu * mu, vec3f(0.0)));
-        let gamma = mix(1.15, 2.25, rough_c);
-        let box_lo = mu - sigma * gamma;
-        let box_hi = mu + sigma * gamma;
-        let hist_yc = rgb_to_ycocg(max(hist_c, vec3f(0.0)));
-        let clamped_yc = clamp(hist_yc, box_lo, box_hi);
-        let clip_err = length(hist_yc - clamped_yc);
-        hist_c = ycocg_to_rgb(clamped_yc);
-        // Drop stale accumulated history count proportionally when history was heavily clipped.
-        hist_l *= clamp(1.0 - clip_err * 2.5, 0.15, 1.0);
+        // Only apply 3x3 YCoCg variance clamping when enough consistent neighbors exist to form
+        // a valid spatial distribution; on 1-2 px glossy rims, a 1-sample box collapses sigma to
+        // zero and wipes out temporal accumulation every frame.
+        if (nbr_w >= 4.0) {
+          let yc_center = rgb_to_ycocg(max(sample_c, vec3f(0.0)));
+          let yc_m1 = nbr_m1 + yc_center;
+          let yc_m2 = nbr_m2 + yc_center * yc_center;
+          let yc_w = nbr_w + 1.0;
+          let mu = yc_m1 / yc_w;
+          let sigma = sqrt(max(yc_m2 / yc_w - mu * mu, vec3f(0.0)));
+          let gamma = mix(1.15, 2.25, rough_c);
+          let box_lo = mu - sigma * gamma;
+          let box_hi = mu + sigma * gamma;
+          let hist_yc = rgb_to_ycocg(max(hist_c, vec3f(0.0)));
+          let clamped_yc = clamp(hist_yc, box_lo, box_hi);
+          let clip_err = length(hist_yc - clamped_yc);
+          hist_c = ycocg_to_rgb(clamped_yc);
+          // Drop stale accumulated history count proportionally when history was heavily clipped.
+          hist_l *= clamp(1.0 - clip_err * 2.5, 0.15, 1.0);
+        }
       }
 
       hist_len = min(hist_l + 1.0, max(u.temporal_params.y, 1.0));

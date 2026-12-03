@@ -175,6 +175,9 @@ pub(crate) struct Material {
     pub subsurface: bool,
     /// A lit, opaque material casts a shadow unless this is false.
     pub shadow: bool,
+    /// Whether opaque draws participate in static ray-tracing TLAS and thin G-buffer passes
+    /// (set to false for custom vertex-animated meshes whose rest pose diverges from rendered pose).
+    pub raytrace: bool,
     /// The richer lobes: clear coat, sheen, anisotropy, transmission and
     /// volume, specular and emissive strength. Part of the render state.
     /// Boxed: the loader's messages carry materials, and a material this big
@@ -1241,6 +1244,7 @@ pub(crate) fn parse_material(bytes: &[u8]) -> Result<Material> {
     let decals = flag("decals", false)?;
     let subsurface = flag("subsurface", false)?;
     let shadow = flag("shadow", true)?;
+    let raytrace = flag("raytrace", true)?;
     let alpha_cutoff = match material.get("alphaCutoff") {
         None => 0.0,
         Some(Value::Number(number)) if number.as_f64().is_some_and(|value| (0.0..=1.0).contains(&value)) => {
@@ -1269,6 +1273,7 @@ pub(crate) fn parse_material(bytes: &[u8]) -> Result<Material> {
         decals,
         subsurface,
         shadow,
+        raytrace,
         surface: Box::new(Surface::parse(material.get("surface"))?),
     })
 }
@@ -1736,6 +1741,18 @@ mod tests {
         assert!(
             parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"bounceColor":[-0.1,0,0],"lighting":"lit"}"#)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn raytrace_flag_defaults_true_and_parses_bool() {
+        let plain = parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit"}"#).unwrap();
+        assert!(plain.raytrace);
+        let skipped =
+            parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit","raytrace":false}"#).unwrap();
+        assert!(!skipped.raytrace);
+        assert!(
+            parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit","raytrace":"no"}"#).is_err()
         );
     }
 

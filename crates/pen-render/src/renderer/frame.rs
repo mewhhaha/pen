@@ -1395,6 +1395,22 @@ impl State {
             );
             sprites.prepare(&device, &self.queue, (output_width, output_height), &frame.sprites, &scratch.sprite_order);
             let mut current = 0;
+            // Sharpen FSR/upscaled output with RCAS before scene filters (e.g. edge-detecting
+            // Moebius outlines) so filters see native-crisp silhouettes instead of raw upscaled pixels.
+            let ran_rcas = wants_polish
+                && Self::encode_rcas_wired(
+                    &mut self.wired,
+                    &device,
+                    &mut encoder,
+                    frame,
+                    self.context.format,
+                    &images[0],
+                    &images[1],
+                    (output_width, output_height),
+                )?;
+            if ran_rcas {
+                current = 1;
+            }
             // Each sprite is a pass, even if adjacent filters share a material.
             for batch in scratch.sprites.iter().filter(|batch| batch.scene_filter) {
                 for index in batch.first..batch.first + batch.count {
@@ -1417,7 +1433,10 @@ impl State {
                     current = next;
                 }
             }
-            let filter_dst = if wants_polish {
+            let wants_post_fx =
+                frame.grade.grain > 0.0 || frame.grade.flare > 0.0 || frame.grade.outline_strength > 0.0;
+            let remaining_polish = wants_polish && (!ran_rcas || wants_post_fx);
+            let filter_dst = if remaining_polish {
                 self.wired.polish_target(&device, (output_width, output_height), self.context.format)
             } else {
                 output.clone()
@@ -1430,7 +1449,7 @@ impl State {
                 &filter_dst,
                 self.timer.pass(Span::Post),
             );
-            if wants_polish {
+            if remaining_polish {
                 Self::encode_post_polish_wired(
                     &mut self.wired,
                     &mut self.built_ins,
@@ -1445,6 +1464,7 @@ impl State {
                     &output,
                     (output_width, output_height),
                     samples,
+                    ran_rcas,
                 )?;
             }
         } else if wants_polish {
@@ -1471,6 +1491,7 @@ impl State {
                 &output,
                 (output_width, output_height),
                 samples,
+                false,
             )?;
         } else {
             self.post.as_mut().unwrap().finish(&mut self.built_ins, &mut encoder, frame, &output, &self.timer, &tables);

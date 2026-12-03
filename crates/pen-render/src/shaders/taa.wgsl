@@ -154,6 +154,7 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   var high = vec3f(-1e9);
   var mean = vec3f(0.0);
   var square = vec3f(0.0);
+  var center_color = vec3f(0.0);
   var middle = vec3f(0.0);
   var reconstructed = vec3f(0.0);
   var reconstruction_sum = 0.0;
@@ -173,6 +174,7 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
       let raw_pre = max(textureLoad(current, at, 0).rgb, vec3f(0.0)) * pre_exp;
       let color = ycocg(squeezed(raw_pre));
       if (x == 0 && y == 0) {
+        center_color = color;
         middle = color;
       }
       low = min(low, color);
@@ -220,6 +222,9 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
     middle = clamp(reconstructed / reconstruction_sum, low, high);
   }
   mean /= 9.0;
+  let center_delta = (vec2f(pixel) + vec2f(0.5)) - in_pos;
+  let out_delta = center_delta * (out_size / scene_size);
+  let hit_w = exp(-4.5 * dot(out_delta, out_delta));
 
   // Motion-vector divergence across 3x3 neighborhood signals disoccluded moving silhouettes.
   var vel_div = 0.0;
@@ -289,8 +294,11 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   let aabb_dist = length(hist_yc_raw - clipped(hist_yc_raw, low, high));
   let active_reactive = reactive * clamp(max(aabb_dist * 12.0, max(vel_div, depth_disocc)), 0.0, 1.0);
 
-  // Tighten variance box around active reactive VFX, diverging silhouettes, and depth disocclusions.
-  let gamma = mix(1.25, 0.80, max(max(active_reactive, vel_div), depth_disocc));
+  let prev_lock_str = select(0.0, clamp(prev_lock_val.r, 0.0, 1.0), prev_lock_val.a > 0.5);
+  // Tighten variance box around active reactive VFX, diverging silhouettes, and depth disocclusions,
+  // while letting locked static sub-pixel detail survive within [low, high] during temporal upscaling.
+  let base_gamma = mix(1.25, 3.0, prev_lock_str * (1.0 - max(depth_disocc, max(vel_div, active_reactive))));
+  let gamma = mix(base_gamma, 0.80, max(max(active_reactive, vel_div), depth_disocc));
   let spread = sqrt(max(square / 9.0 - mean * mean, vec3f(0.0))) * gamma;
 
   let clip_lo = max(low, mean - spread);
@@ -299,7 +307,13 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
 
   // Luma-stability, clip-distance, and geometric depth disocclusion detection.
   let clip_dist = length(hist_yc_raw - remembered);
-  let luma_instability = clamp(abs(hist_yc_raw.x - middle.x) / max(max(hist_yc_raw.x, middle.x), 0.12), 0.0, 1.0);
+  let is_jittered = any(abs(taa.blend.xy) > vec2f(1e-6));
+  let sample_color = select(
+    middle,
+    mix(middle, center_color, smoothstep(0.05, 0.45, hit_w) * (1.0 - max(depth_disocc, active_reactive))),
+    is_upscale && is_jittered,
+  );
+  let luma_instability = clamp(abs(hist_yc_raw.x - sample_color.x) / max(max(hist_yc_raw.x, sample_color.x), 0.12), 0.0, 1.0);
   // Geometric depth disocclusion and velocity divergence signal true new surfaces; moderate color
   // clipping on a static pixel (e.g. jitter across sub-pixel crevices) is already bounded by
   // `remembered` and should not wipe sample-count history back to frame 1 every step.
@@ -307,32 +321,46 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   let color_disocc = smoothstep(0.10, 0.40, clip_dist) * 0.55;
   let disocc = max(geom_disocc, color_disocc);
 
+  let prev_accum = hist_rgba.a * phase_count * (1.0 - 0.85 * max(disocc, active_reactive));
+  let accum_step = select(1.0, max(hit_w, 0.25), is_upscale && is_jittered && prev_accum >= 2.0);
+  let next_accum = min(prev_accum + accum_step, phase_count);
+
   // Dedicated thin-feature lock status: locks high-contrast static micro-edges to stop sub-pixel
   // shimmer, and releases immediately on disocclusion, reactive VFX, motion divergence, or light jumps.
+  // During temporal upscaling, wait until the jitter cycle has mostly converged before locking so
+  // frame 0's single-frame spatial reconstruction is replaced by sharp direct sub-pixel hits first.
   let local_contrast = high.x - low.x;
-  let prev_lock_str = select(0.0, clamp(prev_lock_val.r, 0.0, 1.0), prev_lock_val.a > 0.5);
   let lock_luma_jump = select(0.0, abs(prev_lock_val.b - remembered.x), prev_lock_val.a > 0.5);
   let lock_break = max(
     max(depth_disocc, active_reactive),
     max(vel_div, max(smoothstep(0.08, 0.22, lock_luma_jump), smoothstep(0.04, 0.14, aabb_dist))),
   );
   let eff_lock = prev_lock_str * (1.0 - lock_break);
+  let lock_ready = select(1.0, smoothstep(phase_count * 0.55, phase_count * 0.90, next_accum), is_upscale);
   let thin_feature = smoothstep(0.10, 0.30, local_contrast)
+    * lock_ready
     * (1.0 - active_reactive)
     * (1.0 - depth_disocc)
     * (1.0 - vel_div)
     * (1.0 - smoothstep(0.02, 0.10, aabb_dist));
   let next_lock = clamp(eff_lock * 0.92 + thin_feature * 0.28, 0.0, 1.0) * (1.0 - lock_break);
 
-  let prev_accum = hist_rgba.a * phase_count * (1.0 - 0.85 * max(disocc, active_reactive));
-  let next_accum = min(prev_accum + 1.0, phase_count);
   var alpha = taa.blend.z;
   if (is_upscale) {
-    // Sub-pixel jitter proximity weighting + FSR-style sample-count convergence curve.
-    let center_delta = (vec2f(pixel) + vec2f(0.5)) - in_pos;
-    let prox = exp(-2.8 * dot(center_delta, center_delta));
-    let steady = clamp((1.0 / phase_count) * (0.65 + 1.35 * prox), 1.0 / 72.0, 0.45);
-    alpha = max(1.0 / max(next_accum, 1.0), steady);
+    if (is_jittered) {
+      // Direct-hit temporal super-resolution: update strongly when a jittered low-res sample lands
+      // inside this native pixel, and keep sharp accumulated history intact on far-away miss phases.
+      let base_alpha = clamp(2.5 / phase_count, 1.0 / 32.0, 0.28);
+      let steady = clamp(base_alpha * hit_w, 0.002, 0.35);
+      let bootstrap = select(0.0, 1.0 / max(next_accum, 1.0), next_accum < 4.0);
+      alpha = max(steady, bootstrap);
+    } else {
+      // Centered MSAA upscale: Lanczos-1.5 middle already interpolates sharply without jitter,
+      // so keep uniform convergence across all output pixels (including moving objects).
+      let prox = exp(-2.8 * dot(center_delta, center_delta));
+      let steady = clamp((1.0 / phase_count) * (0.65 + 1.35 * prox), 1.0 / 72.0, 0.45);
+      alpha = max(1.0 / max(next_accum, 1.0), steady);
+    }
     // Gate luma instability on geometric/velocity disocclusion or large neighborhood departure
     // so residual RT luminance variance and sub-pixel jitter do not inflate alpha.
     let luma_resp = luma_instability * clamp(max(smoothstep(0.10, 0.35, clip_dist), max(depth_disocc, vel_div)), 0.0, 1.0);
@@ -340,12 +368,13 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   } else if (active_reactive > 0.01 || vel_div > 0.01 || depth_disocc > 0.01) {
     alpha = max(alpha, 1.0 / max(next_accum, 1.0));
   }
-  // Locked static thin features hold temporal history tighter; depth disocclusions drop stale history fast.
-  alpha = mix(alpha, max(1.0 / phase_count, 0.02), eff_lock * 0.55);
+  // Locked static thin features hold temporal history tighter without inflating miss-phase alpha.
+  let lock_target = min(alpha, select(max(1.0 / phase_count, 0.02), 0.008 * hit_w, is_upscale && is_jittered));
+  alpha = mix(alpha, lock_target, eff_lock * select(0.55, 0.85, is_upscale && is_jittered));
   alpha = max(alpha, depth_disocc * 0.90);
-  alpha = clamp(mix(alpha, 0.85, active_reactive * 0.82), 1.0 / 72.0, 0.95);
+  alpha = clamp(mix(alpha, 0.85, active_reactive * 0.82), 0.002, 0.95);
 
-  let blended = mix(remembered, middle, alpha);
+  let blended = mix(remembered, sample_color, alpha);
   let out_rgb = unsqueezed(rgb(blended)) * inv_pre_exp;
   return TaaOut(
     vec4f(out_rgb, clamp(next_accum / phase_count, 1.0 / phase_count, 1.0)),

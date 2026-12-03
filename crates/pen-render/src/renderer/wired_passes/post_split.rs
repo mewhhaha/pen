@@ -42,6 +42,55 @@ impl State {
         result
     }
 
+    /// Runs AMD FidelityFX RCAS sharpening into `dst_output` when enabled, returning whether it ran.
+    #[cfg(not(feature = "render-post-fx"))]
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn encode_rcas_wired(
+        _wired: &mut WiredPasses,
+        _device: &wgpu::Device,
+        _encoder: &mut wgpu::CommandEncoder,
+        _frame: &RenderFrame,
+        _target_format: wgpu::TextureFormat,
+        _src: &wgpu::TextureView,
+        _dst_output: &wgpu::TextureView,
+        _size: (u32, u32),
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Runs AMD FidelityFX RCAS sharpening into `dst_output` when enabled, returning whether it ran.
+    #[cfg(feature = "render-post-fx")]
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::renderer) fn encode_rcas_wired(
+        wired: &mut WiredPasses,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &RenderFrame,
+        target_format: wgpu::TextureFormat,
+        src: &wgpu::TextureView,
+        dst_output: &wgpu::TextureView,
+        size: (u32, u32),
+    ) -> Result<bool> {
+        let sharp = if frame.grade.sharpness > 0.0 {
+            frame.grade.sharpness.clamp(0.0, 1.0)
+        } else if frame.quality.upscale {
+            crate::post_fx::FsrQualityPreset::from_scale(frame.quality.scale).default_sharpness()
+        } else {
+            0.0
+        };
+        if sharp <= 0.0 || !crate::deferred_shaders::ready_all(&["upscale_rcas.wgsl"]) {
+            return Ok(false);
+        }
+        let rcas = wired.rcas.get_or_insert_with(|| RcasSharpener::new(device));
+        let hdr_knee = if target_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 };
+        rcas.sharpen_with_knee(device, encoder, src, size, sharp, hdr_knee)?;
+        if let Some(view) = rcas.output_view().cloned() {
+            wired.blit(device, encoder, &view, dst_output, target_format);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Runs AMD FidelityFX RCAS sharpening and/or Post-FX polish (film grain, anamorphic lens flare,
     /// screen-space outlines) on `polish_src` and writes the final result into `dst_output`.
     #[cfg(not(feature = "render-post-fx"))]
@@ -60,6 +109,7 @@ impl State {
         _dst_output: &wgpu::TextureView,
         _size: (u32, u32),
         _samples: u32,
+        _skip_rcas: bool,
     ) -> Result<()> {
         Ok(())
     }
@@ -82,10 +132,13 @@ impl State {
         dst_output: &wgpu::TextureView,
         size: (u32, u32),
         samples: u32,
+        skip_rcas: bool,
     ) -> Result<()> {
         let mut current = polish_src.clone();
 
-        let sharp = if frame.grade.sharpness > 0.0 {
+        let sharp = if skip_rcas {
+            0.0
+        } else if frame.grade.sharpness > 0.0 {
             frame.grade.sharpness.clamp(0.0, 1.0)
         } else if frame.quality.upscale {
             crate::post_fx::FsrQualityPreset::from_scale(frame.quality.scale).default_sharpness()

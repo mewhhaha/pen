@@ -1060,9 +1060,9 @@ impl Post {
         {
             self.jittered = taa.then(|| {
                 self.jitters += 1;
-                // MSAA supplies subpixel coverage even with a fixed projection. Keep that
-                // pattern centred at rest and step within one sample spacing during motion
-                // so thin stationary edges stay steady for both FSR upscaling and native TAA.
+                // MSAA already pre-filters subpixel coverage within each pixel; keep it centred at
+                // rest and step within one sample spacing during motion, while MSAA=1 runs the full
+                // Halton cycle across the low-res pixel for temporal super-resolution.
                 if samples > 1 {
                     let camera = multiply(&frame.projection, &frame.view);
                     if self.memory.previous().is_none_or(|previous| previous == camera) {
@@ -1719,6 +1719,7 @@ impl Post {
         let pipeline = built_ins.get(BuiltIn::Present(key.samples));
         let quality = self.quality.unwrap();
         let (width, height) = (self.size.0 as f32, self.size.1 as f32);
+        let (_, offset) = self.jittered.unwrap_or((frame.projection, (0.0, 0.0)));
         self.queue.write_buffer(
             &uniform,
             0,
@@ -1737,8 +1738,8 @@ impl Post {
                 key.height as f32,
                 0.0,
                 0.0,
-                0.0,
-                0.0f32,
+                crate::matrix::narrow(offset.0),
+                crate::matrix::narrow(offset.1),
             ]),
         );
         if self.filtered_present.as_ref().is_none_or(|kept| kept.source != *source || kept.marks != marks) {

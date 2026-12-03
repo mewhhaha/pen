@@ -62,11 +62,11 @@ impl FsrQualityPreset {
     /// Recommended AMD FidelityFX RCAS sharpening strength when `grade.sharpness` is not overridden.
     pub const fn default_sharpness(self) -> f32 {
         match self {
-            Self::NativeAA => 0.20,
-            Self::Quality => 0.30,
-            Self::Balanced => 0.35,
-            Self::Performance => 0.45,
-            Self::UltraPerformance => 0.55,
+            Self::NativeAA => 0.25,
+            Self::Quality => 0.65,
+            Self::Balanced => 0.75,
+            Self::Performance => 0.85,
+            Self::UltraPerformance => 0.90,
         }
     }
 

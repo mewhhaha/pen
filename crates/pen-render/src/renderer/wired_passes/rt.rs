@@ -23,8 +23,8 @@ struct RtCompUniform {
   shadow_floor: f32,
   gi_demodulated: f32,
   di_weight: f32,
-  _pad1: f32,
-  _pad2: f32,
+  has_gbuf: f32,
+  _pad: f32,
 };
 @group(0) @binding(0) var depth_tex: texture_2d<f32>;
 @group(0) @binding(1) var refl_tex: texture_2d<f32>;
@@ -47,6 +47,49 @@ struct RtCompUniform {
   let d = textureLoad(depth_tex, p, 0).r;
   if (abs(d - cfg.depth_clear) <= 0.00001) {
     discard;
+  }
+  let rev_z = cfg.depth_clear < 0.5;
+  let m_d = select(1.0 - d, d, rev_z);
+  var gbuf_match = false;
+  var displaced_w = 1.0;
+  var g_px = p;
+  if (cfg.has_gbuf > 0.5) {
+    let g_dims = vec2i(textureDimensions(gbuf_albedo_metallic, 0));
+    g_px = clamp(vec2i((vec2f(p) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
+    let g_d = textureLoad(gbuf_depth_tex, g_px, 0);
+    let m_g = select(1.0 - g_d, g_d, rev_z);
+    let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
+    gbuf_match = rel_g <= 0.015;
+    // Check immediate same-object neighbors (±1 px, requiring at least 2 displaced neighbors)
+    // so vertex-animated surfaces (gnorps crossing their rest-pose plane, or grass roots)
+    // fade smoothly back to clean forward shading without isolated 1-px blades marking static
+    // neighbors nearby.
+    var top1_rel_g = 0.0;
+    var top2_rel_g = 0.0;
+    let offs = array<vec2i, 4>(vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1));
+    for (var i = 0; i < 4; i++) {
+      let np = clamp(p + offs[i], vec2i(0), dims - vec2i(1));
+      let nd = textureLoad(depth_tex, np, 0).r;
+      let m_nd = select(1.0 - nd, nd, rev_z);
+      let same_obj = abs(m_nd - m_d) / max(max(m_nd, m_d), 1e-5);
+      if (same_obj < 0.006) {
+        let ng_px = clamp(vec2i((vec2f(np) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
+        let ng_d = textureLoad(gbuf_depth_tex, ng_px, 0);
+        let m_ng = select(1.0 - ng_d, ng_d, rev_z);
+        let n_rel_g = abs(m_nd - m_ng) / max(max(m_nd, m_ng), 1e-5);
+        if (n_rel_g >= top1_rel_g) {
+          top2_rel_g = top1_rel_g;
+          top1_rel_g = n_rel_g;
+        } else if (n_rel_g > top2_rel_g) {
+          top2_rel_g = n_rel_g;
+        }
+      }
+    }
+    let eff_rel_g = max(rel_g, top2_rel_g);
+    displaced_w = 1.0 - smoothstep(0.002, 0.012, eff_rel_g);
+    if (displaced_w <= 0.001) {
+      return vec4f(0.0, 0.0, 0.0, 0.0);
+    }
   }
   let rt_dims = vec2i(textureDimensions(sao_tex, 0));
   var sao = vec4f(1.0, 1.0, 0.0, 1.0);
@@ -79,10 +122,9 @@ struct RtCompUniform {
         let fp = clamp(vec2i((vec2f(hp) + vec2f(0.5)) * vec2f(dims) / vec2f(rt_dims)), vec2i(0), dims - vec2i(1));
         let dh = textureLoad(depth_tex, fp, 0).r;
         let bw = select(1.0 - frac.x, frac.x, ox == 1) * select(1.0 - frac.y, frac.y, oy == 1);
-        let m_d = select(1.0 - d, d, cfg.depth_clear < 0.5);
-        let m_dh = select(1.0 - dh, dh, cfg.depth_clear < 0.5);
+        let m_dh = select(1.0 - dh, dh, rev_z);
         let rel_dz = abs(m_d - m_dh) / max(max(m_d, m_dh), 1e-5);
-        let dw = 1.0 / (1.0 + rel_dz * rel_dz * 400.0);
+        let dw = 1.0 / (1.0 + rel_dz * rel_dz * 4000.0);
         let w = bw * dw + 1e-5;
         s_sum += textureLoad(sao_tex, hp, 0) * w;
         if (cfg.refl_weight > 0.0) {
@@ -103,25 +145,19 @@ struct RtCompUniform {
     gi = g_sum * inv_w;
     di = d_sum * inv_w;
   }
-  let shadow = mix(cfg.shadow_floor, 1.0, clamp(sao.r, 0.0, 1.0));
-  let ao = mix(0.58, 1.0, clamp(sao.g, 0.0, 1.0));
+  let shadow = mix(1.0, mix(cfg.shadow_floor, 1.0, clamp(sao.r, 0.0, 1.0)), displaced_w);
+  let ao = mix(1.0, mix(0.58, 1.0, clamp(sao.g, 0.0, 1.0)), displaced_w);
   let atten = shadow * ao;
-  let occlude = clamp(clamp(sao.b, 0.0, 0.75) * cfg.refl_weight, 0.0, 0.75);
+  let occlude = clamp(clamp(sao.b, 0.0, 0.75) * cfg.refl_weight, 0.0, 0.75) * displaced_w;
   if (cfg.gi_weight > 0.0 && cfg.gi_demodulated > 0.5) {
-    let g_dims = vec2i(textureDimensions(gbuf_albedo_metallic, 0));
-    let g_px = clamp(vec2i((vec2f(p) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
-    let g_d = textureLoad(gbuf_depth_tex, g_px, 0);
-    let m_d = select(1.0 - d, d, cfg.depth_clear < 0.5);
-    let m_g = select(1.0 - g_d, g_d, cfg.depth_clear < 0.5);
-    let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
-    if (rel_g <= 0.015) {
+    if (gbuf_match) {
       let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
       gi *= max(g_am.rgb, vec3f(0.0)) * (1.0 - clamp(g_am.w, 0.0, 1.0));
     } else {
       gi *= vec3f(0.8);
     }
   }
-  let bounce = refl * cfg.refl_weight + gi * cfg.gi_weight + di * cfg.di_weight;
+  let bounce = (refl * cfg.refl_weight + gi * cfg.gi_weight + di * cfg.di_weight) * displaced_w;
   // Single-pass blend (`One + OneMinusSrcAlpha`) combines shadow/AO attenuation and bounce:
   // dst' = bounce + dst * (atten * (1 - occlude)) = bounce + dst * (1 - alpha).
   return vec4f(bounce, 1.0 - atten * (1.0 - occlude));
@@ -437,7 +473,8 @@ struct RtCompUniform {
     shadow_floor: f32,
     gi_demodulated: f32,
     di_weight: f32,
-    _pad: [f32; 2],
+    has_gbuf: f32,
+    _pad: f32,
 }
 
 #[repr(C)]
@@ -818,7 +855,8 @@ impl WiredPasses {
             gi_demodulated: if has_bounce && gi_demodulated && gbuf_albedo_metallic.is_some() { 1.0 } else { 0.0 },
             // Pen's forward PBR (`surface_lobes.wgsl`) scales direct lights by PI relative to physical 1/PI BRDFs.
             di_weight: if has_bounce && di_view.is_some() { std::f32::consts::PI } else { 0.0 },
-            _pad: [0.0; 2],
+            has_gbuf: if gbuf_depth.is_some() && gbuf_albedo_metallic.is_some() { 1.0 } else { 0.0 },
+            _pad: 0.0,
         };
         queue.write_buffer(&comp.uniform, 0, bytemuck::bytes_of(&cfg));
         let key_views = [depth_r32f, rv, gv, sao_view, gbuf_am_bind, di_bind, gbuf_depth_bind];

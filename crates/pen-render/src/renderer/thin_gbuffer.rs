@@ -699,6 +699,11 @@ impl ThinGbuffer {
             if entry.persistent {
                 continue;
             }
+            let mat = &entry.material.material;
+            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            if !mat.casts_shadow() && !is_emissive {
+                continue;
+            }
             let offset = u32::try_from(slot as u64 * self.stride).expect("thin gbuffer draw offset fits a u32");
             pass.set_bind_group(1, &draws.group, &[offset]);
             let item = &drawing.items[entry.item];
@@ -1007,6 +1012,11 @@ impl ThinGbuffer {
         for (slot, &idx) in scratch.opaque.iter().enumerate() {
             let entry = &ready[idx];
             if entry.persistent {
+                continue;
+            }
+            let mat = &entry.material.material;
+            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            if !mat.casts_shadow() && !is_emissive {
                 continue;
             }
             let offset = u32::try_from(slot as u64 * self.stride).expect("thin gbuffer draw offset fits a u32");

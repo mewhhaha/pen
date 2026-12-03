@@ -261,8 +261,15 @@ impl State {
 
         for &ready_idx in &scratch.opaque {
             let entry = &scratch.ready[ready_idx];
+            let mat = &entry.material.material;
+            // Non-emissive materials that opt out of casting shadows (such as billboarded/swaying
+            // grass or decorative cards) should not cast misaligned static RT self-shadows either.
+            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            if !mat.casts_shadow() && !is_emissive {
+                continue;
+            }
             let item = &scratch.items[entry.item];
-            let shade = material_shade(&entry.material.material);
+            let shade = material_shade(mat);
             match item.shape {
                 Shape::Mesh(_) => {
                     if let Some(GpuAsset::Mesh(mesh)) = entry.mesh.and_then(|slot| self.assets.current(slot))

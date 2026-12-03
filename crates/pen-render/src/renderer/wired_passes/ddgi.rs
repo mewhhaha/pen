@@ -174,11 +174,11 @@ impl State {
                 base_rgb[1].clamp(0.0, 10.0) as f32,
                 base_rgb[2].clamp(0.0, 10.0) as f32,
             ];
-            let emissive = if !m.lit {
-                let s = m.surface.emissive_strength.max(1.0);
+            let emissive = if m.surface.emissive_strength > 1.0 {
+                let s = if m.lit { m.surface.emissive_strength - 1.0 } else { m.surface.emissive_strength };
                 [albedo[0] * s, albedo[1] * s, albedo[2] * s]
-            } else if m.surface.emissive_strength > 1.0 {
-                let s = m.surface.emissive_strength - 1.0;
+            } else if !m.lit && super::super::thin_gbuffer::uses_builtin_shader(m) {
+                let s = m.surface.emissive_strength.max(1.0);
                 [albedo[0] * s, albedo[1] * s, albedo[2] * s]
             } else {
                 [0.0; 3]
@@ -264,7 +264,8 @@ impl State {
             let mat = &entry.material.material;
             // Non-emissive materials that opt out of casting shadows (such as billboarded/swaying
             // grass or decorative cards) should not cast misaligned static RT self-shadows either.
-            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            let is_emissive =
+                mat.surface.emissive_strength > 1.0 || (!mat.lit && super::super::thin_gbuffer::uses_builtin_shader(mat));
             if !mat.casts_shadow() && !is_emissive {
                 continue;
             }

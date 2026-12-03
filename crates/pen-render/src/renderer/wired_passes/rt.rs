@@ -61,6 +61,11 @@ struct RtCompUniform {
     let m_g = select(1.0 - g_d, g_d, rev_z);
     let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
     gbuf_match = rel_g <= 0.015;
+    if (gbuf_match && textureLoad(gbuf_albedo_metallic, g_px, 0).w < -0.5) {
+      // Unlit materials (custom self-shaded fixtures, emissive lamps, neon) keep their authored
+      // forward shading untouched instead of receiving RT shadow/AO darkening or GI/specular bounce.
+      return vec4f(0.0, 0.0, 0.0, 0.0);
+    }
     // Detect foreground surfaces excluded from thin_gbuffer (e.g. swaying foliage blades)
     // even at far camera distances where blade height is < 0.2% of camera depth. On any
     // mesh rasterized into thin_gbuffer, 4x MSAA nearest depth stays bounded by either the
@@ -90,28 +95,35 @@ struct RtCompUniform {
       let fg_excess = min(cont_excess, min_sil_rel);
       fg_w = 1.0 - smoothstep(0.00035, 0.0014, fg_excess);
     }
-    // Check immediate same-object neighbors (±1 px, requiring at least 2 displaced neighbors)
-    // so vertex-animated surfaces (gnorps crossing their rest-pose plane, or grass roots)
-    // fade smoothly back to clean forward shading without isolated 1-px blades marking static
-    // neighbors nearby.
+    // Walk up to 3 connected same-object pixels (requiring at least 2 displaced pixels) so
+    // vertex-animated surfaces (e.g. characters crossing their rest-pose plane) fade cleanly
+    // across zero-crossing bands without jumping silhouettes or marking static ground beside grass.
     var top1_rel_g = 0.0;
     var top2_rel_g = 0.0;
     let offs = array<vec2i, 4>(vec2i(-1, 0), vec2i(1, 0), vec2i(0, -1), vec2i(0, 1));
     for (var i = 0; i < 4; i++) {
-      let np = clamp(p + offs[i], vec2i(0), dims - vec2i(1));
-      let nd = textureLoad(depth_tex, np, 0).r;
-      let m_nd = select(1.0 - nd, nd, rev_z);
-      let same_obj = abs(m_nd - m_d) / max(max(m_nd, m_d), 1e-5);
-      if (same_obj < 0.006) {
+      var prev_m = m_d;
+      for (var step = 1; step <= 3; step++) {
+        let np = clamp(p + offs[i] * step, vec2i(0), dims - vec2i(1));
+        let nd = textureLoad(depth_tex, np, 0).r;
+        let m_nd = select(1.0 - nd, nd, rev_z);
+        let step_jump = abs(m_nd - prev_m) / max(max(m_nd, prev_m), 1e-5);
+        let lim = select(0.0025, 0.006, step == 1);
+        if (step_jump >= lim) {
+          break;
+        }
+        prev_m = m_nd;
         let ng_px = clamp(vec2i((vec2f(np) + vec2f(0.5)) * vec2f(g_dims) / vec2f(dims)), vec2i(0), g_dims - vec2i(1));
         let ng_d = textureLoad(gbuf_depth_tex, ng_px, 0);
         let m_ng = select(1.0 - ng_d, ng_d, rev_z);
         let n_rel_g = abs(m_nd - m_ng) / max(max(m_nd, m_ng), 1e-5);
-        if (n_rel_g >= top1_rel_g) {
-          top2_rel_g = top1_rel_g;
-          top1_rel_g = n_rel_g;
-        } else if (n_rel_g > top2_rel_g) {
-          top2_rel_g = n_rel_g;
+        if (step == 1 || n_rel_g > 0.012) {
+          if (n_rel_g >= top1_rel_g) {
+            top2_rel_g = top1_rel_g;
+            top1_rel_g = n_rel_g;
+          } else if (n_rel_g > top2_rel_g) {
+            top2_rel_g = n_rel_g;
+          }
         }
       }
     }
@@ -284,9 +296,11 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   // swaying grass blades or animated limbs), preventing foreground jitter from polluting
   // half-res RT/ReSTIR/SVGF buffers and neighboring static ground pixels.
   if (g_valid && (rel_dz <= 0.015 || m_s > m_g)) {
+    let am = textureLoad(gbuf_am, g_px, 0);
+    let is_unlit = am.w < -0.5;
     textureStore(out_depth, px, vec4f(d_g, 0.0, 0.0, 1.0));
-    textureStore(out_nr, px, nr);
-    textureStore(out_am, px, textureLoad(gbuf_am, g_px, 0));
+    textureStore(out_nr, px, select(nr, vec4f(nr.xyz, 0.99), is_unlit));
+    textureStore(out_am, px, vec4f(am.rgb, max(am.w, 0.0)));
     return;
   }
   textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));

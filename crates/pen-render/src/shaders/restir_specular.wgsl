@@ -341,7 +341,7 @@ fn spec_temporal(@builtin(global_invocation_id) id: vec3u) {
           if (spec_compatible(g, prev_pos, oct_decode(packed.yz), packed.w, u.previous_camera.xyz)) {
             let prev = spec_prev[pixel_index(prev_px)];
             let j = spec_jacobian(prev_pos, g, prev);
-            let cap = mix(4.0, 16.0, smoothstep(0.04, 0.45, g.roughness));
+            let cap = mix(12.0, 20.0, smoothstep(0.04, 0.45, g.roughness));
             let m = min(prev.hit_pos_m.w, cap - 1.0);
             if (prev.radiance_wsum.w == 0.0 || j > 0.0) {
               var rng = rng_for(index, 102u);

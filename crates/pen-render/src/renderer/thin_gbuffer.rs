@@ -97,8 +97,12 @@ impl DrawGbuf {
 
     #[allow(clippy::cast_possible_truncation, reason = "same narrowing as the TLAS material constants")]
     fn material_with_prev(model: Matrix, prev_model: Matrix, m: &Material, draw_params: Option<[f32; 4]>) -> Self {
-        let pbr_params = uses_pbr_parameters(m);
-        let (mut metallic, mut roughness) = if pbr_params {
+        let pbr_params = m.lit && uses_pbr_parameters(m);
+        let (mut metallic, mut roughness) = if !m.lit {
+            // Sentinel negative metallic marks unlit surfaces so RT composite leaves them
+            // untouched while thin_gbuffer still supplies depth and motion vectors.
+            (-1.0, 0.99)
+        } else if pbr_params {
             match m.instance_parameters {
                 Some(p) => {
                     ((p[0] as f32).clamp(0.0, 1.0), if p[1] > 0.0 { (p[1] as f32).clamp(0.04, 1.0) } else { 0.5 })
@@ -116,8 +120,11 @@ impl DrawGbuf {
                 roughness = p[1].clamp(0.04, 1.0);
             }
         }
-        let roughness_limit =
-            if m.surface.clearcoat > 0.0 { m.surface.clearcoat_roughness.clamp(0.04, 0.35) } else { 1.0 };
+        let roughness_limit = if m.lit && m.surface.clearcoat > 0.0 {
+            m.surface.clearcoat_roughness.clamp(0.04, 0.35)
+        } else {
+            1.0
+        };
         let base_rgb = m.bounce_color.unwrap_or([m.color[0], m.color[1], m.color[2]]);
         let mut out = Self::new_with_prev(
             model,
@@ -146,6 +153,11 @@ impl DrawGbuf {
 pub(super) fn uses_pbr_parameters(m: &Material) -> bool {
     let name = m.shader.rsplit('/').next().unwrap_or(&m.shader);
     matches!(name, "lit.wgsl" | "standard.wgsl" | "pbr.wgsl")
+}
+
+pub(super) fn uses_builtin_shader(m: &Material) -> bool {
+    let name = m.shader.rsplit('/').next().unwrap_or(&m.shader);
+    matches!(name, "lit.wgsl" | "standard.wgsl" | "pbr.wgsl" | "scene.wgsl" | "flat.wgsl")
 }
 
 struct Targets {
@@ -700,7 +712,7 @@ impl ThinGbuffer {
                 continue;
             }
             let mat = &entry.material.material;
-            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            let is_emissive = mat.surface.emissive_strength > 1.0 || (!mat.lit && uses_builtin_shader(mat));
             if !mat.casts_shadow() && !is_emissive {
                 continue;
             }
@@ -1015,7 +1027,7 @@ impl ThinGbuffer {
                 continue;
             }
             let mat = &entry.material.material;
-            let is_emissive = !mat.lit || mat.surface.emissive_strength > 1.0;
+            let is_emissive = mat.surface.emissive_strength > 1.0 || (!mat.lit && uses_builtin_shader(mat));
             if !mat.casts_shadow() && !is_emissive {
                 continue;
             }
@@ -1304,5 +1316,14 @@ mod tests {
         assert_eq!(custom_gbuf.albedo_metallic[3], 0.0);
         assert_eq!(custom_gbuf.roughness_pad[0], 0.85);
         assert_eq!(custom_gbuf.roughness_pad[2], 0.0);
+
+        let unlit = crate::asset_store::parse_material(
+            br#"{"shader":"stage_light.wgsl","color":[1,1,1,1],"lighting":"unlit"}"#,
+        )
+        .unwrap();
+        let unlit_gbuf = DrawGbuf::material(IDENTITY, &unlit, Some([1.0, 1.0, 0.0, 0.0]));
+        assert_eq!(unlit_gbuf.albedo_metallic[3], -1.0);
+        assert_eq!(unlit_gbuf.roughness_pad[0], 0.99);
+        assert_eq!(unlit_gbuf.roughness_pad[2], 0.0);
     }
 }

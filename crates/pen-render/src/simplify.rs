@@ -36,15 +36,41 @@ pub fn pack_mesh_with_lods(bytes: &[u8]) -> Result<Vec<u8>> {
     if mesh.instances.is_some() {
         return pack(&mesh);
     }
-    if !mesh.authored_lods && mesh.lods.len() == 1 && mesh.lods[0].count as usize / 3 >= LEAST_TRIANGLES {
+    let coplanar = is_coplanar(&mesh);
+    if !coplanar && !mesh.authored_lods && mesh.lods.len() == 1 && mesh.lods[0].count as usize / 3 >= LEAST_TRIANGLES {
         mesh = simplified(mesh)?;
     }
-    if mesh.skin.is_none() && mesh.morphs.is_none() && mesh.meshlets.is_none() && mesh.meshlet_dag.is_none() {
+    let skip_dag = coplanar;
+    if !skip_dag
+        && mesh.skin.is_none()
+        && mesh.morphs.is_none()
+        && mesh.meshlets.is_none()
+        && mesh.meshlet_dag.is_none()
+    {
         let (ml, dag) = crate::mesh_cache::build_meshlets_and_dag(&mesh);
         mesh.meshlets = ml;
         mesh.meshlet_dag = dag;
     }
     pack(&mesh)
+}
+
+/// True when every vertex lies in a single plane along X, Y, or Z. Subdivided
+/// flat grids/discs exist for vertex-shader displacement or per-vertex shading;
+/// rest-pose simplification sees zero geometric error and collapses them to a
+/// handful of triangles.
+fn is_coplanar(mesh: &Mesh) -> bool {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for vertex in mesh.vertices.as_chunks::<MESH_VERTEX_FLOATS>().0 {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(vertex[axis]);
+            max[axis] = max[axis].max(vertex[axis]);
+        }
+    }
+    let extents = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    let largest = extents.into_iter().fold(0.0_f32, f32::max);
+    let smallest = extents.into_iter().fold(f32::INFINITY, f32::min);
+    largest > 0.0 && smallest <= largest * 1e-5
 }
 
 fn simplified(mut mesh: Mesh) -> Result<Mesh> {
@@ -135,6 +161,34 @@ mod tests {
         let tiny = parse_mesh(&pack_mesh_with_lods(&grid(6)).unwrap()).unwrap();
         assert_eq!(tiny.lods.len(), 1);
         assert!(tiny.meshlets.is_none() && tiny.meshlet_dag.is_none());
+    }
+
+    #[test]
+    fn flat_planar_meshes_are_not_auto_simplified() {
+        let side = 40_u32;
+        let (mut positions, mut normals, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
+        for z in 0..=side {
+            for x in 0..=side {
+                let (u, v) = (f64::from(x) / f64::from(side), f64::from(z) / f64::from(side));
+                positions.extend([u, 0.0, v]);
+                normals.extend([0.0, 1.0, 0.0]);
+                uvs.extend([u, v]);
+            }
+        }
+        let at = |x: u32, z: u32| z * (side + 1) + x;
+        for z in 0..side {
+            for x in 0..side {
+                indices.extend([at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)]);
+            }
+        }
+        let bytes = serde_json::to_vec(
+            &serde_json::json!({"positions": positions, "normals": normals, "uvs": uvs, "indices": indices}),
+        )
+        .unwrap();
+        let packed = pack_mesh_with_lods(&bytes).unwrap();
+        let mesh = parse_mesh(&packed).unwrap();
+        assert_eq!(mesh.lods.len(), 1, "coplanar subdivided grid must not collapse into rest-pose LODs");
+        assert!(mesh.meshlet_dag.is_none(), "coplanar subdivided grid must not build a simplified DAG");
     }
 
     #[test]

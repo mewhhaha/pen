@@ -25,6 +25,7 @@ pub(super) struct RetainedBatchSpec {
     pub pipeline: wgpu::RenderPipeline,
     pub bounds: Option<Sphere>,
     pub casts: bool,
+    pub lod_levels: u8,
     pub count: u32,
     /// Persistent base slot in `State::instance_buffer` when GPU-culled, or `u32::MAX` when CPU-culled.
     pub persistent_first: u32,

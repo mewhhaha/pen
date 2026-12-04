@@ -561,6 +561,7 @@ struct InstanceBatch {
     /// Its draws' sphere and whether they cast (`Choice`), and how many there are.
     bounds: Option<Sphere>,
     casts: bool,
+    lod_levels: u8,
     count: u32,
     /// Culled on the GPU: where its draws lie; its instances, whole, in the
     /// instance buffer from `first`, `written` of them so far.

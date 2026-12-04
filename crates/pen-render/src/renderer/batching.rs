@@ -388,6 +388,7 @@ impl State {
                 pipeline: batch.pipeline,
                 bounds: batch.bounds,
                 casts: batch.casts,
+                lod_levels: batch.lod_levels,
                 count: batch.count,
                 persistent_first: persistent_firsts[i],
             })
@@ -455,7 +456,8 @@ impl State {
                     return Ok(false);
                 };
                 let view_mask = if spec.casts { scratch.views.all() } else { CAMERA | scratch.capture_bit };
-                let Some(added) = self.culling.add(&bounds, &mesh.lods, spec.persistent_first, spec.count, view_mask)
+                let lods = &mesh.lods[..usize::from(spec.lod_levels).min(mesh.lods.len()).max(1)];
+                let Some(added) = self.culling.add(&bounds, lods, spec.persistent_first, spec.count, view_mask)
                 else {
                     return Ok(false);
                 };
@@ -469,6 +471,7 @@ impl State {
                 pipeline: spec.pipeline.clone(),
                 bounds: spec.bounds,
                 casts: spec.casts,
+                lod_levels: spec.lod_levels,
                 count: spec.count,
                 gpu,
                 first: spec.persistent_first,
@@ -521,7 +524,8 @@ impl State {
                 continue;
             };
             let view_mask = if batch.casts { scratch.views.all() } else { CAMERA | scratch.capture_bit };
-            batch.gpu = self.culling.add(&bounds, &mesh.lods, instance_count, batch.count, view_mask);
+            let lods = &mesh.lods[..usize::from(batch.lod_levels).min(mesh.lods.len()).max(1)];
+            batch.gpu = self.culling.add(&bounds, lods, instance_count, batch.count, view_mask);
             if batch.gpu.is_some() {
                 batch.first = instance_count;
                 instance_count += batch.count;
@@ -866,7 +870,8 @@ impl State {
                 continue;
             };
             let views = if batch.casts { scratch.views.all() } else { CAMERA | scratch.capture_bit };
-            batch.gpu = self.culling.add(&bounds, &mesh.lods, instance_count, batch.count, views);
+            let lods = &mesh.lods[..usize::from(batch.lod_levels).min(mesh.lods.len()).max(1)];
+            batch.gpu = self.culling.add(&bounds, lods, instance_count, batch.count, views);
             if batch.gpu.is_some() {
                 batch.first = instance_count;
                 instance_count += batch.count;
@@ -1110,7 +1115,11 @@ impl State {
             _ => (false, None),
         };
         // The mesh's sphere grown by its shader's margin; without one, it is
-        // never culled, nor drawn simpler.
+        // never culled, nor drawn simpler. A positive margin signals vertex
+        // displacement, so keep LOD 0 rather than rest-pose simplified LODs.
+        let displaced = margin.is_some_and(|m| m > 0.0);
+        let levels = if displaced { 1 } else { levels };
+        let lod_levels = u8::try_from(levels)?;
         let bounds = sphere.zip(margin).map(|(sphere, margin)| Sphere { radius: sphere.radius + margin, ..sphere });
         let casts = material.as_ref().is_some_and(|material| material.material.casts_shadow());
         // Mesh-owned records must never enter a frame's transform batches.
@@ -1133,6 +1142,7 @@ impl State {
                             pipeline,
                             bounds,
                             casts,
+                            lod_levels,
                             count: 0,
                             gpu: None,
                             first: 0,
@@ -1148,7 +1158,7 @@ impl State {
             }
             _ => Batching::Alone,
         };
-        Ok(Choice { batch, bounds, casts, errors, levels: u8::try_from(levels)? })
+        Ok(Choice { batch, bounds, casts, errors, levels: lod_levels })
     }
 
     /// Resolves each item's assets and writes its uniforms once.

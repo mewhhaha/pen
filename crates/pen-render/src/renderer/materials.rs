@@ -506,7 +506,13 @@ impl State {
         // and the passes around the scene, have compiled their pipelines for
         // it in the background; until then the frame keeps the count it had.
         // The first frame takes its count at once: nothing compiled before.
-        self.samples_now = frame.quality.msaa;
+        // Temporal upscaling (FSR / TSR at scale < 1) needs un-preblurred 1x point samples with
+        // full sub-pixel Halton jitter to reconstruct native detail without paying MSAA overhead.
+        self.samples_now = if frame.quality.upscale && frame.quality.scale < 0.999 {
+            1
+        } else {
+            frame.quality.msaa
+        };
         if self.frames == 1 {
             self.samples_shown = self.samples_now;
         }

@@ -198,9 +198,9 @@ const BLOOM_LEVELS: u32 = 6;
 const MAX_RENDER_PIXELS: f64 = 3840.0 * 2160.0;
 
 // How far ambient occlusion darkens, and its reach, curve and bias.
-const OCCLUSION_STRENGTH: f32 = 1.0;
-const OCCLUSION_RADIUS: f32 = 1.8;
-const OCCLUSION_POWER: f32 = 2.2;
+const OCCLUSION_STRENGTH: f32 = 0.8;
+const OCCLUSION_RADIUS: f32 = 0.95;
+const OCCLUSION_POWER: f32 = 1.5;
 const OCCLUSION_BIAS: f32 = 0.04;
 
 // The atmosphere pass's uniform: the camera, the sky the game worked out, the

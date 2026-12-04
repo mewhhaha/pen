@@ -87,17 +87,61 @@ fn physical_sky_background(direction: vec3f, screen_uv: vec2f, with_clouds: bool
   return col;
 }
 
-// The ambient occlusion here, bilinearly upsampled and blurred over a centered
-// 2 x 2 half-res (= 4 x 4 full-res) tent filter to smooth the slice rotation noise.
-fn occlusion(pixel: vec2f) -> f32 {
-  let at = pixel / atmosphere.size.xy;
-  let ao_texel = 1.0 / max(vec2f(textureDimensions(occlusion_map, 0)), vec2f(1.0));
-  var total = 0.0;
-  for (var corner = 0; corner < 4; corner++) {
-    let offset = vec2f(select(-0.5, 0.5, (corner & 1) == 1), select(-0.5, 0.5, corner > 1));
-    total += textureSampleLevel(occlusion_map, occlusion_sampler, at + offset * ao_texel, 0.0).r;
+// Depth-aware bilateral upsample of the half-resolution occlusion map.
+// Each half-res AO texel was evaluated at `src_texel = min(vec2i((ao + 0.5) * scale), full_last)`,
+// so pairing `textureLoad(occlusion_map, coord, 0).r` with `scene_depth` at `src_texel`
+// smooths slice noise on continuous surfaces without bleeding dark halos across
+// object silhouettes.
+fn occlusion(pixel: vec2f, point: vec3f, direction: vec3f, camera: vec3f) -> f32 {
+  if (atmosphere.fog.w <= 0.0) {
+    return 1.0;
   }
-  return total * 0.25;
+  let ao_dims = vec2i(textureDimensions(occlusion_map, 0));
+  if (ao_dims.x <= 1 && ao_dims.y <= 1) {
+    return textureLoad(occlusion_map, vec2i(0), 0).r;
+  }
+  let full_size = max(atmosphere.size.xy, vec2f(1.0));
+  let full_last = vec2i(full_size) - vec2i(1);
+  let ao_size = vec2f(ao_dims);
+  let ao_last = ao_dims - vec2i(1);
+  let scale = full_size / ao_size;
+  let ao_pos = pixel / scale;
+  let center = vec2i(floor(ao_pos));
+  let cam_dist = length(point - camera);
+  let sigma_z = max(0.05, cam_dist * 0.01);
+  let inv_two_sigma2 = 0.5 / (sigma_z * sigma_z);
+
+  var sum = 0.0;
+  var weight_sum = 0.0;
+  var best_dz = 1e30;
+  var best_ao = 1.0;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let coord = clamp(center + vec2i(dx, dy), vec2i(0), ao_last);
+      let src_texel = min(vec2i((vec2f(coord) + vec2f(0.5)) * scale), full_last);
+      let depth = textureLoad(scene_depth, src_texel, 0);
+      if (${empty_cond}) {
+        continue;
+      }
+      let sample_ao = textureLoad(occlusion_map, coord, 0).r;
+      let sample_point = unproject(vec2f(src_texel) + vec2f(0.5), depth);
+      let dz = abs(dot(sample_point - point, direction));
+      if (dz < best_dz) {
+        best_dz = dz;
+        best_ao = sample_ao;
+      }
+      let d_ao = (vec2f(coord) + vec2f(0.5)) - ao_pos;
+      let w_spatial = exp(-dot(d_ao, d_ao) * 0.85);
+      let w_depth = exp(-(dz * dz) * inv_two_sigma2);
+      let w = w_spatial * w_depth;
+      sum += sample_ao * w;
+      weight_sum += w;
+    }
+  }
+  if (weight_sum > 1e-4) {
+    return sum / weight_sum;
+  }
+  return select(1.0, best_ao, best_dz < sigma_z * 3.0);
 }
 
 fn unproject(pixel: vec2f, depth: f32) -> vec3f {
@@ -148,9 +192,9 @@ fn mist_light(direction: vec3f, cloud_sh: f32) -> vec3f {
       return vec4f(color + empty * background, 1.0);
     }
   }
-  let surface = color / (1.0 - empty) *
-    mix(1.0, occlusion(position.xy), atmosphere.fog.w);
   let point = unproject(position.xy, nearest);
+  let surface = color / (1.0 - empty) *
+    mix(1.0, occlusion(position.xy, point, direction, camera), atmosphere.fog.w);
   let cloud_sh = cloud_shadow(point);
   // The mist between the eye and the surface: what the froxel volume holds up
   // to its reach, then the same medium analytically, in the colour of what the

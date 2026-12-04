@@ -283,6 +283,40 @@ fn gtao_darkens_concave_corners_and_ssgi_bleeds_red_floor_onto_white_wall() {
         }
     }
     assert!(darkest <= 3, "the middle of a sloped plane must stay unoccluded, maximum darkening: {darkest}");
+
+    // A foreground surface floating well in front of a background wall must not
+    // bleed a dark AO halo across the depth discontinuity onto either side of
+    // the silhouette.
+    f.draws = vec![
+        Draw {
+            mesh: 0,
+            material: 0,
+            transform: translate_scale(0.0, 0.0, -8.0, 4.0, 4.0, 1.0),
+            parameters: None,
+            extra: None,
+        },
+        Draw {
+            mesh: 0,
+            material: 0,
+            transform: translate_scale(-2.0, 0.0, -2.0, 0.5, 1.0, 1.0),
+            parameters: None,
+            extra: None,
+        },
+    ];
+    f.quality.occlusion = false;
+    renderer.submit(&f, &catalog, &mut target).unwrap();
+    let sil_no_ao = pixels(&device, &queue, &target.0);
+    f.quality.occlusion = true;
+    renderer.submit(&f, &catalog, &mut target).unwrap();
+    let sil_ao = pixels(&device, &queue, &target.0);
+    let mut max_halo = 0u8;
+    for y in 76..116 {
+        for x in 86..114 {
+            let at = y * 192 + x;
+            max_halo = max_halo.max(sil_no_ao[at][0].saturating_sub(sil_ao[at][0]));
+        }
+    }
+    assert!(max_halo <= 3, "disconnected foreground silhouette must not cast/bleed a dark AO halo: max_halo={max_halo}");
 }
 
 #[test]

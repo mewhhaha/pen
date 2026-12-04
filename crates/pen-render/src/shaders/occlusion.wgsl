@@ -61,16 +61,13 @@ fn gtao_arc_cs(theta: f32, gamma: f32, cos_g: f32, sin_g: f32) -> f32 {
   return 0.25 * (-cos(2.0 * theta - gamma) + cos_g + 2.0 * theta * sin_g);
 }
 
-// Rotate each pixel's horizon slices and offset their starts without a
-// repeating screen-space direction on broad surfaces.
+// Jimenez 2016 GTAO 4x4 spatial distribution: uniform angle and step phase
+// coverage across every 4x4 half-res block so the bilateral upsample cancels
+// slice noise without white-noise clumping.
 fn sample_jitter(pixel: vec2u) -> vec2f {
-  var bits = (pixel.x * 0x8da6b343u) ^ (pixel.y * 0xd8163841u);
-  bits ^= bits >> 16u;
-  bits *= 0x7feb352du;
-  bits ^= bits >> 15u;
-  bits *= 0x846ca68bu;
-  bits ^= bits >> 16u;
-  return vec2f(f32(bits & 65535u), f32(bits >> 16u)) / 65536.0;
+  let dir_idx = (((pixel.x + pixel.y) & 3u) << 2u) + (pixel.x & 3u);
+  let off_idx = (pixel.y - pixel.x) & 3u;
+  return vec2f((f32(dir_idx) + 0.5) / 16.0, (f32(off_idx) + 0.5) / 4.0);
 }
 
 @fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
@@ -105,17 +102,15 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
   }
 
   let radius = occlusion.settings.x;
-  let inv_radius = 1.0 / max(radius, 1e-6);
   let bias = occlusion.settings.z;
-  let max_r = radius * 1.5;
-  let max_r2 = max_r * max_r;
+  let max_r2 = radius * radius;
   let proj_scale = abs(occlusion.projection[1][1]) * 0.5 * occlusion.size.y;
-  let screen_radius = clamp(radius * proj_scale / max(-middle.z, 0.05), 2.0, 64.0);
+  let screen_radius = clamp(radius * proj_scale / max(-middle.z, 0.05), 2.0, 48.0);
 
   let jitter = sample_jitter(vec2u(position.xy));
 
-  let slices = 3;
-  let steps = 4;
+  let slices = 4;
+  let steps = 5;
   var visibility = 0.0;
   for (var s = 0; s < slices; s++) {
     let phi = (f32(s) + jitter.x) * (PI / f32(slices));
@@ -159,7 +154,7 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
         if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
-          let falloff = clamp((radius - dist) * inv_radius, 0.0, 1.0);
+          let falloff = smoothstep(radius, radius * 0.35, dist);
           let h = dot(delta, view_dir) * inv_dist;
           max_cos_pos = max(max_cos_pos, mix(-1.0, h, falloff));
         }
@@ -174,7 +169,7 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
         if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
-          let falloff = clamp((radius - dist) * inv_radius, 0.0, 1.0);
+          let falloff = smoothstep(radius, radius * 0.35, dist);
           let h = dot(delta, view_dir) * inv_dist;
           max_cos_neg = max(max_cos_neg, mix(-1.0, h, falloff));
         }

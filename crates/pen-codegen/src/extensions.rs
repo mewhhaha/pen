@@ -142,7 +142,7 @@ fn type_name(name: &str) -> bool {
 
 /// Squid's words, which name no field (squid-lang's grammar.baba), and `self`.
 const KEYWORDS: &str = "and as borrow break case cleanup code complete concurrent const copy data descriptor do effect else \
-                        entry ever exists false fn for forall fork freeze from func if import in infix infixl infixr is let many not of once \
+                        entry ever exists false fn for forall fork from func if import in infix infixl infixr is let many not of once \
                         or own pack panic region return row seal self shared then true type unique unpack use where with";
 
 /// A Squid value name: lowercase letters, digits and underscores, and not

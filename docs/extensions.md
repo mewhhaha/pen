@@ -60,12 +60,12 @@ which declare none, build as they did.
 With declarations, `pen codegen` writes `pen/extensions.sq` (and removes it
 once there are none):
 
-- `Event`, pen's events (`#Pen protocol.Event`) and the game's (`#Kick { x,
+- `Event`, pen's events (`$Pen protocol.Event`) and the game's (`$Kick { x,
   z }`), and `Input`, whose events are borrowed views; `decode_input_into` fills a
-  caller-owned `ResizeArray Event` and returns that borrowed input.
+  caller-owned `#[Event]` and returns that borrowed input.
 - For each section, its record type (`Score`), its tag (`score_tag`) and
   `append_score`, which appends its tag, payload length and record lanes to
-  a caller-owned `ResizeArray F32` extension packet.
+  a caller-owned `#[F32]` extension packet.
 The game supplies its own `execute` to `pen/program.run`, which owns the game's
 world and hands it to `execute` and back. During a frame it decodes the borrowed
 request, updates its world, fills draw/sound pools and writes the render packet
@@ -74,12 +74,11 @@ before appending extension framing and lanes.
 section directly as flat numeric lanes:
 
 ```squid
-const score = func (world: World) => return do:
-  let packet: ResizeArray F32 = #[protocol.extensions_marker, 1.0]
-  extensions.append_score #[$extensions.Score {
+func score (world: World): #[F32] =>
+  let packet = #[protocol.extensions_marker, 1.0]
+  return extensions.append_score #[$extensions.Score {
     bounces: world.bounces, speed: F32.sqrt (world.vx * world.vx + world.vz * world.vz),
   }] packet
-  return @storage.freeze packet
 ```
 
 The marker, section count, tag and lane count precede the two Score values.

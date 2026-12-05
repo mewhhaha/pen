@@ -23,11 +23,13 @@ impl Header {
 }
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+    let end = at.checked_add(2)?;
+    Some(u16::from_le_bytes(bytes.get(at..end)?.try_into().ok()?))
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+    let end = at.checked_add(4)?;
+    Some(u32::from_le_bytes(bytes.get(at..end)?.try_into().ok()?))
 }
 
 /// A RIFF WAVE file's `fmt ` and `data` chunks.
@@ -35,16 +37,22 @@ fn wav(bytes: &[u8]) -> Option<Header> {
     if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
         return None;
     }
-    let (mut at, mut format, mut data) = (12, None, None);
-    while let (Some(id), Some(size)) = (bytes.get(at..at + 4), u32_at(bytes, at + 4)) {
+    let (mut at, mut format, mut data): (usize, _, _) = (12, None, None);
+    while let (Some(id), Some(size)) =
+        (at.checked_add(4).and_then(|end| bytes.get(at..end)), at.checked_add(4).and_then(|pos| u32_at(bytes, pos)))
+    {
         let size = usize::try_from(size).ok()?;
+        let body = at.checked_add(8)?;
         match id {
-            b"fmt " => format = Some((u16_at(bytes, at + 10)?, u32_at(bytes, at + 12)?, u16_at(bytes, at + 20)?)),
+            b"fmt " => format = Some((u16_at(bytes, at.checked_add(10)?)?, u32_at(bytes, at.checked_add(12)?)?, u16_at(bytes, at.checked_add(20)?)?)),
             // A data chunk may claim more than the file holds.
-            b"data" => data = Some(size.min(bytes.len().saturating_sub(at + 8))),
+            b"data" => data = Some(size.min(bytes.len().saturating_sub(body))),
             _ => {}
         }
-        at += 8 + size + size % 2;
+        let Some(next) = body.checked_add(size).and_then(|end| end.checked_add(size % 2)) else {
+            break;
+        };
+        at = next;
     }
     let ((channels, rate, block), data) = (format?, data?);
     (block > 0 && rate > 0).then(|| Header { frames: (data / usize::from(block)) as u64, rate, channels })
@@ -55,19 +63,24 @@ fn opus(bytes: &[u8]) -> Option<Header> {
     if bytes.get(..4)? != b"OggS" {
         return None;
     }
-    let (mut at, mut head, mut granule) = (0, None, None);
-    while let Some(page) = bytes.get(at..at + 27).filter(|page| page.starts_with(b"OggS")) {
+    let (mut at, mut head, mut granule): (usize, _, _) = (0, None, None);
+    while let Some(page) = at.checked_add(27).and_then(|end| bytes.get(at..end)).filter(|page| page.starts_with(b"OggS")) {
         let segments = usize::from(page[26]);
-        let table = bytes.get(at + 27..at + 27 + segments)?;
-        let body = at + 27 + segments;
-        if head.is_none() && bytes.get(body..body + 8) == Some(b"OpusHead") {
-            head = Some((u16::from(*bytes.get(body + 9)?), u16_at(bytes, body + 10)?));
+        let table_start = at.checked_add(27)?;
+        let body = table_start.checked_add(segments)?;
+        let table = bytes.get(table_start..body)?;
+        if head.is_none() && body.checked_add(8).and_then(|end| bytes.get(body..end)) == Some(b"OpusHead") {
+            head = Some((u16::from(*bytes.get(body.checked_add(9)?)?), u16_at(bytes, body.checked_add(10)?)?));
         }
         let position = u64::from_le_bytes(page[6..14].try_into().ok()?);
         if position != u64::MAX {
             granule = Some(position);
         }
-        at = body + table.iter().map(|&size| usize::from(size)).sum::<usize>();
+        let payload = table.iter().try_fold(0usize, |acc, &size| acc.checked_add(usize::from(size)))?;
+        let Some(next) = body.checked_add(payload) else {
+            break;
+        };
+        at = next;
     }
     let (channels, pre_skip) = head?;
     Some(Header { frames: granule?.checked_sub(u64::from(pre_skip))?, rate: 48_000, channels })
@@ -116,6 +129,11 @@ mod tests {
         // A data chunk claiming more than the file holds is as long as it is.
         let mut cut = wav_bytes(48_000, 1, 100, false);
         cut.truncate(cut.len() - 50);
+        // A malformed chunk size at u32::MAX must not overflow or loop forever on 32-bit targets.
+        let mut huge = b"RIFF\0\0\0\0WAVEJUNK\xff\xff\xff\xff".to_vec();
+        assert_eq!(super::header(&huge), None);
+        huge.extend_from_slice(b"data\xff\xff\xff\xff");
+        assert_eq!(super::header(&huge), None);
         assert_eq!(super::header(&cut).unwrap().frames, 75);
         assert_eq!(super::header(b"not a clip"), None);
     }

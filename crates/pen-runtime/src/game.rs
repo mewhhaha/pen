@@ -242,7 +242,13 @@ async fn restore<B: Backend>(
     let Some(migration) = adapter.migrate(state, &answer)? else { return Ok(adapter.report(&answer)) };
     validate_state(migration.state())?;
     let mut fresh = open_game(engine, module).await?;
-    let answer = state_request(&mut fresh, Operation::Restore, migration.state()).await?;
+    let answer = match state_request(&mut fresh, Operation::Restore, migration.state()).await {
+        Ok(answer) => answer,
+        Err(error) => {
+            fresh.program.close().await;
+            return Err(error);
+        }
+    };
     let mut replaced = std::mem::replace(game, fresh);
     replaced.program.close().await;
     Ok(migration.report(&answer))
@@ -484,26 +490,37 @@ impl<B: Backend> GameRuntime<B> {
         commit: bool,
     ) -> Result<(RenderFrame, Option<String>)> {
         let mut candidate = open_game(&self.engine, &self.module).await?;
-        let mut answer = restore(&self.engine, &self.module, &mut candidate, state, host).await?;
-        if let Some(scene) = scene {
-            let response = state_request(&mut candidate, Operation::LoadScene, scene).await?;
-            answer = host.state_adapter().report(&response);
-        }
-        let rendered = evaluate(&mut candidate, &self.catalog, host).await?;
-        if show {
-            host.render(&rendered, &self.catalog)?;
-        }
-        if commit {
-            candidate.accept();
-        } else {
-            // Version 2 has no implicit candidate rollback. Netplay/time travel
-            // require an explicit second Restore so the next input begins at
-            // exactly the checkpoint, without the validation frame's mutations.
-            restore(&self.engine, &self.module, &mut candidate, state, host).await?;
+        let prepared: Result<(RenderFrame, Option<String>)> = async {
+            let mut answer = restore(&self.engine, &self.module, &mut candidate, state, host).await?;
             if let Some(scene) = scene {
-                state_request(&mut candidate, Operation::LoadScene, scene).await?;
+                let response = state_request(&mut candidate, Operation::LoadScene, scene).await?;
+                answer = host.state_adapter().report(&response);
             }
+            let rendered = evaluate(&mut candidate, &self.catalog, host).await?;
+            if show {
+                host.render(&rendered, &self.catalog)?;
+            }
+            if commit {
+                candidate.accept();
+            } else {
+                // Version 2 has no implicit candidate rollback. Netplay/time travel
+                // require an explicit second Restore so the next input begins at
+                // exactly the checkpoint, without the validation frame's mutations.
+                restore(&self.engine, &self.module, &mut candidate, state, host).await?;
+                if let Some(scene) = scene {
+                    state_request(&mut candidate, Operation::LoadScene, scene).await?;
+                }
+            }
+            Ok((rendered, answer))
         }
+        .await;
+        let (rendered, answer) = match prepared {
+            Ok(result) => result,
+            Err(error) => {
+                candidate.program.close().await;
+                return Err(error);
+            }
+        };
         let mut previous = std::mem::replace(&mut self.active, candidate);
         self.poisoned = false;
         self.snapshot = None;
@@ -650,6 +667,7 @@ impl<B: Backend> GameRuntime<B> {
             host.state_adapter().validate()?;
             let mut prepared = open_game(&self.engine, &module).await?;
             if prepared.schema != self.active.schema {
+                prepared.program.close().await;
                 host.report(
                     "Squid reload: the state schema changed; restart the application to initialize the new state",
                 );
@@ -657,10 +675,21 @@ impl<B: Backend> GameRuntime<B> {
             }
             // The new build keeps what it can of each saved section and says
             // what it migrated or started over.
-            let state = state_request(&mut self.active, Operation::Snapshot, &[]).await?;
-            let restored = restore(&self.engine, &module, &mut prepared, &state, host).await?;
-            let rendered = evaluate(&mut prepared, &catalog, host).await?;
-            host.render(&rendered, &catalog)?;
+            let attempt: Result<(Option<String>, RenderFrame)> = async {
+                let state = state_request(&mut self.active, Operation::Snapshot, &[]).await?;
+                let restored = restore(&self.engine, &module, &mut prepared, &state, host).await?;
+                let rendered = evaluate(&mut prepared, &catalog, host).await?;
+                host.render(&rendered, &catalog)?;
+                Ok((restored, rendered))
+            }
+            .await;
+            let (restored, rendered) = match attempt {
+                Ok(result) => result,
+                Err(error) => {
+                    prepared.program.close().await;
+                    return Err(error);
+                }
+            };
             prepared.accept();
             let mut previous = std::mem::replace(&mut self.active, prepared);
             self.poisoned = false;
@@ -758,7 +787,10 @@ impl<B: Backend> GameRuntime<B> {
             bail!("the state schema changed since that moment; it cannot be restored");
         }
         let mut candidate = open_game(&self.engine, &self.module).await?;
-        restore(&self.engine, &self.module, &mut candidate, &moment.saved.state, host).await?;
+        if let Err(error) = restore(&self.engine, &self.module, &mut candidate, &moment.saved.state, host).await {
+            candidate.program.close().await;
+            return Err(error);
+        }
         let mut previous = std::mem::replace(&mut self.active, candidate);
         self.poisoned = false;
         self.snapshot = None;

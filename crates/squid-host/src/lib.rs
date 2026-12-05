@@ -2096,10 +2096,14 @@ fn invoke_callback_body(
             None if caller.data().has_guest_memory => caller.data().limiter.bytes,
             None => 0,
         };
-        let counters = std::mem::take(&mut caller.data_mut().counters);
-        let values = counters.iter().map(|global| counter(global.get(&mut caller)).map_or(0, u64::from));
-        probe.called_host(memory, values);
-        caller.data_mut().counters = counters;
+        if probe.wants_counters() {
+            let counters = std::mem::take(&mut caller.data_mut().counters);
+            let values = counters.iter().map(|global| counter(global.get(&mut caller)).map_or(0, u64::from));
+            probe.called_host(memory, values);
+            caller.data_mut().counters = counters;
+        } else {
+            probe.called_host(memory, std::iter::empty());
+        }
     }
     let mut callback = caller
         .data_mut()

@@ -70,8 +70,10 @@ pub fn component(engine: &Engine, bytes: &[u8]) -> Result<Component> {
     let component = Component::from_binary(engine, bytes)?;
     // A cache that cannot be written only costs the next launch a compile.
     let _ = (|| -> Result<()> {
+        static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         std::fs::create_dir_all(path.parent().expect("in components/"))?;
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+        let seq = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temporary = path.with_extension(format!("{}.{seq}.tmp", std::process::id()));
         std::fs::write(&temporary, component.serialize()?)?;
         std::fs::rename(&temporary, &path)?;
         Ok(())

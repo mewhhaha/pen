@@ -249,7 +249,7 @@ impl Tracing {
 
     pub(crate) fn counts(&self, mut store: impl AsContextMut<Data = State>) -> Counts {
         let Some(globals) = self.globals else { return Counts::default() };
-        let mut get = |global: Global| global.get(&mut store).i64().unwrap().cast_unsigned();
+        let mut get = |global: Global| global.get(&mut store).i64().map_or(0, i64::cast_unsigned);
         Counts { bytes: get(globals[0]), allocations: get(globals[1]) }
     }
 

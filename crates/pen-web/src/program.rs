@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use anyhow::{Result, anyhow, ensure};
 use js_sys::{Float32Array, Promise, Reflect, Uint8Array};
+use pen_runtime::abi::{TrapKind, TrapMetadata};
 use pen_runtime::program::{self, Backend, Operation, Program};
 use pen_runtime::symbols::{Symbols, js_frames};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -31,15 +32,35 @@ pub fn error(value: JsValue) -> anyhow::Error {
     anyhow!("{:?}", value)
 }
 
-/// A guest's failure as an error: the exception's message, and the Wasm
-/// frames of its stack described by the module's symbols.
-fn failure(value: JsValue, symbols: &Symbols) -> anyhow::Error {
+fn format_trap(meta: &TrapMetadata) -> String {
+    match meta.kind {
+        TrapKind::Panic if !meta.message.is_empty() => format!("panic: {}", meta.message),
+        TrapKind::Panic => "panic".to_owned(),
+        TrapKind::Bounds if !meta.message.is_empty() => format!("index out of bounds: {}", meta.message),
+        TrapKind::Bounds => "index out of bounds".to_owned(),
+        TrapKind::Unreachable if !meta.message.is_empty() => format!("unreachable: {}", meta.message),
+        TrapKind::Unreachable => "unreachable".to_owned(),
+    }
+}
+
+/// A guest's failure as an error: the exception's message, structured `squid:traps`
+/// provenance if recorded, and the Wasm frames of its stack described by the
+/// module's symbols.
+fn failure(value: JsValue, symbols: &Symbols, traps: &[TrapMetadata]) -> anyhow::Error {
     let stack = Reflect::get(&value, &"stack".into()).ok().and_then(|stack| stack.as_string());
+    let trap_id = Reflect::get(&value, &"trapId".into())
+        .ok()
+        .and_then(|id| id.as_f64())
+        .filter(|id| id.is_finite() && *id >= 1.0 && *id <= f64::from(u32::MAX))
+        .map(|id| id as u32);
     let frames = stack.as_deref().map(js_frames).unwrap_or_default();
-    let error = match value.dyn_ref::<js_sys::Error>() {
+    let mut error = match value.dyn_ref::<js_sys::Error>() {
         Some(exception) => anyhow!("{}", String::from(exception.to_string())),
         None => error(value),
     };
+    if let Some(meta) = trap_id.and_then(|id| traps.get((id - 1) as usize)) {
+        error = error.context(format_trap(meta));
+    }
     if frames.is_empty() { error } else { error.context(symbols.backtrace(&frames)) }
 }
 
@@ -56,8 +77,18 @@ pub struct BrowserProgram {
     answered: Option<Instant>,
     failure: Option<String>,
     symbols: Rc<Symbols>,
+    traps: Rc<Vec<TrapMetadata>>,
     request_buf: Vec<f32>,
     spare_response: Vec<f32>,
+}
+
+impl Drop for BrowserProgram {
+    fn drop(&mut self) {
+        if !self.stopping {
+            self.stopping = true;
+            let _ = self.guest.close();
+        }
+    }
 }
 
 impl Backend for BrowserBackend {
@@ -74,13 +105,27 @@ impl Backend for BrowserBackend {
         );
         abi.check_game()?;
         let symbols = Rc::new(Symbols::read(module));
+        let traps = Rc::new(abi.traps);
         let value = open_guest(Uint8Array::from(module.as_slice()), abi.ownership)
             .await
-            .map_err(|value| failure(value, &symbols))?;
-        let description = Float32Array::new(&Reflect::get(&value, &"description".into()).map_err(error)?).to_vec();
-        let (schema, scenes) = program::handshake(&description)?;
+            .map_err(|value| failure(value, &symbols, &traps))?;
+        let guest: Guest = value.unchecked_into();
+        let description = match Reflect::get(&guest, &"description".into()) {
+            Ok(desc) => Float32Array::new(&desc).to_vec(),
+            Err(err) => {
+                let _ = JsFuture::from(guest.close()).await;
+                return Err(error(err));
+            }
+        };
+        let (schema, scenes) = match program::handshake(&description) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                let _ = JsFuture::from(guest.close()).await;
+                return Err(err);
+            }
+        };
         Ok(BrowserProgram {
-            guest: value.unchecked_into(),
+            guest,
             schema,
             scenes,
             published: true,
@@ -89,6 +134,7 @@ impl Backend for BrowserBackend {
             answered: None,
             failure: None,
             symbols,
+            traps,
             request_buf: Vec::new(),
             spare_response: Vec::new(),
         })
@@ -118,7 +164,7 @@ impl Program for BrowserProgram {
     async fn response(&mut self) -> Result<program::Response> {
         let (operation, promise) =
             self.pending.take().ok_or_else(|| anyhow!("game program has no request in flight"))?;
-        let result = JsFuture::from(promise).await.map_err(|value| failure(value, &self.symbols));
+        let result = JsFuture::from(promise).await.map_err(|value| failure(value, &self.symbols, &self.traps));
         self.answered = Some(Instant::now());
         match result {
             Ok(value) => {

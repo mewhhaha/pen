@@ -112,6 +112,29 @@ async function runSuspending(exports, arena, simple, ownership, capability, stop
   }
 }
 
+// Runtime trap site word written by ABI 8 guests right before trapping
+// (`pen_runtime::abi::TRAP_SITE_OFFSET`).
+const TRAP_SITE_OFFSET = 772;
+
+function clearTrapSite(arena) {
+  if (arena?.memory && arena.memory.buffer.byteLength >= TRAP_SITE_OFFSET + 4) {
+    new DataView(arena.memory.buffer).setUint32(TRAP_SITE_OFFSET, 0, true);
+  }
+}
+
+function readTrapSite(arena) {
+  if (arena?.memory && arena.memory.buffer.byteLength >= TRAP_SITE_OFFSET + 4) {
+    return new DataView(arena.memory.buffer).getUint32(TRAP_SITE_OFFSET, true);
+  }
+  return 0;
+}
+
+function attachTrap(error, arena) {
+  const trapId = readTrapSite(arena);
+  if (trapId && error && typeof error === 'object') error.trapId = trapId;
+  return error;
+}
+
 // The guest's arrays: the packet at `pointer` copied out, and `values`
 // written into a new one, whose address is returned.
 function arrays(arena) {
@@ -129,6 +152,7 @@ function arrays(arena) {
       return new Float32Array(arena.memory.buffer, address + 4, length).slice();
     },
     write(values) {
+      if (values.length > 0x3ffffffe) throw new Error('array too large for guest arena');
       const target = range(arena.allocate((values.length + 1) * 4), values.length);
       new DataView(arena.memory.buffer).setUint32(target, values.length, true);
       new Float32Array(arena.memory.buffer, target + 4, values.length).set(values);
@@ -148,7 +172,9 @@ async function openSuspending(module, ownership) {
     const packet = guest.read(pointer);
     incoming = Promise.withResolvers();
     response.resolve(packet);
-    return guest.write(await incoming.promise);
+    const reply = await incoming.promise;
+    clearTrapSite(arena);
+    return guest.write(reply);
   };
   const exchange = new WebAssembly.Suspending(async (reference, pointer) => {
     if (reference !== capability) throw new Error('stale guest capability');
@@ -157,24 +183,32 @@ async function openSuspending(module, ownership) {
   const simpleExchange = new WebAssembly.Suspending(async pointer => exchangePacket(pointer));
   const { exports, arena, simple } = await instantiate(module, ownership, exchange, simpleExchange);
   guest = arrays(arena);
+  clearTrapSite(arena);
   if (ownership) exports['squid:ownership_enter']();
   arena.reset?.(0);
   const done = runSuspending(exports, arena, simple, ownership, capability, () => stopping);
-  void done.catch(error => { failure = error; response.reject(error); });
+  void done.catch(error => { failure = attachTrap(error, arena); response.reject(failure); });
   const description = await response.promise;
   return {
     description,
     memoryBytes() { return arena.memory.buffer.byteLength; },
     next(values) {
       if (failure) return Promise.reject(failure);
+      const pending = incoming;
+      if (!pending) return Promise.reject(new Error('game program already has a request in flight'));
+      incoming = undefined;
       response = Promise.withResolvers();
-      incoming.resolve(values);
+      pending.resolve(values);
       return response.promise;
     },
     async close() {
       if (stopping) return;
       stopping = true;
-      if (!failure) incoming.resolve(new Float32Array([0, 0]));
+      if (!failure && incoming) {
+        const pending = incoming;
+        incoming = undefined;
+        pending.resolve(new Float32Array([0, 0]));
+      }
       try { await done; } catch { /* Rust reports the failed request. */ }
       // Idle teardown, as Squid's adapter disposes of an instance: the module
       // releases its roots now rather than whenever the instance is collected.
@@ -236,7 +270,9 @@ async function openWorker(bytes, ownership) {
     } else if (message.more) {
       send();
     } else if (message.failure !== undefined) {
-      fail(new Error(message.failure));
+      const err = new Error(message.failure);
+      if (message.trapId) err.trapId = message.trapId;
+      fail(err);
     } else if (message.closed !== undefined) {
       closed.resolve(message.closed);
     }
@@ -305,7 +341,11 @@ function serveWorker() {
       }
       return values;
     };
-    const simpleExchange = pointer => guest.write(exchangeValues(guest.read(pointer), arena.memory.buffer.byteLength));
+    const simpleExchange = pointer => {
+      const reply = exchangeValues(guest.read(pointer), arena.memory.buffer.byteLength);
+      clearTrapSite(arena);
+      return guest.write(reply);
+    };
     const exchange = (reference, pointer) => {
       if (reference !== capability) throw new Error('stale guest capability');
       return simpleExchange(pointer);
@@ -321,6 +361,7 @@ function serveWorker() {
       } else {
         ({ exports, arena, simple } = await instantiate(module, ownership, exchange, simpleExchange));
         guest = arrays(arena);
+        clearTrapSite(arena);
         if (ownership) exports['squid:ownership_enter']();
         arena.reset?.(0);
         let invocationOutcome = 1;
@@ -343,7 +384,10 @@ function serveWorker() {
       if (!Atomics.load(signals, STOPPING)) throw new Error('game main returned before shutdown');
     } catch (error) {
       if (!Atomics.load(signals, STOPPING)) {
-        postMessage({ failure: error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ''}` : String(error) });
+        postMessage({
+          failure: error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ''}` : String(error),
+          trapId: readTrapSite(arena),
+        });
         return;
       }
       outcome = 1;
@@ -354,7 +398,7 @@ function serveWorker() {
     }
     // Idle teardown, as Squid's adapter disposes of an instance: the module
     // releases its roots now rather than whenever the instance is collected.
-    if (ownership) {
+    if (ownership && exports) {
       exports['squid:ownership_leave'](2);
       arena.reset?.(0);
     }

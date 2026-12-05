@@ -1491,8 +1491,16 @@ impl AotGuest {
                         let rc = unsafe { (lib.syms.call_allocate)(handle, bytes, &mut ptr_out, &mut trap_code) };
                         match rc {
                             0 => Ok(ptr_out),
-                            1 => Err(lib.trap_error(trap_code)),
+                            1 => {
+                                if is_oom_trap_code(trap_code) {
+                                    self.saw_oom = true;
+                                }
+                                Err(lib.trap_error(trap_code))
+                            }
                             2 => {
+                                if is_oom_trap_code(trap_code) {
+                                    self.saw_oom = true;
+                                }
                                 alloc_host_err = true;
                                 Err(lib.trap_error(trap_code))
                             }
@@ -1567,8 +1575,18 @@ impl AotGuest {
                     self.last_reclaimed_owners = Some(released.cast_unsigned());
                     Ok(())
                 }
-                1 => Err(self.lib.trap_error(trap_code)),
-                2 => Err(self.take_pending_error().unwrap_or_else(|| self.lib.trap_error(trap_code))),
+                1 => {
+                    if is_oom_trap_code(trap_code) {
+                        self.saw_oom = true;
+                    }
+                    Err(self.lib.trap_error(trap_code))
+                }
+                2 => {
+                    if is_oom_trap_code(trap_code) {
+                        self.saw_oom = true;
+                    }
+                    Err(self.take_pending_error().unwrap_or_else(|| self.lib.trap_error(trap_code)))
+                }
                 _ => bail!("invalid_abi: missing squid:finish_invocation"),
             }
         } else {

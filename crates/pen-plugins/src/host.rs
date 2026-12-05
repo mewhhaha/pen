@@ -264,19 +264,31 @@ impl ChildProcess {
             .spawn()
             .with_context(|| format!("starting {}", program.display()))?;
         let (sender, output) = channel();
-        let mut stdout = child.stdout.take().context("no standard output")?;
-        std::thread::Builder::new().name("pen-plugin-output".into()).spawn(move || {
+        let Some(mut stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("no standard output");
+        };
+        if let Err(err) = std::thread::Builder::new().name("pen-plugin-output".into()).spawn(move || {
             let mut buffer = vec![0; 64 * 1024];
             while let Ok(count) = stdout.read(&mut buffer) {
                 if count == 0 || sender.send(buffer[..count].to_vec()).is_err() {
                     break;
                 }
             }
-        })?;
+        }) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err.into());
+        }
         let errors = Arc::new(Mutex::new(String::new()));
-        let mut stderr = child.stderr.take().context("no standard error")?;
+        let Some(mut stderr) = child.stderr.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("no standard error");
+        };
         let tail = errors.clone();
-        let reading_errors = std::thread::Builder::new().name("pen-plugin-errors".into()).spawn(move || {
+        let reading_errors = match std::thread::Builder::new().name("pen-plugin-errors".into()).spawn(move || {
             let mut buffer = vec![0; 8 * 1024];
             while let Ok(count) = stderr.read(&mut buffer) {
                 if count == 0 {
@@ -292,7 +304,14 @@ impl ChildProcess {
                     tail.drain(..cut);
                 }
             }
-        })?;
+        }) {
+            Ok(handle) => handle,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err.into());
+            }
+        };
         let input = child.stdin.take();
         Ok(ChildProcess { child, input, output, pending: Vec::new(), errors, reading_errors: Some(reading_errors) })
     }

@@ -161,26 +161,30 @@ impl Profile {
     /// engine that does not check its epoch (only [`crate::dev_engine`]
     /// does) are never sampled.
     pub fn start(self: &Arc<Profile>, engine: &Engine) -> Result<()> {
-        self.sampling.store(true, Ordering::Relaxed);
-        if self.ticking.swap(true, Ordering::Relaxed) {
+        self.sampling.store(true, Ordering::SeqCst);
+        if self.ticking.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
         let (profile, engine) = (Arc::downgrade(self), engine.weak());
         let ticker = move || {
-            let ticks = |profile: &Weak<Profile>| profile.upgrade().filter(|profile| profile.sampling());
-            while let Some(sampling) = ticks(&profile) {
-                let Some(engine) = engine.upgrade() else { break };
-                engine.increment_epoch();
-                drop((engine, sampling));
-                std::thread::sleep(SAMPLE_EVERY);
-            }
-            if let Some(profile) = profile.upgrade() {
-                profile.ticking.store(false, Ordering::Relaxed);
+            let ticks = |profile: &Weak<Profile>| profile.upgrade().filter(|profile| profile.sampling.load(Ordering::SeqCst));
+            loop {
+                while let Some(sampling) = ticks(&profile) {
+                    let Some(engine) = engine.upgrade() else { break };
+                    engine.increment_epoch();
+                    drop((engine, sampling));
+                    std::thread::sleep(SAMPLE_EVERY);
+                }
+                let Some(p) = profile.upgrade() else { break };
+                p.ticking.store(false, Ordering::SeqCst);
+                if !p.sampling.load(Ordering::SeqCst) || p.ticking.swap(true, Ordering::SeqCst) {
+                    break;
+                }
             }
         };
         if let Err(error) = std::thread::Builder::new().name("squid-profile".into()).spawn(ticker) {
-            self.ticking.store(false, Ordering::Relaxed);
-            self.sampling.store(false, Ordering::Relaxed);
+            self.ticking.store(false, Ordering::SeqCst);
+            self.sampling.store(false, Ordering::SeqCst);
             return Err(error.into());
         }
         Ok(())
@@ -188,7 +192,7 @@ impl Profile {
 
     /// Stops sampling; what it has stays.
     pub fn stop(&self) {
-        self.sampling.store(false, Ordering::Relaxed);
+        self.sampling.store(false, Ordering::SeqCst);
     }
 
     /// Forgets its samples.

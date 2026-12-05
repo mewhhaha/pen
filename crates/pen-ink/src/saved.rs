@@ -159,6 +159,11 @@ impl SavedType {
             let mut found = None;
             for saved in old {
                 if saved.name == field.name || field.was.as_deref() == Some(saved.name.as_str()) {
+                    ensure!(
+                        found.is_none(),
+                        "field {} in version {to} matches multiple fields in version {from}",
+                        field.name
+                    );
                     found = Some((start, saved.lanes));
                 }
                 start += saved.lanes;

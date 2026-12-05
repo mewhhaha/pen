@@ -33,7 +33,12 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   if (request.mode === 'navigate' && url.searchParams.has('dev')) return;
-  const path = decodeURIComponent(url.pathname.slice(scope.pathname.length)) || 'index.html';
+  let path;
+  try {
+    path = decodeURIComponent(url.pathname.slice(scope.pathname.length)) || 'index.html';
+  } catch {
+    return;
+  }
   if (!Object.hasOwn(EXPORT.files, path)) return;
   event.respondWith(answer(event, path));
 });
@@ -52,6 +57,8 @@ async function answer(event, path) {
 
 // Whether the host serves `.br` files Brotli-encoded (a promise): the first
 // one asked for tells, and a host that does not wastes only that download.
+// Transient network failures return `null` so the next request retries instead
+// of permanently disabling Brotli for the lifetime of the service worker.
 let decodes;
 
 async function download(path) {
@@ -59,10 +66,18 @@ async function download(path) {
     let response;
     if (!decodes) {
       const first = brotli(path);
-      decodes = first.then(Boolean);
-      response = await first;
+      decodes = first.then(result => {
+        if (result === null) {
+          decodes = undefined;
+          return false;
+        }
+        return Boolean(result);
+      });
+      const result = await first;
+      if (result) response = result;
     } else if (await decodes) {
-      response = await brotli(path);
+      const result = await brotli(path);
+      if (result) response = result;
     }
     if (response) return response;
   }
@@ -70,9 +85,12 @@ async function download(path) {
 }
 
 // The file from its Brotli copy, if the host decoded that as it served it.
+// Returns `null` on network failure (retryable), `undefined` if host did not
+// serve a Brotli-encoded 200 response.
 async function brotli(path) {
-  const response = await fetch(new URL(`${path}.br`, scope), { cache: 'no-cache' }).catch(() => undefined);
-  if (response?.status !== 200 || !/\bbr\b/.test(response.headers.get('content-encoding') ?? '')) return undefined;
+  const response = await fetch(new URL(`${path}.br`, scope), { cache: 'no-cache' }).catch(() => null);
+  if (response === null) return null;
+  if (response.status !== 200 || !/\bbr\b/.test(response.headers.get('content-encoding') ?? '')) return undefined;
   // The browser has decoded it: it goes on as the file itself.
   return new Response(response.body, { headers: { 'Content-Type': type(path) } });
 }

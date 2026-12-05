@@ -34,7 +34,7 @@ pub struct Audio {
     master: Option<GainNode>,
     buses: Vec<GainNode>,
     clips: Rc<RefCell<HashMap<u32, AudioBuffer>>>,
-    loading: HashSet<u32>,
+    loading: Rc<RefCell<HashSet<u32>>>,
     voices: HashMap<u32, Playing>,
     failed: bool,
 }
@@ -48,7 +48,7 @@ impl Audio {
             master: None,
             buses: Vec::new(),
             clips: Rc::new(RefCell::new(HashMap::new())),
-            loading: HashSet::new(),
+            loading: Rc::new(RefCell::new(HashSet::new())),
             voices: HashMap::new(),
             failed: false,
         }
@@ -99,12 +99,16 @@ impl Audio {
     }
 
     fn load(&mut self, id: u32, catalog: &Catalog) {
-        if self.clips.borrow().contains_key(&id) || !self.loading.insert(id) {
+        if self.clips.borrow().contains_key(&id) || !self.loading.borrow_mut().insert(id) {
             return;
         }
-        let Some(context) = self.context.clone() else { return };
+        let Some(context) = self.context.clone() else {
+            self.loading.borrow_mut().remove(&id);
+            return;
+        };
         let path = format!("{}/{}", self.assets, catalog.sound(id));
         let clips = self.clips.clone();
+        let loading = self.loading.clone();
         spawn_local(async move {
             let decoded: Result<AudioBuffer> = async {
                 let bytes = crate::fetch(&path).await?;
@@ -127,8 +131,13 @@ impl Audio {
                 Ok(JsFuture::from(promise).await.map_err(error)?.unchecked_into())
             }
             .await;
-            if let Ok(buf) = decoded {
-                clips.borrow_mut().insert(id, buf);
+            match decoded {
+                Ok(buf) => {
+                    clips.borrow_mut().insert(id, buf);
+                }
+                Err(_) => {
+                    loading.borrow_mut().remove(&id);
+                }
             }
         });
     }
@@ -136,11 +145,11 @@ impl Audio {
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub fn reload(&mut self) {
         self.clips.borrow_mut().clear();
-        self.loading.clear();
+        self.loading.borrow_mut().clear();
     }
 
     pub async fn submit(&mut self, frame: &RenderFrame, catalog: &Catalog) {
-        if frame.sounds.is_empty() && frame.voices.is_empty() && self.voices.is_empty() {
+        if frame.sounds.is_empty() && frame.voices.is_empty() && self.voices.is_empty() && self.context.is_none() {
             return;
         }
         let Some(ctx) = self.ensure_context() else { return };
@@ -151,12 +160,17 @@ impl Audio {
             self.load(id, catalog);
         }
 
-        // Update bus volumes.
-        for (index, bus) in frame.buses.iter().enumerate() {
-            if let Ok(bus_id) = u32::try_from(index)
-                && let Some(node) = self.bus_node(bus_id)
-            {
-                node.gain().set_value(bus.gain.max(0.0));
+        // Update bus volumes, resetting omitted buses back to unity gain.
+        let total_buses = self.buses.len().max(frame.buses.len().saturating_sub(1));
+        if let Some(master) = &self.master {
+            let gain = frame.buses.first().map_or(1.0, |b| b.gain.max(0.0));
+            master.gain().set_value(gain);
+        }
+        for slot in 0..total_buses {
+            let bus_id = (slot + 1) as u32;
+            if let Some(node) = self.bus_node(bus_id) {
+                let gain = frame.buses.get(slot + 1).map_or(1.0, |b| b.gain.max(0.0));
+                node.gain().set_value(gain);
             }
         }
 

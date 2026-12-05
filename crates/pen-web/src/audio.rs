@@ -501,7 +501,13 @@ impl Audio {
     }
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub fn reload(&mut self) {
-        self.clips.borrow_mut().clear();
+        let mut clips = self.clips.borrow_mut();
+        for loaded in clips.values() {
+            if let Loaded::Streamed { url, .. } = loaded {
+                let _ = Url::revoke_object_url(url);
+            }
+        }
+        clips.clear();
         self.loading.clear();
     }
     fn ensure_bus(&mut self, index: usize) -> Result<()> {

@@ -1296,7 +1296,23 @@ impl WebHostPlan {
             }
             // Standard RenderFrame header passes (deferred into shaders/*.wgsl so browsers only
             // fetch them if activated; authors can drop any via `pen.json` or `--web-features`).
-            features.extend(["render-oit", "render-atmosphere", "render-pbr-decals", "render-post-fx"]);
+            // Keep in parity with WEB_COMPACT_FEATURES so source checkouts don't silently drop
+            // active RenderFrame passes compared to prebuilt compact hosts.
+            features.extend([
+                "render-oit",
+                "render-atmosphere",
+                "render-volume",
+                "render-ssgi",
+                "render-subsurface",
+                "render-taa",
+                "render-dof",
+                "render-area-lights",
+                "render-decals",
+                "render-pbr-decals",
+                "render-particles-cpu",
+                "render-gpu-culling",
+                "render-post-fx",
+            ]);
         }
 
         Ok(Self { structured_js, kernels_js, features })
@@ -1398,7 +1414,7 @@ fn tailored_web_cache_dir(features: &str) -> Result<Option<PathBuf>> {
         hash_file(&mut hash, &repo, &lock)?;
     }
     hash_tree(&mut hash, &repo, &repo.join("crates/pen-web"), &["pkg", "tests", "target"])?;
-    for crate_name in ["pen-render", "pen-runtime", "pen-protocol", "pen-simulation"] {
+    for crate_name in ["pen-render", "pen-runtime", "pen-protocol", "pen-simulation", "pen-ink", "pen-texture"] {
         let crate_dir = repo.join("crates").join(crate_name);
         for file in ["Cargo.toml", "build.rs"] {
             let path = crate_dir.join(file);

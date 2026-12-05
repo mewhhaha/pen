@@ -4,7 +4,7 @@ use std::collections::BinaryHeap;
 /// The shortest path from `start` to `goal` over `open` cells, `columns` to a
 /// row, start and goal included; None when there is none.
 pub fn find(columns: usize, open: &[bool], start: usize, goal: usize) -> Option<Vec<usize>> {
-    if columns == 0 || start >= open.len() || goal >= open.len() || !open[start] || !open[goal] {
+    if columns == 0 || !open.len().is_multiple_of(columns) || start >= open.len() || goal >= open.len() || !open[start] || !open[goal] {
         return None;
     }
     let rows = open.len() / columns;
@@ -81,5 +81,6 @@ mod tests {
         let (columns, open) = grid(&[".#.", ".#.", ".#."]);
         assert_eq!(find(columns, &open, 0, 2), None, "a wall between");
         assert_eq!(find(columns, &open, 0, 0), Some(vec![0]));
+        assert_eq!(find(2, &[true; 5], 4, 0), None, "ragged grid must not panic OOB");
     }
 }

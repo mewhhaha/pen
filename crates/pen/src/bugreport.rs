@@ -66,8 +66,8 @@ fn archive(entries: &[(&str, Vec<u8>)], mtime: u64) -> Vec<u8> {
 /// The entries of a ustar archive, as [`archive`] writes them.
 fn entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let mut found = Vec::new();
-    let mut at = 0;
-    while let Some(header) = bytes.get(at..at + BLOCK) {
+    let mut at: usize = 0;
+    while let Some(header) = at.checked_add(BLOCK).and_then(|end| bytes.get(at..end)) {
         if header.iter().all(|&byte| byte == 0) {
             return Ok(found);
         }
@@ -75,9 +75,12 @@ fn entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         let name = String::from_utf8_lossy(header[..100].split(|&byte| byte == 0).next().unwrap_or_default());
         let size = std::str::from_utf8(&header[124..136])?.trim_matches(['\0', ' ']);
         let size = usize::from_str_radix(size, 8).context("a bug report entry's size")?;
-        let data = bytes.get(at + BLOCK..at + BLOCK + size).context("the bug report ends early")?;
+        let data_start = at.checked_add(BLOCK).context("the bug report ends early")?;
+        let data_end = data_start.checked_add(size).context("the bug report ends early")?;
+        let data = bytes.get(data_start..data_end).context("the bug report ends early")?;
         found.push((name.into_owned(), data.to_vec()));
-        at += BLOCK + size.next_multiple_of(BLOCK);
+        let padded = size.checked_next_multiple_of(BLOCK).context("the bug report ends early")?;
+        at = data_start.checked_add(padded).context("the bug report ends early")?;
     }
     bail!("the bug report ends early")
 }

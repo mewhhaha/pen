@@ -226,7 +226,8 @@ impl<Input> Services<Input> {
             registered.frame(input);
             for (id, answer) in registered.poll() {
                 if self.log {
-                    eprintln!("service: request {id} answered {}", service_status::NAMES[answer.status as usize]);
+                    let status = service_status::NAMES.get(answer.status as usize).copied().unwrap_or("unknown");
+                    eprintln!("service: request {id} answered {status}");
                 }
                 answer.push_events(id, &mut self.answers);
             }
@@ -245,12 +246,8 @@ impl<Input> Services<Input> {
             };
             if self.log {
                 let outcome = answer.as_ref().map_or("later".to_owned(), |answer| {
-                    format!(
-                        "{} {} ({} values)",
-                        service_status::NAMES[answer.status as usize],
-                        answer.value,
-                        answer.values.len()
-                    )
+                    let status = service_status::NAMES.get(answer.status as usize).copied().unwrap_or("unknown");
+                    format!("{status} {} ({} values)", answer.value, answer.values.len())
                 });
                 eprintln!("service: request {} {} -> {outcome}", asked.id, describe(request));
             }

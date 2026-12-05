@@ -70,19 +70,13 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(encoder.finish()?)
 }
 
-/// The player runtime, which exports nothing, leaves the encoder out.
-#[cfg(feature = "compiler")]
+/// Compresses `bytes` with Brotli at quality 11.
 fn brotli(bytes: &[u8]) -> Result<Vec<u8>> {
     let params =
         brotli::enc::BrotliEncoderParams { quality: 11, lgwin: 22, size_hint: bytes.len(), ..Default::default() };
     let mut out = Vec::new();
     brotli::BrotliCompress(&mut &bytes[..], &mut out, &params)?;
     Ok(out)
-}
-
-#[cfg(not(feature = "compiler"))]
-fn brotli(_: &[u8]) -> Result<Vec<u8>> {
-    anyhow::bail!("this player runtime cannot export a checkout; use a full pen build")
 }
 
 /// A file's compressed copies worth keeping.

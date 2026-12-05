@@ -21,15 +21,11 @@ export async function openKernelPoolLazy(source, name, config) {
   return (await loadKernels()).BrowserKernelPool.open(source, name, config);
 }
 
-function hasTasksSection(module) {
-  return WebAssembly.Module.customSections(module, 'squid:tasks').length !== 0;
-}
 export async function openGuest(bytes, ownership) {
   if (WebAssembly.Suspending && WebAssembly.promising) {
     const module = await WebAssembly.compile(bytes);
-    if (hasTasksSection(module)) {
-      const { openStructured } = await import('./structured.js');
-      return openStructured(bytes);
+    if (WebAssembly.Module.customSections(module, 'squid:tasks').length !== 0) {
+      throw new Error('unsupported_abi: retired squid:tasks modules are no longer supported');
     }
     return openSuspending(module, ownership);
   }
@@ -351,34 +347,30 @@ function serveWorker() {
       return simpleExchange(pointer);
     };
     let outcome = 0;
-    let structured = false;
     try {
       const module = await WebAssembly.compile(bytes);
-      structured = hasTasksSection(module);
-      if (structured) {
-        const { runStructuredSync } = await import('./structured.js');
-        await runStructuredSync(bytes, exchangeValues);
-      } else {
-        ({ exports, arena, simple } = await instantiate(module, ownership, exchange, simpleExchange));
-        guest = arrays(arena);
-        clearTrapSite(arena);
-        if (ownership) exports['squid:ownership_enter']();
-        arena.reset?.(0);
-        let invocationOutcome = 1;
+      if (WebAssembly.Module.customSections(module, 'squid:tasks').length !== 0) {
+        throw new Error('unsupported_abi: retired squid:tasks modules are no longer supported');
+      }
+      ({ exports, arena, simple } = await instantiate(module, ownership, exchange, simpleExchange));
+      guest = arrays(arena);
+      clearTrapSite(arena);
+      if (ownership) exports['squid:ownership_enter']();
+      arena.reset?.(0);
+      let invocationOutcome = 1;
+      try {
+        if (simple) {
+          exports['pen:main']();
+        } else {
+          exports.main(capability);
+        }
+        if (!Atomics.load(signals, STOPPING)) throw new Error('game main returned before shutdown');
+        invocationOutcome = 0;
+      } finally {
         try {
-          if (simple) {
-            exports['pen:main']();
-          } else {
-            exports.main(capability);
-          }
-          if (!Atomics.load(signals, STOPPING)) throw new Error('game main returned before shutdown');
-          invocationOutcome = 0;
-        } finally {
-          try {
-            finishInvocation(exports, arena, ownership, invocationOutcome);
-          } catch (error) {
-            if (invocationOutcome === 0) throw error;
-          }
+          finishInvocation(exports, arena, ownership, invocationOutcome);
+        } catch (error) {
+          if (invocationOutcome === 0) throw error;
         }
       }
       if (!Atomics.load(signals, STOPPING)) throw new Error('game main returned before shutdown');
@@ -391,10 +383,6 @@ function serveWorker() {
         return;
       }
       outcome = 1;
-    }
-    if (structured) {
-      postMessage({ closed: outcome });
-      return;
     }
     // Idle teardown, as Squid's adapter disposes of an instance: the module
     // releases its roots now rather than whenever the instance is collected.

@@ -254,16 +254,6 @@ fn keep(name: &'static str, saved: Arc<SavedState>, last: &Rc<std::cell::Cell<Op
     });
 }
 
-/// Optional browser WebSocket relay netplay configuration passed via `options.netRelay`.
-#[cfg(feature = "netplay")]
-pub struct NetRelayConfig {
-    pub url: String,
-    pub room: String,
-    pub player: usize,
-    pub players: usize,
-    pub token: u64,
-}
-
 /// How the page runs the game.
 pub struct Options {
     /// Served by `pen web`: new builds load as they come, Bake writes the
@@ -288,9 +278,6 @@ pub struct Options {
     /// Where the page's link has a recording to play (`replay::linked`).
     #[cfg(feature = "replay")]
     pub replay: Option<String>,
-    /// Optional WebSocket relay netplay session (`BrowserRelayLink`).
-    #[cfg(feature = "netplay")]
-    pub netplay: Option<pen_runtime::net::Netplay>,
 }
 
 pub struct Browser {
@@ -362,10 +349,6 @@ pub struct Browser {
     /// The recording the page's link names, played first.
     #[cfg(feature = "replay")]
     linked: Option<String>,
-    /// Active browser WebSocket relay netplay session, when configured via `options.netRelay`.
-    #[cfg(feature = "netplay")]
-    #[allow(dead_code)]
-    netplay: Option<pen_runtime::net::Netplay>,
     #[cfg(feature = "video")]
     videos: WebVideoRegistry,
 }
@@ -459,8 +442,6 @@ impl Browser {
             recorder: None,
             #[cfg(feature = "replay")]
             linked: options.replay,
-            #[cfg(feature = "netplay")]
-            netplay: options.netplay,
         })
     }
 

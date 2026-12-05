@@ -125,7 +125,6 @@ pub struct ProcessEvent {
 #[derive(Debug)]
 pub enum ProcessHostError {
     EngineMismatch,
-    WtimeAotUnsupported,
     FuelEngineRequired,
     BoundedEngineRequired,
     InvalidPolicy(String),
@@ -139,7 +138,6 @@ impl fmt::Display for ProcessHostError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ProcessHostError::EngineMismatch => write!(f, "processes engine does not match module engine"),
-            ProcessHostError::WtimeAotUnsupported => write!(f, "processes require a Wasmtime module, not wtime-aot"),
             ProcessHostError::FuelEngineRequired => write!(f, "fuel policy requires a fuel-metered Wasmtime engine"),
             ProcessHostError::BoundedEngineRequired => {
                 write!(f, "deadline policy requires an epoch-interrupted Wasmtime engine")

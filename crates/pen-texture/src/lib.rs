@@ -10,8 +10,6 @@ pub mod astc;
 #[cfg(feature = "tools")]
 pub mod bc7;
 #[cfg(feature = "tools")]
-pub mod dynamic_atlas;
-#[cfg(feature = "tools")]
 pub mod encode;
 #[cfg(feature = "tools")]
 pub mod etc2;
@@ -19,5 +17,3 @@ pub mod etc2;
 pub mod mips;
 #[cfg(feature = "tools")]
 pub mod msdf;
-#[cfg(feature = "tools")]
-pub mod shaping;

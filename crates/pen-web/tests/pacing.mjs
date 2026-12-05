@@ -16,7 +16,7 @@ await mkdir(shots, { recursive: true });
 const fixture = join(shots, 'pacing.html');
 await writeFile(fixture, `<!doctype html><html><style>html,body{margin:0;width:100%;height:100%}canvas{width:100%;height:100%;display:block}</style><canvas tabindex="0"></canvas><div id="status">Starting</div><script type="module">import init,{start} from './pen_web.js';await init();const canvas=document.querySelector('canvas');await start(canvas,{qualify:true});canvas.focus();</script></html>`);
 const files = { '/pacing.html': fixture };
-if (process.env.PEN_WEB_HOST) for (const name of ['pen_web.js', 'pen_web_bg.wasm', 'guest.js', 'structured.js']) files[`/${name}`] = join(process.env.PEN_WEB_HOST, name);
+if (process.env.PEN_WEB_HOST) for (const name of ['pen_web.js', 'pen_web_bg.wasm', 'guest.js']) files[`/${name}`] = join(process.env.PEN_WEB_HOST, name);
 const server = await serve(process.env.PEN_WEB_SITE || 'dist/web', { isolated: true, files });
 const browser = await launch();
 let page;

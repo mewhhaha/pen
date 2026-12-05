@@ -63,7 +63,6 @@ pub enum KernelError {
     EngineMismatch,
     FuelEngineUnsupportedForKernels,
     DeadlineRequiresBoundedEngine,
-    WtimeAotUnsupported,
     UnknownKernel(String),
     InvalidConfig(String),
     ContextNotSupported,
@@ -94,7 +93,6 @@ impl fmt::Display for KernelError {
             KernelError::DeadlineRequiresBoundedEngine => {
                 write!(f, "KernelPool deadline requires an epoch-interrupted engine")
             }
-            KernelError::WtimeAotUnsupported => write!(f, "KernelPool requires a Wasmtime module, not wtime-aot"),
             KernelError::UnknownKernel(name) => write!(f, "unknown #kernel `{name}`"),
             KernelError::InvalidConfig(msg) => write!(f, "invalid KernelPool config: {msg}"),
             KernelError::ContextNotSupported => write!(f, "kernel does not accept a prepared context"),

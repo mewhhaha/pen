@@ -89,7 +89,16 @@ web-3d = [
   "gamepad",
   "render-oit",
   "render-atmosphere",
+  "render-volume",
+  "render-ssgi",
+  "render-subsurface",
+  "render-taa",
+  "render-dof",
+  "render-area-lights",
+  "render-decals",
   "render-pbr-decals",
+  "render-particles-cpu",
+  "render-gpu-culling",
   "render-post-fx",
 ]
 # Pure 2D / UI static host (no 3D PBR renderer, lean WebAudio).

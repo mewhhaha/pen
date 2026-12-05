@@ -281,8 +281,8 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
     if !cfg!(feature = "devtools") && (development || flag("qualify")) {
         return Err(failed("use a browser host built with devtools for development or qualification"));
     }
-    if !cfg!(feature = "netplay") && js_sys::Reflect::has(&options, &"netRelay".into()).unwrap_or(false) {
-        return Err(failed("use a browser host built with netplay for netRelay"));
+    if js_sys::Reflect::has(&options, &"netRelay".into()).unwrap_or(false) {
+        return Err(failed("browser netplay relay is not wired in pen-web yet"));
     }
     let manifest_path = path("manifest", "game.json");
     let game_path = path("game", "game.wasm");
@@ -353,27 +353,6 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
             Default::default()
         })
     });
-    #[cfg(feature = "netplay")]
-    let relay_config =
-        js_sys::Reflect::get(&options, &"netRelay".into()).ok().filter(|v| v.is_object()).and_then(|obj| {
-            let url = js_sys::Reflect::get(&obj, &"url".into()).ok()?.as_string()?;
-            let room = js_sys::Reflect::get(&obj, &"room".into()).ok()?.as_string()?;
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "clamped positive JS netplay config"
-            )]
-            let (player, players, token) = (
-                js_sys::Reflect::get(&obj, &"player".into()).ok()?.as_f64()?.clamp(0.0, 255.0) as usize,
-                js_sys::Reflect::get(&obj, &"players".into()).ok()?.as_f64()?.clamp(1.0, 256.0) as usize,
-                js_sys::Reflect::get(&obj, &"token".into())
-                    .ok()
-                    .and_then(|v| v.as_f64())
-                    .filter(|v| v.is_finite() && *v >= 0.0)
-                    .unwrap_or(0.0) as u64,
-            );
-            Some(run::NetRelayConfig { url, room, player, players, token })
-        });
     let options = Options {
         development,
         qualify: flag("qualify"),
@@ -385,8 +364,6 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
         captions,
         #[cfg(feature = "locales")]
         locales,
-        #[cfg(feature = "netplay")]
-        netplay: None,
     };
     let mut log = Log::new(run::LOG_LINES);
     log.push(log_source::SESSION, false, "pen browser host ready");
@@ -394,26 +371,11 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
     #[cfg(feature = "kernels")]
     let game_wasm_for_kernels =
         pen_runtime::abi::read_abi(&game).ok().is_some_and(|abi| !abi.kernels.is_empty()).then(|| game.clone());
-    #[cfg(feature = "netplay")]
-    let build_hash = pen_runtime::net::wire::hash_bytes(&game);
     let started = {
         let mut host = Starting { viewport, log: &mut log, state_adapter: &state_adapter };
         Runtime::new(&BrowserBackend, game, catalog.clone(), &mut host, autosave, scene).await
     };
     let runtime = started.map_err(failed)?;
-    #[cfg(feature = "netplay")]
-    let mut runtime = runtime;
-    #[cfg(feature = "netplay")]
-    let mut options = options;
-    #[cfg(feature = "netplay")]
-    if let Some(cfg) = relay_config {
-        let link =
-            net::BrowserRelayLink::connect(&cfg.url, &cfg.room, cfg.player, cfg.players, cfg.token).map_err(failed)?;
-        let settings = pen_runtime::net::Settings::new(cfg.players, cfg.player, viewport);
-        let start = runtime.moment().await.map_err(failed)?;
-        options.netplay =
-            Some(pen_runtime::net::Netplay::new(settings, Box::new(link), build_hash, &start, 1).map_err(failed)?);
-    }
     #[cfg(feature = "devtools")]
     let tools = match devtools {
         Some(module) => {

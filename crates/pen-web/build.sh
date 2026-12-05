@@ -20,29 +20,24 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 out=${1:-$here/pkg}
-ship_structured=1
 ship_kernels=1
 stage_features="default"
 case ${2:-} in
   --compact)
-    ship_structured=0
     stage_features="compact"
     set -- --no-default-features --features compact
     ;;
   --3d)
-    ship_structured=0
     ship_kernels=0
     stage_features="web-3d"
     set -- --no-default-features --features web-3d
     ;;
   --2d)
-    ship_structured=0
     ship_kernels=0
     stage_features="web-2d"
     set -- --no-default-features --features web-2d
     ;;
   --features)
-    ship_structured=0
     features=${3:-}
     stage_features="$features"
     case ",$features," in
@@ -95,12 +90,7 @@ mkdir -p "$out"
 cp "$here/guest.js" "$out/guest.js"
 cp "$here/index.html" "$out/index.html"
 js_files="$out/pen_web.js $out/guest.js"
-if [ "$ship_structured" = "1" ]; then
-  cp "$here/structured.js" "$out/structured.js"
-  js_files="$js_files $out/structured.js"
-else
-  rm -f "$out/structured.js"
-fi
+rm -f "$out/structured.js"
 if [ "$ship_kernels" = "1" ]; then
   cp "$here/kernels.js" "$out/kernels.js"
   cp "$here/kernel_worker.js" "$out/kernel_worker.js"

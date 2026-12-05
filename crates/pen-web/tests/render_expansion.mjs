@@ -402,7 +402,7 @@ async function verifyRequestArena(bytes) {
 const guestBytes = buildGuestWasm();
 await verifyRequestArena(guestBytes);
 const hostFiles = Object.fromEntries(
-  ['pen_web.js', 'pen_web_bg.wasm', 'guest.js', 'structured.js', 'kernels.js', 'kernel_worker.js']
+  ['pen_web.js', 'pen_web_bg.wasm', 'guest.js', 'kernels.js', 'kernel_worker.js']
     .map(name => [`/${name}`, join(hostDir, name)]),
 );
 const server = await serve(hostDir, { isolated: true, files: hostFiles });

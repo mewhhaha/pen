@@ -19,7 +19,6 @@ pub use native::native_fingerprint;
 pub use native::native_metadata;
 pub mod processes;
 mod system_trace;
-mod tasks;
 #[cfg(feature = "compiler")]
 mod trace_instrument;
 mod wtime_aot;
@@ -692,14 +691,14 @@ fn validate_module(module: &Module, abi: &GuestAbi) -> Result<()> {
         }
         return Ok(());
     }
-    if let Some(count) = abi.tasks {
-        tasks::validate(module, count)?;
-    }
+    ensure!(
+        abi.tasks.is_none(),
+        "unsupported_abi: retired squid:tasks modules are no longer supported"
+    );
     let adapters: Vec<String> = abi.callbacks().into_iter().map(CallbackType::import_name).collect();
     for import in module.imports() {
         ensure!(
-            (import.module() == HOST_MODULE && adapters.iter().any(|name| name == import.name()))
-                || (abi.tasks.is_some() && import.module() == tasks::MODULE),
+            import.module() == HOST_MODULE && adapters.iter().any(|name| name == import.name()),
             "invalid_abi: unexpected import {}::{}",
             import.module(),
             import.name()
@@ -904,7 +903,6 @@ impl ResourceLimiter for MemoryTrackerLimiter {
 
 #[derive(Default)]
 struct State {
-    tasks: Option<tasks::Tasks>,
     tracing: Option<system_trace::Tracing>,
     active: Option<Active>,
     arena: Option<Arena>,
@@ -1468,9 +1466,6 @@ impl WasmtimeGuest {
         // Instantiating runs the module's start function, if it has one.
         resume(&mut store);
         let mut linker = Linker::new(engine);
-        if module.abi.tasks.is_some() {
-            tasks::link(&mut linker)?;
-        }
         if module.abi.simple_guest {
             if !module.abi.callbacks().is_empty() {
                 let ty = FuncType::new(engine, [ValType::I32], [ValType::I32]);
@@ -1492,7 +1487,7 @@ impl WasmtimeGuest {
         }
         let instance =
             linker.instantiate(&mut store, wt_module).map_err(|error| overran(store.data(), error.into()))?;
-        if module.abi.uses_arrays() || module.abi.tasks.is_some() {
+        if module.abi.uses_arrays() {
             let memory = instance
                 .get_memory(&mut store, &module.abi.memory_export)
                 .ok_or_else(|| anyhow!("invalid_abi: missing array arena export {}", module.abi.memory_export))?;
@@ -1508,9 +1503,6 @@ impl WasmtimeGuest {
             let enter = instance.get_typed_func::<(), ()>(&mut store, OWNERSHIP_ENTER)?;
             let leave = instance.get_typed_func::<i32, ()>(&mut store, OWNERSHIP_LEAVE)?;
             store.data_mut().ownership = Some(Ownership { enter, leave });
-        }
-        if let Some(count) = module.abi.tasks {
-            tasks::install(&mut store, instance, count)?;
         }
         if let Some(trace) = &module.trace {
             let globals = if trace.records_allocations() {
@@ -1770,7 +1762,6 @@ impl WasmtimeGuest {
             ownership.enter.call(&mut self.store, ())?;
             self.store.data_mut().entered = true;
         }
-        tasks::begin(&mut self.store)?;
         if let Some(reset) = self.store.data().arena.as_ref().and_then(|arena| arena.reset.clone()) {
             reset.call(&mut self.store, 0)?;
         }
@@ -1827,14 +1818,13 @@ impl WasmtimeGuest {
     }
 
     fn finish(&mut self, outcome: i32) -> Result<()> {
-        let task_result = tasks::finish(&mut self.store, outcome != LEFT_NORMALLY);
         self.store.data_mut().active = None;
         resume(&mut self.store);
         let mut left = Ok(());
         if std::mem::take(&mut self.store.data_mut().entered)
             && let Some(ownership) = self.store.data().ownership.clone()
         {
-            left = ownership.leave.call(&mut self.store, if task_result.is_err() { LEFT_FAILING } else { outcome });
+            left = ownership.leave.call(&mut self.store, outcome);
         }
         let invocation = match &self.invocation_finish {
             Some(finish) => {
@@ -1848,7 +1838,6 @@ impl WasmtimeGuest {
         if let Some(reset) = self.store.data().arena.as_ref().and_then(|arena| arena.reset.clone()) {
             reset.call(&mut self.store, 0)?;
         }
-        task_result?;
         left?;
         invocation?;
         Ok(())
@@ -1859,19 +1848,16 @@ impl WasmtimeGuest {
             return Ok(());
         }
         resume(&mut self.store);
-        let tasks = tasks::dispose(&mut self.store);
         let mut left = Ok(());
         if let Some(ownership) = self.store.data().ownership.clone() {
             left = ownership.leave.call(&mut self.store, TEARDOWN).map_err(|error| symbolize(error, &self.symbols));
             if let Some(reset) = self.store.data().arena.as_ref().and_then(|arena| arena.reset.clone()) {
                 let reset = reset.call(&mut self.store, 0);
-                tasks?;
                 left?;
                 reset?;
                 return Ok(());
             }
         }
-        tasks?;
         left
     }
 

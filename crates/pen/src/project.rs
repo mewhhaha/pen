@@ -1078,8 +1078,6 @@ fn package_into(source: GameSource, out: &Path, destination: &Path, options: Pac
 #[cfg(feature = "compiler")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebHostPlan {
-    /// Whether the game uses retired `squid:tasks` structured concurrency (`structured.js`).
-    pub structured_js: bool,
     /// Whether the game declares any compute kernels in `squid:abi` (`kernels.js` + `kernel_worker.js`).
     pub kernels_js: bool,
     /// Exact Cargo features to pass to `build.sh --features` when tailoring a static host.
@@ -1120,7 +1118,16 @@ const WEB_3D_FEATURES: &[&str] = &[
     "gamepad",
     "render-oit",
     "render-atmosphere",
+    "render-volume",
+    "render-ssgi",
+    "render-subsurface",
+    "render-taa",
+    "render-dof",
+    "render-area-lights",
+    "render-decals",
     "render-pbr-decals",
+    "render-particles-cpu",
+    "render-gpu-culling",
     "render-post-fx",
 ];
 
@@ -1167,7 +1174,6 @@ impl WebHostPlan {
         config: &WebConfig,
     ) -> Result<Self> {
         let abi = pen_runtime::abi::read_abi(wasm).ok();
-        let structured_js = abi.as_ref().is_some_and(|a| a.tasks.is_some());
         let kernels_js = abi.as_ref().is_some_and(|a| !a.kernels.is_empty());
 
         let mut sound_recipes = false;
@@ -1315,7 +1321,7 @@ impl WebHostPlan {
             ]);
         }
 
-        Ok(Self { structured_js, kernels_js, features })
+        Ok(Self { kernels_js, features })
     }
 
     /// Tightest prebuilt release host directory (`web-2d`, `web-3d`, `web-compact`, or `web`)
@@ -1335,13 +1341,9 @@ impl WebHostPlan {
 
 /// Copies the runtime browser host files (plus deferred `shaders/` when present) from `from` into `out`.
 #[cfg(feature = "compiler")]
-fn copy_web_host_dir(from: &Path, out: &Path, ship_structured: bool, ship_kernels: bool) -> Result<()> {
+fn copy_web_host_dir(from: &Path, out: &Path, ship_kernels: bool) -> Result<()> {
     for file in ["pen_web.js", "pen_web_bg.wasm", "guest.js", "index.html"] {
         std::fs::copy(from.join(file), out.join(file)).with_context(|| format!("copying browser host {file}"))?;
-    }
-    if ship_structured && from.join("structured.js").is_file() {
-        std::fs::copy(from.join("structured.js"), out.join("structured.js"))
-            .context("copying browser host structured.js")?;
     }
     if ship_kernels {
         for file in ["kernels.js", "kernel_worker.js"] {
@@ -1456,7 +1458,6 @@ fn web_host_with_plan(
     plan: Option<&WebHostPlan>,
     explicit_features: Option<&str>,
 ) -> Result<()> {
-    let ship_structured = plan.is_none_or(|p| p.structured_js);
     let ship_kernels = match explicit_features {
         Some(list) => list.split(',').any(|f| matches!(f.trim(), "kernels" | "compact" | "default")),
         None => plan.is_none_or(|p| p.kernels_js),
@@ -1481,19 +1482,14 @@ fn web_host_with_plan(
             if let Some(dir) = preset_dir
                 && let Some(host) = find_prebuilt_beside(&[dir])
             {
-                return copy_web_host_dir(&host, out, ship_structured, ship_kernels);
+                return copy_web_host_dir(&host, out, ship_kernels);
             }
             bail!("tailoring the browser host requires crates/pen-web/build.sh");
         }
         if let Some(cache_dir) = tailored_web_cache_dir(&features)? {
             if cache_dir.join("pen_web_bg.wasm").is_file() && cache_dir.join("pen_web.js").is_file() {
                 eprintln!("using cached browser host {}", cache_dir.display());
-                copy_web_host_dir(&cache_dir, out, ship_structured, ship_kernels)?;
-                if ship_structured && !out.join("structured.js").is_file() {
-                    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pen-web/structured.js");
-                    std::fs::copy(&src, out.join("structured.js")).context("copying browser host structured.js")?;
-                }
-                return Ok(());
+                return copy_web_host_dir(&cache_dir, out, ship_kernels);
             }
             if let Some(parent) = cache_dir.parent() {
                 std::fs::create_dir_all(parent)?;
@@ -1511,13 +1507,9 @@ fn web_host_with_plan(
                     bail!("the browser host did not build");
                 }
                 let final_dir = if std::fs::rename(&staging, &cache_dir).is_ok() { &cache_dir } else { &staging };
-                copy_web_host_dir(final_dir, out, ship_structured, ship_kernels)?;
+                copy_web_host_dir(final_dir, out, ship_kernels)?;
                 if final_dir == &staging {
                     let _ = std::fs::remove_dir_all(&staging);
-                }
-                if ship_structured && !out.join("structured.js").is_file() {
-                    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pen-web/structured.js");
-                    std::fs::copy(&src, out.join("structured.js")).context("copying browser host structured.js")?;
                 }
                 return Ok(());
             }
@@ -1526,10 +1518,6 @@ fn web_host_with_plan(
         build.arg(&script).arg(out).arg("--features").arg(&features);
         let status = build.status().context("building tailored pen-web")?;
         ensure!(status.success(), "the browser host did not build");
-        if ship_structured && !out.join("structured.js").is_file() {
-            let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../pen-web/structured.js");
-            std::fs::copy(&src, out.join("structured.js")).context("copying browser host structured.js")?;
-        }
         return Ok(());
     }
 
@@ -1549,7 +1537,7 @@ fn web_host_with_plan(
         }
     });
     if let Some(host) = host {
-        copy_web_host_dir(&host, out, ship_structured, ship_kernels)?;
+        copy_web_host_dir(&host, out, ship_kernels)?;
     } else {
         ensure!(script.is_file(), "set {variable} to a built pen-web host directory");
         let mut build = Command::new("sh");
@@ -1559,9 +1547,6 @@ fn web_host_with_plan(
         }
         let status = build.status().context("building pen-web")?;
         ensure!(status.success(), "the browser host did not build");
-        if !ship_structured {
-            let _ = std::fs::remove_file(out.join("structured.js"));
-        }
         if !ship_kernels {
             let _ = std::fs::remove_file(out.join("kernels.js"));
             let _ = std::fs::remove_file(out.join("kernel_worker.js"));
@@ -1640,14 +1625,7 @@ pub fn export_web(
     let host_note = match effective_features {
         Some(list) => format!("host features=[{list}]"),
         None if compact => format!("tailored host features=[{}]", plan.features.join(",")),
-        None => format!(
-            "host js={}",
-            [plan.structured_js.then_some("structured"), plan.kernels_js.then_some("kernels"),]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(",")
-        ),
+        None => format!("host js={}", if plan.kernels_js { "kernels" } else { "" }),
     };
     eprintln!(
         "exported {}: {assets}; {host_note}; {hosting}; {:.1} MB in all",
@@ -2040,7 +2018,6 @@ mod tests {
         let mut wasm_2d = b"\0asm\x01\0\0\0".to_vec();
         wasm_2d.extend_from_slice(&65_008.0f32.to_le_bytes());
         let pure_2d = WebHostPlan::detect(&wasm_2d, &web, &assets, &WebConfig::default()).unwrap();
-        assert!(!pure_2d.structured_js);
         assert!(!pure_2d.kernels_js);
         assert_eq!(pure_2d.features, vec!["gamepad", "render-2d"]);
         assert_eq!(pure_2d.prebuilt_tier(), "web-2d");
@@ -2056,21 +2033,8 @@ mod tests {
         //    fitting the slim `web-3d` prebuilt tier.
         std::fs::write(assets.join("cube.mesh.json"), b"PMSH\x01\0\0\0\0\0\0\0\0\0\0\0").unwrap();
         let minimal = WebHostPlan::detect(b"\0asm\x01\0\0\0", &web, &assets, &WebConfig::default()).unwrap();
-        assert!(!minimal.structured_js);
         assert!(!minimal.kernels_js);
-        assert_eq!(
-            minimal.features,
-            vec![
-                "render-3d",
-                "deferred-shaders",
-                "audio-advanced",
-                "gamepad",
-                "render-oit",
-                "render-atmosphere",
-                "render-pbr-decals",
-                "render-post-fx",
-            ]
-        );
+        assert_eq!(minimal.features, WEB_3D_FEATURES);
         assert_eq!(minimal.prebuilt_tier(), "web-3d");
 
         // 4. 3D game with locales + 2D UI (still fits `web-compact`, no runtime recipes):

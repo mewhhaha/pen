@@ -10,7 +10,7 @@ const fixtures = resolve(process.env.PEN_DIAGNOSTIC_FIXTURES || 'target/packet-d
 const host = resolve(process.env.PEN_WEB_HOST || 'crates/pen-web/pkg');
 const cases = JSON.parse(await readFile(join(fixtures, 'cases.json')));
 const recovery = JSON.parse(await readFile(join(fixtures, 'recovery.json')));
-const files = Object.fromEntries(['pen_web.js', 'pen_web_bg.wasm', 'guest.js', 'structured.js'].map(name => [`/${name}`, join(host, name)]));
+const files = Object.fromEntries(['pen_web.js', 'pen_web_bg.wasm', 'guest.js'].map(name => [`/${name}`, join(host, name)]));
 const server = await serve(fixtures, { isolated: true, files });
 const browser = await launch();
 const results = [];

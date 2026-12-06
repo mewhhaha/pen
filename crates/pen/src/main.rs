@@ -1163,6 +1163,10 @@ fn run(words: impl IntoIterator<Item = String>) -> Result<()> {
         "export" => project::export_bundle(checkout()?, &args.path("--out").context("export needs --out DIR")?),
         "check" => {
             let project = checkout()?;
+            if args.flag("--assets-only") {
+                let wasm = std::fs::read(project.native().join("game.wasm")).unwrap_or_default();
+                return asset_lint::check(&project.root, &project.assets(), &wasm);
+            }
             project.compile(&project.native())?;
             project::check_saved_types(&project.assets())?;
             project.compile_devtools(&project.native())?;

@@ -478,6 +478,13 @@ const OPTIONS: &[OptionSpec] = &[
         about: "with --web, also the site as a ZIP to upload (itch.io's limits are checked)",
     },
     OptionSpec {
+        name: "--assets-only",
+        value: "",
+        commands: &["check"],
+        place: Place::Command,
+        about: "lint assets, shaders and locales without compiling the game",
+    },
+    OptionSpec {
         name: "--check",
         value: "",
         commands: &["codegen"],

@@ -486,7 +486,30 @@ impl Worker {
     fn material(&self, key: &str, material: Result<Material>) -> Result<Material> {
         let material = material.and_then(|material| {
             validate_asset_key(&material.shader)?;
-            for key in [&material.texture, &material.normal_texture, &material.layer_texture].into_iter().flatten() {
+            let s = &material.surface;
+            for key in [
+                &material.texture,
+                &material.normal_texture,
+                &material.layer_texture,
+                &material.orm_texture,
+                &material.emissive_texture,
+                &s.clearcoat_texture,
+                &s.clearcoat_roughness_texture,
+                &s.clearcoat_normal_texture,
+                &s.sheen_color_texture,
+                &s.sheen_roughness_texture,
+                &s.anisotropy_texture,
+                &s.transmission_texture,
+                &s.thickness_texture,
+                &s.specular_texture,
+                &s.specular_color_texture,
+                &s.iridescence_texture,
+                &s.lightmap_texture,
+                &s.lightmap_dir_texture,
+            ]
+            .into_iter()
+            .flatten()
+            {
                 validate_asset_key(key)?;
             }
             Ok(material)

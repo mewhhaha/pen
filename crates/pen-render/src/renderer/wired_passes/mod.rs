@@ -336,17 +336,26 @@ pub(super) fn populate_secondary_frame(
     dst.area_lights.clone_from(&frame.area_lights);
     dst.pbr_decals.clone_from(&frame.pbr_decals);
     dst.extensions.clear();
-    if split_extensions {
-        dst.extensions.extend(
-            frame
-                .extensions
-                .iter()
-                .filter(|ext| {
-                    matches!(ext.tag, GPU_PARTICLES_EXT_TAG | LINES_EXT_TAG | JFA_OUTLINE_EXT_TAG | NANITE_EXT_TAG)
-                })
-                .cloned(),
-        );
-    }
+    dst.extensions.extend(
+        frame
+            .extensions
+            .iter()
+            .filter(|ext| {
+                ext.tag == SCENE_STYLE_EXT_TAG
+                    || (split_extensions
+                        && matches!(
+                            ext.tag,
+                            GPU_PARTICLES_EXT_TAG
+                                | LINES_EXT_TAG
+                                | JFA_OUTLINE_EXT_TAG
+                                | NANITE_EXT_TAG
+                                | ENV_TERRAIN_EXT_TAG
+                                | ENV_WATER_EXT_TAG
+                                | ENV_FOLIAGE_EXT_TAG
+                        ))
+            })
+            .cloned(),
+    );
 }
 
 impl WiredPasses {

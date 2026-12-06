@@ -176,6 +176,7 @@ impl State {
                 grain_strength: frame.grade.grain.clamp(0.0, 1.0),
                 frame_seed: (frames_count % 4096) as f32 * 0.618_034,
                 flare_strength: frame.grade.flare.clamp(0.0, 2.0),
+                flare_threshold: if matches!(target_format, wgpu::TextureFormat::Rgba16Float) { 1.2 } else { 0.85 },
                 outline_strength: outline,
                 inverse_projection: Some(invert(&frame.projection)),
                 reversed_z: depth_mode == crate::camera_precision::DepthMode::ReversedZ,

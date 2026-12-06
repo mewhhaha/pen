@@ -242,6 +242,7 @@ struct Playing {
     send: GainNode,
     spec: Voice,
     ended: Rc<RefCell<bool>>,
+    _onended: Closure<dyn FnMut()>,
     leaving: Option<f64>,
     ramp: (f32, f32, f64, f64),
     last_gain: f32,
@@ -264,6 +265,18 @@ impl Playing {
         let _ = param.set_value_at_time(value, now);
         let _ = param.linear_ramp_to_value_at_time(target, now + seconds);
         self.ramp = (value, target, now, seconds);
+    }
+}
+impl Drop for Playing {
+    fn drop(&mut self) {
+        match &self.source {
+            Source::Buffer(node) => {
+                node.unchecked_ref::<web_sys::AudioScheduledSourceNode>().set_onended(None);
+            }
+            Source::Media(media) => {
+                media.element.set_onended(None);
+            }
+        }
     }
 }
 fn linear_q_to_db(q: f32) -> f32 {
@@ -656,7 +669,7 @@ impl Audio {
         send.connect_with_audio_node(&bus.send).map_err(error)?;
         let ended = Rc::new(RefCell::new(false));
         let state = ended.clone();
-        let callback = Closure::once_into_js(move || *state.borrow_mut() = true);
+        let callback = Closure::<dyn FnMut()>::new(move || *state.borrow_mut() = true);
         let now = context.current_time();
         fade.gain().set_value_at_time(0.0, now).map_err(error)?;
         fade.gain().linear_ramp_to_value_at_time(1.0, now + f64::from(spec.fade_in)).map_err(error)?;
@@ -666,11 +679,12 @@ impl Audio {
         }
         match &source {
             Source::Buffer(node) => {
-                node.unchecked_ref::<web_sys::AudioScheduledSourceNode>().set_onended(Some(callback.unchecked_ref()));
+                node.unchecked_ref::<web_sys::AudioScheduledSourceNode>()
+                    .set_onended(Some(callback.as_ref().unchecked_ref()));
                 node.start_with_when_and_grain_offset(now, offset).map_err(error)?;
             }
             Source::Media(media) => {
-                media.element.set_onended(Some(callback.unchecked_ref()));
+                media.element.set_onended(Some(callback.as_ref().unchecked_ref()));
                 media.element.set_current_time(offset);
                 let _ = media.element.play();
             }
@@ -684,6 +698,7 @@ impl Audio {
             send,
             spec,
             ended,
+            _onended: callback,
             leaving: None,
             ramp: (0.0, 1.0, now, f64::from(spec.fade_in)),
             last_gain: eff_gain,

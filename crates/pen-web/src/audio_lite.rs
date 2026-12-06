@@ -2,7 +2,7 @@
 //! Plays catalog clips, looping voices, bus gain, pan, and pitch lazily on first
 //! sound/voice without linking convolver reverb, 3-band EQ, compressors, 3D HRTF
 //! panners, analysers, media-element streaming, or synth oscillators.
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -12,11 +12,13 @@ use pen_protocol::{Catalog, RenderFrame, Voice};
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{
-    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextOptions, AudioContextState, AudioNode, GainNode,
+    AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextOptions, AudioContextState, GainNode,
     HtmlCanvasElement, StereoPannerNode,
 };
 
 use crate::program::error;
+
+const MAX_CLIP_RETRIES: u8 = 3;
 
 struct Playing {
     source: AudioBufferSourceNode,
@@ -25,6 +27,18 @@ struct Playing {
     clip: u32,
     bus: u32,
     ended: Rc<RefCell<bool>>,
+    _onended: Closure<dyn FnMut()>,
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        let scheduled = self.source.unchecked_ref::<web_sys::AudioScheduledSourceNode>();
+        scheduled.set_onended(None);
+        let _ = scheduled.stop();
+        let _ = self.source.disconnect();
+        let _ = self.gain.disconnect();
+        let _ = self.pan.disconnect();
+    }
 }
 
 pub struct Audio {
@@ -35,7 +49,10 @@ pub struct Audio {
     buses: Vec<GainNode>,
     clips: Rc<RefCell<HashMap<u32, AudioBuffer>>>,
     loading: Rc<RefCell<HashSet<u32>>>,
+    retries: Rc<RefCell<HashMap<u32, u8>>>,
+    generation: Rc<Cell<u64>>,
     voices: HashMap<u32, Playing>,
+    resume_listener: Option<Closure<dyn FnMut(web_sys::Event)>>,
     failed: bool,
 }
 
@@ -49,7 +66,10 @@ impl Audio {
             buses: Vec::new(),
             clips: Rc::new(RefCell::new(HashMap::new())),
             loading: Rc::new(RefCell::new(HashSet::new())),
+            retries: Rc::new(RefCell::new(HashMap::new())),
+            generation: Rc::new(Cell::new(0)),
             voices: HashMap::new(),
+            resume_listener: None,
             failed: false,
         }
     }
@@ -76,8 +96,10 @@ impl Audio {
             let _ = resume_ctx.resume();
         });
         let _ = self.canvas.add_event_listener_with_callback("mousedown", callback.as_ref().unchecked_ref());
+        let _ = self.canvas.add_event_listener_with_callback("pointerdown", callback.as_ref().unchecked_ref());
+        let _ = self.canvas.add_event_listener_with_callback("touchstart", callback.as_ref().unchecked_ref());
         let _ = self.canvas.add_event_listener_with_callback("keydown", callback.as_ref().unchecked_ref());
-        callback.forget();
+        self.resume_listener = Some(callback);
         self.master = Some(master);
         self.context = Some(ctx.clone());
         Some(ctx)
@@ -99,7 +121,10 @@ impl Audio {
     }
 
     fn load(&mut self, id: u32, catalog: &Catalog) {
-        if self.clips.borrow().contains_key(&id) || !self.loading.borrow_mut().insert(id) {
+        if self.clips.borrow().contains_key(&id)
+            || self.retries.borrow().get(&id).copied().unwrap_or(0) >= MAX_CLIP_RETRIES
+            || !self.loading.borrow_mut().insert(id)
+        {
             return;
         }
         let Some(context) = self.context.clone() else {
@@ -109,6 +134,9 @@ impl Audio {
         let path = format!("{}/{}", self.assets, catalog.sound(id));
         let clips = self.clips.clone();
         let loading = self.loading.clone();
+        let retries = self.retries.clone();
+        let generation = self.generation.clone();
+        let expected_gen = generation.get();
         spawn_local(async move {
             let decoded: Result<AudioBuffer> = async {
                 let bytes = crate::fetch(&path).await?;
@@ -131,12 +159,18 @@ impl Audio {
                 Ok(JsFuture::from(promise).await.map_err(error)?.unchecked_into())
             }
             .await;
+            if generation.get() != expected_gen {
+                return;
+            }
+            loading.borrow_mut().remove(&id);
             match decoded {
                 Ok(buf) => {
+                    retries.borrow_mut().remove(&id);
                     clips.borrow_mut().insert(id, buf);
                 }
                 Err(_) => {
-                    loading.borrow_mut().remove(&id);
+                    let count = retries.borrow().get(&id).copied().unwrap_or(0).saturating_add(1);
+                    retries.borrow_mut().insert(id, count);
                 }
             }
         });
@@ -144,8 +178,10 @@ impl Audio {
 
     #[cfg_attr(not(feature = "devtools"), allow(dead_code))]
     pub fn reload(&mut self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         self.clips.borrow_mut().clear();
         self.loading.borrow_mut().clear();
+        self.retries.borrow_mut().clear();
     }
 
     pub async fn submit(&mut self, frame: &RenderFrame, catalog: &Catalog) {
@@ -192,15 +228,12 @@ impl Audio {
         }
 
         // Persistent voices.
-        let active_ids: HashSet<u32> = frame.voices.iter().map(|v| v.id).collect();
-        self.voices.retain(|id, playing| {
-            let keep = active_ids.contains(id) && !*playing.ended.borrow();
-            if !keep {
-                let _ = playing.source.unchecked_ref::<web_sys::AudioScheduledSourceNode>().stop();
-                let _: &AudioNode = playing.source.as_ref();
-            }
-            keep
-        });
+        if frame.voices.is_empty() {
+            self.voices.clear();
+        } else {
+            let active_ids: HashSet<u32> = frame.voices.iter().map(|v| v.id).collect();
+            self.voices.retain(|id, playing| active_ids.contains(id) && !*playing.ended.borrow());
+        }
         for &spec in &frame.voices {
             if let Some(playing) = self.voices.get(&spec.id)
                 && playing.clip == spec.clip
@@ -211,9 +244,7 @@ impl Audio {
                 playing.source.playback_rate().set_value(spec.pitch.max(0.01));
                 continue;
             }
-            if let Some(old) = self.voices.remove(&spec.id) {
-                let _ = old.source.unchecked_ref::<web_sys::AudioScheduledSourceNode>().stop();
-            }
+            let _ = self.voices.remove(&spec.id);
             if let Some(playing) = self.start_voice(spec) {
                 self.voices.insert(spec.id, playing);
             }
@@ -237,12 +268,12 @@ impl Audio {
         let _ = pan.connect_with_audio_node(&dest);
         let ended = Rc::new(RefCell::new(false));
         let flag = ended.clone();
-        let cb = Closure::once_into_js(move || {
+        let cb = Closure::<dyn FnMut()>::new(move || {
             *flag.borrow_mut() = true;
         });
-        src.unchecked_ref::<web_sys::AudioScheduledSourceNode>().set_onended(Some(cb.unchecked_ref()));
+        src.unchecked_ref::<web_sys::AudioScheduledSourceNode>().set_onended(Some(cb.as_ref().unchecked_ref()));
         let _ = src.start();
-        Some(Playing { source: src, gain, pan, clip: spec.clip, bus: spec.bus, ended })
+        Some(Playing { source: src, gain, pan, clip: spec.clip, bus: spec.bus, ended, _onended: cb })
     }
 
     #[cfg(feature = "devtools")]
@@ -253,5 +284,19 @@ impl Audio {
     #[cfg(feature = "devtools")]
     pub fn monitor(&mut self, _bus: usize, _mute: bool, _on: bool) -> bool {
         false
+    }
+}
+
+impl Drop for Audio {
+    fn drop(&mut self) {
+        self.generation.set(self.generation.get().wrapping_add(1));
+        self.voices.clear();
+        if let Some(cb) = self.resume_listener.take() {
+            let f = cb.as_ref().unchecked_ref();
+            let _ = self.canvas.remove_event_listener_with_callback("mousedown", f);
+            let _ = self.canvas.remove_event_listener_with_callback("pointerdown", f);
+            let _ = self.canvas.remove_event_listener_with_callback("touchstart", f);
+            let _ = self.canvas.remove_event_listener_with_callback("keydown", f);
+        }
     }
 }

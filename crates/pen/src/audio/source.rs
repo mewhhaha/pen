@@ -128,9 +128,13 @@ impl Encoded {
 
     /// The whole clip, decoded.
     pub fn decode(&self) -> Result<Clip> {
+        const MAX_PREALLOC_FRAMES: usize = 1_048_576;
+        const MAX_DECODED_FRAMES: usize = 64 * 1024 * 1024; // ~512 MiB stereo f32
         let mut source = self.source()?;
-        let mut frames = Vec::with_capacity(self.frames);
-        while source.next(&mut frames)? {}
+        let mut frames = Vec::with_capacity(self.frames.min(MAX_PREALLOC_FRAMES));
+        while source.next(&mut frames)? {
+            ensure!(frames.len() <= MAX_DECODED_FRAMES, "decoded clip exceeds maximum frame limit");
+        }
         Ok(Clip::new(frames.into(), self.rate))
     }
 }

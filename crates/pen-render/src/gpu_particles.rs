@@ -150,6 +150,7 @@ pub struct GpuParticleSystem {
     counters: wgpu::Buffer,
     sim_uniform: wgpu::Buffer,
     sim_bgl: wgpu::BindGroupLayout,
+    sim_bg_cache: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     pipe_simulate: wgpu::ComputePipeline,
     pipe_apply_spawns: wgpu::ComputePipeline,
     pipe_compact: wgpu::ComputePipeline,
@@ -390,6 +391,7 @@ impl GpuParticleSystem {
             counters,
             sim_uniform,
             sim_bgl,
+            sim_bg_cache: None,
             pipe_simulate,
             pipe_apply_spawns,
             pipe_compact,
@@ -492,7 +494,7 @@ impl GpuParticleSystem {
     /// 2. `apply_spawns`: recycles dead slots on the GPU to materialize queued child particles
     /// 3. `compact_alive`: builds compacted `alive_indices` and exact `DrawIndexedIndirect.instance_count`.
     pub fn step(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         depth_view: &wgpu::TextureView,
@@ -537,41 +539,29 @@ impl GpuParticleSystem {
                 self.mesh_index_count as f32,
             ],
         };
-        let ind_bytes = bytemuck::bytes_of(&reset_indirect);
-        let cnt_bytes = bytemuck::bytes_of(&reset_counters);
-        let u_bytes = bytemuck::bytes_of(&u);
-        let ind_len = ind_bytes.len() as u64;
-        let cnt_len = cnt_bytes.len() as u64;
-        let u_len = u_bytes.len() as u64;
-        let cnt_off = ind_len.next_multiple_of(8);
-        let u_off = (cnt_off + cnt_len).next_multiple_of(8);
-        let stage = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gpu_particles_step_stage"),
-            size: u_off + u_len,
-            usage: wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: true,
-        });
-        stage.slice(0..ind_len).get_mapped_range_mut().unwrap().copy_from_slice(ind_bytes);
-        stage.slice(cnt_off..cnt_off + cnt_len).get_mapped_range_mut().unwrap().copy_from_slice(cnt_bytes);
-        stage.slice(u_off..u_off + u_len).get_mapped_range_mut().unwrap().copy_from_slice(u_bytes);
-        stage.unmap();
-        encoder.copy_buffer_to_buffer(&stage, 0, &self.indirect, 0, ind_len);
-        encoder.copy_buffer_to_buffer(&stage, cnt_off, &self.counters, 0, cnt_len);
-        encoder.copy_buffer_to_buffer(&stage, u_off, &self.sim_uniform, 0, u_len);
+        crate::staging::encode_copy(device, encoder, &self.indirect, 0, bytemuck::bytes_of(&reset_indirect));
+        crate::staging::encode_copy(device, encoder, &self.counters, 0, bytemuck::bytes_of(&reset_counters));
+        crate::staging::encode_copy(device, encoder, &self.sim_uniform, 0, bytemuck::bytes_of(&u));
 
-        let sim_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gpu_particles_sim_bg"),
-            layout: &self.sim_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.sim_uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.particles.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.spawn_queue.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.alive_indices.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.indirect.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: self.counters.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(depth_view) },
-            ],
-        });
+        let sim_bg = match &self.sim_bg_cache {
+            Some((cached_depth, bg)) if cached_depth == depth_view => bg,
+            _ => {
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("gpu_particles_sim_bg"),
+                    layout: &self.sim_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: self.sim_uniform.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: self.particles.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: self.spawn_queue.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 3, resource: self.alive_indices.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 4, resource: self.indirect.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: self.counters.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(depth_view) },
+                    ],
+                });
+                &self.sim_bg_cache.insert((depth_view.clone(), bg)).1
+            }
+        };
         let wg = self.max_particles.div_ceil(64);
         // Separate compute passes insert guaranteed storage barriers between simulate -> apply_spawns -> compact!
         for (label, pipe) in [
@@ -582,7 +572,7 @@ impl GpuParticleSystem {
             let mut pass =
                 encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(label), timestamp_writes: None });
             pass.set_pipeline(pipe);
-            pass.set_bind_group(0, &sim_bg, &[]);
+            pass.set_bind_group(0, sim_bg, &[]);
             pass.dispatch_workgroups(wg, 1, 1);
         }
         Ok(())
@@ -639,7 +629,7 @@ mod tests {
 
         let (verts, indices) = unit_cube_particle_mesh();
         let target = PipelineTarget::standard(wgpu::TextureFormat::Rgba8Unorm, Some(wgpu::TextureFormat::Depth32Float));
-        let sys = GpuParticleSystem::new(&device, 32, &verts, &indices, target).unwrap();
+        let mut sys = GpuParticleSystem::new(&device, 32, &verts, &indices, target).unwrap();
 
         let vp: [f32; 16] = [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -0.25, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0];
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {

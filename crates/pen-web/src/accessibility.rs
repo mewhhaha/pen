@@ -21,6 +21,9 @@ pub struct Accessibility {
     /// The captions' live region, while the game's sounds carry captions,
     /// and what it says.
     captions: Option<(Element, String)>,
+    /// Active event listeners for the current DOM tree; cleared on rebuild and Drop so
+    /// closures are never leaked on Wasm heaps built without `--weak-refs`.
+    listeners: Vec<Closure<dyn FnMut(Event)>>,
 }
 impl Accessibility {
     pub fn new(input: Rc<RefCell<Input>>) -> Result<Self> {
@@ -32,6 +35,7 @@ impl Accessibility {
             generation: Rc::default(),
             input,
             captions: None,
+            listeners: Vec::new(),
         })
     }
 
@@ -104,6 +108,7 @@ impl Accessibility {
         let modal = tree.active_modal();
         let generation = self.generation.get().wrapping_add(1);
         let mut elements: Vec<Option<Element>> = vec![None; nodes.len()];
+        let mut new_listeners: Vec<Closure<dyn FnMut(Event)>> = Vec::new();
         let mut top_level = Vec::new();
         let mut restore_focus = None;
         let mut game_focus = None;
@@ -182,7 +187,7 @@ impl Accessibility {
                 }
             }
             if info.exposed() && !info.disabled {
-                self.listen(&element, node, tools, &tree, generation)?;
+                self.listen(&element, node, tools, &tree, generation, &mut new_listeners)?;
             }
             // A nested active modal needs to sit outside its inert ancestors.
             if let Some(parent) = info.parent.filter(|_| modal != Some(index)) {
@@ -216,6 +221,7 @@ impl Accessibility {
         })();
         self.replacing.set(false);
         replaced?;
+        self.listeners = new_listeners;
         self.last = nodes.to_vec();
         self.tools = tools;
         Ok(())
@@ -228,8 +234,8 @@ impl Accessibility {
         tools: bool,
         tree: &AccessibilityTree<'_>,
         generation: u64,
+        listeners: &mut Vec<Closure<dyn FnMut(Event)>>,
     ) -> Result<()> {
-        let callbacks = js_sys::Array::new();
         let id = node.id;
         let input = self.input.clone();
         let current = self.generation.clone();
@@ -265,7 +271,7 @@ impl Accessibility {
             if let Some(action) = action {
                 let send = send.clone();
                 let accepts = accepts.clone();
-                listen(element, &callbacks, event, move |event| {
+                listen(element, listeners, event, move |event| {
                     if accepts(&event) {
                         event.stop_propagation();
                         send(action);
@@ -276,7 +282,7 @@ impl Accessibility {
         let increment = allowed(ui_action::INCREMENT);
         let decrement = allowed(ui_action::DECREMENT);
         if increment || decrement {
-            listen(element, &callbacks, "keydown", move |event| {
+            listen(element, listeners, "keydown", move |event| {
                 if !accepts(&event) {
                     return;
                 }
@@ -291,8 +297,6 @@ impl Accessibility {
                 send(action);
             })?;
         }
-        // Keep listeners with their DOM node so collecting it releases them.
-        js_sys::Reflect::set(element, &"penActions".into(), &callbacks).map_err(error)?;
         Ok(())
     }
 }
@@ -306,6 +310,7 @@ impl Drop for Accessibility {
         if let Some((captions, _)) = &self.captions {
             captions.remove();
         }
+        self.listeners.clear();
     }
 }
 
@@ -341,12 +346,12 @@ fn takes(node: &UiNode, action: u32) -> bool {
 
 fn listen(
     element: &Element,
-    callbacks: &js_sys::Array,
+    listeners: &mut Vec<Closure<dyn FnMut(Event)>>,
     name: &str,
     callback: impl FnMut(Event) + 'static,
 ) -> Result<()> {
     let callback = Closure::<dyn FnMut(Event)>::new(callback);
     element.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref()).map_err(error)?;
-    callbacks.push(&callback.into_js_value());
+    listeners.push(callback);
     Ok(())
 }

@@ -214,10 +214,12 @@ impl Reader {
         let count = usize::try_from(levels)?;
         ensure!(bytes.len() >= HEADER_BYTES + count * LEVEL_INDEX_BYTES, "KTX2 level index ends early");
         let mut index = Vec::with_capacity(count);
+        const MAX_LEVEL_BYTES: usize = 256 * 1024 * 1024;
         for level in 0..levels {
             let at = HEADER_BYTES + usize::try_from(level)? * LEVEL_INDEX_BYTES;
             let (offset, length, uncompressed) = (u64_at(&bytes, at), u64_at(&bytes, at + 8), u64_at(&bytes, at + 16));
             let expected = format.level_bytes(level_size(width, level), level_size(height, level));
+            ensure!(expected <= MAX_LEVEL_BYTES, "KTX2 level {level} exceeds {MAX_LEVEL_BYTES}-byte safety cap");
             ensure!(usize::try_from(uncompressed).ok() == Some(expected), "KTX2 level {level} has the wrong size");
             ensure!(scheme != SCHEME_NONE || length == uncompressed, "KTX2 level {level} has the wrong length");
             let end = offset.checked_add(length).context("KTX2 level runs past the file")?;

@@ -179,10 +179,14 @@ fn post_fx(@builtin(global_invocation_id) id: vec3u) {
     let raw11 = textureLoad(depth_in, p11, 0).r;
     let raw10 = textureLoad(depth_in, p10, 0).r;
     let raw01 = textureLoad(depth_in, p01, 0).r;
-    let d00 = linearize_depth(raw00);
-    let d11 = linearize_depth(raw11);
-    let d10 = linearize_depth(raw10);
-    let d01 = linearize_depth(raw01);
+    let vp00 = view_pos_from_raw(p00, raw00, d_dims);
+    let vp11 = view_pos_from_raw(p11, raw11, d_dims);
+    let vp10 = view_pos_from_raw(p10, raw10, d_dims);
+    let vp01 = view_pos_from_raw(p01, raw01, d_dims);
+    let d00 = max(-vp00.z, 1e-4);
+    let d11 = max(-vp11.z, 1e-4);
+    let d10 = max(-vp10.z, 1e-4);
+    let d01 = max(-vp01.z, 1e-4);
     let d_ref = max(min(min(d00, d11), min(d10, d01)), 0.05);
     let depth_grad = sqrt((d00 - d11) * (d00 - d11) + (d10 - d01) * (d10 - d01)) / d_ref;
     let d_thresh = max(u.outline_params.x, 1e-4);
@@ -190,10 +194,6 @@ fn post_fx(@builtin(global_invocation_id) id: vec3u) {
 
     var norm_edge = 0.0;
     if (depth_edge < 0.999) {
-      let vp00 = view_pos_from_raw(p00, raw00, d_dims);
-      let vp11 = view_pos_from_raw(p11, raw11, d_dims);
-      let vp10 = view_pos_from_raw(p10, raw10, d_dims);
-      let vp01 = view_pos_from_raw(p01, raw01, d_dims);
       var n00: vec3f;
       var n11: vec3f;
       var n10: vec3f;

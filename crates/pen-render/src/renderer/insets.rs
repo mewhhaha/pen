@@ -145,8 +145,21 @@ impl State {
             lighting(&mut data, &inset.ambient, &inset.light_direction, &inset.light_color);
             data.extend(IDENTITY).extend([0.0; 4]);
             heavens(&mut data, &frame.sky, &inset.view);
+            let style = frame
+                .extensions
+                .iter()
+                .rev()
+                .find(|ext| ext.tag == crate::renderer::wired_passes::SCENE_STYLE_EXT_TAG)
+                .map(|ext| [
+                    ext.values.first().copied().unwrap_or(0.0),
+                    ext.values.get(1).copied().unwrap_or(0.0),
+                    ext.values.get(2).copied().unwrap_or(0.0),
+                    ext.values.get(3).copied().unwrap_or(0.0),
+                ])
+                .unwrap_or([0.0; 4]);
             let scene = self.inset_scenes[index].as_ref().unwrap();
             self.queue.write_buffer(&scene.uniform, 0, data.bytes());
+            self.queue.write_buffer(&scene.uniform, SCENE_BYTES - 16, bytemuck::cast_slice(&style));
             // An inset is lit by its own flat ambient light, with no sky to reflect.
             let light = crate::environment::flat_floats(&inset.ambient);
             self.queue.write_buffer(&scene.light, 0, bytemuck::cast_slice(&light));

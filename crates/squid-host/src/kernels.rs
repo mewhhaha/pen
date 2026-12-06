@@ -1,6 +1,5 @@
 //! Unified warm work-stealing multi-core `KernelPool` for ABI 8 `#kernel`
 //! modules (`squid-lang/tasks/CONCURRENCY_VNEXT.md` §5.1).
-use std::cell::UnsafeCell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt;
@@ -195,10 +194,12 @@ struct WorkerGuest {
     store_has_prior_history: bool,
 }
 
-/// Sound disjoint fixed-output backing storage (`1×` exact peak, zero-copy recovery via `Box::into_vec`).
+/// Sound disjoint fixed-output backing storage (`1×` exact peak, zero-copy recovery via `Vec::from_raw_parts`).
+/// Holds a raw pointer directly so concurrent worker writes never create overlapping `&mut [u32]` borrows.
 struct DisjointStorage {
-    data: UnsafeCell<Box<[u32]>>,
+    ptr: *mut u32,
     len: usize,
+    cap: usize,
 }
 
 // SAFETY: Every chunk writes strictly to its own disjoint `[start_word..end_word)` sub-range
@@ -208,7 +209,8 @@ unsafe impl Send for DisjointStorage {}
 
 impl DisjointStorage {
     fn new(words: usize) -> Self {
-        Self { data: UnsafeCell::new(vec![0u32; words].into_boxed_slice()), len: words }
+        let mut buf = std::mem::ManuallyDrop::new(vec![0u32; words]);
+        Self { ptr: buf.as_mut_ptr(), len: buf.len(), cap: buf.capacity() }
     }
 
     /// # Safety
@@ -220,15 +222,26 @@ impl DisjointStorage {
         writer: impl FnOnce(&mut [u32]) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         debug_assert!(start_word <= end_word && end_word <= self.len);
-        // SAFETY: `self.data` is a heap-allocated `Box<[u32]>` whose buffer never moves;
-        // caller guarantees disjointness of `[start_word..end_word)`.
-        let base_ptr = unsafe { (*self.data.get()).as_mut_ptr() };
-        let slice = unsafe { std::slice::from_raw_parts_mut(base_ptr.add(start_word), end_word - start_word) };
+        // SAFETY: `self.ptr` points to a heap allocation of `self.len` valid `u32` elements
+        // that never moves while `&self` is borrowed, and caller guarantees disjoint ranges.
+        let slice = unsafe { std::slice::from_raw_parts_mut(self.ptr.add(start_word), end_word - start_word) };
         writer(slice)
     }
 
     fn into_vec(self) -> Vec<u32> {
-        self.data.into_inner().into_vec()
+        let this = std::mem::ManuallyDrop::new(self);
+        // SAFETY: `ptr`, `len`, `cap` came from `Vec::new` in `DisjointStorage::new` and ownership
+        // is transferred back without running `Drop`.
+        unsafe { Vec::from_raw_parts(this.ptr, this.len, this.cap) }
+    }
+}
+
+impl Drop for DisjointStorage {
+    fn drop(&mut self) {
+        // SAFETY: Reclaims the heap allocation created in `DisjointStorage::new` when dropped on error.
+        unsafe {
+            let _ = Vec::from_raw_parts(self.ptr, self.len, self.cap);
+        }
     }
 }
 

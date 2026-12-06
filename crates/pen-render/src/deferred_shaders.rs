@@ -98,14 +98,21 @@ mod imp {
         if let Some(src) = CACHE.with(|cell| cell.borrow().loaded.get(name).copied()) {
             return Ok(src);
         }
-        let src = fetch_shader(name).await?;
-        let leaked: &'static str = Box::leak(src.into_boxed_str());
+        CACHE.with(|cell| {
+            cell.borrow_mut().in_flight.insert(name);
+        });
+        let fetched = fetch_shader(name).await;
         CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
             cache.in_flight.remove(name);
+            if let Some(existing) = cache.loaded.get(name).copied() {
+                return Ok(existing);
+            }
+            let src = fetched?;
+            let leaked: &'static str = Box::leak(src.into_boxed_str());
             cache.loaded.insert(name, leaked);
-        });
-        Ok(leaked)
+            Ok(leaked)
+        })
     }
 
     /// Returns a shader previously verified by `get` / `ready_all` / `load_async`.

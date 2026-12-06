@@ -42,7 +42,11 @@ const PRESETS = {
     'render-env', 'render-particles', 'render-lines', 'render-jfa-outline',
     'render-meshlets', 'render-oit', 'render-pbr-decals', 'render-post-fx',
   ],
-  'web-3d': ['render-oit', 'render-atmosphere', 'render-pbr-decals', 'render-post-fx'],
+  'web-3d': [
+    'render-oit', 'render-atmosphere', 'render-volume', 'render-ssgi', 'render-subsurface',
+    'render-taa', 'render-dof', 'render-decals', 'render-pbr-decals',
+    'render-particles-cpu', 'render-gpu-culling', 'render-post-fx',
+  ],
   'web-2d': [],
 };
 

@@ -692,23 +692,9 @@ impl DdgiVolume {
             scroll_delta: [scroll_delta[0], scroll_delta[1], scroll_delta[2], 0],
         };
         let u_bytes = bytemuck::bytes_of(&u);
+        encode_copy(device, encoder, &self.uniform, u_bytes);
         if light_count > 0 {
-            let l_bytes: &[u8] = bytemuck::cast_slice(&local_lights[..light_count]);
-            let u_len = u_bytes.len() as u64;
-            let l_len = l_bytes.len() as u64;
-            let stage = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("ddgi_frame_stage"),
-                size: u_len + l_len,
-                usage: wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: true,
-            });
-            stage.slice(0..u_len).get_mapped_range_mut().unwrap().copy_from_slice(u_bytes);
-            stage.slice(u_len..u_len + l_len).get_mapped_range_mut().unwrap().copy_from_slice(l_bytes);
-            stage.unmap();
-            encoder.copy_buffer_to_buffer(&stage, 0, &self.uniform, 0, u_len);
-            encoder.copy_buffer_to_buffer(&stage, u_len, &self.local_lights_buf, 0, l_len);
-        } else {
-            encode_copy(device, encoder, &self.uniform, u_bytes);
+            encode_copy(device, encoder, &self.local_lights_buf, bytemuck::cast_slice(&local_lights[..light_count]));
         }
 
         let [nx, ny, nz] = self.config.dims;

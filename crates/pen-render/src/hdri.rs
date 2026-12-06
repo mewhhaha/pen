@@ -202,9 +202,10 @@ impl HdriImage {
             let attr_name = read_cstr(bytes, &mut cursor)?;
             let _attr_type = read_cstr(bytes, &mut cursor)?;
             let attr_size = read_u32_le(bytes, &mut cursor)? as usize;
-            ensure!(cursor + attr_size <= bytes.len(), "truncated EXR attribute {attr_name}");
-            let attr_data = &bytes[cursor..cursor + attr_size];
-            cursor += attr_size;
+            let attr_end = cursor.checked_add(attr_size).context("EXR attribute size overflow")?;
+            ensure!(attr_end <= bytes.len(), "truncated EXR attribute {attr_name}");
+            let attr_data = &bytes[cursor..attr_end];
+            cursor = attr_end;
 
             match attr_name.as_str() {
                 "channels" => {
@@ -243,6 +244,7 @@ impl HdriImage {
         let width = u32::try_from(i64::from(x_max) - i64::from(x_min) + 1).context("EXR width overflow")?;
         let height = u32::try_from(i64::from(y_max) - i64::from(y_min) + 1).context("EXR height overflow")?;
         ensure!(width > 0 && height > 0 && width <= 16384 && height <= 8192, "EXR dimensions out of bounds");
+        ensure!(u64::from(width) * u64::from(height) <= 33_554_432, "EXR pixel count exceeds 32M safety cap");
         ensure!(!channels.is_empty(), "EXR missing channels");
 
         let lines_per_block: usize = match compression {
@@ -253,9 +255,10 @@ impl HdriImage {
         let num_blocks = (height as usize).div_ceil(lines_per_block);
         let mut offsets = Vec::with_capacity(num_blocks);
         for _ in 0..num_blocks {
-            ensure!(cursor + 8 <= bytes.len(), "truncated EXR offset table");
-            let off = u64::from_le_bytes(bytes[cursor..cursor + 8].try_into().unwrap());
-            cursor += 8;
+            let next_cursor = cursor.checked_add(8).context("EXR offset table overflow")?;
+            ensure!(next_cursor <= bytes.len(), "truncated EXR offset table");
+            let off = u64::from_le_bytes(bytes[cursor..next_cursor].try_into().unwrap());
+            cursor = next_cursor;
             offsets.push(usize::try_from(off).context("EXR offset overflow")?);
         }
 
@@ -265,16 +268,21 @@ impl HdriImage {
         let mut pixels = vec![[0.0f32, 0.0, 0.0, 1.0]; w * h];
 
         for &block_off in &offsets {
-            ensure!(block_off + 8 <= bytes.len(), "EXR block offset out of bounds");
+            let data_start = block_off.checked_add(8).context("EXR block offset overflow")?;
+            ensure!(data_start <= bytes.len(), "EXR block offset out of bounds");
             let y_coord = i32::from_le_bytes(bytes[block_off..block_off + 4].try_into().unwrap());
             let packed_size = u32::from_le_bytes(bytes[block_off + 4..block_off + 8].try_into().unwrap()) as usize;
-            let data_start = block_off + 8;
-            ensure!(data_start + packed_size <= bytes.len(), "truncated EXR scanline block");
-            let packed = &bytes[data_start..data_start + packed_size];
+            let data_end = data_start.checked_add(packed_size).context("EXR block size overflow")?;
+            ensure!(data_end <= bytes.len(), "truncated EXR scanline block");
+            let packed = &bytes[data_start..data_end];
 
             let start_row = usize::try_from(i64::from(y_coord) - i64::from(y_min)).context("EXR row out of bounds")?;
+            ensure!(start_row < h, "EXR scanline row {start_row} out of bounds ({h})");
             let block_lines = (h - start_row).min(lines_per_block);
-            let raw_size = block_lines * w * bytes_per_pixel;
+            let raw_size = block_lines
+                .checked_mul(w)
+                .and_then(|v| v.checked_mul(bytes_per_pixel))
+                .context("EXR raw block size overflow")?;
 
             let raw = match compression {
                 0 => {
@@ -288,7 +296,7 @@ impl HdriImage {
                 }
                 2 | 3 => {
                     let uncomp = if packed.len() < raw_size {
-                        let mut decoder = ZlibDecoder::new(packed);
+                        let mut decoder = ZlibDecoder::new(packed).take(raw_size as u64 + 1);
                         let mut buf = Vec::with_capacity(raw_size);
                         decoder.read_to_end(&mut buf).context("EXR zlib decompression failed")?;
                         ensure!(buf.len() == raw_size, "EXR zlib decompressed size mismatch");

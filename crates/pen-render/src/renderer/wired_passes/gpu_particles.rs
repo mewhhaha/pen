@@ -333,7 +333,7 @@ impl State {
                 sub_emit_life,
             };
 
-            wired.gpu_particles.system.as_ref().unwrap().step(device, encoder, &depth_r32, &sim_params)?;
+            wired.gpu_particles.system.as_mut().unwrap().step(device, encoder, &depth_r32, &sim_params)?;
         }
         let sys = wired.gpu_particles.system.as_ref().unwrap();
         sys.prepare_draw(device, encoder, active_vp, sun_dir, sun_col, ambient, velocity_align);

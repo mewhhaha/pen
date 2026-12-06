@@ -45,7 +45,8 @@ pub struct Canvas {
     pinned: Option<(u32, u32)>,
     /// Set by the window `resize` listener or `pin()`, avoiding per-frame CSS layout reflows.
     fit_dirty: Arc<AtomicBool>,
-    _resize_listener: Option<Closure<dyn FnMut()>>,
+    last_dpr: f64,
+    resize_listener: Option<Closure<dyn FnMut()>>,
     timings: DrawTimings,
 }
 
@@ -64,9 +65,12 @@ impl Canvas {
     /// surface with the canvas. Skips synchronous DOM layout queries when
     /// no resize or pin change occurred since the last fit.
     fn fit(&mut self) {
-        if !self.fit_dirty.swap(false, Ordering::AcqRel) {
+        let dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        let dpr_changed = (dpr - self.last_dpr).abs() > f64::EPSILON;
+        if !self.fit_dirty.swap(false, Ordering::AcqRel) && !dpr_changed {
             return;
         }
+        self.last_dpr = dpr;
         let limit = self.device.limits().max_texture_dimension_2d;
         let backed = self.pinned.map(|(width, height)| (width.clamp(1, limit), height.clamp(1, limit)));
         if let Some((width, height)) = backed.or_else(|| backing(&self.element, limit)) {
@@ -81,6 +85,16 @@ impl Canvas {
         if size != (self.config.width, self.config.height) {
             (self.config.width, self.config.height) = size;
             self.surface.configure(&self.device, &self.config);
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        if let Some(cb) = self.resize_listener.take()
+            && let Some(win) = web_sys::window()
+        {
+            let _ = win.remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
         }
     }
 }
@@ -207,6 +221,7 @@ impl Screen {
             win.add_event_listener_with_callback("resize", cb.as_ref().unchecked_ref()).ok()?;
             Some(cb)
         });
+        let last_dpr = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
         let canvas = Canvas {
             element,
             queue,
@@ -216,7 +231,8 @@ impl Screen {
             frame: None,
             pinned: None,
             fit_dirty,
-            _resize_listener: resize_listener,
+            last_dpr,
+            resize_listener,
             timings: DrawTimings::default(),
         };
         Ok(Self {

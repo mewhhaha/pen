@@ -127,9 +127,10 @@ fn velocity_at_uv(uv: vec2f, vsize: vec2i, dsize: vec2i) -> vec2f {
     let v_q = clamp_len(velocity_at_uv_with_depth(sample_uv, z_q, vsize) * strength, max_radius);
     let v_q_len = length(v_q);
     let dist = abs(t) * max_speed;
-    // Soft depth comparison (hardware depth 0..1, smaller = nearer).
-    let fg = clamp(1.0 - (z_q - z_c) * 120.0, 0.0, 1.0);
-    let bg = clamp(1.0 - (z_c - z_q) * 120.0, 0.0, 1.0);
+    // Soft depth comparison (depth_sign flips for Reversed-Z so positive delta always means farther).
+    let dz = (z_q - z_c) * ${depth_sign};
+    let fg = clamp(1.0 - dz * 120.0, 0.0, 1.0);
+    let bg = clamp(1.0 + dz * 120.0, 0.0, 1.0);
     let cone_q = clamp(1.0 - dist / max(v_q_len * 0.5, 1e-5), 0.0, 1.0);
     let cone_c = clamp(1.0 - dist * inv_v_c_half, 0.0, 1.0);
     let both = select(0.0, 0.5, dist <= min(v_q_len, v_c_len) * 0.5);

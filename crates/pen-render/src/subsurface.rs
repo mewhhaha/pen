@@ -122,9 +122,13 @@ const FULLSCREEN: &str = crate::wgsl!("fullscreen.wgsl");
 
 /// One of the two passes' shader, reading the depth and the stencil marks of a
 /// scene of `samples` per pixel.
-pub(crate) fn shader(samples: u32) -> String {
+pub(crate) fn shader(samples: u32, depth_mode: crate::camera_precision::DepthMode) -> String {
     let depth = if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" };
     let marks = if samples > 1 { "texture_multisampled_2d<u32>" } else { "texture_2d<u32>" };
+    let (depth_clear, nearer_op) = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => ("1.0", "min"),
+        crate::camera_precision::DepthMode::ReversedZ => ("0.0", "max"),
+    };
     crate::deferred_wgsl!("subsurface.wgsl")
         .replace("${depth_texture}", depth)
         .replace("${marks_texture}", marks)
@@ -132,6 +136,8 @@ pub(crate) fn shader(samples: u32) -> String {
         .replace("${kernel}", &kernel_wgsl())
         .replace("${mark}", &MARK.to_string())
         .replace("${samples}", &samples.to_string())
+        .replace("${depth_clear}", depth_clear)
+        .replace("${nearer_op}", nearer_op)
 }
 
 /// The uniform of one pass: the projection's inverse, the step along its axis
@@ -178,15 +184,19 @@ mod tests {
 
     #[test]
     fn the_shader_fills_every_hole_for_both_sample_counts() {
-        for samples in [1, 4] {
-            let code = shader(samples);
-            assert!(!code.contains("${"), "{code}");
-            assert!(code.contains("const MARK = 4u;"));
-            assert!(code.contains(&format!("sample < {samples}")));
+        for depth in [crate::camera_precision::DepthMode::ForwardZ, crate::camera_precision::DepthMode::ReversedZ] {
+            for samples in [1, 4] {
+                let code = shader(samples, depth);
+                assert!(!code.contains("${"), "{code}");
+                assert!(code.contains("const MARK = 4u;"));
+                assert!(code.contains(&format!("sample < {samples}")));
+            }
         }
+        let fz = crate::camera_precision::DepthMode::ForwardZ;
         assert!(
-            shader(4).contains("texture_multisampled_2d<u32>") && shader(4).contains("texture_depth_multisampled_2d")
+            shader(4, fz).contains("texture_multisampled_2d<u32>")
+                && shader(4, fz).contains("texture_depth_multisampled_2d")
         );
-        assert!(shader(1).contains("texture_2d<u32>"));
+        assert!(shader(1, fz).contains("texture_2d<u32>"));
     }
 }

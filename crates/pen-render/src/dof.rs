@@ -5,10 +5,15 @@ use pen_protocol::{Dof, Matrix};
 
 use crate::matrix::invert;
 
-pub(crate) fn shader(samples: u32) -> String {
+pub(crate) fn shader(samples: u32, depth_mode: crate::camera_precision::DepthMode) -> String {
+    let empty_cond = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => "d >= 0.999999",
+        crate::camera_precision::DepthMode::ReversedZ => "d <= 0.000001",
+    };
     crate::deferred_wgsl!("dof.wgsl")
         .replace("${depth_texture}", if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" })
         .replace("${fullscreen}", crate::wgsl!("fullscreen.wgsl"))
+        .replace("${empty_cond}", empty_cond)
 }
 
 pub(crate) fn uniform(projection: &Matrix, dof: &Dof, size: (u32, u32)) -> [f32; 24] {

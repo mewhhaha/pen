@@ -18,8 +18,10 @@ mod imp {
     struct Cache {
         loaded: HashMap<&'static str, &'static str>,
         in_flight: HashSet<&'static str>,
-        failed: HashSet<&'static str>,
+        failures: HashMap<&'static str, u8>,
     }
+
+    const MAX_RETRIES: u8 = 3;
 
     thread_local! {
         static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
@@ -53,7 +55,7 @@ mod imp {
             if let Some(&src) = cache.loaded.get(name) {
                 return Some(src);
             }
-            if !cache.failed.contains(name) && cache.in_flight.insert(name) {
+            if cache.failures.get(name).copied().unwrap_or(0) < MAX_RETRIES && cache.in_flight.insert(name) {
                 spawn_local(async move {
                     let res = fetch_shader(name).await;
                     CACHE.with(|cell| {
@@ -62,11 +64,13 @@ mod imp {
                         match res {
                             Ok(src) => {
                                 let leaked: &'static str = Box::leak(src.into_boxed_str());
+                                cache.failures.remove(name);
                                 cache.loaded.insert(name, leaked);
                             }
                             Err(err) => {
-                                log::warn!("deferred shader {name}: {err}");
-                                cache.failed.insert(name);
+                                let count = cache.failures.entry(name).or_insert(0);
+                                *count = count.saturating_add(1);
+                                log::warn!("deferred shader {name} (attempt {count}/{MAX_RETRIES}): {err}");
                             }
                         }
                     });

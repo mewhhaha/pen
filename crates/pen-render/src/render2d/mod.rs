@@ -18,6 +18,7 @@ use wgpu::util::DeviceExt;
 pub struct Draw2d {
     pipeline: wgpu::RenderPipeline,
     group: wgpu::BindGroup,
+    first_instance: u32,
     instances: u32,
 }
 
@@ -26,7 +27,7 @@ impl Draw2d {
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
-        pass.draw(0..6, 0..self.instances);
+        pass.draw(0..6, self.first_instance..self.first_instance + self.instances);
     }
 }
 
@@ -85,7 +86,7 @@ fn prepared(
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
     });
-    Draw2d { pipeline: pipeline.clone(), group, instances }
+    Draw2d { pipeline: pipeline.clone(), group, first_instance: 0, instances }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -368,8 +369,8 @@ mod tests {
             clip_radius_px: 4.0,
             ..Default::default()
         };
-        let pass = SdfShapePass::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let draw = pass.prepare(&device, [96.0, 56.0], &[panel, child]).unwrap();
+        let mut pass = SdfShapePass::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let draw = pass.prepare(&device, &queue, [96.0, 56.0], &[panel, child]).unwrap();
         let pixels = draw_rgba8(&device, &queue, [96, 56], &draw);
         let at = |x: usize, y: usize| pixels[y * 96 + x];
         let corner = at(8, 8);
@@ -416,8 +417,8 @@ mod tests {
             rotation: std::f32::consts::FRAC_PI_4,
             ..Default::default()
         };
-        let pass = SdfShapePass::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let draw = pass.prepare(&device, [64.0, 28.0], &[ellipse, capsule]).unwrap();
+        let mut pass = SdfShapePass::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let draw = pass.prepare(&device, &queue, [64.0, 28.0], &[ellipse, capsule]).unwrap();
         let pixels = draw_rgba8(&device, &queue, [64, 28], &draw);
         let at = |x: usize, y: usize| pixels[y * 64 + x];
         assert_eq!(at(18, 12), RED);

@@ -93,7 +93,8 @@ fn occluded(center: vec3f, radius: f32) -> bool {
   let dz = cull.hiz_vp[2] * (2.0 * r);
   var min_uv = vec2f(1e9, 1e9);
   var max_uv = vec2f(-1e9, -1e9);
-  var min_z = 1.0;
+  let rev_z = cull.dispatch.w != 0u;
+  var near_z = select(1.0, 0.0, rev_z);
   for (var corner = 0u; corner < 8u; corner++) {
     var clip = clip0;
     if ((corner & 1u) != 0u) { clip += dx; }
@@ -107,10 +108,11 @@ fn occluded(center: vec3f, radius: f32) -> bool {
     let uv = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     min_uv = min(min_uv, uv);
     max_uv = max(max_uv, uv);
-    min_z = min(min_z, ndc.z);
+    near_z = select(min(near_z, ndc.z), max(near_z, ndc.z), rev_z);
   }
   // Never cull if near-plane clipped or partially outside the prior screen.
-  if (min_z <= 0.0 || min_uv.x < 0.0 || max_uv.x > 1.0 || min_uv.y < 0.0 || max_uv.y > 1.0) {
+  let beyond_near = (rev_z && near_z >= 1.0) || (!rev_z && near_z <= 0.0);
+  if (beyond_near || min_uv.x < 0.0 || max_uv.x > 1.0 || min_uv.y < 0.0 || max_uv.y > 1.0) {
     return false;
   }
   let rect_min = floor(min_uv * cull.hiz_size.xy);
@@ -130,8 +132,12 @@ fn occluded(center: vec3f, radius: f32) -> bool {
   let d10 = textureLoad(hiz, vec2i(p1.x, p0.y), i32(mip)).r;
   let d01 = textureLoad(hiz, vec2i(p0.x, p1.y), i32(mip)).r;
   let d11 = textureLoad(hiz, vec2i(p1.x, p1.y), i32(mip)).r;
+  if (rev_z) {
+    let min_depth = min(min(d00, d10), min(d01, d11));
+    return near_z < min_depth - 0.0005;
+  }
   let max_depth = max(max(d00, d10), max(d01, d11));
-  return min_z > max_depth + 0.0005;
+  return near_z > max_depth + 0.0005;
 }
 
 @compute @workgroup_size(64)

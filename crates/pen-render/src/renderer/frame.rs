@@ -653,6 +653,7 @@ impl State {
             &mut self.built_ins,
             frame,
             quality,
+            depth_mode,
             target.size(),
             &volume,
             physical_sky.as_ref(),
@@ -780,6 +781,7 @@ impl State {
                     &mut encoder,
                     vel_view,
                     vel_depth,
+                    depth_mode,
                     frame,
                     &active_proj,
                     previous_vp,
@@ -863,8 +865,11 @@ impl State {
         // surfaces, particles or overlays then has its opaque picture misted, and
         // draws those over it in a second pass, with the mist and the opaque
         // picture to read.
-        let has_gpu_particles = self.has_active_gpu_particles(frame);
-        let layered = !scratch.decals.is_empty() || !prepared_pbr_decals.is_empty() || has_gpu_particles;
+        let has_pbr_decals =
+            !prepared_pbr_decals.is_empty() && crate::deferred_shaders::ready_all(&["decal_pbr.wgsl"]);
+        let has_gpu_particles = self.has_active_gpu_particles(frame)
+            && crate::deferred_shaders::ready_all(&["gpu_particles_sim.wgsl", "gpu_particles_draw.wgsl"]);
+        let layered = !scratch.decals.is_empty() || has_pbr_decals || has_gpu_particles;
         let has_meshlet_phase2 = self.wired.meshlet_phase1_used_hiz && !self.wired.meshlet_plan.is_empty();
         let has_dag_phase2 = self.wired.dag_phase1_used_hiz && !self.wired.dag_plan.is_empty();
         let wants_meshlet_phase2 = has_meshlet_phase2 || has_dag_phase2;
@@ -1066,13 +1071,14 @@ impl State {
                 targets.size,
             );
         }
-        if !prepared_pbr_decals.is_empty() {
+        if has_pbr_decals {
             Self::encode_pbr_decals_prepared(
                 &mut self.wired,
                 &device,
                 &self.queue,
                 &mut encoder,
                 frame,
+                &active_proj_for_trails,
                 &prepared_pbr_decals,
                 targets.color(clear, false, !has_gpu_particles),
                 &targets.depth,
@@ -1465,6 +1471,7 @@ impl State {
                     (output_width, output_height),
                     samples,
                     ran_rcas,
+                    depth_mode,
                 )?;
             }
         } else if wants_polish {
@@ -1492,6 +1499,7 @@ impl State {
                 (output_width, output_height),
                 samples,
                 false,
+                depth_mode,
             )?;
         } else {
             self.post.as_mut().unwrap().finish(&mut self.built_ins, &mut encoder, frame, &output, &self.timer, &tables);
@@ -1572,6 +1580,7 @@ impl State {
         Self::encode_render2d_overlay_wired(
             &mut self.wired,
             &device,
+            &self.queue,
             &mut encoder,
             &render2d_overlay_sdf,
             &output,
@@ -1857,6 +1866,7 @@ impl State {
         Self::encode_render2d_overlay_wired(
             &mut self.wired,
             &device,
+            &self.queue,
             &mut encoder,
             &split_render2d_overlay,
             &output,

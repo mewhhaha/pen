@@ -333,7 +333,7 @@ impl GpuCulling {
         }
         let device = &self.device;
         let (hiz_view, hiz_view_id, hiz_vp, hiz_size, hiz_mips, hiz_active) = hiz.source();
-        let hiz_active = hiz_active && hiz.depth_mode() == crate::camera_precision::DepthMode::ForwardZ;
+        let hiz_reversed_z = hiz.depth_mode() == crate::camera_precision::DepthMode::ReversedZ;
         let max_wg = device.limits().max_compute_workgroups_per_dimension.max(1);
         let total_wg = self.total_instances.div_ceil(WORKGROUP);
         let (wg_x, wg_y) = if total_wg <= max_wg { (total_wg, 1) } else { (max_wg, total_wg.div_ceil(max_wg)) };
@@ -347,7 +347,7 @@ impl GpuCulling {
         uniform[4] = self.batch_count;
         uniform[5] = self.total_instances;
         uniform[6] = row_stride;
-        uniform[7] = 0;
+        uniform[7] = u32::from(hiz_reversed_z);
         for (dst, lane) in uniform[8..12].iter_mut().zip(self.detail.row) {
             *dst = lane.to_bits();
         }

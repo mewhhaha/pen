@@ -153,6 +153,7 @@ impl State {
         _queue: &wgpu::Queue,
         _encoder: &mut wgpu::CommandEncoder,
         _frame: &RenderFrame,
+        _projection: &pen_protocol::Matrix,
         _batches: &[PreparedPbrDecalBatch],
         _color_attachment: wgpu::RenderPassColorAttachment<'_>,
         _depth_view: &wgpu::TextureView,
@@ -173,6 +174,7 @@ impl State {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &RenderFrame,
+        projection: &pen_protocol::Matrix,
         batches: &[PreparedPbrDecalBatch],
         color_attachment: wgpu::RenderPassColorAttachment<'_>,
         depth_view: &wgpu::TextureView,
@@ -192,7 +194,7 @@ impl State {
         let pass_obj = wired.pbr_decals.get_mut(&samples).unwrap();
         pass_obj.begin_frame();
 
-        let vp = multiply(&frame.projection, &frame.view);
+        let vp = multiply(projection, &frame.view);
         let eye = invert(&frame.view);
         let decal_view = PbrDecalView {
             view_projection: vp,
@@ -253,6 +255,26 @@ impl State {
         scratch: &Scratch,
         samples: u32,
     ) -> Vec<Option<wgpu::RenderPipeline>> {
+        // Drain any asynchronous WebGPU validation checks from previous frames before lookup.
+        let mut finished = Vec::new();
+        for (key, (_pipe, check)) in &mut self.wired.oit_pending {
+            if let Some(res) = shader::settled(check) {
+                finished.push((*key, res));
+            }
+        }
+        for (key, res) in finished {
+            if let Some((pipe, _)) = self.wired.oit_pending.remove(&key) {
+                match res {
+                    Ok(()) => {
+                        self.wired.oit_pipelines.insert(key, Some(pipe));
+                    }
+                    Err(err) => {
+                        log::warn!("OIT derived shader validation failed: {err}");
+                        self.wired.oit_pipelines.insert(key, None);
+                    }
+                }
+            }
+        }
         if !frame.quality.oit || scratch.translucent.is_empty() {
             return Vec::new();
         }
@@ -264,28 +286,47 @@ impl State {
                 out.push(None);
                 continue;
             };
-            let key = (entry.shader, sh.revision, samples, skinned);
+            let depth_mode = self.context.depth_mode();
+            let key = (entry.shader, sh.revision, samples, skinned, depth_mode);
             if let Some(cached) = self.wired.oit_pipelines.get(&key) {
                 out.push(cached.clone());
                 continue;
             }
+            if self.wired.oit_pending.contains_key(&key) {
+                out.push(None);
+                continue;
+            }
             let code = sh.code.clone();
             let stage = if skinned { Stage::Skinned } else { Stage::Plain };
-            let compiled = crate::oit::derive_oit_wgsl(&code).and_then(|oit_wgsl| {
-                let (pipe, mut check) = shader::scoped(&self.device, || {
-                    let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("oit_derived_shader"),
-                        source: wgpu::ShaderSource::Wgsl(oit_wgsl.into()),
-                    });
-                    shader::oit_pipeline(&self.context, &module, samples, stage)
+            let Some(oit_wgsl) = crate::oit::derive_oit_wgsl(&code) else {
+                self.wired.oit_pipelines.insert(key, None);
+                out.push(None);
+                continue;
+            };
+            let (pipe, mut check) = shader::scoped(&self.device, || {
+                let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("oit_derived_shader"),
+                    source: wgpu::ShaderSource::Wgsl(oit_wgsl.into()),
                 });
-                match shader::settled(&mut check) {
-                    Some(Ok(())) | None => Some(pipe),
-                    Some(Err(_)) => None,
-                }
+                shader::oit_pipeline(&self.context, &module, samples, stage)
             });
-            self.wired.oit_pipelines.insert(key, compiled.clone());
-            out.push(compiled);
+            match shader::settled(&mut check) {
+                Some(Ok(())) => {
+                    self.wired.oit_pipelines.insert(key, Some(pipe.clone()));
+                    out.push(Some(pipe));
+                }
+                Some(Err(err)) => {
+                    log::warn!("OIT derived shader validation failed: {err}");
+                    self.wired.oit_pipelines.insert(key, None);
+                    out.push(None);
+                }
+                None => {
+                    // On wasm32 WebGPU error scopes settle asynchronously; wait for validation
+                    // before caching and fall back to alpha blending for this frame.
+                    self.wired.oit_pending.insert(key, (pipe, check));
+                    out.push(None);
+                }
+            }
         }
         out
     }

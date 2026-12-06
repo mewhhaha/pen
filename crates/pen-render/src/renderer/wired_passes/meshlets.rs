@@ -220,7 +220,8 @@ impl State {
             let det3 = model[0] * (model[5] * model[10] - model[6] * model[9])
                 - model[4] * (model[1] * model[10] - model[2] * model[9])
                 + model[8] * (model[1] * model[6] - model[2] * model[5]);
-            if allow_dag
+            let allow_dag_ready = allow_dag && crate::deferred_shaders::ready_all(&["meshlet_dag_cut.wgsl"]);
+            if allow_dag_ready
                 && perspective_near.is_some()
                 && let Some(dag) = &mesh.meshlet_dag
                 && dag.cluster_count > 1
@@ -241,7 +242,7 @@ impl State {
                 dag_cursor += 1;
                 continue;
             }
-            if !allow_meshlets {
+            if !allow_meshlets || !crate::deferred_shaders::ready_all(&["meshlet_cull.wgsl"]) {
                 continue;
             }
             let Some(ml) = &mesh.meshlets else {

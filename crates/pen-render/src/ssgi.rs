@@ -12,9 +12,21 @@ const SSGI_INTENSITY: f32 = 1.6;
 const SSGI_THICKNESS: f32 = 0.75;
 const SSGI_MAX_PIXELS: f32 = 96.0;
 
-pub(crate) fn shader(samples: u32) -> String {
+pub(crate) fn shader(samples: u32, depth_mode: crate::camera_precision::DepthMode) -> String {
     let depth_texture = if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" };
-    crate::deferred_wgsl!("ssgi.wgsl").replace("${depth_texture}", depth_texture).replace("${fullscreen}", FULLSCREEN)
+    let empty_cond = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => "depth >= 1.0",
+        crate::camera_precision::DepthMode::ReversedZ => "depth <= 0.0",
+    };
+    let sample_empty_cond = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => "sample_depth >= 1.0",
+        crate::camera_precision::DepthMode::ReversedZ => "sample_depth <= 0.0",
+    };
+    crate::deferred_wgsl!("ssgi.wgsl")
+        .replace("${depth_texture}", depth_texture)
+        .replace("${fullscreen}", FULLSCREEN)
+        .replace("${empty_cond}", empty_cond)
+        .replace("${sample_empty_cond}", sample_empty_cond)
 }
 
 /// Packs the 160-byte `Ssgi` uniform buffer.

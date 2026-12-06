@@ -1092,7 +1092,7 @@ fn a_groove_shades_itself_and_a_plateau_does_not() {
 
 #[test]
 fn the_new_game_template_carries_the_current_lights_and_surface_blocks() {
-    let template = include_str!("../../../pen/templates/new/src/assets/lit.wgsl");
+    let template = include_str!("../shaders/standard_pbr.wgsl");
     for (name, source) in
         [("lights", crate::LIGHTS_WGSL), ("surface_lobes", SURFACE_LOBES_WGSL), ("surface", SURFACE_WGSL)]
     {

@@ -472,7 +472,7 @@ fn spot_and_point_lights_cast_shadows_within_their_budget() {
 /// The shader `pen new` gives a game, as it is, with the sun's shadows from the frame.
 #[test]
 fn the_new_game_template_shades_with_the_suns_shadows() {
-    let template = include_str!("../../pen/templates/new/src/assets/lit.wgsl").to_owned();
+    let template = include_str!("../src/shaders/standard_pbr.wgsl").to_owned();
     let Some(mut scene) = Scene::with_shader("template", template) else {
         eprintln!("no GPU adapter; skipping");
         return;

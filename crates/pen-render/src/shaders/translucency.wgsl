@@ -94,12 +94,14 @@ fn opaque_depth_at(uv: vec2f) -> f32 {
   let size = vec2f(textureDimensions(opaque_depth));
   let pixel = vec2i(clamp(uv * size, vec2f(0.0), size - vec2f(1.0)));
   let value = textureLoad(opaque_depth, pixel, 0).r;
-  if (value >= 1.0) {
+  let q = fog_block.depth;
+  let rev_z = q.y > 0.0;
+  let is_sky = (rev_z && value <= 0.0) || (!rev_z && value >= 1.0);
+  if (is_sky) {
     return 1.0e30;
   }
   // The projection's z and w rows give a value's distance, for perspective
   // and orthographic cameras alike.
-  let q = fog_block.depth;
   return (value * q.w - q.y) / (value * q.z - q.x);
 }
 

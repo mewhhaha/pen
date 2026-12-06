@@ -224,6 +224,8 @@ pub(in crate::renderer) struct Render2dWiredState {
     alpha_blit_shared: Option<AlphaBlitShared>,
     #[cfg(feature = "render-2d")]
     alpha_blit_pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    #[cfg(feature = "render-2d")]
+    alpha_blit_bg: Option<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 fn hash_emitters(emitters: &[Scene2dEmitter]) -> u64 {
@@ -614,14 +616,18 @@ impl Render2dWiredState {
                 cache: crate::pipeline_cache::active().as_ref(),
             })
         });
-        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("wired_render2d_alpha_blit_bg"),
-            layout: &shared.bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shared.sampler) },
-            ],
-        });
+        if !matches!(&self.alpha_blit_bg, Some((view, _)) if view == src) {
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("wired_render2d_alpha_blit_bg"),
+                layout: &shared.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shared.sampler) },
+                ],
+            });
+            self.alpha_blit_bg = Some((src.clone(), bg));
+        }
+        let (_, bg) = self.alpha_blit_bg.as_ref().unwrap();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("wired_render2d_alpha_blit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -633,7 +639,7 @@ impl Render2dWiredState {
             ..Default::default()
         });
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bg, &[]);
+        pass.set_bind_group(0, bg, &[]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -707,6 +713,9 @@ impl State {
     ) -> Result<Vec<SdfShape>> {
         if wired.split_child {
             return Ok(Vec::new());
+        }
+        for sdf in wired.render2d.sdf_passes.values_mut() {
+            sdf.begin_frame();
         }
         let mut ext_base_sdf = Vec::new();
         let mut ext_overlay_sdf = Vec::new();
@@ -1083,15 +1092,17 @@ impl State {
         all_base_sdf.extend_from_slice(&ext_base_sdf);
         all_overlay_sdf.extend_from_slice(&ext_overlay_sdf);
 
-        wired.render2d.draw_sdf_layers(device, encoder, viewport, target_view, target_format, [&all_base_sdf[..]]);
+        wired.render2d.draw_sdf_layers(device, queue, encoder, viewport, target_view, target_format, [&all_base_sdf[..]]);
         Ok(all_overlay_sdf)
     }
 
     /// Encodes overlay vector SDF UI shapes AFTER Pen's MSDF `frame.sprites`.
     #[cfg(not(feature = "render-2d"))]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn encode_render2d_overlay_wired(
         _wired: &mut WiredPasses,
         _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
         _encoder: &mut wgpu::CommandEncoder,
         _shapes: &[SdfShape],
         _target_view: &wgpu::TextureView,
@@ -1102,9 +1113,11 @@ impl State {
 
     /// Encodes overlay vector SDF UI shapes AFTER Pen's MSDF `frame.sprites`.
     #[cfg(feature = "render-2d")]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::renderer) fn encode_render2d_overlay_wired(
         wired: &mut WiredPasses,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         shapes: &[SdfShape],
         target_view: &wgpu::TextureView,
@@ -1116,16 +1129,18 @@ impl State {
         }
         let devtools = std::mem::take(&mut wired.render2d.devtools_sdf_overlay);
         let viewport = [size.0.max(1) as f32, size.1.max(1) as f32];
-        wired.render2d.draw_sdf_layers(device, encoder, viewport, target_view, target_format, [shapes, &devtools]);
+        wired.render2d.draw_sdf_layers(device, queue, encoder, viewport, target_view, target_format, [shapes, &devtools]);
         wired.render2d.devtools_sdf_overlay = devtools;
     }
 }
 
 #[cfg(feature = "render-2d")]
 impl Render2dWiredState {
+    #[allow(clippy::too_many_arguments)]
     fn draw_sdf_layers<'a>(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         viewport: [f32; 2],
         target_view: &wgpu::TextureView,
@@ -1143,7 +1158,7 @@ impl Render2dWiredState {
             return;
         }
         let sdf = self.sdf_passes.entry(target_format).or_insert_with(|| SdfShapePass::new(device, target_format));
-        let draws: Vec<_> = batches.filter_map(|shapes| sdf.prepare(device, viewport, shapes)).collect();
+        let draws: Vec<_> = batches.filter_map(|shapes| sdf.prepare(device, queue, viewport, shapes)).collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render2d_sdf"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

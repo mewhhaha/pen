@@ -1730,6 +1730,10 @@ impl State {
                 _ => 0,
             })
             .sum::<usize>();
+        #[cfg(feature = "render-oit")]
+        let oit_pending = self.wired.oit_pending.len();
+        #[cfg(not(feature = "render-oit"))]
+        let oit_pending = 0;
         // A catalog waiting on a scene's assets is work to come.
         self.assets.in_flight()
             + usize::from(self.deferred.is_some())
@@ -1740,6 +1744,7 @@ impl State {
             + self.built_ins.compiling()
             + usize::from(self.culling.compiling())
             + crate::deferred_shaders::pending()
+            + oit_pending
     }
 
     /// Whether nothing is streaming in or settling, and the veil is gone.

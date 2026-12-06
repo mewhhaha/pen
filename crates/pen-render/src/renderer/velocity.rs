@@ -63,6 +63,7 @@ type SkinBothEntry = ([wgpu::Buffer; 2], [u64; 2], wgpu::BindGroup);
 
 pub(super) struct Velocity {
     stride: u64,
+    depth_mode: crate::camera_precision::DepthMode,
     pipelines: Option<Pipelines>,
     draw_capacity: usize,
     draw_buffer: Option<wgpu::Buffer>,
@@ -89,6 +90,7 @@ impl Velocity {
         let stride = DRAW_MOTION_BYTES.next_multiple_of(align);
         Self {
             stride,
+            depth_mode: crate::camera_precision::DepthMode::ForwardZ,
             pipelines: None,
             draw_capacity: 0,
             draw_buffer: None,
@@ -141,10 +143,11 @@ impl Velocity {
             })
     }
 
-    fn ensure_pipelines(&mut self, device: &wgpu::Device) {
-        if self.pipelines.is_some() {
+    fn ensure_pipelines(&mut self, device: &wgpu::Device, depth_mode: crate::camera_precision::DepthMode) {
+        if self.pipelines.is_some() && self.depth_mode == depth_mode {
             return;
         }
+        self.depth_mode = depth_mode;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("velocity"),
             source: wgpu::ShaderSource::Wgsl(crate::deferred_wgsl!("velocity.wgsl").into()),
@@ -227,7 +230,7 @@ impl Velocity {
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    depth_compare: Some(depth_mode.compare_nearer()),
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
@@ -362,6 +365,7 @@ impl Velocity {
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] encoder: &mut wgpu::CommandEncoder,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] target: &wgpu::TextureView,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] depth: &wgpu::TextureView,
+        #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] depth_mode: crate::camera_precision::DepthMode,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] frame: &RenderFrame,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] jittered_projection: &Matrix,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] previous_vp: Option<Matrix>,
@@ -395,7 +399,7 @@ impl Velocity {
                 return;
             }
 
-            self.ensure_pipelines(device);
+            self.ensure_pipelines(device, depth_mode);
             let curr_vp = multiply(&frame.projection, &frame.view);
             let curr_jittered_vp = multiply(jittered_projection, &frame.view);
             let prev_vp = previous_vp.unwrap_or(curr_vp);
@@ -572,7 +576,7 @@ impl Velocity {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(depth_mode.clear_value()), store: wgpu::StoreOp::Discard }),
                     stencil_ops: None,
                 }),
                 ..Default::default()

@@ -52,8 +52,15 @@ struct Box {
 fn laid(position: vec4f, index: u32) -> vec4f {
   let decal = decals[index];
   let pixel = vec2i(position.xy);
+  let d = textureLoad(depth, pixel, 0);
+  if (${empty_cond}) {
+    return vec4f(0.0);
+  }
   let ndc = vec2f(position.x / view.size.x * 2.0 - 1.0, 1.0 - position.y / view.size.y * 2.0);
-  let world = view.inverse_view_projection * vec4f(ndc, textureLoad(depth, pixel, 0), 1.0);
+  let world = view.inverse_view_projection * vec4f(ndc, d, 1.0);
+  if (abs(world.w) < 1e-6) {
+    return vec4f(0.0);
+  }
   let local = (decal.inverse * vec4f(world.xyz / world.w, 1.0)).xyz;
   if (any(abs(local) > vec3f(1.0))) {
     return vec4f(0.0);

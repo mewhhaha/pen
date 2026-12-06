@@ -224,21 +224,21 @@ pub fn derive_oit_wgsl(code: &str) -> Option<String> {
         call_args.push(name.to_owned());
         if pos_expr.is_none() {
             if param.contains("@builtin(position)") {
-                pos_expr = Some(format!("{name}.z"));
+                pos_expr = Some(format!("{name}.w"));
             } else if ty.chars().all(|c| c.is_alphanumeric() || c == '_')
                 && let Some(field) = find_struct_position_field(code, ty)
             {
-                pos_expr = Some(format!("{name}.{field}.z"));
+                pos_expr = Some(format!("{name}.{field}.w"));
             }
         }
     }
 
     let mut wrapper_params: Vec<String> = params.iter().map(|s| (*s).to_owned()).collect();
-    let z_expr = match pos_expr {
+    let w_expr = match pos_expr {
         Some(expr) => expr,
         None => {
             wrapper_params.push("@builtin(position) _pen_oit_pos: vec4f".to_owned());
-            "_pen_oit_pos.z".to_owned()
+            "_pen_oit_pos.w".to_owned()
         }
     };
 
@@ -254,9 +254,10 @@ pub fn derive_oit_wgsl(code: &str) -> Option<String> {
     out.push_str(&wrapper_params.join(", "));
     out.push_str(") -> OitOutput {\n  let _pen_oit_c = _pen_oit_inner(");
     out.push_str(&call_args.join(", "));
-    out.push_str(");\n  let _pen_oit_z = clamp(0.1 / max(1.0 - ");
-    out.push_str(&z_expr);
-    out.push_str(", 5e-4), 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
+    // @builtin(position).w is 1/clip.w = 1/view_z for both Forward-Z and Reversed-Z perspective cameras.
+    out.push_str(");\n  let _pen_oit_z = clamp(1.0 / max(");
+    out.push_str(&w_expr);
+    out.push_str(", 5e-3), 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
     Some(out)
 }
 
@@ -685,7 +686,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
         let derived = derive_oit_wgsl(with_struct).expect("struct fragment must derive OIT");
         assert!(derived.contains("fn _pen_oit_inner(i: Out) -> vec4f"));
         assert!(derived.contains("@fragment fn fragment_oit(i: Out) -> OitOutput"));
-        assert!(derived.contains("i.pos.z"));
+        assert!(derived.contains("i.pos.w"));
         assert!(!derived.contains("_pen_oit_pos"));
 
         let without_pos = r#"
@@ -696,6 +697,6 @@ struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
         let derived2 = derive_oit_wgsl(without_pos).expect("direct fragment must derive OIT");
         assert!(derived2.contains("fn _pen_oit_inner(uv: vec2f) -> vec4f"));
         assert!(derived2.contains("@builtin(position) _pen_oit_pos: vec4f"));
-        assert!(derived2.contains("_pen_oit_pos.z"));
+        assert!(derived2.contains("_pen_oit_pos.w"));
     }
 }

@@ -770,9 +770,10 @@ impl State {
         // projection, jitter and all, so that it lines up with the scene.
         if shadows.contact_id != 0 {
             let contact = shadows.contact.as_ref().expect("a contact id has a texture");
-            let jittered = self.post.as_ref().and_then(|post| post.jittered());
+            let jittered = self.post.as_ref().and_then(|post| post.jittered()).unwrap_or(frame.projection);
+            let contact_proj = super::reflections::forward_z_projection(&jittered, self.context.depth_mode());
             let mut data = Floats::<SCENE_FLOATS>::new();
-            data.extend(frame.view).extend(jittered.unwrap_or(frame.projection));
+            data.extend(frame.view).extend(contact_proj);
             lighting(&mut data, &frame.ambient, &frame.light_direction, &frame.light_color);
             self.queue.write_buffer(&shadows.uniforms[CONTACT_PASS], 0, data.bytes());
             let mut depth = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -830,7 +831,7 @@ pub(super) fn local_atlas(shadows: &Option<Shadows>) -> Option<(&wgpu::TextureVi
 mod template {
     #[test]
     fn the_new_game_template_carries_the_current_shadows_block() {
-        let template = include_str!("../../../pen/templates/new/src/assets/lit.wgsl");
+        let template = include_str!("../shaders/standard_pbr.wgsl");
         let begin = template.find("// BEGIN shadows\n").expect("a begin marker") + "// BEGIN shadows\n".len();
         let end = template.find("// END shadows").expect("an end marker");
         assert_eq!(&template[begin..end], super::SHADOWS_WGSL, "copy shaders/shadows.wgsl into lit.wgsl");

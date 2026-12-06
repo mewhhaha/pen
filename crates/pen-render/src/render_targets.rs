@@ -458,6 +458,7 @@ pub struct SplitScreenCompositor {
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniform: wgpu::Buffer,
+    cached_groups: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl SplitScreenCompositor {
@@ -554,13 +555,13 @@ impl SplitScreenCompositor {
             0.0,
         ]));
         uniform.unmap();
-        Self { pipeline, bgl, sampler, uniform }
+        Self { pipeline, bgl, sampler, uniform, cached_groups: Vec::new() }
     }
 
     /// Validates attachment dimensions, every viewport rect, and source/output non-aliasing BEFORE
     /// encoding the pass, then composites each view into `output` with hardware viewport + scissor isolation.
     pub fn composite(
-        &self,
+        &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         output: &wgpu::TextureView,
@@ -600,7 +601,10 @@ impl SplitScreenCompositor {
         let groups: Vec<wgpu::BindGroup> = views
             .iter()
             .map(|&src_view| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                if let Some((_, cached)) = self.cached_groups.iter().find(|(v, _)| v == src_view) {
+                    return cached.clone();
+                }
+                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("split_screen_bg"),
                     layout: &self.bgl,
                     entries: &[
@@ -608,7 +612,12 @@ impl SplitScreenCompositor {
                         wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(src_view) },
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     ],
-                })
+                });
+                if self.cached_groups.len() >= 16 {
+                    self.cached_groups.clear();
+                }
+                self.cached_groups.push((src_view.clone(), bg.clone()));
+                bg
             })
             .collect();
 
@@ -739,7 +748,7 @@ mod tests {
             (0..4).map(|_| OffscreenRenderTarget::new(&device, 16, 16, fmt).unwrap()).collect();
         let out = OffscreenRenderTarget::new(&device, 66, 66, fmt).unwrap();
         let layout = SplitScreenLayout::quad_4p(66, 66, 2).unwrap();
-        let comp = SplitScreenCompositor::new(&device, fmt, ColorTransfer::Passthrough);
+        let mut comp = SplitScreenCompositor::new(&device, fmt, ColorTransfer::Passthrough);
 
         // Source/output aliasing must fail BEFORE encoding any pass!
         {

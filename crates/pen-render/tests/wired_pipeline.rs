@@ -24,7 +24,7 @@ use pen_render::{
 };
 use serde_json::json;
 
-const STOCK_LIT_SHADER: &str = include_str!("../../pen/templates/new/src/assets/lit.wgsl");
+const STOCK_LIT_SHADER: &str = include_str!("../src/shaders/standard_pbr.wgsl");
 
 const SIMPLE_SHADER: &str = r#"
 struct Scene { view: mat4x4f, projection: mat4x4f };

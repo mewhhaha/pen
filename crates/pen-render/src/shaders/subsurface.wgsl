@@ -43,10 +43,10 @@ const MOST_REACH = 64.0;
 // The pixel's nearest depth buffer value if each of its samples is a surface
 // of the subsurface mark, else 2: it is not one.
 fn marked_depth(pixel: vec2i) -> f32 {
-  var nearest = 1.0;
+  var nearest = ${depth_clear};
   for (var sample = 0; sample < ${samples}; sample++) {
     if ((textureLoad(marks, pixel, sample).x & MARK) == 0u) { return 2.0; }
-    nearest = min(nearest, textureLoad(scene_depth, pixel, sample));
+    nearest = ${nearer_op}(nearest, textureLoad(scene_depth, pixel, sample));
   }
   return nearest;
 }

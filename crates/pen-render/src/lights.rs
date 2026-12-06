@@ -70,8 +70,9 @@ fn slicing(projection: &Matrix, farthest: f64) -> Slicing {
         let point = transform(&inverse, [0.0, 0.0, value, 1.0]);
         if point[3].abs() < 1e-12 { f64::INFINITY } else { -point[2] / point[3] }
     };
-    let near = depth(0.0).max(1e-4);
-    let mut far = depth(1.0);
+    let d0 = depth(0.0);
+    let d1 = depth(1.0);
+    let (near, mut far) = if d0 <= d1 { (d0.max(1e-4), d1) } else { (d1.max(1e-4), d0) };
     if !far.is_finite() || far <= near {
         far = farthest.max(near * 2.0);
     }

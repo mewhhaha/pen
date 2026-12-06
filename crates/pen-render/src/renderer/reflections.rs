@@ -8,6 +8,7 @@ use pen_protocol::RenderFrame;
 use super::frame::stencil;
 use super::shadows::scene_floats;
 use super::{Drawing, Floats, Item, ReadyEntry, SCENE_BYTES, SCENE_FLOATS, Scratch, State, uniform_buffer};
+use crate::camera_precision::DepthMode;
 use crate::environment::{CaptureTargets, Environment, SCREEN_FLOATS, Step, face_projection, face_view};
 use crate::matrix::{invert, multiply};
 
@@ -23,6 +24,20 @@ pub(crate) const THICKNESS: f32 = 0.04;
 /// Frames the noise's pattern turns over.
 const NOISE_FRAMES: u64 = 16;
 
+/// Flips a Reversed-Z clip projection (`z in [1..0]`) to Forward-Z (`z' = w - z`, `[0..1]`)
+/// so contact depth and SSR can share Forward-Z `CompareFunction::Less` pipelines.
+pub(super) fn forward_z_projection(proj: &pen_protocol::Matrix, depth_mode: DepthMode) -> pen_protocol::Matrix {
+    if depth_mode != DepthMode::ReversedZ {
+        return *proj;
+    }
+    let mut out = *proj;
+    out[2] = proj[3] - proj[2];
+    out[6] = proj[7] - proj[6];
+    out[10] = proj[11] - proj[10];
+    out[14] = proj[15] - proj[14];
+    out
+}
+
 /// A probe's capture ready to draw: what it draws into, the scene bind group
 /// of each face and which faces they are.
 pub(super) struct Capture {
@@ -31,6 +46,7 @@ pub(super) struct Capture {
     position: [f32; 3],
     step: Step,
     view: usize,
+    depth_clear: f32,
 }
 
 /// The screen-space reflections the frame draws at: 0 for none, else 1 or 2;
@@ -71,8 +87,9 @@ impl State {
         while self.capture_uniforms.len() < 6 {
             self.capture_uniforms.push(uniform_buffer(&device, "capture scene", SCENE_BYTES));
         }
+        let depth_mode = self.context.depth_mode();
         let base = scene_floats(frame, &self.cascades.0, self.cascades.1);
-        let projection = face_projection(far);
+        let projection = face_projection(far, depth_mode);
         let mut faces = Vec::new();
         for (index, face) in step.faces.clone().enumerate() {
             let mut data: Floats<SCENE_FLOATS> = Floats::new();
@@ -97,7 +114,7 @@ impl State {
         );
         let targets = self.environment.capture_targets(&device, samples);
         let view = scratch.capture_bit.trailing_zeros() as usize;
-        Some(Capture { targets, faces, position, step, view })
+        Some(Capture { targets, faces, position, step, view, depth_clear: depth_mode.clear_value() })
     }
 
     /// Writes the frame's screen-space reflections into its light and keeps
@@ -117,7 +134,9 @@ impl State {
         }
         let Some(shadows) = self.shadows.as_ref() else { return };
         let which = level as usize - 1;
-        let jittered = self.post.as_ref().and_then(|post| post.jittered()).unwrap_or(frame.projection);
+        let depth_mode = self.context.depth_mode();
+        let raw_jittered = self.post.as_ref().and_then(|post| post.jittered()).unwrap_or(frame.projection);
+        let jittered = forward_z_projection(&raw_jittered, depth_mode);
         let clip = multiply(&jittered, &frame.view);
         let previous = self.reflected.as_ref().map(|(_, previous, _)| *previous);
         // Last frame's depth and picture are read only if both exist.
@@ -175,7 +194,7 @@ pub(super) fn draw_capture(
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &targets.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(capture.depth_clear), store: wgpu::StoreOp::Discard }),
                     stencil_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0), store: wgpu::StoreOp::Discard }),
                 }),
                 ..Default::default()

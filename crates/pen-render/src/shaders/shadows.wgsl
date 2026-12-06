@@ -258,7 +258,11 @@ fn contact_shadow(world: vec3f, normal: vec3f, jitter: f32) -> f32 {
     if (min(uv.x, uv.y) < 0.0 || max(uv.x, uv.y) >= 1.0 || ndc.z < 0.0) {
       break;
     }
-    let seen = textureLoad(contact_depth, vec2i(uv * size), 0);
+    let raw_seen = textureLoad(contact_depth, vec2i(uv * size), 0);
+    if (raw_seen >= 1.0) {
+      continue;
+    }
+    let seen = select(raw_seen, 1.0 - raw_seen, b > 0.0);
     // The depth ahead of the eye of what the camera sees there.
     let surface = b / (seen + a);
     let gap = clip.w - surface;

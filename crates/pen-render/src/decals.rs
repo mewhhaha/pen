@@ -23,10 +23,15 @@ const DECAL_FLOATS: usize = 36;
 /// Standalone WGSL source for physically based deferred decals (albedo + tangent-space normal + ORM + emissive).
 pub const PBR_DECAL_WGSL: &str = crate::wgsl!("decal_pbr.wgsl");
 
-fn shader(samples: u32, paint: bool) -> String {
+fn shader(samples: u32, paint: bool, depth_mode: crate::camera_precision::DepthMode) -> String {
+    let empty_cond = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => "d >= 1.0",
+        crate::camera_precision::DepthMode::ReversedZ => "d <= 0.0",
+    };
     crate::deferred_wgsl!("decals.wgsl")
         .replace("${depth_texture}", if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" })
         .replace("${paint}", if paint { "true" } else { "false" })
+        .replace("${empty_cond}", empty_cond)
 }
 
 fn pbr_shader(samples: u32) -> String {
@@ -64,7 +69,7 @@ pub(crate) fn pipeline(context: &PipelineContext, samples: u32, paint: bool) -> 
     let label = if paint { "decals (paint)" } else { "decals (multiply)" };
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
-        source: wgpu::ShaderSource::Wgsl(shader(samples, paint).into()),
+        source: wgpu::ShaderSource::Wgsl(shader(samples, paint, context.depth_mode()).into()),
     });
     let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("decals"),
@@ -544,6 +549,7 @@ pub struct PbrDecalPass {
     capacity: usize,
     storage_cursor: usize,
     use_stencil: bool,
+    bind_groups: Vec<([wgpu::TextureView; 4], wgpu::BindGroup)>,
 }
 
 const PBR_UNIFORM_RING_SLOTS: usize = 64;
@@ -601,6 +607,7 @@ impl PbrDecalPass {
             capacity,
             storage_cursor: 0,
             use_stencil,
+            bind_groups: Vec::new(),
         })
     }
 
@@ -649,6 +656,7 @@ impl PbrDecalPass {
                 mapped_at_creation: false,
             });
             self.storage_cursor = 0;
+            self.bind_groups.clear();
         }
         let base_instance = self.storage_cursor;
         let byte_offset = (base_instance * rec_bytes) as u64;
@@ -671,26 +679,43 @@ impl PbrDecalPass {
         };
         queue.write_buffer(&self.view_uniform, u64::from(dyn_offset), bytemuck::bytes_of(&uniform));
 
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pbr_decal_bg"),
-            layout: &self.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                        buffer: &self.view_uniform,
-                        offset: 0,
-                        size: wgpu::BufferSize::new(std::mem::size_of::<PbrViewUniform>() as u64),
-                    }),
-                },
-                wgpu::BindGroupEntry { binding: 1, resource: self.storage.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth_view) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(albedo_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(normal_view) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(orm_view) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
-        });
+        let group = if let Some((_, cached)) = self.bind_groups.iter().find(|(views, _)| {
+            views[0] == *depth_view
+                && views[1] == *albedo_view
+                && views[2] == *normal_view
+                && views[3] == *orm_view
+        }) {
+            cached.clone()
+        } else {
+            let created = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pbr_decal_bg"),
+                layout: &self.bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.view_uniform,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(std::mem::size_of::<PbrViewUniform>() as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry { binding: 1, resource: self.storage.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(albedo_view) },
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(normal_view) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(orm_view) },
+                    wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            if self.bind_groups.len() >= 64 {
+                self.bind_groups.clear();
+            }
+            self.bind_groups.push((
+                [depth_view.clone(), albedo_view.clone(), normal_view.clone(), orm_view.clone()],
+                created.clone(),
+            ));
+            created
+        };
         if self.use_stencil {
             pass.set_stencil_reference(DECAL_MARK);
         }

@@ -45,7 +45,7 @@ fn neighbour(pixel: vec2f, step: vec2i) -> vec3f {
   let pixel = vec2i(position.xy);
   let base = textureLoad(scene_color, pixel, 0);
   let depth = depth_at(pixel);
-  if (depth >= 1.0) {
+  if (${empty_cond}) {
     return base;
   }
 
@@ -103,7 +103,7 @@ fn neighbour(pixel: vec2f, step: vec2i) -> vec3f {
         break;
       }
       let sample_depth = depth_at(vec2i(proj_xy));
-      if (sample_depth >= 1.0) {
+      if (${sample_empty_cond}) {
         continue;
       }
       // In RH view space (z < 0), sample_z > probe_z means the surface is closer to the eye than the ray.

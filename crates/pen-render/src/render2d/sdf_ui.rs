@@ -2,7 +2,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use super::{Draw2d, buffer, pipeline, prepared};
+use super::{Draw2d, pipeline};
 
 pub const SDF_UI_WGSL: &str = crate::wgsl!("render2d_sdf_ui.wgsl");
 
@@ -65,39 +65,119 @@ impl Default for SdfShape {
 
 pub struct SdfShapePass {
     pipeline: wgpu::RenderPipeline,
+    uniform: wgpu::Buffer,
+    last_viewport: [f32; 2],
+    storage: wgpu::Buffer,
+    capacity: usize,
+    cursor: usize,
+    group: wgpu::BindGroup,
 }
 
 impl SdfShapePass {
+    const INITIAL_CAPACITY: usize = 64;
+
     /// Accepts any blendable color target format.
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        let pipeline = pipeline(
+            device,
+            "2D SDF shapes",
+            SDF_UI_WGSL,
+            target_format,
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        );
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("2D SDF viewport"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let storage = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("2D SDF instances"),
+            size: (Self::INITIAL_CAPACITY * std::mem::size_of::<SdfShape>()) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = Self::make_group(device, &pipeline, &uniform, &storage);
         Self {
-            pipeline: pipeline(
-                device,
-                "2D SDF shapes",
-                SDF_UI_WGSL,
-                target_format,
-                wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-            ),
+            pipeline,
+            uniform,
+            last_viewport: [-1.0, -1.0],
+            storage,
+            capacity: Self::INITIAL_CAPACITY,
+            cursor: 0,
+            group,
         }
     }
 
+    fn make_group(
+        device: &wgpu::Device,
+        pipeline: &wgpu::RenderPipeline,
+        uniform: &wgpu::Buffer,
+        storage: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("2D SDF shapes group"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: storage.as_entire_binding() },
+            ],
+        })
+    }
+
+    /// Resets the per-frame append cursor after the previous frame has been submitted.
+    pub fn begin_frame(&mut self) {
+        self.cursor = 0;
+    }
+
     /// Prepare one draw, with shapes in back-to-front order.
-    pub fn prepare(&self, device: &wgpu::Device, viewport: [f32; 2], shapes: &[SdfShape]) -> Option<Draw2d> {
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        viewport: [f32; 2],
+        shapes: &[SdfShape],
+    ) -> Option<Draw2d> {
         let limits = device.limits();
+        let max_bytes = limits.max_storage_buffer_binding_size.min(limits.max_buffer_size);
         let bytes = std::mem::size_of_val(shapes) as u64;
-        if shapes.is_empty() || bytes > limits.max_storage_buffer_binding_size.min(limits.max_buffer_size) {
+        if shapes.is_empty() || bytes > max_bytes {
             return None;
         }
-        let viewport = [viewport[0], viewport[1], 0.0, 0.0];
-        let uniform = buffer(device, "2D SDF viewport", bytemuck::bytes_of(&viewport), wgpu::BufferUsages::UNIFORM);
-        let shapes_buffer =
-            buffer(device, "2D SDF instances", bytemuck::cast_slice(shapes), wgpu::BufferUsages::STORAGE);
-        Some(prepared(
-            device,
-            &self.pipeline,
-            &[uniform.as_entire_binding(), shapes_buffer.as_entire_binding()],
-            u32::try_from(shapes.len()).expect("shape instance count exceeds u32"),
-        ))
+        if viewport != self.last_viewport {
+            let uniform_data = [viewport[0], viewport[1], 0.0, 0.0];
+            queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform_data));
+            self.last_viewport = viewport;
+        }
+        let max_shapes = usize::try_from(max_bytes / std::mem::size_of::<SdfShape>() as u64).unwrap_or(usize::MAX);
+        let needed = self.cursor.saturating_add(shapes.len());
+        if needed > self.capacity {
+            // Allocate a fresh buffer so earlier draws in this frame keep their old storage buffer alive via their BindGroup.
+            let new_cap = if needed <= max_shapes {
+                needed.next_power_of_two().clamp(Self::INITIAL_CAPACITY, max_shapes)
+            } else {
+                shapes.len().next_power_of_two().clamp(Self::INITIAL_CAPACITY, max_shapes)
+            };
+            self.storage = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("2D SDF instances"),
+                size: (new_cap * std::mem::size_of::<SdfShape>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.capacity = new_cap;
+            self.cursor = 0;
+            self.group = Self::make_group(device, &self.pipeline, &self.uniform, &self.storage);
+        }
+        let first_instance = self.cursor;
+        let offset = (first_instance * std::mem::size_of::<SdfShape>()) as u64;
+        queue.write_buffer(&self.storage, offset, bytemuck::cast_slice(shapes));
+        self.cursor += shapes.len();
+        Some(Draw2d {
+            pipeline: self.pipeline.clone(),
+            group: self.group.clone(),
+            first_instance: u32::try_from(first_instance).expect("shape offset exceeds u32"),
+            instances: u32::try_from(shapes.len()).expect("shape instance count exceeds u32"),
+        })
     }
 }
 

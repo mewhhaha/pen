@@ -474,7 +474,7 @@ pub(crate) fn pipeline(context: &PipelineContext, which: BuiltIn) -> wgpu::Rende
         BuiltIn::Occlusion(_) => unreachable!("render-ssgi disabled"),
         BuiltIn::Atmosphere(samples) => (atmosphere_shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(feature = "render-ssgi")]
-        BuiltIn::Ssgi(samples) => (crate::ssgi::shader(samples), SCENE_FORMAT, None),
+        BuiltIn::Ssgi(samples) => (crate::ssgi::shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(not(feature = "render-ssgi"))]
         BuiltIn::Ssgi(_) => unreachable!("render-ssgi disabled"),
         BuiltIn::OpaqueDepth(samples) => {
@@ -482,7 +482,7 @@ pub(crate) fn pipeline(context: &PipelineContext, which: BuiltIn) -> wgpu::Rende
         }
         BuiltIn::OpaqueMip => (OPAQUE_MIP_SHADER.to_owned(), SCENE_FORMAT, None),
         #[cfg(feature = "render-subsurface")]
-        BuiltIn::Subsurface(samples) => (crate::subsurface::shader(samples), SCENE_FORMAT, None),
+        BuiltIn::Subsurface(samples) => (crate::subsurface::shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(not(feature = "render-subsurface"))]
         BuiltIn::Subsurface(_) => unreachable!("render-subsurface disabled"),
         #[cfg(feature = "render-taa")]
@@ -490,11 +490,11 @@ pub(crate) fn pipeline(context: &PipelineContext, which: BuiltIn) -> wgpu::Rende
         #[cfg(not(feature = "render-taa"))]
         BuiltIn::Taa(_) => unreachable!("render-taa disabled"),
         #[cfg(feature = "render-dof")]
-        BuiltIn::Dof(samples) => (crate::dof::shader(samples), SCENE_FORMAT, None),
+        BuiltIn::Dof(samples) => (crate::dof::shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(not(feature = "render-dof"))]
         BuiltIn::Dof(_) => unreachable!("render-dof disabled"),
         #[cfg(feature = "render-taa")]
-        BuiltIn::MotionBlur(samples) => (crate::motion_blur::shader(samples), SCENE_FORMAT, None),
+        BuiltIn::MotionBlur(samples) => (crate::motion_blur::shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(not(feature = "render-taa"))]
         BuiltIn::MotionBlur(_) => unreachable!("render-taa disabled"),
         BuiltIn::Present(samples) => (present_shader(samples, &context.display), context.format, None),
@@ -632,9 +632,10 @@ pub(crate) struct Post {
     no_velocity: wgpu::Texture,
     targets: Option<Targets>,
     filtered_present: Option<FilteredPresent>,
-    /// The begun frame's quality and output size, and whether it has translucent
+    /// The begun frame's quality, active depth mode, and output size, and whether it has translucent
     /// surfaces, particles or overlays.
     quality: Option<Quality>,
+    depth_mode: crate::camera_precision::DepthMode,
     size: (u32, u32),
     translucent: bool,
     /// Whether the begun frame diffuses surfaces on screen.
@@ -733,6 +734,7 @@ impl Post {
             targets: None,
             filtered_present: None,
             quality: None,
+            depth_mode: crate::camera_precision::DepthMode::ForwardZ,
             size: (1, 1),
             translucent: false,
             subsurface: false,
@@ -847,11 +849,13 @@ impl Post {
         built_ins: &mut BuiltIns,
         frame: &RenderFrame,
         quality: Quality,
+        depth_mode: crate::camera_precision::DepthMode,
         size: (u32, u32),
         volume: &crate::volume::Applied,
         physical_sky: Option<&PhysicalSkyBinding>,
         extras: Extras,
     ) -> SceneTargets {
+        self.depth_mode = depth_mode;
         let Extras { translucent, opaque_depth, opaque_mips, subsurface } = extras;
         #[cfg(feature = "render-subsurface")]
         let subsurface = subsurface && crate::deferred_shaders::ready_all(&["subsurface.wgsl"]);
@@ -1523,8 +1527,7 @@ impl Post {
         let (projection, _) = self.jittered.unwrap_or((frame.projection, (0.0, 0.0)));
         if occluding {
             let uniform = self.uniform("occlusion", 160);
-            let reversed_z = crate::camera_precision::detect_depth_mode(&frame.projection)
-                == Some(crate::camera_precision::DepthMode::ReversedZ);
+            let reversed_z = self.depth_mode == crate::camera_precision::DepthMode::ReversedZ;
             let ao_w = width.div_ceil(2) as f32;
             let ao_h = height.div_ceil(2) as f32;
             let mut data = [0.0f32; 40];
@@ -1607,8 +1610,7 @@ impl Post {
         #[cfg(feature = "render-taa")]
         if taa {
             let uniform = self.uniform("taa", 176);
-            let reversed_z = crate::camera_precision::detect_depth_mode(&frame.projection)
-                == Some(crate::camera_precision::DepthMode::ReversedZ);
+            let reversed_z = self.depth_mode == crate::camera_precision::DepthMode::ReversedZ;
             let data = self.memory.uniform(
                 &frame.view,
                 &frame.projection,
@@ -1793,8 +1795,9 @@ mod tests {
             atmosphere_shader(1, rz),
             occlusion_shader(1),
             occlusion_shader(4),
-            crate::ssgi::shader(1),
-            crate::ssgi::shader(4),
+            crate::ssgi::shader(1, fz),
+            crate::ssgi::shader(4, fz),
+            crate::ssgi::shader(1, rz),
             present_shader(1, &crate::Display::SDR),
             present_shader(
                 4,
@@ -1805,10 +1808,15 @@ mod tests {
             bloom_up_shader(),
             crate::taa::shader(1),
             crate::taa::shader(4),
-            crate::dof::shader(1),
-            crate::dof::shader(4),
-            crate::motion_blur::shader(1),
-            crate::motion_blur::shader(4),
+            crate::dof::shader(1, fz),
+            crate::dof::shader(4, fz),
+            crate::dof::shader(1, rz),
+            crate::motion_blur::shader(1, fz),
+            crate::motion_blur::shader(4, fz),
+            crate::motion_blur::shader(1, rz),
+            crate::subsurface::shader(1, fz),
+            crate::subsurface::shader(4, fz),
+            crate::subsurface::shader(1, rz),
             opaque_depth_shader(1, fz),
             opaque_depth_shader(4, fz),
             opaque_depth_shader(1, rz),

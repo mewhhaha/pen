@@ -50,7 +50,9 @@ fn linear_depth(ndc_z: f32) -> f32 {
     let dims = vec2i(textureDimensions(opaque_depth, 0));
     let coord = clamp(vec2i(input.position.xy), vec2i(0), dims - vec2i(1));
     let scene_d = textureLoad(opaque_depth, coord, 0).r;
-    if (scene_d < 1.0) {
+    let rev_z = fog_block.depth.y > 0.0;
+    let has_opaque = (rev_z && scene_d > 0.0) || (!rev_z && scene_d < 1.0);
+    if (has_opaque) {
       let gap = linear_depth(scene_d) - linear_depth(input.position.z);
       color.a *= clamp(gap / input.soft_depth, 0.0, 1.0);
     }

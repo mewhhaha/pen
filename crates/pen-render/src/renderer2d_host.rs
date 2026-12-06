@@ -596,7 +596,7 @@ impl State2d {
         }
         let viewport = [size.0.max(1) as f32, size.1.max(1) as f32];
         let sdf = self.sdf_pass.get_or_insert_with(|| SdfShapePass::new(&self.device, self.format));
-        let Some(draw) = sdf.prepare(&self.device, viewport, shapes) else { return };
+        let Some(draw) = sdf.prepare(&self.device, &self.queue, viewport, shapes) else { return };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render2d_sdf"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -632,6 +632,10 @@ impl State2d {
         _retained: Option<crate::RetainedHint<'_>>,
     ) -> Result<()> {
         self.drain_inbox();
+        #[cfg(feature = "render-2d")]
+        if let Some(sdf) = &mut self.sdf_pass {
+            sdf.begin_frame();
+        }
         let size = target.size();
         if size.0 == 0 || size.1 == 0 {
             return Ok(());

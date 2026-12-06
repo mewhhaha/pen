@@ -109,6 +109,10 @@ impl BuiltIn {
             self,
             BuiltIn::Atmosphere(_)
                 | BuiltIn::OpaqueDepth(_)
+                | BuiltIn::Ssgi(_)
+                | BuiltIn::Subsurface(_)
+                | BuiltIn::Dof(_)
+                | BuiltIn::MotionBlur(_)
                 | BuiltIn::Particles { .. }
                 | BuiltIn::Ribbons { .. }
                 | BuiltIn::Decal { .. }
@@ -144,11 +148,12 @@ pub(crate) struct BuiltIns {
     jobs: JobQueue,
     made: HashMap<(BuiltIn, DepthMode), wgpu::RenderPipeline>,
     compiling: HashSet<(BuiltIn, DepthMode)>,
+    failed: HashSet<(BuiltIn, DepthMode)>,
 }
 
 impl BuiltIns {
     pub fn new(context: PipelineContext, jobs: JobQueue) -> Self {
-        Self { context, jobs, made: HashMap::new(), compiling: HashSet::new() }
+        Self { context, jobs, made: HashMap::new(), compiling: HashSet::new(), failed: HashSet::new() }
     }
 
     fn key(which: BuiltIn, depth: DepthMode) -> (BuiltIn, DepthMode) {
@@ -159,7 +164,7 @@ impl BuiltIns {
     pub fn prepare(&mut self, which: impl IntoIterator<Item = BuiltIn>) {
         for which in which {
             let key = Self::key(which, self.context.depth_mode());
-            if !self.made.contains_key(&key) && self.compiling.insert(key) {
+            if !self.made.contains_key(&key) && !self.failed.contains(&key) && self.compiling.insert(key) {
                 self.jobs.push(Job::BuiltIn(which, key.1), Priority::Urgent);
             }
         }
@@ -205,7 +210,10 @@ impl BuiltIns {
             Ok(pipeline) => {
                 self.made.entry(key).or_insert(pipeline);
             }
-            Err(message) => log::warn!("{which:?} pipeline: {message}"),
+            Err(message) => {
+                self.failed.insert(key);
+                log::warn!("{which:?} pipeline: {message}");
+            }
         }
     }
 }

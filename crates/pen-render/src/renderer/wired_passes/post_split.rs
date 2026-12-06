@@ -110,6 +110,7 @@ impl State {
         _size: (u32, u32),
         _samples: u32,
         _skip_rcas: bool,
+        _depth_mode: crate::camera_precision::DepthMode,
     ) -> Result<()> {
         Ok(())
     }
@@ -133,6 +134,7 @@ impl State {
         size: (u32, u32),
         samples: u32,
         skip_rcas: bool,
+        depth_mode: crate::camera_precision::DepthMode,
     ) -> Result<()> {
         let mut current = polish_src.clone();
 
@@ -176,6 +178,7 @@ impl State {
                 flare_strength: frame.grade.flare.clamp(0.0, 2.0),
                 outline_strength: outline,
                 inverse_projection: Some(invert(&frame.projection)),
+                reversed_z: depth_mode == crate::camera_precision::DepthMode::ReversedZ,
                 ..Default::default()
             };
             fx.dispatch(device, encoder, &current, &depth_for_fx, size, &params)?;

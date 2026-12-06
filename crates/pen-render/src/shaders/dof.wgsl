@@ -59,7 +59,7 @@ fn depth_at_uv(uv: vec2f, dsize_f: vec2f, dsize_max: vec2i) -> f32 {
 }
 
 fn linear_depth(uv: vec2f, d: f32) -> f32 {
-  if (d >= 0.999999) {
+  if (${empty_cond}) {
     return 1e5;
   }
   let ndc_x = uv.x * 2.0 - 1.0;

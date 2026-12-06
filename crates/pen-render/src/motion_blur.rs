@@ -5,10 +5,15 @@ use pen_protocol::{Matrix, MotionBlur};
 
 use crate::matrix::{invert, multiply, narrow};
 
-pub(crate) fn shader(samples: u32) -> String {
+pub(crate) fn shader(samples: u32, depth_mode: crate::camera_precision::DepthMode) -> String {
+    let depth_sign = match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => "1.0",
+        crate::camera_precision::DepthMode::ReversedZ => "-1.0",
+    };
     crate::deferred_wgsl!("motion_blur.wgsl")
         .replace("${depth_texture}", if samples > 1 { "texture_depth_multisampled_2d" } else { "texture_depth_2d" })
         .replace("${fullscreen}", crate::wgsl!("fullscreen.wgsl"))
+        .replace("${depth_sign}", depth_sign)
 }
 
 pub(crate) fn uniform(

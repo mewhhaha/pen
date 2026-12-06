@@ -309,14 +309,23 @@ pub(crate) fn face_view(face: u32, position: [f32; 3]) -> Matrix {
     view
 }
 
-/// A perspective projection of 90 degrees both ways from `near` to `far`.
-pub(crate) fn face_projection(far: f32) -> Matrix {
+/// A perspective projection of 90 degrees both ways from `near` to `far`,
+/// matching the active scene `depth_mode` (Forward-Z or Reversed-Z).
+pub(crate) fn face_projection(far: f32, depth_mode: crate::camera_precision::DepthMode) -> Matrix {
     let mut m = [0.0; 16];
     m[0] = 1.0;
     m[5] = 1.0;
-    m[10] = far / (NEAR - far);
     m[11] = -1.0;
-    m[14] = NEAR * far / (NEAR - far);
+    match depth_mode {
+        crate::camera_precision::DepthMode::ForwardZ => {
+            m[10] = far / (NEAR - far);
+            m[14] = NEAR * far / (NEAR - far);
+        }
+        crate::camera_precision::DepthMode::ReversedZ => {
+            m[10] = NEAR / (far - NEAR);
+            m[14] = NEAR * far / (far - NEAR);
+        }
+    }
     m
 }
 
@@ -960,7 +969,7 @@ mod tests {
                 _ => [-sc, -tc, -1.0],
             }
         };
-        let projection = face_projection(50.0);
+        let projection = face_projection(50.0, crate::camera_precision::DepthMode::ForwardZ);
         for face in 0..6 {
             let view = face_view(face, [1.0, 2.0, 3.0]);
             for (u, v) in [(0.5, 0.5), (0.1, 0.3), (0.9, 0.8), (0.25, 0.75)] {

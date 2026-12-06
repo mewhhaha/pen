@@ -1497,7 +1497,7 @@ fn direction_at(pixel: vec2f) -> vec3f {{
 mod template {
     #[test]
     fn the_new_game_template_carries_the_current_environment_block() {
-        let template = include_str!("../../pen/templates/new/src/assets/lit.wgsl");
+        let template = include_str!("shaders/standard_pbr.wgsl");
         let begin = template.find("// BEGIN environment\n").expect("a begin marker") + "// BEGIN environment\n".len();
         let end = template.find("// END environment").expect("an end marker");
         assert_eq!(&template[begin..end], super::ENVIRONMENT_WGSL, "copy shaders/environment.wgsl into lit.wgsl");

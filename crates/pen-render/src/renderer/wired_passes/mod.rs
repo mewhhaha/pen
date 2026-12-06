@@ -111,16 +111,19 @@ const COPY_BLIT_WGSL: &str = r#"
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
 @group(0) @binding(1) var src_samp: sampler;
 
-@vertex fn vs(@builtin(vertex_index) idx: u32) -> @builtin(position) vec4f {
-  let x = f32((idx << 1u) & 2u) * 2.0 - 1.0;
-  let y = 1.0 - f32(idx & 2u) * 2.0;
-  return vec4f(x, y, 0.0, 1.0);
+struct BlitOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex fn vs(@builtin(vertex_index) idx: u32) -> BlitOut {
+  let u = f32((idx << 1u) & 2u);
+  let v = f32(idx & 2u);
+  return BlitOut(vec4f(u * 2.0 - 1.0, 1.0 - v * 2.0, 0.0, 1.0), vec2f(u, v));
 }
 
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let dims = vec2f(textureDimensions(src_tex, 0));
-  let uv = pos.xy / max(dims, vec2f(1.0));
-  return textureSampleLevel(src_tex, src_samp, uv, 0.0);
+@fragment fn fs(in: BlitOut) -> @location(0) vec4f {
+  return textureSampleLevel(src_tex, src_samp, in.uv, 0.0);
 }
 "#;
 
@@ -192,7 +195,12 @@ pub(super) struct WiredPasses {
     #[cfg(feature = "render-oit")]
     pub oit_pass: Option<OitPass>,
     #[cfg(feature = "render-oit")]
-    pub oit_pipelines: HashMap<(usize, u64, u32, bool), Option<wgpu::RenderPipeline>>,
+    pub oit_pipelines: HashMap<(usize, u64, u32, bool, crate::camera_precision::DepthMode), Option<wgpu::RenderPipeline>>,
+    #[cfg(feature = "render-oit")]
+    pub oit_pending: HashMap<
+        (usize, u64, u32, bool, crate::camera_precision::DepthMode),
+        (wgpu::RenderPipeline, crate::shader::Check),
+    >,
     #[cfg(feature = "render-rt")]
     pub blas_pool: Option<GpuBlasPool>,
     #[cfg(feature = "render-rt")]

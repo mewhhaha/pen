@@ -32,7 +32,7 @@ fn compatibility() -> String {
     let texture_recipe = manifest.join("../pen-render/src/texture_recipe.rs");
     let sound_recipe = manifest.join("../pen-runtime/src/sound_recipe.rs");
     let instance_recipe = manifest.join("../pen-render/src/asset_store/recipe.rs");
-    let simulation = manifest.join("../pen-simulation/src/lib.rs");
+    let simulation = manifest.join("../pen-runtime/src/simulation/mod.rs");
     for path in [
         workspace.join("Cargo.lock"),
         workspace.join("Cargo.toml"),

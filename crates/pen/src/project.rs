@@ -1422,7 +1422,7 @@ fn tailored_web_cache_dir(features: &str) -> Result<Option<PathBuf>> {
         hash_file(&mut hash, &repo, &lock)?;
     }
     hash_tree(&mut hash, &repo, &repo.join("crates/pen-web"), &["pkg", "tests", "target"])?;
-    for crate_name in ["pen-render", "pen-runtime", "pen-protocol", "pen-simulation", "pen-ink", "pen-texture"] {
+    for crate_name in ["pen-render", "pen-runtime", "pen-protocol", "pen-ink", "pen-texture"] {
         let crate_dir = repo.join("crates").join(crate_name);
         for file in ["Cargo.toml", "build.rs"] {
             let path = crate_dir.join(file);

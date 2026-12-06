@@ -121,10 +121,27 @@ pub fn serve(project: Project, port: Option<u16>) -> Result<()> {
     // created locales directory are visible.
     watcher.watch(&site.source(), RecursiveMode::Recursive)?;
     eprintln!("pen web: http://{}/?dev (Ctrl+C to stop)", listener.local_addr()?);
+    let active_requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    const MAX_CONCURRENT_REQUESTS: usize = 32;
+    struct RequestSlot(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for RequestSlot {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
     for socket in listener.incoming() {
         let mut socket = socket?;
+        if active_requests
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_CONCURRENT_REQUESTS).then_some(n + 1))
+            .is_err()
+        {
+            drop(socket);
+            continue;
+        }
+        let slot = RequestSlot(active_requests.clone());
         let (site, revision) = (site.clone(), revision.clone());
-        std::thread::spawn(move || {
+        let _ = std::thread::Builder::new().name("pen-web-req".into()).spawn(move || {
+            let _slot = slot;
             let answered = (|| {
                 socket.set_read_timeout(Some(Duration::from_secs(5)))?;
                 socket.set_write_timeout(Some(Duration::from_secs(5)))?;

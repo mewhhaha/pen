@@ -27,7 +27,7 @@ pub fn standard() -> Services {
     }));
     services.register(Box::new(Url));
     services.register(Box::new(Clipboard::default()));
-    pen_simulation::register(&mut services);
+    pen_runtime::simulation::register(&mut services);
     // Reports go only from a native package whose developer takes them.
     services.register(Box::new(Unavailable(service::REPORTS)));
     services

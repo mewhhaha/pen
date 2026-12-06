@@ -2917,7 +2917,6 @@ dependencies = [
  "pen-protocol",
  "pen-render",
  "pen-runtime",
- "pen-simulation",
  "pen-texture",
  "pollster",
  "serde",
@@ -3008,6 +3007,7 @@ dependencies = [
  "js-sys",
  "log",
  "meshopt-rs",
+ "naga",
  "pen-protocol",
  "pen-texture",
  "pollster",
@@ -3033,14 +3033,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pen-simulation"
-version = "0.1.0"
-dependencies = [
- "pen-protocol",
- "pen-runtime",
-]
-
-[[package]]
 name = "pen-texture"
 version = "0.1.0"
 dependencies = [
@@ -3063,7 +3055,6 @@ dependencies = [
  "pen-protocol",
  "pen-render",
  "pen-runtime",
- "pen-simulation",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

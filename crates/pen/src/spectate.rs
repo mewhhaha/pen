@@ -50,28 +50,56 @@ impl Stream {
         let listener = TcpListener::bind(address).with_context(|| format!("streaming on {address}"))?;
         let address = listener.local_addr()?;
         let (join, joining) = channel();
+        let active_viewers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        const MAX_VIEWERS: usize = 32;
         std::thread::Builder::new().name("pen-stream".into()).spawn(move || {
+            struct ViewerSlot(Arc<std::sync::atomic::AtomicUsize>);
+            impl Drop for ViewerSlot {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                }
+            }
             for connection in listener.incoming() {
                 let Ok(connection) = connection else { continue };
+                if active_viewers
+                    .try_update(
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                        |n| (n < MAX_VIEWERS).then_some(n + 1),
+                    )
+                    .is_err()
+                {
+                    drop(connection);
+                    continue;
+                }
+                let slot = ViewerSlot(active_viewers.clone());
                 let join = join.clone();
                 // The handshake and then the viewer's messages, on its own thread.
-                let _ = std::thread::Builder::new().name("pen-viewer".into()).spawn(move || {
-                    let _ = connection.set_nodelay(true);
-                    let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
-                    let Ok(mut socket) = websocket::accept(connection, |origin| allowed(address, origin)) else {
-                        return;
-                    };
-                    let (sender, messages) = sync_channel::<Arc<Vec<u8>>>(VIEWER_QUEUE);
-                    if join.send(sender).is_err() {
-                        return;
-                    }
-                    for message in messages {
-                        if socket.send(&message).is_err() {
+                if std::thread::Builder::new()
+                    .name("pen-viewer".into())
+                    .spawn(move || {
+                        let _slot = slot;
+                        let _ = connection.set_nodelay(true);
+                        let _ = connection.set_read_timeout(Some(Duration::from_secs(10)));
+                        let Ok(mut socket) = websocket::accept(connection, |origin| allowed(address, origin)) else {
+                            return;
+                        };
+                        let (sender, messages) = sync_channel::<Arc<Vec<u8>>>(VIEWER_QUEUE);
+                        if join.send(sender).is_err() {
                             return;
                         }
-                    }
-                    socket.close();
-                });
+                        for message in messages {
+                            if socket.send(&message).is_err() {
+                                return;
+                            }
+                        }
+                        socket.close();
+                    })
+                    .is_err()
+                {
+                    // `slot` dropped here if thread creation fails (moved into closure on Err? No, moved on call,
+                    // wait: closure is dropped on spawn Err, which runs ViewerSlot::drop automatically!).
+                }
             }
         })?;
         Ok(Stream { broadcast: Broadcast::default(), address, joining, viewers: Vec::new() })

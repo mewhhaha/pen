@@ -481,7 +481,7 @@ pub async fn qualify_platform() -> Result<String, JsValue> {
         anyhow::ensure!(status(1) == Some(service_status::UNKNOWN), "host navigation must be unregistered");
         anyhow::ensure!(status(2) == Some(service_status::UNAVAILABLE), "browser Steam must be unavailable");
         anyhow::ensure!(status(3) == Some(service_status::UNKNOWN), "unregistered browser service must be unknown");
-        pen_simulation::conformance::check(&mut services::standard()).map_err(anyhow::Error::msg)?;
+        pen_runtime::simulation::conformance::check(&mut services::standard()).map_err(anyhow::Error::msg)?;
         audio::qualify().await?;
         Ok::<_, anyhow::Error>(
             "IndexedDB snapshot, noise, retired navigation, service statuses and WebAudio graph passed".to_owned(),
@@ -498,8 +498,8 @@ pub async fn qualify_platform() -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn qualify_services() -> Result<String, JsValue> {
     let mut services = pen_runtime::services::Services::<()>::new();
-    pen_simulation::register(&mut services);
-    pen_simulation::conformance::check(&mut services).map_err(failed)
+    pen_runtime::simulation::register(&mut services);
+    pen_runtime::simulation::conformance::check(&mut services).map_err(failed)
 }
 
 /// Checks the host boundary with the same binary fixtures as the native tests.

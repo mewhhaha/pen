@@ -22,7 +22,7 @@ impl Session {
             device: "test".into(),
             handheld: false,
         }));
-        pen_simulation::register(&mut services);
+        pen_runtime::simulation::register(&mut services);
         Self::with_services(options, paths, engine, module, catalog, gpu, None, services)
     }
 

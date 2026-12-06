@@ -12,6 +12,7 @@ pub mod gamepad;
 pub mod input;
 pub mod inspect;
 mod instances;
+pub mod kernels;
 #[cfg(feature = "locales")]
 pub mod locale;
 pub mod memory_image;
@@ -30,6 +31,7 @@ pub mod role_testing;
 pub mod scale;
 pub mod semantic;
 pub mod services;
+pub mod simulation;
 pub mod snapshot;
 pub use pen_protocol::sort;
 #[cfg(feature = "sound-recipes")]

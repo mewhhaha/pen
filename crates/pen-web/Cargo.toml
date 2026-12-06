@@ -194,7 +194,6 @@ pen-protocol = { path = "../pen-protocol", default-features = false }
 pen-runtime = { path = "../pen-runtime", default-features = false }
 pen-ink = { path = "../pen-ink", optional = true }
 pen-render = { path = "../pen-render", default-features = false }
-pen-simulation.workspace = true
 futures-channel = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["async-await-macro"] }
 js-sys = "0.3.106"

@@ -5,7 +5,7 @@
 //! Noise requests carry the whole problem, keeping replay and
 //! save state in the game. `conformance` checks equal native/browser answers.
 use pen_protocol::boundary::MAX_SERVICE_DATA;
-use pen_runtime::services::{Answer, Services};
+use crate::services::{Answer, Services};
 
 pub mod conformance;
 mod noise;

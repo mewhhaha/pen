@@ -59,7 +59,7 @@ pub fn standard() -> Services {
     services.register(Box::new(clipboard::Clipboard::default()));
     services.register(Box::new(url::Url));
     services.register(Box::new(platform::platform()));
-    pen_simulation::register(&mut services);
+    pen_runtime::simulation::register(&mut services);
     services.register(Box::new(crate::reports::Reports::new()));
     services
 }
@@ -121,7 +121,7 @@ mod tests {
     /// every host must give (the browser checks the same digest).
     #[test]
     fn the_simulation_services_answer_as_every_host_does() {
-        pen_simulation::conformance::check(&mut standard()).unwrap();
+        pen_runtime::simulation::conformance::check(&mut standard()).unwrap();
     }
 }
 

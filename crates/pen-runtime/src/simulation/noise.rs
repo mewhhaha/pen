@@ -10,9 +10,9 @@
 )]
 use pen_protocol::boundary::{MAX_SERVICE_DATA, whole};
 use pen_protocol::{noise_op, noise_style, service};
-use pen_runtime::services::{Answer, Request, Service};
+use crate::services::{Answer, Request, Service};
 
-use crate::{Lanes, counted};
+use super::{Lanes, counted};
 
 /// The most octaves a request may sum.
 const MOST_OCTAVES: u32 = 16;

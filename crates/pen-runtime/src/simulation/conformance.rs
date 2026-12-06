@@ -6,7 +6,7 @@
 //! (pen-web's `qualify_services`, which crates/pen-web/tests/services.mjs
 //! runs under node and `just conformance` in headless Chromium).
 use pen_protocol::{GameEvent, ServiceRequest, noise_op, service};
-use pen_runtime::services::Services;
+use crate::services::Services;
 
 /// The digest every host's answers to [`requests`] must have.
 pub const EXPECTED: u64 = 0x25b2_9823_ddf7_d625;
@@ -84,7 +84,7 @@ pub fn check<Input>(services: &mut Services<Input>) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use pen_protocol::service_status;
-    use pen_runtime::services::{Answer, Request, Service};
+    use crate::services::{Answer, Request, Service};
 
     use super::*;
 
@@ -99,14 +99,14 @@ mod tests {
     fn the_answers_gdevs_squid_test_reads() {
         // Five octaves of hills, seed 7, at one point.
         let hills = [0.1, 8.0, 2.0, 0.5, 0.0, -0.5, 6.0];
-        let answer = ask(&mut crate::Noise, noise_op::SAMPLE, [0.0, 0.0, 7.0, 5.0], &hills);
+        let answer = ask(&mut crate::simulation::Noise, noise_op::SAMPLE, [0.0, 0.0, 7.0, 5.0], &hills);
         assert_eq!(answer, Answer { values: vec![-2.375_610_6], ..Answer::ok(1.0) });
     }
 
     #[test]
     fn removed_simulation_services_report_unknown() {
         let mut services: Services = Services::new();
-        crate::register(&mut services);
+        crate::simulation::register(&mut services);
         services.answer(&[
             request(1, service::PHYSICS, 0, [0.0; 4], vec![]),
             request(2, service::SPATIAL, 0, [0.0; 4], vec![]),
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn broken_requests_are_answered_not_panicked_on() {
         let mut services: Services = Services::new();
-        crate::register(&mut services);
+        crate::simulation::register(&mut services);
         let odd = [0.0, -1.0, 0.5, 3.0, 7.0, 1e6, -1e6, 1e30, -1e30, 1e-30, 65536.0];
         let mut asked = 0;
         for request in requests() {
@@ -184,7 +184,7 @@ mod tests {
     #[test]
     fn every_fixed_request_is_answered_ok_with_the_expected_bits() {
         let mut services: Services = Services::new();
-        crate::register(&mut services);
+        crate::simulation::register(&mut services);
         services.answer(&requests());
         let events = services.take_answers();
         let statuses: Vec<(u32, u32, f32)> = events
@@ -198,7 +198,7 @@ mod tests {
         assert!(statuses.iter().all(|(_, status, _)| *status == service_status::OK), "{statuses:?}");
         assert_eq!(statuses.len(), 2);
         let mut again: Services = Services::new();
-        crate::register(&mut again);
+        crate::simulation::register(&mut again);
         assert_eq!(
             check(&mut again),
             Ok(format!("simulation services: 2 answers in {} events, digest {EXPECTED:#018x}", events.len()))

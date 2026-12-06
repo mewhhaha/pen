@@ -13,7 +13,6 @@ default = [
   "render-3d",
   "mesh-json",
   "texture-recipes",
-  "shader-graph",
   "render-rt",
   "render-2d",
   "render-env",
@@ -44,7 +43,6 @@ deferred-shaders = []
 render-3d = []
 mesh-json = []
 texture-recipes = []
-shader-graph = []
 render-rt = []
 render-2d = []
 render-env = []
@@ -112,3 +110,4 @@ web-sys = { version = "0.3.106", features = [
 # The asset pipeline's encoders and MSDF atlases, for what the tests draw.
 pen-texture = { workspace = true, features = ["tools"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+naga = { version = "30", features = ["wgsl-in"] }

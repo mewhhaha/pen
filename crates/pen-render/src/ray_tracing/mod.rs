@@ -9,21 +9,17 @@ mod tracer;
 #[cfg(test)]
 mod tests;
 
-pub use bvh::{
-    Blas, BlasTriGpu, BlasTriangle, BvhNodeGpu, BvhScene, BvhTriGpu, BvhTriangle, TlasInstance, TlasInstanceGpu,
-    TlasScene, TlasSceneGpu,
-};
+pub use bvh::{Blas, BlasTriGpu, BlasTriangle, BvhNodeGpu, TlasInstance, TlasInstanceGpu, TlasScene, TlasSceneGpu};
 pub use pool::GpuBlasPool;
-pub use tracer::{GpuRayTracer, MAX_RT_LOCAL_LIGHTS, RayTraceParams, RtLocalLight, TlasRayTraceParams, TlasRayTracer};
+pub use tracer::{MAX_RT_LOCAL_LIGHTS, RtLocalLight, TlasRayTraceParams, TlasRayTracer};
 
-pub const BVH_RAYTRACE_WGSL: &str = crate::wgsl!("bvh_raytrace.wgsl");
 pub const TLAS_TRAVERSAL_WGSL: &str = crate::wgsl!("tlas_traversal.wgsl");
 pub const TLAS_RAYTRACE_WGSL: &str = crate::wgsl!("tlas_raytrace.wgsl");
 #[cfg(not(target_arch = "wasm32"))]
 pub const TLAS_TRAVERSAL_HW_WGSL: &str = crate::wgsl!("tlas_traversal_hw.wgsl");
 
 /// Reports whether the active GPU adapter advertises hardware ray-query support (`KHR_ray_query` / Metal RT / DXR).
-/// Note that [`GpuRayTracer`] executes portably via compute BVH traversal on ALL WebGPU/Vulkan/Metal backends.
+/// Note that [`TlasRayTracer`] executes portably via compute BVH traversal on ALL WebGPU/Vulkan/Metal backends.
 pub fn supports_hardware_ray_query(adapter: &wgpu::Adapter) -> bool {
     adapter.features().contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
 }

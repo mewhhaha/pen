@@ -7,7 +7,7 @@ use std::sync::mpsc;
 const WIDTH: u32 = 128;
 const HEIGHT: u32 = 96;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-const MODES: [&str; 3] = ["off", "legacy", "quality"];
+const MODES: [&str; 2] = ["off", "quality"];
 
 fn scene(kind: &str, x: f64, y: f64, motion: f64) -> f64 {
     let x = x + motion;
@@ -70,23 +70,19 @@ fn uniform(width: u32, height: u32, output: (u32, u32), enabled: bool) -> [f32; 
     values
 }
 
-fn code(mode: &str) -> String {
+fn code(_mode: &str) -> String {
     let quality = include_str!("../shaders/fxaa.wgsl");
     let mut code = present_shader(1, &crate::Display::SDR);
-    if mode == "legacy" {
-        code = code.replace(quality, include_str!("legacy_fxaa.wgsl"));
-    } else {
-        // Shader iteration needs no relink of the release renderer tests.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders/fxaa.wgsl");
-        code = code.replace(quality, &std::fs::read_to_string(path).unwrap());
-        if let Ok(subpixel) = std::env::var("PEN_FXAA_TEST_SUBPIXEL") {
-            let value: f32 = subpixel.parse().unwrap();
-            assert!((0.0..=1.0).contains(&value));
-            code = code.replace(
-                "subpixel_curve * subpixel_curve * 0.25",
-                &format!("subpixel_curve * subpixel_curve * {value:.2}"),
-            );
-        }
+    // Shader iteration needs no relink of the release renderer tests.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders/fxaa.wgsl");
+    code = code.replace(quality, &std::fs::read_to_string(path).unwrap());
+    if let Ok(subpixel) = std::env::var("PEN_FXAA_TEST_SUBPIXEL") {
+        let value: f32 = subpixel.parse().unwrap();
+        assert!((0.0..=1.0).contains(&value));
+        code = code.replace(
+            "subpixel_curve * subpixel_curve * 0.25",
+            &format!("subpixel_curve * subpixel_curve * {value:.2}"),
+        );
     }
     code
 }
@@ -505,9 +501,7 @@ fn fxaa_quality_images_motion_resize_and_gpu_cost() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/fxaa"));
     std::fs::create_dir_all(&root).unwrap();
-    for mode in ["quality", "legacy"] {
-        std::fs::write(root.join(format!("present-{mode}.wgsl")), code(mode)).unwrap();
-    }
+    std::fs::write(root.join("present-quality.wgsl"), code("quality")).unwrap();
     std::fs::write(root.join("manifest.json"), serde_json::to_vec_pretty(&serde_json::json!({
         "width": WIDTH, "height": HEIGHT, "format": "rgba8unorm", "uniform": uniform(WIDTH, HEIGHT, (WIDTH, HEIGHT), true),
     })).unwrap()).unwrap();
@@ -528,13 +522,12 @@ fn fxaa_quality_images_motion_resize_and_gpu_cost() {
             changes.push(error(&image, &input));
             save(&root, &format!("{kind}-{name}.png"), &image, (WIDTH, HEIGHT));
         }
-        eprintln!("FXAA {kind} MAE off/legacy/quality: {errors:?}");
+        eprintln!("FXAA {kind} MAE off/quality: {errors:?}");
         if kind == "diagonal" || kind == "fence" {
-            assert!(errors[2] < errors[0], "quality must reduce supersampled {kind} error");
-            assert!(errors[2] < errors[1], "quality must improve on legacy {kind} error");
+            assert!(errors[1] < errors[0], "quality must reduce supersampled {kind} error");
         }
         if kind == "detail" {
-            assert_eq!(changes[2], 0.0, "quality must preserve low-contrast texture exactly");
+            assert_eq!(changes[1], 0.0, "quality must preserve low-contrast texture exactly");
             results.insert("detail_change_mae".into(), serde_json::json!(changes));
         }
         results.insert(format!("{kind}_mae"), serde_json::json!(errors));
@@ -554,25 +547,25 @@ fn fxaa_quality_images_motion_resize_and_gpu_cost() {
         }
     }
     let hdr_off = gpu.draw_format(&hdr, (WIDTH, HEIGHT), (WIDTH, HEIGHT), 0, false, SCENE_FORMAT).0;
-    let hdr_aa = gpu.draw_format(&hdr, (WIDTH, HEIGHT), (WIDTH, HEIGHT), 2, false, SCENE_FORMAT).0;
+    let hdr_aa = gpu.draw_format(&hdr, (WIDTH, HEIGHT), (WIDTH, HEIGHT), 1, false, SCENE_FORMAT).0;
     assert_eq!(hdr_off, hdr_aa, "FXAA contrast must use the toned display values");
     assert!(hdr_aa.as_chunks::<4>().0.iter().all(|pixel| (253..=254).contains(&pixel[0])));
 
     // Error in temporal change, relative to independently supersampled motion.
-    let mut shimmer = [0.0; 3];
+    let mut shimmer = [0.0; 2];
     let mut previous: Option<(Vec<Vec<u8>>, Vec<u8>)> = None;
     for frame in 0..12 {
         let motion = f64::from(frame) * 0.17;
         let input = raster("fence", WIDTH, HEIGHT, motion, 1);
         let reference = raster("fence", WIDTH, HEIGHT, motion, 16);
         let images: Vec<_> =
-            (0..3).map(|mode| gpu.draw(&input, (WIDTH, HEIGHT), (WIDTH, HEIGHT), mode, false).0).collect();
-        for mode in 0..3 {
+            (0..MODES.len()).map(|mode| gpu.draw(&input, (WIDTH, HEIGHT), (WIDTH, HEIGHT), mode, false).0).collect();
+        for mode in 0..MODES.len() {
             save(&root, &format!("motion-{frame:02}-{}.png", MODES[mode]), &images[mode], (WIDTH, HEIGHT));
         }
         save(&root, &format!("motion-{frame:02}-reference.png"), &reference, (WIDTH, HEIGHT));
         if let Some((last_images, last_reference)) = previous {
-            for mode in 0..3 {
+            for mode in 0..MODES.len() {
                 for pixel in (0..input.len()).step_by(4) {
                     let change = f64::from(images[mode][pixel]) - f64::from(last_images[mode][pixel]);
                     let expected = f64::from(reference[pixel]) - f64::from(last_reference[pixel]);
@@ -582,14 +575,14 @@ fn fxaa_quality_images_motion_resize_and_gpu_cost() {
         }
         previous = Some((images, reference));
     }
-    eprintln!("FXAA temporal residual off/legacy/quality: {shimmer:?}");
-    assert!(shimmer[2] < shimmer[0], "quality must reduce spatial aliasing shimmer in this motion witness");
+    eprintln!("FXAA temporal residual off/quality: {shimmer:?}");
+    assert!(shimmer[1] < shimmer[0], "quality must reduce spatial aliasing shimmer in this motion witness");
     results.insert("temporal_mae".into(), serde_json::json!(shimmer));
 
     // Source texels stay separate from output pixels through resizes/scales.
     for output in [(91, 71), (192, 144), (WIDTH, HEIGHT)] {
         let input = raster("diagonal", WIDTH, HEIGHT, 0.0, 1);
-        let (image, _) = gpu.draw(&input, (WIDTH, HEIGHT), output, 2, false);
+        let (image, _) = gpu.draw(&input, (WIDTH, HEIGHT), output, 1, false);
         assert_eq!(image.len(), (output.0 * output.1 * 4) as usize);
         assert!(image.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
         assert!(image.as_chunks::<4>().0.iter().all(|pixel| (25..=217).contains(&pixel[0])));

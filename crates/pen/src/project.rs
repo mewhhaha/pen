@@ -1177,7 +1177,6 @@ impl WebHostPlan {
         let kernels_js = abi.as_ref().is_some_and(|a| !a.kernels.is_empty());
 
         let mut sound_recipes = false;
-        let mut shader_graph = false;
         let mut texture_recipes = false;
         let mut mesh_json = false;
         let mut has_meshes = false;
@@ -1210,9 +1209,6 @@ impl WebHostPlan {
                 }
                 if key.ends_with(".sound") {
                     sound_recipes = true;
-                } else if key.ends_with(".matgraph.json") {
-                    has_materials = true;
-                    shader_graph = true;
                 } else if key.ends_with(".material.json") {
                     has_materials = true;
                 } else if key.ends_with(".y4m")
@@ -1278,9 +1274,6 @@ impl WebHostPlan {
         if needs_3d {
             if mesh_json {
                 features.push("mesh-json");
-            }
-            if shader_graph {
-                features.push("shader-graph");
             }
             if video {
                 features.push("video");

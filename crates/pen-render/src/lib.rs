@@ -119,8 +119,8 @@ pub mod restir;
 pub mod restir_specular;
 #[cfg(feature = "render-3d")]
 mod shader;
-#[cfg(all(feature = "render-3d", feature = "shader-graph"))]
-pub mod shader_graph;
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "render-3d"))]
+mod wgsl_validate;
 #[cfg(feature = "render-3d")]
 pub mod sharc;
 #[cfg(all(feature = "render-3d", feature = "simplify"))]
@@ -251,16 +251,15 @@ pub use meshlets::{
 pub use oit::{OIT_SHADER_HELPERS_WGSL, OitPass, oit_color_targets};
 #[cfg(feature = "render-3d")]
 pub use post_fx::{
-    FsrEasuUpscaler, FsrQualityPreset, POST_FX_WGSL, PostFxParams, PostFxPass, RcasSharpener, TaauUpscaler,
-    UPSCALE_RCAS_WGSL, apply_projection_jitter, fsr_halton_jitter, halton_jitter,
+    FsrQualityPreset, POST_FX_WGSL, PostFxParams, PostFxPass, RcasSharpener, UPSCALE_RCAS_WGSL,
+    apply_projection_jitter, fsr_halton_jitter, halton_jitter,
 };
 #[cfg(feature = "render-3d")]
 pub use prefetch::Prefetch;
 #[cfg(feature = "render-3d")]
 pub use ray_tracing::{
-    BVH_RAYTRACE_WGSL, Blas, BlasTriGpu, BlasTriangle, BvhNodeGpu, BvhScene, BvhTriGpu, BvhTriangle, GpuBlasPool,
-    GpuRayTracer, MAX_RT_LOCAL_LIGHTS, RayTraceParams, RtLocalLight, TLAS_RAYTRACE_WGSL, TLAS_TRAVERSAL_WGSL,
-    TlasInstance, TlasInstanceGpu, TlasRayTraceParams, TlasRayTracer, TlasScene, TlasSceneGpu,
+    Blas, BlasTriGpu, BlasTriangle, BvhNodeGpu, GpuBlasPool, MAX_RT_LOCAL_LIGHTS, RtLocalLight, TLAS_RAYTRACE_WGSL,
+    TLAS_TRAVERSAL_WGSL, TlasInstance, TlasInstanceGpu, TlasRayTraceParams, TlasRayTracer, TlasScene, TlasSceneGpu,
     device_supports_hardware_ray_query, supports_hardware_ray_query,
 };
 #[cfg(feature = "render-3d")]
@@ -277,10 +276,6 @@ pub use restir::{RESTIR_MAX_LIGHTS, RESTIR_WGSL, RestirInputs, RestirParams, Res
 #[cfg(feature = "render-3d")]
 pub use restir_specular::{
     RESTIR_SPECULAR_WGSL, RestirSpecularInputs, RestirSpecularOutputs, RestirSpecularParams, RestirSpecularRenderer,
-};
-#[cfg(all(feature = "render-3d", feature = "shader-graph"))]
-pub use shader_graph::{
-    CompiledShaderGraph, NodeRef, PortType, RampStop, ShaderGraph, ShaderNode, ShaderNodeKind, is_shader_graph_key,
 };
 #[cfg(feature = "render-3d")]
 pub use sharc::{

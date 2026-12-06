@@ -14,13 +14,12 @@
 mod common;
 
 use pen_protocol::{
-    AreaLightSpec, CameraTargetSpec, Cascade, Catalog, Color, Draw, Extension, Inset, PbrDecalSpec, Sprite, Vector,
+    AreaLightSpec, CameraTargetSpec, Catalog, Color, Draw, Extension, Inset, PbrDecalSpec, Sprite, Vector,
     VideoStreamSpec, color_filter,
 };
 use pen_render::{
     ColorFilter, DepthMode, ENV_FOLIAGE_EXT_TAG, ENV_WATER_EXT_TAG, EnvironmentScene, EnvironmentTerrain, HdriImage,
-    NodeRef, Renderer, RendererOptions, ShaderGraph, ShaderNode, ShaderNodeKind, TerrainPatch, TerrainUniform,
-    TonemapOperator, perspective_reversed_z,
+    Renderer, RendererOptions, TerrainPatch, TerrainUniform, TonemapOperator, perspective_reversed_z,
 };
 use serde_json::json;
 
@@ -310,48 +309,6 @@ fn render_frame_end_to_end_drives_agx_hdri_physical_sky_pbr_decals_polish_and_sp
     write_solid_png(&dir.join("teal.png"), [20, 220, 230, 255]);
     write_split_cookie_png(&dir.join("cookie.png"));
 
-    // Live .matgraph.json with Texture2D + Time + InstanceParam(0) + alpha cutoff + sun shadows!
-    let tex_graph = ShaderGraph {
-        name: "live_textured_graph".into(),
-        nodes: vec![
-            ShaderNode { id: "uv".into(), ui_pos: [0.0, 0.0], kind: ShaderNodeKind::Uv },
-            ShaderNode {
-                id: "tex".into(),
-                ui_pos: [120.0, 0.0],
-                kind: ShaderNodeKind::Texture2D { uv: Some(NodeRef::of("uv")), fallback_color: [0.95, 0.15, 0.1] },
-            },
-            ShaderNode {
-                id: "rgb".into(),
-                ui_pos: [240.0, 0.0],
-                kind: ShaderNodeKind::Swizzle { input: NodeRef::of("tex"), mask: "xyz".into() },
-            },
-            ShaderNode { id: "t".into(), ui_pos: [120.0, 120.0], kind: ShaderNodeKind::Time },
-            ShaderNode { id: "p0".into(), ui_pos: [120.0, 180.0], kind: ShaderNodeKind::InstanceParam { index: 0 } },
-            ShaderNode {
-                id: "rough".into(),
-                ui_pos: [240.0, 150.0],
-                kind: ShaderNodeKind::Clamp { x: NodeRef::of("p0"), min: 0.2, max: 0.9 },
-            },
-            ShaderNode { id: "alpha".into(), ui_pos: [240.0, 220.0], kind: ShaderNodeKind::InstanceParam { index: 1 } },
-            ShaderNode {
-                id: "out".into(),
-                ui_pos: [400.0, 0.0],
-                kind: ShaderNodeKind::StandardSurfaceOutput {
-                    base_color: Some(NodeRef::of("rgb")),
-                    metallic: None,
-                    roughness: Some(NodeRef::of("rough")),
-                    normal: None,
-                    emissive: None,
-                    ao: None,
-                    alpha: Some(NodeRef::of("alpha")),
-                    clearcoat: None,
-                    iridescence: None,
-                },
-            },
-        ],
-    };
-    std::fs::write(dir.join("tex_graph.matgraph.json"), serde_json::to_vec(&tex_graph).unwrap()).unwrap();
-
     let quad = json!({
         "positions": [-1.0, -1.0, 0.0,  1.0, -1.0, 0.0,  1.0, 1.0, 0.0,  -1.0, 1.0, 0.0],
         "normals": [0.0, 0.0, 1.0,  0.0, 0.0, 1.0,  0.0, 0.0, 1.0,  0.0, 0.0, 1.0],
@@ -407,18 +364,6 @@ fn render_frame_end_to_end_drives_agx_hdri_physical_sky_pbr_decals_polish_and_sp
         "cookie.mat.json",
         json!({ "shader": "simple.wgsl", "texture": "cookie.png", "color": [1.0, 1.0, 1.0, 1.0], "lighting": "unlit" }),
     );
-    write_mat(
-        "graph_tex_unlit.mat.json",
-        json!({ "shader": "tex_graph.matgraph.json", "texture": "teal.png", "color": [1.0, 1.0, 1.0, 1.0], "lighting": "unlit", "alphaCutoff": 0.5 }),
-    );
-    write_mat(
-        "graph_fallback_unlit.mat.json",
-        json!({ "shader": "tex_graph.matgraph.json", "color": [1.0, 1.0, 1.0, 1.0], "lighting": "unlit" }),
-    );
-    write_mat(
-        "graph_lit.mat.json",
-        json!({ "shader": "tex_graph.matgraph.json", "texture": "teal.png", "color": [1.0, 1.0, 1.0, 1.0], "lighting": "lit" }),
-    );
 
     let mut renderer = Renderer::new(
         device.clone(),
@@ -449,9 +394,6 @@ fn render_frame_end_to_end_drives_agx_hdri_physical_sky_pbr_decals_polish_and_sp
             "hud.mat.json".into(),                  // 6
             "filter.mat.json".into(),               // 7
             "cookie.mat.json".into(),               // 8
-            "graph_tex_unlit.mat.json".into(),      // 9
-            "graph_fallback_unlit.mat.json".into(), // 10
-            "graph_lit.mat.json".into(),            // 11
         ],
         sounds: vec![],
     };
@@ -760,87 +702,7 @@ fn render_frame_end_to_end_drives_agx_hdri_physical_sky_pbr_decals_polish_and_sp
         "MSAA 4x depth-resolved outlines alone (no RCAS) at reduced scale must visibly modify edges"
     );
 
-    // 7) Live .matgraph.json: Texture2D (unlit textured -> teal, unlit untextured -> red fallback),
-    //    alpha cutoff discard, and sun_shadow reception!
-    let mut graph_tex = common::frame(vec![Draw {
-        mesh: 0,
-        material: 9, // graph_tex_unlit with teal.png and alphaCutoff=0.5
-        transform: wall_xform,
-        parameters: Some([0.5, 1.0, 0.0, 0.0]), // p0=rough, p1=alpha=1.0
-        extra: None,
-    }]);
-    graph_tex.projection = proj;
-    graph_tex.clear = Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
-    graph_tex.quality.sky = false;
-    wait_ready(&mut renderer, &graph_tex, &catalog, &mut target);
-    let px_gt = common::middle(&device, &queue, &target.0);
-    assert!(
-        px_gt[1] > 140 && px_gt[2] > 140 && px_gt[0] < 80,
-        "unlit textured ShaderGraph must sample Texture2D (teal), not fallback: {px_gt:?}"
-    );
-
-    // Alpha cutoff discards when alpha < 0.5!
-    let mut graph_cutout = graph_tex.clone();
-    graph_cutout.draws[0].parameters = Some([0.5, 0.2, 0.0, 0.0]); // alpha = 0.2 < 0.5
-    renderer.submit(&graph_cutout, &catalog, &mut target).unwrap();
-    let px_cutout = common::middle(&device, &queue, &target.0);
-    assert!(
-        px_cutout[0] < 10 && px_cutout[1] < 10 && px_cutout[2] < 10,
-        "ShaderGraph alphaCutoff=0.5 must discard alpha=0.2 fragments: {px_cutout:?}"
-    );
-
-    // Untextured ShaderGraph uses fallback_color (red), NOT white stand-in!
-    let mut graph_fb = graph_tex.clone();
-    graph_fb.draws[0].material = 10; // graph_fallback_unlit (no texture)
-    wait_ready(&mut renderer, &graph_fb, &catalog, &mut target);
-    let px_fb = common::middle(&device, &queue, &target.0);
-    assert!(
-        px_fb[0] > 150 && px_fb[1] < 100 && px_fb[2] < 100,
-        "untextured ShaderGraph must use Texture2D fallback_color (red): {px_fb:?}"
-    );
-
-    // Lit ShaderGraph receives real sun shadows (occluder quad in front darkens receiver)!
-    let mut graph_lit = common::frame(vec![Draw {
-        mesh: 0,
-        material: 11, // graph_lit
-        transform: wall_xform,
-        parameters: Some([0.5, 1.0, 0.0, 0.0]),
-        extra: None,
-    }]);
-    graph_lit.projection = proj;
-    graph_lit.light_direction = Vector { x: 0.0, y: 0.0, z: -1.0 };
-    graph_lit.light_color = Vector { x: 3.0, y: 3.0, z: 3.0 };
-    graph_lit.ambient = Vector { x: 0.0, y: 0.0, z: 0.0 };
-    graph_lit.sky = Default::default();
-    graph_lit.quality.sky = false;
-    graph_lit.shadow.texels = 256;
-    graph_lit.shadow.view = translate_view(0.0, 0.0, -5.0);
-    graph_lit.cascades = vec![Cascade {
-        projection: [0.25, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, -0.1, 0.0, 0.0, 0.0, -0.1, 1.0],
-        texel: 8.0 / 256.0,
-        far: 50.0,
-    }];
-    wait_ready(&mut renderer, &graph_lit, &catalog, &mut target);
-    let px_lit_unshadowed = common::middle(&device, &queue, &target.0);
-
-    // Place a blocker behind the camera (z = +1.0, between sun at z=+5 and receiver at z=-2) so camera
-    // doesn't see the blocker directly, only its sun shadow on the receiver!
-    let mut graph_shadowed = graph_lit.clone();
-    graph_shadowed.draws.push(Draw {
-        mesh: 0,
-        material: 11,
-        transform: [1.5, 0.0, 0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0],
-        parameters: Some([0.5, 1.0, 0.0, 0.0]),
-        extra: None,
-    });
-    renderer.submit(&graph_shadowed, &catalog, &mut target).unwrap();
-    let px_lit_shadowed = common::middle(&device, &queue, &target.0);
-    assert!(
-        px_lit_unshadowed[1] > px_lit_shadowed[1].saturating_add(40),
-        "lit ShaderGraph must receive sun shadows: unshadowed={px_lit_unshadowed:?}, shadowed={px_lit_shadowed:?}"
-    );
-
-    // 8) Catalog out-of-range check on renderer.submit.
+    // 7) Catalog out-of-range check on renderer.submit.
     let mut bad_mat = common::frame(vec![]);
     bad_mat.pbr_decals.push(PbrDecalSpec {
         material: 999,

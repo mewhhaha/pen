@@ -23,7 +23,7 @@ const DECAL_FLOATS: usize = 36;
 /// Standalone WGSL source for physically based deferred decals (albedo + tangent-space normal + ORM + emissive).
 pub const PBR_DECAL_WGSL: &str = crate::wgsl!("decal_pbr.wgsl");
 
-fn shader(samples: u32, paint: bool, depth_mode: crate::camera_precision::DepthMode) -> String {
+pub(crate) fn shader(samples: u32, paint: bool, depth_mode: crate::camera_precision::DepthMode) -> String {
     let empty_cond = match depth_mode {
         crate::camera_precision::DepthMode::ForwardZ => "d >= 1.0",
         crate::camera_precision::DepthMode::ReversedZ => "d <= 0.0",
@@ -34,7 +34,7 @@ fn shader(samples: u32, paint: bool, depth_mode: crate::camera_precision::DepthM
         .replace("${empty_cond}", empty_cond)
 }
 
-fn pbr_shader(samples: u32) -> String {
+pub(crate) fn pbr_shader(samples: u32) -> String {
     let (depth_ty, sample_param, sample_arg) = if samples > 1 {
         ("texture_depth_multisampled_2d", ", @builtin(sample_index) sample_idx: u32", "i32(sample_idx)")
     } else {

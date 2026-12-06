@@ -28,7 +28,6 @@ default = [
   "sound-recipes",
   "mesh-json",
   "texture-recipes",
-  "shader-graph",
   "render-rt",
   "render-2d",
   "render-env",
@@ -165,7 +164,6 @@ saved-adapter = ["dep:pen-ink"]
 sound-recipes = ["pen-runtime/sound-recipes"]
 mesh-json = ["pen-render/mesh-json"]
 texture-recipes = ["pen-render/texture-recipes"]
-shader-graph = ["pen-render/shader-graph"]
 render-rt = ["pen-render/render-rt"]
 render-2d = ["pen-render/render-2d"]
 render-env = ["pen-render/render-env"]

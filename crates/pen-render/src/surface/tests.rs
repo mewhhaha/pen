@@ -1092,14 +1092,16 @@ fn a_groove_shades_itself_and_a_plateau_does_not() {
 
 #[test]
 fn the_new_game_template_carries_the_current_lights_and_surface_blocks() {
-    let template = include_str!("../shaders/standard_pbr.wgsl");
+    let template = crate::preprocess_wgsl(
+        "standard_pbr.wgsl",
+        include_str!("../shaders/standard_pbr.wgsl"),
+        &mut |k| anyhow::bail!("unexpected local include {k}"),
+    )
+    .unwrap();
     for (name, source) in
         [("lights", crate::LIGHTS_WGSL), ("surface_lobes", SURFACE_LOBES_WGSL), ("surface", SURFACE_WGSL)]
     {
-        let marker = format!("// BEGIN {name}\n");
-        let begin = template.find(&marker).unwrap_or_else(|| panic!("a begin marker for {name}")) + marker.len();
-        let end = template.find(&format!("// END {name}\n")).unwrap_or_else(|| panic!("an end marker for {name}"));
-        assert_eq!(&template[begin..end], source, "copy shaders/{name}.wgsl into lit.wgsl");
+        assert!(template.contains(source.trim()), "standard_pbr.wgsl must include pen/{name}.wgsl");
     }
     // The transmission glue is not in the template: it needs the translucency library.
     assert!(!template.contains("fn surface_transmit"));

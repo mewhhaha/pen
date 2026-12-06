@@ -139,10 +139,37 @@ impl Dev {
             // deleted asset keeps its last version until it comes back. The
             // optional state declaration must also reload when removed, so its
             // cached adapter returns to opaque state handling.
-            let keys: Vec<String> = std::mem::take(&mut self.changed_keys)
+            let mut keys: Vec<String> = std::mem::take(&mut self.changed_keys)
                 .into_iter()
                 .filter(|key| key == pen_runtime::state::CONFIG_FILE || self.assets.join(key).is_file())
                 .collect();
+            // When a shared WGSL include changes, also reload every top-level WGSL shader that
+            // transitively includes it.
+            let changed_wgsl: Vec<String> = keys.iter().filter(|k| k.ends_with(".wgsl")).cloned().collect();
+            if !changed_wgsl.is_empty()
+                && let Ok(all_keys) = crate::project::asset_keys(&self.assets)
+            {
+                let mut edges: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+                for k in all_keys.iter().filter(|k| k.ends_with(".wgsl")) {
+                    if let Ok(src) = std::fs::read_to_string(self.assets.join(k)) {
+                        for inc in pen_render::wgsl_local_includes(k, &src) {
+                            edges.entry(inc).or_default().push(k.clone());
+                        }
+                    }
+                }
+                let mut stack = changed_wgsl;
+                let mut visited: BTreeSet<String> = keys.iter().cloned().collect();
+                while let Some(cur) = stack.pop() {
+                    if let Some(parents) = edges.get(&cur) {
+                        for parent in parents {
+                            if visited.insert(parent.clone()) {
+                                keys.push(parent.clone());
+                                stack.push(parent.clone());
+                            }
+                        }
+                    }
+                }
+            }
             if !keys.is_empty() {
                 devlog::info(Source::Asset, format!("dev: reloading {}", keys.join(", ")));
                 updates.push(Update::Assets(keys));

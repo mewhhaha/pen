@@ -1497,9 +1497,15 @@ fn direction_at(pixel: vec2f) -> vec3f {{
 mod template {
     #[test]
     fn the_new_game_template_carries_the_current_environment_block() {
-        let template = include_str!("shaders/standard_pbr.wgsl");
-        let begin = template.find("// BEGIN environment\n").expect("a begin marker") + "// BEGIN environment\n".len();
-        let end = template.find("// END environment").expect("an end marker");
-        assert_eq!(&template[begin..end], super::ENVIRONMENT_WGSL, "copy shaders/environment.wgsl into lit.wgsl");
+        let template = crate::preprocess_wgsl(
+            "standard_pbr.wgsl",
+            include_str!("shaders/standard_pbr.wgsl"),
+            &mut |k| anyhow::bail!("unexpected local include {k}"),
+        )
+        .unwrap();
+        assert!(
+            template.contains(super::ENVIRONMENT_WGSL.trim()),
+            "standard_pbr.wgsl must include pen/environment.wgsl"
+        );
     }
 }

@@ -76,6 +76,13 @@ pub(super) fn scene_floats_with(
         scene.extend([texel, map.texel, map.far, range]);
     }
     scene.extend([frame.shadow.softness, frame.shadow.contact_length, elapsed_s, mip_bias]);
+    let mut style = [0.0f32; 4];
+    if let Some(ext) = frame.extensions.iter().rfind(|e| e.tag == super::SCENE_STYLE_EXT_TAG) {
+        for (dst, &src) in style.iter_mut().zip(ext.values.iter()) {
+            *dst = if src.is_finite() { src } else { 0.0 };
+        }
+    }
+    scene.extend(style);
     scene
 }
 
@@ -831,9 +838,12 @@ pub(super) fn local_atlas(shadows: &Option<Shadows>) -> Option<(&wgpu::TextureVi
 mod template {
     #[test]
     fn the_new_game_template_carries_the_current_shadows_block() {
-        let template = include_str!("../shaders/standard_pbr.wgsl");
-        let begin = template.find("// BEGIN shadows\n").expect("a begin marker") + "// BEGIN shadows\n".len();
-        let end = template.find("// END shadows").expect("an end marker");
-        assert_eq!(&template[begin..end], super::SHADOWS_WGSL, "copy shaders/shadows.wgsl into lit.wgsl");
+        let template = crate::preprocess_wgsl(
+            "standard_pbr.wgsl",
+            include_str!("../shaders/standard_pbr.wgsl"),
+            &mut |k| anyhow::bail!("unexpected local include {k}"),
+        )
+        .unwrap();
+        assert!(template.contains(super::SHADOWS_WGSL.trim()), "standard_pbr.wgsl must include pen/shadows.wgsl");
     }
 }

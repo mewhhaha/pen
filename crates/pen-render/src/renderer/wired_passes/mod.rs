@@ -84,6 +84,9 @@ pub const RENDER2D_WORLD_EXT_TAG: u32 = 65_009;
 /// - `mode == 1`: Meshlets only (two-phase GPU meshlet culling at full LOD0, no DAG simplification)
 /// - `mode >= 2`: Cluster DAG continuous LOD + two-phase Hi-Z occlusion culling (optional `pixel_error_threshold` in px)
 pub const NANITE_EXT_TAG: u32 = 65_010;
+/// Scene-wide 4-float user/style parameters (`scene.style`) readable by every material shader
+/// from `@group(0) @binding(0)` without mutating per-draw `parameters` or `extra` lanes.
+pub const SCENE_STYLE_EXT_TAG: u32 = 65_011;
 
 /// CDLOD heightfield terrain descriptor attached to [`EnvironmentScene`].
 pub struct EnvironmentTerrain {

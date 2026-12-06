@@ -24,7 +24,7 @@
 //! A checkout's `pen.json` tunes them under `assets.lints`: the two limits,
 //! `allow` (each lint's globs of asset keys it lets be) and `deny` (lints
 //! whose warnings fail the check too).
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -144,6 +144,8 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
 
     // What the catalog and the materials name, and which textures meshes draw.
     let mut named: Vec<(String, String)> = Vec::new();
+    let mut entry_shaders: HashSet<String> = HashSet::new();
+    let mut included_shaders: HashSet<String> = HashSet::new();
     let mut on_meshes: HashMap<String, String> = HashMap::new();
     if let Some(catalog) = read_json(assets, "catalog.json") {
         for kind in ["meshes", "materials", "sounds"] {
@@ -162,14 +164,29 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
             continue;
         };
         named.push((key.clone(), shader.clone()));
+        entry_shaders.insert(shader.clone());
         let sprites = std::fs::read_to_string(assets.join(&shader))
             .ok()
-            .and_then(|code| pen_render::shader_draws_sprites(&code))
+            .and_then(|code| {
+                let expanded = pen_render::preprocess_wgsl(&shader, &code, &mut |inc| {
+                    std::fs::read_to_string(assets.join(inc)).with_context(|| format!("reading {inc}"))
+                })
+                .ok()?;
+                pen_render::shader_draws_sprites(&expanded)
+            })
             .unwrap_or(false);
         for texture in textures {
             named.push((key.clone(), texture.clone()));
             if !sprites {
                 on_meshes.entry(texture).or_insert_with(|| key.clone());
+            }
+        }
+    }
+    for key in keys.iter().filter(|key| key.ends_with(".wgsl")) {
+        if let Ok(code) = std::fs::read_to_string(assets.join(key)) {
+            for inc in pen_render::wgsl_local_includes(key, &code) {
+                named.push((key.clone(), inc.clone()));
+                included_shaders.insert(inc);
             }
         }
     }
@@ -194,7 +211,20 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
             let most = settings.max_file_size as f64 / 1e6;
             find("oversized", key, format!("{megabytes:.1} MB, over {most:.1} MB (maxFileSize)"), false);
         }
-        match inspect(key, &bytes) {
+        let inspected = if key.to_ascii_lowercase().ends_with(".wgsl") {
+            // Pure include-only fragments are validated through the shaders that include them.
+            if included_shaders.contains(key) && !entry_shaders.contains(key) {
+                Inspected::Fine
+            } else {
+                match validate_wgsl_file(assets, key, &bytes) {
+                    Ok(()) => Inspected::Fine,
+                    Err(error) => Inspected::Refused(format!("{error:#}")),
+                }
+            }
+        } else {
+            inspect(key, &bytes)
+        };
+        match inspected {
             Inspected::Texture(info) => {
                 let side = info.width.max(info.height);
                 let dimensions = format!("{} x {} {}", info.width, info.height, info.format);
@@ -274,6 +304,15 @@ fn inspect(key: &str, bytes: &[u8]) -> Inspected {
         return fine(ogg(bytes));
     }
     Inspected::Unknown
+}
+
+/// Preprocesses `#include "..."` directives and validates WGSL as wgpu does.
+fn validate_wgsl_file(assets: &Path, key: &str, bytes: &[u8]) -> Result<()> {
+    let raw = std::str::from_utf8(bytes)?;
+    let expanded = pen_render::preprocess_wgsl(key, raw, &mut |inc| {
+        std::fs::read_to_string(assets.join(inc)).with_context(|| format!("reading {inc}"))
+    })?;
+    validate_wgsl(expanded.as_bytes())
 }
 
 /// Parses and validates WGSL as wgpu does before compiling it.

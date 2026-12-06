@@ -591,8 +591,21 @@ pub(crate) fn used_assets(assets: &Path, keys: &[String], game: &[u8]) -> BTreeS
         pending.push("captions.json".to_owned());
     }
     while let Some(key) = pending.pop() {
+        if !used.insert(key.clone()) {
+            continue;
+        }
+        if key.ends_with(".wgsl") {
+            if let Ok(source) = std::fs::read_to_string(assets.join(&key)) {
+                for inc in pen_render::wgsl_local_includes(&key, &source) {
+                    if known.contains(inc.as_str()) {
+                        pending.push(inc);
+                    }
+                }
+            }
+            continue;
+        }
         // Meshes are numbers only, and the bulk of the assets.
-        if !used.insert(key.clone()) || !key.ends_with(".json") || key.ends_with(".mesh.json") {
+        if !key.ends_with(".json") || key.ends_with(".mesh.json") {
             continue;
         }
         let parsed = std::fs::read(assets.join(&key)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -2038,10 +2051,9 @@ mod tests {
         assert!(compact_3d.features.contains(&"render-2d"));
         assert_eq!(compact_3d.prebuilt_tier(), "web-compact");
 
-        // 5. Game using locales, saved.json, .sound recipe, .matgraph.json, GTEX v3 (even under .png),
+        // 5. Game using locales, saved.json, .sound recipe, GTEX v3 (even under .png),
         //    PMSH mesh with MESH_MESHLETS flag, unpacked JSON mesh, and 2D + lines extension tags:
         std::fs::write(assets.join("boom.sound"), b"{}").unwrap();
-        std::fs::write(assets.join("look.matgraph.json"), b"{}").unwrap();
         std::fs::write(assets.join("proc.png"), b"GTEX\x03\x04\x01\x01").unwrap();
         std::fs::write(assets.join("hi.mesh.json"), b"PMSH\x02\x80\0\0\0\0\0\0\0\0\0\0").unwrap();
         std::fs::write(assets.join("raw.mesh.json"), b"{}").unwrap();
@@ -2061,7 +2073,6 @@ mod tests {
             "sound-recipes",
             "mesh-json",
             "texture-recipes",
-            "shader-graph",
             "render-2d",
             "render-lines",
             "render-meshlets",

@@ -119,6 +119,8 @@ pub mod restir;
 pub mod restir_specular;
 #[cfg(feature = "render-3d")]
 mod shader;
+#[cfg(feature = "render-3d")]
+mod wgsl_include;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "render-3d"))]
 mod wgsl_validate;
 #[cfg(feature = "render-3d")]
@@ -297,6 +299,8 @@ pub use video::{
 };
 #[cfg(feature = "render-3d")]
 pub use volume::{TRANSLUCENCY_WGSL, VolumeImage, VolumeLayer};
+#[cfg(feature = "render-3d")]
+pub use wgsl_include::{builtin_wgsl, preprocess_wgsl, wgsl_local_includes};
 
 /// WGSL a sprite shader adds to draw text from a multi-channel signed
 /// distance field atlas (pen-texture's `msdf`), crisp at any scale:
@@ -307,7 +311,7 @@ pub use renderer::{
     ENV_FOLIAGE_EXT_TAG, ENV_TERRAIN_EXT_TAG, ENV_WATER_EXT_TAG, EnvironmentFoliage, EnvironmentScene,
     EnvironmentTerrain, GPU_PARTICLES_EXT_TAG, GpuParticleScene, JFA_OUTLINE_EXT_TAG, JfaOutlineScene,
     JfaOutlineTarget, LINES_EXT_TAG, LineScene, NANITE_EXT_TAG, RENDER2D_EXT_TAG, RENDER2D_WORLD_EXT_TAG,
-    RadianceCascades2dLayer, SHADOWS_WGSL, Scene2d, SpriteLayer2d, TilemapLayer2d, validate_frame,
+    RadianceCascades2dLayer, SCENE_STYLE_EXT_TAG, SHADOWS_WGSL, Scene2d, SpriteLayer2d, TilemapLayer2d, validate_frame,
     validate_frame_incremental,
 };
 #[cfg(not(feature = "render-3d"))]

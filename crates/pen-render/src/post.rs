@@ -127,7 +127,18 @@ pub(crate) fn backdrop_shader() -> String {
     BACKDROP_SHADER.replace("${fullscreen}", FULLSCREEN)
 }
 
+const TONEMAP_SHADER: &str = crate::wgsl!("tonemap.wgsl");
 const PRESENT_SHADER: &str = crate::wgsl!("present.wgsl");
+
+pub(crate) fn tonemap_shader(display: &crate::Display) -> String {
+    let toned = if display.is_hdr() { crate::display::toned_wgsl(display.encoded_peak()) } else { TONED_WGSL.into() };
+    let toned_full = format!("{toned}\n{}", crate::tonemap::TONEMAP_SUITE_WGSL);
+    TONEMAP_SHADER
+        .replace("${fullscreen}", FULLSCREEN)
+        .replace("${transfer}", TRANSFER_WGSL)
+        .replace("${grade}", GRADE_WGSL)
+        .replace("${tonedWgsl}", &toned_full)
+}
 
 pub(crate) fn present_shader(samples: u32, display: &crate::Display) -> String {
     // An HDR display's highlights roll off toward its peak, not white.
@@ -317,6 +328,8 @@ struct TargetsKey {
     taa: bool,
     dof: bool,
     motion_blur: bool,
+    /// Decoupled single-pass tonemap/grade before multi-tap FXAA or EASU present.
+    pre_tonemap: bool,
     /// The froxel volume's grid the atmosphere pass reads (0 for none).
     volume: u64,
     /// Physical sky LUT + cloud texture generation (0 when off).
@@ -497,6 +510,7 @@ pub(crate) fn pipeline(context: &PipelineContext, which: BuiltIn) -> wgpu::Rende
         BuiltIn::MotionBlur(samples) => (crate::motion_blur::shader(samples, depth_mode), SCENE_FORMAT, None),
         #[cfg(not(feature = "render-taa"))]
         BuiltIn::MotionBlur(_) => unreachable!("render-taa disabled"),
+        BuiltIn::Tonemap => (tonemap_shader(&context.display), SCENE_FORMAT, None),
         BuiltIn::Present(samples) => (present_shader(samples, &context.display), context.format, None),
         BuiltIn::BloomDown { first } => (bloom_down_shader(first), SCENE_FORMAT, None),
         // Each level up is added onto the one above.
@@ -651,8 +665,8 @@ pub(crate) struct Post {
     previous_vp: Option<Matrix>,
     /// The scene's metering and the exposure it leaves on the GPU.
     exposure: Exposure,
-    /// The present pass's late bind group: the grade's two tables, and which they are.
-    tables: Option<(([u64; 2], u32), wgpu::BindGroup)>,
+    /// Late bind groups (group 1) for `Tonemap` and `Present`: the grade's two LUTs.
+    tables: Option<(([u64; 2], u32), (wgpu::BindGroup, wgpu::BindGroup))>,
     /// Active display tonemapper and encoded display peak (1.0 for SDR).
     tonemap: crate::tonemap::TonemapOperator,
     display_peak: f32,
@@ -920,6 +934,7 @@ impl Post {
             && frame.motion_blur.strength > 0.0
             && frame.motion_blur.max_radius > 0.0
             && crate::deferred_shaders::ready_all(&["motion_blur.wgsl", "velocity.wgsl"]);
+        let pre_tonemap = quality.fxaa || taa_width < size.0 || taa_height < size.1;
         let key = TargetsKey {
             width,
             height,
@@ -933,6 +948,7 @@ impl Post {
             taa,
             dof,
             motion_blur,
+            pre_tonemap,
             volume: volume.serial,
             physical_sky: physical_sky.map_or(0, |b| b.serial),
         };
@@ -1300,6 +1316,7 @@ impl Post {
             levels,
             dof,
             motion_blur,
+            pre_tonemap,
             ..
         } = key;
         let full = |format: wgpu::TextureFormat| Spec { width, height, format };
@@ -1469,6 +1486,19 @@ impl Post {
         };
         let uniform = Binding::Uniform(self.uniform("present", 64));
         let grade = Binding::Uniform(self.uniform("grade", size_of::<grade::GradeUniform>() as u64));
+        if pre_tonemap {
+            let toned = graph.texture("tonemap", full_post(SCENE_FORMAT));
+            let tone_bindings = vec![
+                uniform.clone(),
+                Binding::Texture(lit),
+                sampler.clone(),
+                Binding::Texture(glow),
+                grade.clone(),
+                exposure.clone(),
+            ];
+            graph.pass("tonemap", BuiltIn::Tonemap, tone_bindings, Target::Texture(toned), false);
+            lit = toned;
+        }
         let bindings = vec![
             uniform,
             Binding::Texture(lit),
@@ -1482,25 +1512,32 @@ impl Post {
         graph.compile(&self.device, built_ins, sharing)
     }
 
-    /// The present pass's late bind group (group 1) for these look-up tables, made
-    /// again only when they change.
-    fn tables_group(&mut self, built_ins: &mut BuiltIns, samples: u32, tables: &[Option<Lut>; 2]) -> wgpu::BindGroup {
+    /// Late bind groups (group 1) for `Tonemap` and `Present`, rebuilt only when LUTs change.
+    fn tables_group(
+        &mut self,
+        built_ins: &mut BuiltIns,
+        samples: u32,
+        tables: &[Option<Lut>; 2],
+    ) -> (wgpu::BindGroup, wgpu::BindGroup) {
         let key = [tables[0].as_ref().map_or(0, |table| table.id), tables[1].as_ref().map_or(0, |table| table.id)];
         let key = (key, samples);
         if self.tables.as_ref().is_none_or(|(kept, _)| *kept != key) {
-            let layout = built_ins.get(BuiltIn::Present(samples)).get_bind_group_layout(1);
             let blank = self.unbloomed.create_view(&Default::default());
             let view = |table: &Option<Lut>| table.as_ref().map_or_else(|| blank.clone(), |table| table.view.clone());
             let (a, b) = (view(&tables[0]), view(&tables[1]));
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("grade tables"),
-                layout: &layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&a) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&b) },
-                ],
-            });
-            self.tables = Some((key, group));
+            let make = |layout: &wgpu::BindGroupLayout| {
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("grade tables"),
+                    layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&a) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&b) },
+                    ],
+                })
+            };
+            let tonemap_group = make(&built_ins.get(BuiltIn::Tonemap).get_bind_group_layout(1));
+            let present_group = make(&built_ins.get(BuiltIn::Present(samples)).get_bind_group_layout(1));
+            self.tables = Some((key, (tonemap_group, present_group)));
         }
         self.tables.as_ref().unwrap().1.clone()
     }
@@ -1650,6 +1687,7 @@ impl Post {
         let (output_width, output_height) = (size.0 as f32, size.1 as f32);
         // EASU spatial upscaling now coexists cleanly with FXAA (FXAA uses cheap bilinear edge probes
         // via `fetch_fast` and reserves 12-tap EASU reconstruction for the center & final shifted read).
+        let pre_tonemap = self.targets.as_ref().unwrap().key.pre_tonemap;
         let use_easu = taa_width < size.0 || taa_height < size.1;
         self.queue.write_buffer(
             &uniform,
@@ -1662,7 +1700,7 @@ impl Post {
                 1.0 / taa_width as f32,
                 1.0 / taa_height as f32,
                 if quality.fxaa { 1.0 } else { 0.0 },
-                0.0,
+                if pre_tonemap { 1.0 } else { 0.0 },
                 // Screen heights, as texture coordinates.
                 if quality.effects && !filtered { frame.aberration.x * output_height / output_width } else { 0.0 },
                 if quality.effects && !filtered { frame.aberration.y } else { 0.0 },
@@ -1682,7 +1720,7 @@ impl Post {
             0,
             bytemuck::bytes_of(&grade::uniform_with_tonemap(&frame.grade, tables, self.tonemap, self.display_peak)),
         );
-        let late = self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, tables);
+        let (tonemap_late, present_late) = self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, tables);
         let (targets, exposure) = (self.targets.as_ref().unwrap(), &mut self.exposure);
         let graphs = match &targets.split {
             Some(split) if self.translucent => &split.after,
@@ -1694,7 +1732,7 @@ impl Post {
             Some(output),
             timer,
             Span::Post,
-            Some(&late),
+            Some((&tonemap_late, &present_late)),
             &mut |picture, encoder| {
                 exposure.meter(encoder, picture, (taa_width, taa_height));
             },
@@ -1714,7 +1752,7 @@ impl Post {
     ) {
         let uniform = self.uniform("filtered present", 64);
         let ungraded = self.uniform("ungraded", size_of::<grade::GradeUniform>() as u64);
-        let late = self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, &[None, None]);
+        let (_, late) = self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, &[None, None]);
         let targets = self.targets.as_ref().unwrap();
         let key = targets.key;
         let marks = targets.marks.clone();

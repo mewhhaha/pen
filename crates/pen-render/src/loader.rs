@@ -408,7 +408,13 @@ impl Worker {
             Job::Sort { key } => {
                 let Ok(bytes) = self.read(&key).await else { return };
                 let Ok(code) = std::str::from_utf8(&bytes) else { return };
-                if let Some(sprite) = shader::draws_sprites(code) {
+                let expanded = crate::wgsl_include::preprocess_wgsl_async(&key, code, |inc| async move {
+                    let b = self.read(&inc).await?;
+                    String::from_utf8(b).map_err(anyhow::Error::from)
+                })
+                .await
+                .unwrap_or_else(|_| code.to_owned());
+                if let Some(sprite) = shader::draws_sprites(&expanded) {
                     self.send(Message::Sorted { key, sprite });
                 }
             }
@@ -559,7 +565,21 @@ impl Worker {
                 self.send(loaded(pipeline.map(Loaded::SpriteShader)));
             }
             AssetKind::Shader => {
-                let shader = shader::compile_shader(device, &bytes).await.map(|(module, code)| {
+                let source = match std::str::from_utf8(&bytes) {
+                    Ok(text) => {
+                        match crate::wgsl_include::preprocess_wgsl_async(key, text, |inc| async move {
+                            let b = self.read(&inc).await?;
+                            String::from_utf8(b).map_err(anyhow::Error::from)
+                        })
+                        .await
+                        {
+                            Ok(expanded) => expanded,
+                            Err(err) => return self.send(loaded(Err(err))),
+                        }
+                    }
+                    Err(err) => return self.send(loaded(Err(anyhow::Error::from(err)))),
+                };
+                let shader = shader::compile_shader(device, source.as_bytes()).await.map(|(module, code)| {
                     let instancing = shader::has_instancing(&code);
                     let skinning = shader::has_skinning(&code);
                     let persistent = shader::has_persistent(&code);

@@ -56,6 +56,9 @@ fn naga_validates_all_builtin_shader_variants() {
             validate(&format!("present(msaa={samples}, {tag})"), &crate::post::present_shader(samples, display));
         }
     }
+    for (tag, display) in &displays {
+        validate(&format!("tonemap({tag})"), &crate::post::tonemap_shader(display));
+    }
 
     validate("backdrop", &crate::post::backdrop_shader());
     validate("bloom_down(first=true)", &crate::post::bloom_down_shader(true));
@@ -127,7 +130,6 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
         ("render2d_sprites.wgsl", include_str!("shaders/render2d_sprites.wgsl")),
         ("render2d_tilemap.wgsl", include_str!("shaders/render2d_tilemap.wgsl")),
         ("sharc.wgsl", include_str!("shaders/sharc.wgsl")),
-        ("standard_pbr.wgsl", include_str!("shaders/standard_pbr.wgsl")),
         ("svgf.wgsl", include_str!("shaders/svgf.wgsl")),
         ("terrain.wgsl", include_str!("shaders/terrain.wgsl")),
         ("thin_gbuffer.wgsl", include_str!("shaders/thin_gbuffer.wgsl")),
@@ -168,8 +170,14 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
         format!("{traversal}\n{}", include_str!("shaders/lightmap_bake.wgsl").replace("// __TLAS_BINDING_1__", sw_tlas_decl));
     validate("lightmap_bake(sw)", &lightmap_body);
 
-    // Validate OIT-derived standard PBR shader.
-    let oit_pbr = crate::oit::derive_oit_wgsl(include_str!("shaders/standard_pbr.wgsl"))
-        .expect("standard_pbr.wgsl must derive OIT");
+    // Validate expanded standard_pbr.wgsl (via #include "pen/lighting.wgsl") and its OIT derivative.
+    let standard_pbr = crate::preprocess_wgsl(
+        "standard_pbr.wgsl",
+        include_str!("shaders/standard_pbr.wgsl"),
+        &mut |k| anyhow::bail!("unexpected local include {k}"),
+    )
+    .expect("standard_pbr.wgsl must preprocess");
+    validate("standard_pbr.wgsl", &standard_pbr);
+    let oit_pbr = crate::oit::derive_oit_wgsl(&standard_pbr).expect("standard_pbr.wgsl must derive OIT");
     validate("standard_pbr.wgsl(oit)", &oit_pbr);
 }

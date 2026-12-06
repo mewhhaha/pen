@@ -334,7 +334,7 @@ impl Graph {
         output: Option<&wgpu::TextureView>,
         timer: &GpuTimer,
         span: Span,
-        late: Option<&wgpu::BindGroup>,
+        late: Option<(&wgpu::BindGroup, &wgpu::BindGroup)>,
         hook: &mut dyn FnMut(&wgpu::TextureView, &mut wgpu::CommandEncoder),
     ) {
         for pass in &self.passes {
@@ -367,8 +367,12 @@ impl Graph {
             });
             drawing.set_pipeline(built_ins.get(which));
             drawing.set_bind_group(0, group, &[]);
-            if let (BuiltIn::Present(_), Some(late)) = (which, late) {
-                drawing.set_bind_group(1, late, &[]);
+            if let Some((tonemap_late, present_late)) = late {
+                match which {
+                    BuiltIn::Tonemap => drawing.set_bind_group(1, tonemap_late, &[]),
+                    BuiltIn::Present(_) => drawing.set_bind_group(1, present_late, &[]),
+                    _ => {}
+                }
             }
             drawing.draw(0..3, 0..1);
         }

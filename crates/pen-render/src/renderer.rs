@@ -86,7 +86,7 @@ pub use wired_passes::{
     ENV_FOLIAGE_EXT_TAG, ENV_TERRAIN_EXT_TAG, ENV_WATER_EXT_TAG, EnvironmentFoliage, EnvironmentScene,
     EnvironmentTerrain, GPU_PARTICLES_EXT_TAG, GpuParticleScene, JFA_OUTLINE_EXT_TAG, JfaOutlineScene,
     JfaOutlineTarget, LINES_EXT_TAG, LineScene, NANITE_EXT_TAG, RENDER2D_EXT_TAG, RENDER2D_WORLD_EXT_TAG,
-    RadianceCascades2dLayer, Scene2d, SpriteLayer2d, TilemapLayer2d,
+    RadianceCascades2dLayer, SCENE_STYLE_EXT_TAG, Scene2d, SpriteLayer2d, TilemapLayer2d,
 };
 
 pub(crate) fn velocity_sentinel_bytes() -> [u8; 4] {
@@ -102,9 +102,10 @@ const INSET_SAMPLES: u32 = 4;
 // the light's view-projection, the shadow settings, the sky's colors
 // overhead, at the horizon and below it, and where the eye is (see
 // scene.wgsl); then the shadow maps' count, band, filter and contact steps,
-// view-projections and texels, and the soft shadows' settings (shadows.rs).
-// Shaders may declare only its first part.
-const SCENE_FLOATS: usize = 80 + 4 + 16 * MAX_CASCADES + 4 * MAX_CASCADES + 4;
+// view-projections and texels, the soft shadows' settings (shadows.rs), and
+// the optional scene-wide 4-float style vector (`SCENE_STYLE_EXT_TAG`).
+// Shaders may declare only its leading prefix.
+const SCENE_FLOATS: usize = 80 + 4 + 16 * MAX_CASCADES + 4 * MAX_CASCADES + 4 + 4;
 const SCENE_BYTES: u64 = SCENE_FLOATS as u64 * 4;
 
 // A draw's uniform: model and normal matrices, color, settings, the four
@@ -438,6 +439,8 @@ pub(super) struct ViewTemporalState {
     pub(super) post: Option<Post>,
     pub(super) volumetrics: Option<crate::volume::Volumetrics>,
     pub(super) hiz: Option<hiz::HiZ>,
+    velocity: Option<velocity::Velocity>,
+    thin_gbuffer: Option<thin_gbuffer::ThinGbuffer>,
     pub(super) reflected: Option<(wgpu::TextureView, Matrix, u64)>,
     pub(super) last_time: Option<f64>,
     depth_mode: Option<crate::camera_precision::DepthMode>,
@@ -450,6 +453,8 @@ impl ViewTemporalState {
             post: None,
             volumetrics: Some(crate::volume::Volumetrics::new(device, queue)),
             hiz: Some(hiz::HiZ::new(device, queue)),
+            velocity: Some(velocity::Velocity::new(device)),
+            thin_gbuffer: Some(thin_gbuffer::ThinGbuffer::new(device)),
             reflected: None,
             last_time: None,
             depth_mode: None,
@@ -1564,6 +1569,8 @@ impl State {
             temporal.post = None;
             temporal.volumetrics = None;
             temporal.hiz = None;
+            temporal.velocity = None;
+            temporal.thin_gbuffer = None;
             temporal.reflected = None;
             temporal.rt_history = Default::default();
             temporal.depth_mode = Some(child_depth);
@@ -1573,9 +1580,13 @@ impl State {
         let mut cam_vol =
             temporal.volumetrics.take().unwrap_or_else(|| crate::volume::Volumetrics::new(&self.device, &self.queue));
         let mut cam_hiz = temporal.hiz.take().unwrap_or_else(|| hiz::HiZ::new(&self.device, &self.queue));
+        let mut cam_vel = temporal.velocity.take().unwrap_or_else(|| velocity::Velocity::new(&self.device));
+        let mut cam_gbuf = temporal.thin_gbuffer.take().unwrap_or_else(|| thin_gbuffer::ThinGbuffer::new(&self.device));
         std::mem::swap(&mut self.post, &mut temporal.post);
         std::mem::swap(&mut self.volumetrics, &mut cam_vol);
         std::mem::swap(&mut self.hiz, &mut cam_hiz);
+        std::mem::swap(&mut self.velocity, &mut cam_vel);
+        std::mem::swap(&mut self.thin_gbuffer, &mut cam_gbuf);
         std::mem::swap(&mut self.reflected, &mut temporal.reflected);
         std::mem::swap(&mut self.last_time, &mut temporal.last_time);
 
@@ -1609,10 +1620,14 @@ impl State {
         std::mem::swap(&mut self.post, &mut temporal.post);
         std::mem::swap(&mut self.volumetrics, &mut cam_vol);
         std::mem::swap(&mut self.hiz, &mut cam_hiz);
+        std::mem::swap(&mut self.velocity, &mut cam_vel);
+        std::mem::swap(&mut self.thin_gbuffer, &mut cam_gbuf);
         std::mem::swap(&mut self.reflected, &mut temporal.reflected);
         std::mem::swap(&mut self.last_time, &mut temporal.last_time);
         temporal.volumetrics = Some(cam_vol);
         temporal.hiz = Some(cam_hiz);
+        temporal.velocity = Some(cam_vel);
+        temporal.thin_gbuffer = Some(cam_gbuf);
         std::mem::swap(&mut self.wired.rt_history, &mut temporal.rt_history);
         self.select_depth_mode(parent_depth);
         res?;

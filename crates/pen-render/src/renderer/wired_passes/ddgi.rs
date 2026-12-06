@@ -387,6 +387,9 @@ impl State {
         encoder: &mut wgpu::CommandEncoder,
         frame: &RenderFrame,
     ) -> Result<()> {
+        if self.wired.in_secondary_camera {
+            return Ok(());
+        }
         let Some(tlas) = self.wired.tlas_gpu.as_ref() else {
             return Ok(());
         };

@@ -38,6 +38,8 @@ pub(crate) enum BuiltIn {
     Dof(u32),
     /// Camera and per-object velocity motion blur, reading velocity and depth (motion_blur.rs).
     MotionBlur(u32),
+    /// Single-pass exposure, bloom, color grade, and display tonemapping ahead of multi-tap present.
+    Tonemap,
     /// The last pass onto the output, reading the stencil of such a scene.
     Present(u32),
     BloomDown {
@@ -77,6 +79,7 @@ impl BuiltIn {
     pub fn all(samples: u32) -> Vec<BuiltIn> {
         let mut list = vec![
             BuiltIn::Atmosphere(samples),
+            BuiltIn::Tonemap,
             BuiltIn::Present(samples),
             BuiltIn::BloomDown { first: true },
             BuiltIn::BloomDown { first: false },

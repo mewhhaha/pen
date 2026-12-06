@@ -36,10 +36,11 @@ pub fn builtin_wgsl(path: &str) -> Option<&'static str> {
     }
 }
 
-/// Parses a `#include "path"` line, returning the quoted target if the line is a directive.
+/// Parses a `#include "path"` or WGSL-comment-compatible `//#include "path"` line.
+/// A space after `//` (`// #include "..."`) stays a disabled comment.
 fn parse_include_line(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
-    let rest = trimmed.strip_prefix("#include")?;
+    let rest = trimmed.strip_prefix("#include").or_else(|| trimmed.strip_prefix("//#include"))?;
     // Require whitespace or quote right after `#include`.
     let rest = rest.trim_start();
     let after_open = rest.strip_prefix('"')?;
@@ -122,7 +123,7 @@ fn strip_block_comment_state<'a>(line: &'a str, in_block_comment: &mut bool) -> 
     }
     let rest = &line[i..];
     let trimmed = rest.trim_start();
-    if trimmed.starts_with('#') {
+    if trimmed.starts_with('#') || trimmed.starts_with("//#include") {
         return trimmed;
     }
     // Update block comment state for lines that do not start an #include directive.
@@ -299,6 +300,22 @@ mod tests {
 
         let esc = resolve_include_key("sub/a.wgsl", "../../etc/passwd").unwrap_err();
         assert!(esc.to_string().contains("escapes"), "{esc}");
+    }
+
+    #[test]
+    fn supports_wgsl_comment_compatible_pragma_include() {
+        let files: HashMap<&str, &str> = HashMap::from([
+            ("common/a.wgsl", "//#include \"pen/toned.wgsl\"\nconst A: f32 = 1.0;\n"),
+        ]);
+        let root = "//#include \"common/a.wgsl\"\n// #include \"disabled.wgsl\"\nfn f() -> f32 { return A; }\n";
+        let expanded = preprocess_wgsl("mat.wgsl", root, &mut |k| {
+            files.get(k).map(|s| (*s).to_owned()).ok_or_else(|| anyhow::anyhow!("missing {k}"))
+        })
+        .unwrap();
+        assert_eq!(expanded.matches("fn toned(").count(), 1);
+        assert!(expanded.contains("const A: f32 = 1.0;"));
+        assert!(expanded.contains("// #include \"disabled.wgsl\""));
+        assert_eq!(wgsl_local_includes("mat.wgsl", root), vec!["common/a.wgsl"]);
     }
 
     #[test]

@@ -349,57 +349,6 @@ impl IndexedY4mStream {
     }
 }
 
-/// One compressed elementary frame extracted from an IVF (`DKIF`) container.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct IvfFrame {
-    pub pts: u64,
-    pub payload: Vec<u8>,
-}
-
-/// Demuxed IVF (`DKIF`) video container (standard wrapper for VP8/VP9/AV1 elementary streams).
-#[derive(Clone, Debug)]
-pub struct IvfStream {
-    pub fourcc: [u8; 4],
-    pub width: u16,
-    pub height: u16,
-    pub timebase_den: u32,
-    pub timebase_num: u32,
-    pub frames: Vec<IvfFrame>,
-}
-
-impl IvfStream {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
-        ensure!(bytes.len() >= 32, "IVF stream shorter than 32-byte header");
-        ensure!(&bytes[0..4] == b"DKIF", "not an IVF (DKIF) stream");
-        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-        let header_len = usize::from(u16::from_le_bytes([bytes[6], bytes[7]]));
-        ensure!(version == 0 && header_len >= 32 && header_len <= bytes.len(), "invalid IVF header");
-        let fourcc = [bytes[8], bytes[9], bytes[10], bytes[11]];
-        let width = u16::from_le_bytes([bytes[12], bytes[13]]);
-        let height = u16::from_le_bytes([bytes[14], bytes[15]]);
-        ensure!(
-            width > 0 && height > 0 && u32::from(width) <= MAX_VIDEO_DIM && u32::from(height) <= MAX_VIDEO_DIM,
-            "invalid IVF dimensions"
-        );
-        let timebase_den = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-        let timebase_num = u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-        ensure!(timebase_den > 0 && timebase_num > 0, "IVF timebase numerator and denominator must be non-zero");
-        let mut frames = Vec::new();
-        let mut at = header_len;
-        while at < bytes.len() {
-            ensure!(at + 12 <= bytes.len(), "truncated IVF frame header");
-            let size = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
-            let pts = u64::from_le_bytes(bytes[at + 4..at + 12].try_into().unwrap());
-            at += 12;
-            let end = at.checked_add(size).context("IVF frame size overflow")?;
-            ensure!(end <= bytes.len(), "truncated IVF frame payload");
-            frames.push(IvfFrame { pts, payload: bytes[at..end].to_vec() });
-            at = end;
-        }
-        Ok(Self { fourcc, width, height, timebase_den, timebase_num, frames })
-    }
-}
-
 enum VideoSource {
     Owned(Y4mStream),
     Indexed(IndexedY4mStream),
@@ -909,31 +858,6 @@ mod tests {
         assert_eq!(player.current_index(), 1);
         assert!(player.advance(0.04).is_some());
         assert_eq!(player.current_index(), 0);
-
-        // Synthetic IVF stream + zero-timebase rejection.
-        let mut ivf = Vec::new();
-        ivf.extend_from_slice(b"DKIF");
-        ivf.extend_from_slice(&0u16.to_le_bytes());
-        ivf.extend_from_slice(&32u16.to_le_bytes());
-        ivf.extend_from_slice(b"VP90");
-        ivf.extend_from_slice(&320u16.to_le_bytes());
-        ivf.extend_from_slice(&180u16.to_le_bytes());
-        ivf.extend_from_slice(&30u32.to_le_bytes());
-        ivf.extend_from_slice(&1u32.to_le_bytes());
-        ivf.extend_from_slice(&2u32.to_le_bytes());
-        ivf.extend_from_slice(&0u32.to_le_bytes());
-        for (pts, data) in [(0u64, &[1u8, 2, 3][..]), (1u64, &[4u8, 5, 6, 7][..])] {
-            ivf.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            ivf.extend_from_slice(&pts.to_le_bytes());
-            ivf.extend_from_slice(data);
-        }
-        let parsed = IvfStream::parse(&ivf).unwrap();
-        assert_eq!((&parsed.fourcc, parsed.width, parsed.height, parsed.frames.len()), (b"VP90", 320, 180, 2));
-        assert_eq!(parsed.frames[1].payload, vec![4, 5, 6, 7]);
-        assert!(IvfStream::parse(&ivf[..ivf.len() - 1]).is_err());
-        let mut zero_tb = ivf.clone();
-        zero_tb[16..20].copy_from_slice(&0u32.to_le_bytes());
-        assert!(IvfStream::parse(&zero_tb).is_err(), "zero IVF timebase must be rejected");
     }
 
     #[test]

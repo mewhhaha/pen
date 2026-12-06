@@ -18,8 +18,6 @@ mod files;
 mod input;
 #[cfg(all(target_arch = "wasm32", feature = "kernels"))]
 mod kernels;
-#[cfg(all(target_arch = "wasm32", feature = "netplay"))]
-pub mod net;
 #[cfg(target_arch = "wasm32")]
 mod preferences;
 #[cfg(target_arch = "wasm32")]

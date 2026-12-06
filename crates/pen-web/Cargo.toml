@@ -151,9 +151,6 @@ devtools = [
 netplay = [
   "pen-runtime/netplay",
   "web-sys/BinaryType",
-  "web-sys/RtcDataChannel",
-  "web-sys/RtcDataChannelState",
-  "web-sys/RtcDataChannelType",
   "web-sys/WebSocket",
 ]
 video = ["render-3d"]

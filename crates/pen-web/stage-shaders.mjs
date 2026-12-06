@@ -29,8 +29,12 @@ const FEATURE_SHADERS = {
     'tlas_raytrace.wgsl',
     'restir.wgsl',
     'restir_specular.wgsl',
+    'restir_sharc.wgsl',
     'svgf.wgsl',
+    'svgf_prep.wgsl',
     'sharc.wgsl',
+    'rt_combined.wgsl',
+    'gbuf_sync.wgsl',
   ],
 };
 

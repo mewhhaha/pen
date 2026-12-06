@@ -211,7 +211,6 @@ fn services() -> Services {
         device: "fuzz".into(),
         handheld: false,
     }));
-    services.register(Box::new(pen_runtime::services::Pathfinding));
     services
 }
 

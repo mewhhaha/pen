@@ -1417,9 +1417,11 @@ fn tailored_web_cache_dir(features: &str) -> Result<Option<PathBuf>> {
         Ok(())
     }
 
-    let lock = repo.join("Cargo.lock");
-    if lock.is_file() {
-        hash_file(&mut hash, &repo, &lock)?;
+    for root_file in ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"] {
+        let path = repo.join(root_file);
+        if path.is_file() {
+            hash_file(&mut hash, &repo, &path)?;
+        }
     }
     hash_tree(&mut hash, &repo, &repo.join("crates/pen-web"), &["pkg", "tests", "target"])?;
     for crate_name in ["pen-render", "pen-runtime", "pen-protocol", "pen-ink", "pen-texture"] {

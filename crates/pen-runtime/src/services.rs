@@ -22,9 +22,7 @@
 //! the next live frame, and a restore (a load, undo, reload or time travel)
 //! drops those waiting: they were for the world it replaced.
 use pen_protocol::boundary::{MAX_SERVICE_DATA, whole};
-use pen_protocol::{
-    Catalog, GameEvent, RenderFrame, ServiceRequest, pathfinding_op, platform_op, service, service_status,
-};
+use pen_protocol::{Catalog, GameEvent, RenderFrame, ServiceRequest, platform_op, service, service_status};
 
 /// A request as a service sees it.
 pub struct Request<'a> {
@@ -287,46 +285,6 @@ impl<Input> Services<Input> {
 }
 
 /// Compute as a service: the shortest 4-connected path over a grid, by A*.
-/// The game sends the grid (`a` columns by `b` rows of cells, 0 open and
-/// anything else blocked) and the start and goal cells (`c` and `d`, row *
-/// columns + column); the answer's values are the path's cells from start to
-/// goal and its value their count, or none when the goal cannot be reached.
-/// Ties break the same way every time, so the same grid gives the same path
-/// on every machine.
-///
-/// It is the example of a library behind the services boundary: the game
-/// hands over plain numbers and gets plain numbers back, and a replay reads
-/// the path from the recording instead of searching again.
-pub struct Pathfinding;
-
-impl<Input> Service<Input> for Pathfinding {
-    fn code(&self) -> u32 {
-        service::PATHFINDING
-    }
-
-    fn call(&mut self, request: &Request) -> Option<Answer> {
-        if request.operation != pathfinding_op::FIND {
-            return Some(Answer::unknown());
-        }
-        let [columns, rows, start, goal] = request.numbers.map(|lane| whole(lane).map(|value| value as usize));
-        let (Some(columns), Some(rows), Some(start), Some(goal)) = (columns, rows, start, goal) else {
-            return Some(Answer::failed());
-        };
-        if columns == 0 || columns.checked_mul(rows) != Some(request.values.len()) {
-            return Some(Answer::failed());
-        }
-        let open: Vec<bool> = request.values.iter().map(|cell| *cell == 0.0).collect();
-        Some(match crate::pathfinding::find(columns, &open, start, goal) {
-            Some(path) => Answer {
-                value: path.len() as f32,
-                values: path.into_iter().map(|cell| cell as f32).collect(),
-                ..Answer::ok(0.0)
-            },
-            None => Answer::ok(0.0),
-        })
-    }
-}
-
 /// What the game runs on: the operating system, the player's locale (a BCP
 /// 47 tag, none when unknown) and the device, as text the game can show or
 /// act on. The device's value is 1 on a handheld (a Steam Deck).
@@ -478,23 +436,6 @@ mod tests {
         assert!(services.take_answers().is_empty());
         services.frame(&mut ());
         assert_eq!(services.take_answers(), Answer::ok(1.0).events(8));
-    }
-
-    #[test]
-    fn pathfinding_answers_with_the_cells_or_fails_on_a_bad_grid() {
-        let values: Vec<f32> = [0, 0, 1, 0, 0, 0].iter().map(|cell| *cell as f32).collect();
-        let ask = |numbers: [f32; 4]| {
-            Service::<()>::call(
-                &mut Pathfinding,
-                &Request { id: 1, operation: pathfinding_op::FIND, numbers, values: &values },
-            )
-            .unwrap()
-        };
-        let answer = ask([3.0, 2.0, 0.0, 5.0]);
-        assert_eq!(answer.value, 4.0);
-        assert_eq!(answer.values, [0.0, 1.0, 4.0, 5.0]);
-        assert_eq!(ask([4.0, 2.0, 0.0, 5.0]).status, service_status::FAILED);
-        assert_eq!(ask([3.0, 2.0, 0.5, 5.0]).status, service_status::FAILED);
     }
 
     #[test]

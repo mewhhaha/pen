@@ -110,6 +110,7 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
         ("environment_prefilter.wgsl", include_str!("shaders/environment_prefilter.wgsl")),
         ("environment_table.wgsl", include_str!("shaders/environment_table.wgsl")),
         ("foliage.wgsl", include_str!("shaders/foliage.wgsl")),
+        ("gbuf_sync.wgsl", include_str!("shaders/gbuf_sync.wgsl")),
         ("gpu_particles_draw.wgsl", include_str!("shaders/gpu_particles_draw.wgsl")),
         ("gpu_particles_sim.wgsl", include_str!("shaders/gpu_particles_sim.wgsl")),
         ("hdri_ibl.wgsl", include_str!("shaders/hdri_ibl.wgsl")),
@@ -129,8 +130,10 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
         ("render2d_sdf_ui.wgsl", include_str!("shaders/render2d_sdf_ui.wgsl")),
         ("render2d_sprites.wgsl", include_str!("shaders/render2d_sprites.wgsl")),
         ("render2d_tilemap.wgsl", include_str!("shaders/render2d_tilemap.wgsl")),
+        ("rt_combined.wgsl", include_str!("shaders/rt_combined.wgsl")),
         ("sharc.wgsl", include_str!("shaders/sharc.wgsl")),
         ("svgf.wgsl", include_str!("shaders/svgf.wgsl")),
+        ("svgf_prep.wgsl", include_str!("shaders/svgf_prep.wgsl")),
         ("terrain.wgsl", include_str!("shaders/terrain.wgsl")),
         ("thin_gbuffer.wgsl", include_str!("shaders/thin_gbuffer.wgsl")),
         ("upscale_rcas.wgsl", include_str!("shaders/upscale_rcas.wgsl")),
@@ -165,6 +168,10 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
     let restir_spec_body =
         format!("{traversal}\n{restir_body}\n{sharc_hash}\n{sharc_ro}\n{}", include_str!("shaders/restir_specular.wgsl"));
     validate("restir_specular(sw)", &restir_spec_body);
+
+    let restir_sharc_body =
+        format!("{}\n{}", crate::sharc::SHARC_COMMON_WGSL, include_str!("shaders/restir_sharc.wgsl"));
+    validate("restir_sharc", &restir_sharc_body);
 
     let lightmap_body =
         format!("{traversal}\n{}", include_str!("shaders/lightmap_bake.wgsl").replace("// __TLAS_BINDING_1__", sw_tlas_decl));

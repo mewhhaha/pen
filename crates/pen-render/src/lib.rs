@@ -72,7 +72,7 @@ pub mod hdri;
 mod inspect;
 #[cfg(feature = "render-3d")]
 pub mod jfa_outline;
-#[cfg(feature = "render-3d")]
+#[cfg(all(feature = "render-3d", not(target_arch = "wasm32")))]
 pub mod lightmap;
 #[cfg(feature = "render-3d")]
 mod lights;
@@ -226,7 +226,7 @@ pub use jfa_outline::{
     JFA_OUTLINE_WGSL, JfaOutlinePass, MeshMaskParams, OUTLINE_OCCLUDED_BIT, OUTLINE_STYLE_CAPACITY, OutlineStyle,
     PreparedMeshMask,
 };
-#[cfg(feature = "render-3d")]
+#[cfg(all(feature = "render-3d", not(target_arch = "wasm32")))]
 pub use lightmap::{
     BakedLightmap, GpuLightmapBaker, LIGHTMAP_BAKE_WGSL, LightmapBakeParams, LightmapTriangle, PackedLightmapMesh,
     pack_lightmap_uv2,
@@ -294,8 +294,8 @@ pub use taa::{fsr_jitter_phase_count, fsr_mip_bias};
 pub use tonemap::{TONEMAP_SUITE_WGSL, TonemapOperator, tonemap_linear_f64};
 #[cfg(feature = "render-3d")]
 pub use video::{
-    ChromaSiting, ColorMatrix, ColorRange, ColorSpace, IndexedY4mStream, IvfFrame, IvfStream, VideoPlayer,
-    VideoTexture, Y4mStream, Yuv420Frame,
+    ChromaSiting, ColorMatrix, ColorRange, ColorSpace, IndexedY4mStream, VideoPlayer, VideoTexture, Y4mStream,
+    Yuv420Frame,
 };
 #[cfg(feature = "render-3d")]
 pub use volume::{TRANSLUCENCY_WGSL, VolumeImage, VolumeLayer};

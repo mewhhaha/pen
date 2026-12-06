@@ -21,7 +21,6 @@ pub mod mods;
 #[cfg(feature = "netplay")]
 pub mod net;
 pub mod panner;
-pub mod pathfinding;
 pub mod program;
 #[cfg(feature = "replay")]
 pub mod recording;

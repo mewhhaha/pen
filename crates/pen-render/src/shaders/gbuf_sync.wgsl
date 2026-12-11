@@ -37,6 +37,23 @@ fn sync_load_world(px: vec2i, dims: vec2i) -> SyncWorldPt {
   return SyncWorldPt(clip.xyz / clip.w, true);
 }
 
+// Only pixels covered by the thin G-buffer can receive the composite. Keep
+// every ray sample in their bilinear footprint, including at thin silhouettes.
+// At exactly half resolution texel h contributes to pixels 2h-1 through 2h+2.
+// With odd dimensions the centre shifts by up to one pixel toward the origin.
+fn covered(px: vec2i, dims: vec2i) -> bool {
+  let first = vec2i(-1) - (dims % vec2i(2));
+  for (var y = first.y; y <= 2; y++) {
+    for (var x = first.x; x <= 2; x++) {
+      let at = clamp(px * 2 + vec2i(x, y), vec2i(0), dims - vec2i(1));
+      if (textureLoad(gbuf_depth_tex, at, 0) != u.cam_and_clear.w) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   let out_dims = vec2i(i32(u.dims.x), i32(u.dims.y));
@@ -64,6 +81,13 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
     out_dims.x == g_dims.x && out_dims.y == g_dims.y,
   );
   let d_g = textureLoad(gbuf_depth_tex, g_px, 0);
+  if (d_g == u.cam_and_clear.w && all((g_dims + vec2i(1)) / vec2i(2) == out_dims) && !covered(px, g_dims)) {
+    // All consumers, including the denoiser, treat clear depth as a miss.
+    textureStore(out_depth, px, vec4f(u.cam_and_clear.w, 0.0, 0.0, 1.0));
+    textureStore(out_nr, px, vec4f(0.0, 1.0, 0.0, 1.0));
+    textureStore(out_am, px, vec4f(0.0));
+    return;
+  }
   let rev_z = u.cam_and_clear.w < 0.5;
   let m_s = select(1.0 - d_s, d_s, rev_z);
   let m_g = select(1.0 - d_g, d_g, rev_z);

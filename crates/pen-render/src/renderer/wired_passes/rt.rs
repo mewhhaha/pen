@@ -462,6 +462,23 @@ fn rt_grid_size(size: (u32, u32), binding_bytes: u64) -> (u32, u32) {
 }
 
 impl State {
+    pub(in crate::renderer) fn rt_ready(&self) -> bool {
+        self.wired.tlas_gpu.is_some()
+            && TlasRayTracer::supported(&self.device)
+            && crate::deferred_shaders::ready_all(&[
+                "tlas_traversal.wgsl",
+                "tlas_raytrace.wgsl",
+                "svgf.wgsl",
+                "restir.wgsl",
+                "restir_specular.wgsl",
+                "sharc.wgsl",
+                "rt_combined.wgsl",
+                "gbuf_sync.wgsl",
+                "svgf_prep.wgsl",
+                "restir_sharc.wgsl",
+            ])
+    }
+
     /// Runs half-resolution `TlasRayTracer` (`quality.ray_tracing >= 1`) fed directly by the
     /// rasterized Thin G-Buffer (zero primary TLAS material-lookup rays, exact skinned/instanced/sheared
     /// normals & per-instance material overrides), optional Tier-3 `RestirRenderer` ReSTIR GI
@@ -488,24 +505,6 @@ impl State {
         samples: u32,
         depth_mode: DepthMode,
     ) -> Result<()> {
-        if frame.quality.ray_tracing == 0
-            || !TlasRayTracer::supported(device)
-            || wired.tlas_gpu.is_none()
-            || !crate::deferred_shaders::ready_all(&[
-                "tlas_traversal.wgsl",
-                "tlas_raytrace.wgsl",
-                "svgf.wgsl",
-                "restir.wgsl",
-                "restir_specular.wgsl",
-                "sharc.wgsl",
-                "rt_combined.wgsl",
-                "gbuf_sync.wgsl",
-                "svgf_prep.wgsl",
-                "restir_sharc.wgsl",
-            ])
-        {
-            return Ok(());
-        }
         let ddgi_active = ddgi_packed_buf.is_some();
         let depth_clear = depth_mode.clear_value();
         let depth_r32f = wired.resolve_msaa_depth(device, built_ins, encoder, depth_only, scene_size, samples);

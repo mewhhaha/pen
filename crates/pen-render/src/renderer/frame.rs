@@ -614,11 +614,24 @@ impl State {
         let composite = (!scratch.insets.is_empty()).then(|| self.built_ins.get(BuiltIn::Composite).clone());
 
         let tables = self.look_up_tables(frame, catalog)?;
+        let device = self.device.clone();
+        let mut encoder = device.create_command_encoder(&Default::default());
+        // Decide before allocating post targets. Keep the screen-space passes
+        // as a fallback on unsupported devices and in scenes with no TLAS.
+        #[cfg(feature = "render-rt")]
+        let tlas_ready = self.prepare_tlas_scene(&mut encoder, frame, scratch, retained.as_ref())?;
+        #[cfg(feature = "render-rt")]
+        let rt_active = frame.quality.ray_tracing > 0 && tlas_ready && self.rt_ready();
+        #[cfg(not(feature = "render-rt"))]
+        let rt_active = false;
+        let traced_bounce = rt_active && frame.quality.ray_tracing >= 2;
+        let reflected = if traced_bounce { 0 } else { reflected };
         // Screen-space reflections and temporal upscaling read TAA's jittered history.
         let quality = pen_protocol::Quality {
             msaa: samples,
             scale,
-            taa: frame.quality.taa || reflected > 0 || frame.quality.upscale,
+            taa: wants_taa,
+            occlusion: frame.quality.occlusion && !traced_bounce,
             ..frame.quality
         };
         // Translucent surfaces, particles, overlays, 3D debug lines and JFA outlines draw
@@ -693,8 +706,6 @@ impl State {
             super::shadows::local_atlas(&self.shadows),
             &cookie_slots,
         );
-        let device = self.device.clone();
-        let mut encoder = device.create_command_encoder(&Default::default());
         // Timestamps around all GPU passes, read back a few frames later, while
         // the host or a frame budget wants them.
         self.timer.begin(self.timing || self.resolution.budgeted());
@@ -713,18 +724,14 @@ impl State {
         let capture = self.prepare_capture(frame, scratch, samples);
         let oit_pipelines = self.prepare_oit_pipelines(frame, scratch, samples);
         #[cfg(feature = "render-rt")]
-        let (rt_active, restir_di_active) = {
-            let tlas_ready = self.prepare_tlas_scene(&mut encoder, frame, scratch, retained.as_ref())?;
+        let restir_di_active = {
             if tlas_ready && frame.quality.ddgi && crate::ddgi::DdgiVolume::supported(&device) {
                 self.encode_ddgi_prepass(&mut encoder, frame)?;
             }
-            let rt_active = tlas_ready && crate::ray_tracing::TlasRayTracer::supported(&device);
-            let restir_di_active =
-                rt_active && frame.quality.ray_tracing >= 3 && super::wired_passes::has_active_point_spot_lights(frame);
-            (rt_active, restir_di_active)
+            rt_active && frame.quality.ray_tracing >= 3 && super::wired_passes::has_active_point_spot_lights(frame)
         };
         #[cfg(not(feature = "render-rt"))]
-        let (rt_active, restir_di_active) = (false, false);
+        let restir_di_active = false;
         #[allow(clippy::cast_precision_loss, reason = "viewport height in pixels")]
         let dag_viewport_height = targets.size.1 as f32;
         self.encode_meshlet_culling_phase1(
@@ -755,7 +762,7 @@ impl State {
         };
         if let Some((vel_view, vel_depth)) = &targets.velocity {
             let active_proj = jittered.unwrap_or(frame.projection);
-            if rt_active && frame.quality.ray_tracing > 0 {
+            if rt_active {
                 let drew_vel = self.thin_gbuffer.encode_with_velocity(
                     &device,
                     &self.queue,
@@ -792,7 +799,7 @@ impl State {
                     &self.timer,
                 );
             }
-        } else if rt_active && frame.quality.ray_tracing > 0 {
+        } else if rt_active {
             self.thin_gbuffer.encode(
                 &device,
                 &self.queue,
@@ -1110,7 +1117,7 @@ impl State {
             None
         };
         #[cfg(feature = "render-rt")]
-        if rt_active && frame.quality.ray_tracing > 0 {
+        if rt_active {
             let ddgi_buf = self.wired.ddgi_active_this_frame.then_some(self.environment.probe_data_buffer());
             let vel_view = targets.velocity.as_ref().map(|(v, _)| v);
             let thin_gbuf = match (

@@ -6,7 +6,7 @@
 // - 3x3 dilated auto-reactive mask from opaque backdrop vs. translucent/particle/ribbon delta
 // - Geometric previous-depth disocclusion via 2x2 footprint check against `prev_lock.g`
 // - Dedicated thin-feature lock status (`lock_out` MRT) with immediate release on disocclusion/luma shift
-// - 3x3 quadratic sub-pixel reconstruction in upscale mode
+// - 3x3 Lanczos-1.5 sub-pixel reconstruction in upscale mode
 // - 5-tap Catmull-Rom history resampling + sample-count convergence up to `phase_count` (72) in `history.a`
 struct Taa {
   // This frame's jittered clip space back into the world.
@@ -97,6 +97,11 @@ fn depth_disocc_bracket(prev_d: f32, lo_d: f32, hi_d: f32, rev_z: bool, tol_scal
 fn history_at_rgba(uv: vec2f) -> vec4f {
   let size = taa.size.xy;
   let position = uv * size;
+  // At pixel centres the Catmull-Rom kernel reduces to one texel. Avoid
+  // resampling stationary detail and accumulating sub-texel rounding error.
+  if (all(abs(fract(position) - vec2f(0.5)) < vec2f(0.0005))) {
+    return textureLoad(history, vec2i(position), 0);
+  }
   let center = floor(position - 0.5) + 0.5;
   let f = position - center;
   let f2 = f * f;
@@ -152,7 +157,7 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   let inv_pre_exp = 1.0 / pre_exp;
 
   // 3x3 neighbourhood statistics, nearest-depth velocity dilation (Forward-Z & Reversed-Z),
-  // 3x3 dilated auto-reactive mask, motion divergence check, and quadratic sub-pixel accumulation.
+  // 3x3 dilated auto-reactive mask, motion divergence check, and Lanczos sub-pixel accumulation.
   var low = vec3f(1e9);
   var high = vec3f(-1e9);
   var mean = vec3f(0.0);
@@ -170,6 +175,16 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   var valid_vels = 0u;
   var reactive = 0.0;
 
+  // Separable reconstruction needs only three evaluations per axis.
+  var wx: vec3f;
+  var wy: vec3f;
+  if (is_upscale) {
+    for (var i = 0; i < 3; i++) {
+      let delta = (vec2f(pixel + vec2i(i - 1)) + vec2f(0.5)) - in_pos;
+      wx[i] = reconstruction_weight(delta.x);
+      wy[i] = reconstruction_weight(delta.y);
+    }
+  }
   for (var y = -1; y <= 1; y++) {
     for (var x = -1; x <= 1; x++) {
       let tap = pixel + vec2i(x, y);
@@ -195,8 +210,7 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
       }
 
       if (is_upscale) {
-        let delta = (vec2f(tap) + vec2f(0.5)) - in_pos;
-        let w = reconstruction_weight(delta.x) * reconstruction_weight(delta.y);
+        let w = wx[x + 1] * wy[y + 1];
         reconstructed += color * w;
         reconstruction_sum += w;
       }
@@ -269,15 +283,16 @@ fn clipped(color: vec3f, low: vec3f, high: vec3f) -> vec3f {
   // Geometric previous-depth disocclusion & previous lock status via 2x2 footprint load.
   let out_last = vec2i(out_size) - vec2i(1);
   let prev_f = was * out_size - vec2f(0.5);
-  let p00 = clamp(vec2i(floor(prev_f)), vec2i(0), out_last);
-  let p10 = clamp(p00 + vec2i(1, 0), vec2i(0), out_last);
-  let p01 = clamp(p00 + vec2i(0, 1), vec2i(0), out_last);
-  let p11 = clamp(p00 + vec2i(1, 1), vec2i(0), out_last);
+  let base = vec2i(floor(prev_f));
+  let p00 = clamp(base, vec2i(0), out_last);
+  let p10 = clamp(base + vec2i(1, 0), vec2i(0), out_last);
+  let p01 = clamp(base + vec2i(0, 1), vec2i(0), out_last);
+  let p11 = clamp(base + vec2i(1, 1), vec2i(0), out_last);
   let l00 = textureLoad(prev_lock, p00, 0);
   let l10 = textureLoad(prev_lock, p10, 0);
   let l01 = textureLoad(prev_lock, p01, 0);
   let l11 = textureLoad(prev_lock, p11, 0);
-  let lf = clamp(prev_f - vec2f(p00), vec2f(0.0), vec2f(1.0));
+  let lf = fract(prev_f);
   let prev_lock_val = mix(mix(l00, l10, lf.x), mix(l01, l11, lf.x), lf.y);
 
   var depth_disocc = 0.0;

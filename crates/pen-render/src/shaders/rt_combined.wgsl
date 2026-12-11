@@ -32,7 +32,6 @@ struct RtCompUniform {
   }
   let rev_z = cfg.depth_clear < 0.5;
   let m_d = select(1.0 - d, d, rev_z);
-  var gbuf_match = false;
   var displaced_w = 1.0;
   var g_dims = dims;
   var g_px = p;
@@ -42,8 +41,12 @@ struct RtCompUniform {
     let g_d = textureLoad(gbuf_depth_tex, g_px, 0);
     let m_g = select(1.0 - g_d, g_d, rev_z);
     let rel_g = abs(m_d - m_g) / max(max(m_d, m_g), 1e-5);
-    gbuf_match = rel_g <= 0.015;
-    if (gbuf_match && textureLoad(gbuf_albedo_metallic, g_px, 0).w < -0.5) {
+    // A fully displaced pixel gets zero weight below. Reject it before the
+    // foreground and continuity searches, including missing G-buffer coverage.
+    if (rel_g >= 0.012) {
+      return vec4f(0.0);
+    }
+    if (textureLoad(gbuf_albedo_metallic, g_px, 0).w < -0.5) {
       // Unlit materials (custom self-shaded fixtures, emissive lamps, neon) keep their authored
       // forward shading untouched instead of receiving RT shadow/AO darkening or GI/specular bounce.
       return vec4f(0.0, 0.0, 0.0, 0.0);
@@ -76,6 +79,9 @@ struct RtCompUniform {
       let cont_excess = max(m_d - m_cont_bound, 0.0) / max(m_d, 1e-5);
       let fg_excess = min(cont_excess, min_sil_rel);
       fg_w = 1.0 - smoothstep(0.00035, 0.0014, fg_excess);
+    }
+    if (fg_w <= 0.001) {
+      return vec4f(0.0);
     }
     // Walk up to 3 connected same-object pixels (requiring at least 2 displaced pixels) so
     // vertex-animated surfaces (e.g. characters crossing their rest-pose plane) fade cleanly
@@ -186,7 +192,7 @@ struct RtCompUniform {
   let atten = shadow * ao;
   let occlude = clamp(clamp(sao.b, 0.0, 0.75) * cfg.refl_weight, 0.0, 0.75) * displaced_w;
   if (cfg.gi_weight > 0.0 && cfg.gi_demodulated > 0.5) {
-    if (gbuf_match) {
+    if (cfg.has_gbuf > 0.5) {
       let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
       gi *= max(g_am.rgb, vec3f(0.0)) * (1.0 - clamp(g_am.w, 0.0, 1.0));
     } else {

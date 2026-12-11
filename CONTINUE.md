@@ -11,11 +11,18 @@ Fuel, sandbox limits, controlled guests, tracing, profiling and more than
 16 MiB of replicated linear memory select the compiler's serial helper.
 Session protocol 2 and copied host packets are unchanged.
 
-Ink's `incremental-group_hashes` benchmark at 8,192 rows took 2.07 ms serial,
-1.39 ms with two threads and 1.55 ms with automatic selection (three runs
-each, Wasm SHA-256 `0ec59fad79e25fb68be9be1850540d7e2db239eaa8cb73a507563a4530547671`).
-At 128 rows serial and automatic both took 0.034 ms. The rebuilt Pen CLI
-(`78846230607834419647a580827e45d08e3508769c180cfefaf0cf28fcffd50d`)
+Squid compiler SHA-256 `ee58b044e9c417bb25b2e17bb19fd3f19c0598b81e51ad38abbc221266c799ca`
+adds a transfer layout to pure batch descriptors. The host resolves flat
+captures and copies their union, including the owner records, into each
+replica. Indirect storage requires the full input image. Only the assigned
+result slots return. Missing or invalid layouts select serial execution.
+
+For Ink’s `incremental-group_hashes` with 8,192 rows, input fell from
+524,288 to 32,852 bytes per worker and the host read back 16 bytes across
+two workers. Five paired runs measured median process CPU time of
+3.58 ms before and 3.50 ms after. System load made wall times inconclusive.
+Wasm SHA-256 `a4019a3a58d3f1ae621eceeb685a612bf2a095a75b4b96a49b6348ed26e13859`.
+Pen CLI `a218f5736821e4fc9d99b3b26f0b1fcea573e3bc24587ebb259bf3f7088a5c38`
 reproduced 120 Gdev output packets byte for byte. Browser support is separate.
 
 MSAA stays centred during camera motion. The ray tracer adjusts depth

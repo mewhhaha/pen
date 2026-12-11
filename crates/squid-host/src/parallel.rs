@@ -162,12 +162,15 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
         // and reductions on the compiler's own partitioner.
         if !(2..=32).contains(&count)
             || word(4) != word(8)
-            || word(12) != 0
             || size > MAX_COPIES / threads
             || caller.data().probe.is_some()
         {
             return sequential(caller, pointer);
         }
+        let Some(plan) = Transfers::read(memory.data(&caller), pointer.cast_unsigned() as usize, word(12), count)
+        else {
+            return sequential(caller, pointer);
+        };
         // Measure the first invocation of each worker. Cheap jobs stay local.
         // Recheck periodically as the inputs and cost of replication change.
         if configured.is_none() {
@@ -175,7 +178,8 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
             if *remaining == 0 {
                 let started = Instant::now();
                 let result = run_local(&mut caller, pointer)?;
-                let overhead = Duration::from_micros(60 + (size * threads / 4096) as u64);
+                let copied: usize = plan.inputs.iter().map(std::ops::Range::len).sum();
+                let overhead = Duration::from_micros(60 + (copied * threads / 4096) as u64);
                 if started.elapsed() > overhead {
                     caller.data_mut().parallel.budget.insert(slot, 31);
                 }
@@ -186,10 +190,10 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
         let mut replicas = std::mem::take(&mut caller.data_mut().parallel.replicas);
         let batch = Batch::capture(&mut caller, memory, &globals, pointer, slot, count, threads)
             .map_err(wasmtime::Error::from_anyhow)?;
-        let result = batch.run(&template, &globals, pool, &mut replicas);
+        let result = batch.run(&template, &globals, pool, &mut replicas, &plan);
         match result {
             Ok(()) => {
-                merge(memory.data_mut(&mut caller), &replicas[..threads]);
+                plan.merge(memory.data_mut(&mut caller), &replicas[..threads]);
                 caller.data_mut().parallel.replicas = replicas;
                 Ok(0)
             }
@@ -251,11 +255,14 @@ impl Replica {
         Ok(Self { store, memory, globals, table })
     }
 
-    fn run(&mut self, batch: &Batch<'_>, lane: usize) -> Result<()> {
+    fn run(&mut self, batch: &Batch<'_>, lane: usize, plan: &Transfers) -> Result<()> {
         self.store.data_mut().resumed = batch.resumed;
         self.store.data_mut().deadline_mode = batch.deadline;
         self.store.set_epoch_deadline(1);
-        self.memory.write(&mut self.store, 0, batch.bytes)?;
+        let dest = self.memory.data_mut(&mut self.store);
+        for range in &plan.inputs {
+            dest[range.clone()].copy_from_slice(&batch.bytes[range.clone()]);
+        }
         for (global, value) in self.globals.iter().zip(&batch.globals) {
             global.set(&mut self.store, *value)?;
         }
@@ -304,6 +311,7 @@ impl<'a> Batch<'a> {
         names: &[String],
         pool: &rayon::ThreadPool,
         replicas: &mut Vec<Replica>,
+        plan: &Transfers,
     ) -> Result<()> {
         if replicas.first().is_some_and(|r| r.memory.data_size(&r.store) != self.bytes.len()) {
             replicas.clear();
@@ -312,25 +320,141 @@ impl<'a> Batch<'a> {
             replicas.push(Replica::new(template, names, self.bytes.len())?);
         }
         let results = &mut replicas[..self.threads];
-        pool.install(|| results.par_iter_mut().enumerate().try_for_each(|(i, r)| r.run(self, i)))
+        pool.install(|| results.par_iter_mut().enumerate().try_for_each(|(i, r)| r.run(self, i, plan)))
     }
 }
 
-fn merge(output: &mut [u8], results: &[Replica]) {
-    // Workers write disjoint result slots. Compare blocks against the
-    // original so unchanged lanes never overwrite another worker's result.
-    let inputs: Vec<_> = results.iter().map(|r| r.memory.data(&r.store)).collect();
-    for (block, output) in output.as_chunks_mut::<256>().0.iter_mut().enumerate() {
-        let original = *output;
-        for bytes in &inputs {
-            let src = &bytes[block * 256..][..256];
-            if src != original {
-                for (i, byte) in src.iter().enumerate() {
-                    if *byte != original[i] {
-                        output[i] = *byte;
-                    }
+// Squid SQ1 layout, emitted by direct/function_batch.goose. All offsets are
+// relative to the suspended descriptor. Resolve handles afresh on each call.
+// Invalid plans leave the parent untouched and take the serial helper.
+struct Transfers {
+    inputs: Vec<std::ops::Range<usize>>,
+    results: Vec<std::ops::Range<usize>>,
+}
+
+impl Transfers {
+    fn read(bytes: &[u8], base: usize, layout: u32, count: usize) -> Option<Self> {
+        if layout >> 16 != 0x5311 {
+            return None;
+        }
+        let word = |at: usize| {
+            let raw = bytes.get(at..)?.first_chunk::<4>()?;
+            Some(u32::from_le_bytes(*raw) as usize)
+        };
+        let end = base.checked_add((layout & 0xffff) as usize)?;
+        let directory = word(end)?;
+        let spans = word(end.checked_add(4)?)?;
+        let mut cursor = end.checked_add(8)?;
+        let mut offsets = Vec::with_capacity(count + 1);
+        for _ in 0..count {
+            let offset = word(cursor)?;
+            if offset < 16 || offset % 8 != 0 {
+                return None;
+            }
+            offsets.push(base.checked_add(offset)?);
+            cursor += 4;
+        }
+        offsets.push(end);
+        let mut results = Vec::with_capacity(count);
+        for pair in offsets.windows(2) {
+            if pair[0] >= pair[1] {
+                return None;
+            }
+            results.push(pair[0]..pair[1]);
+        }
+        let mut inputs = vec![base..end];
+        if spans == u32::MAX as usize {
+            inputs[0] = 0..bytes.len();
+        } else if spans > 32 {
+            return None;
+        } else {
+            for _ in 0..spans {
+                let capture = base.checked_add(word(cursor)?)?;
+                let step = word(cursor + 4)?;
+                cursor += 8;
+                let view = step & 0x8000_0000 != 0;
+                let stride = step & 0x7fff_ffff;
+                if stride == 0 || capture < base + 16 || capture.checked_add(if view { 16 } else { 8 })? > offsets[0] {
+                    return None;
                 }
+                // SQ1 uses the two-level owner directory. The worker checks
+                // the generation and bounds using these same copied words.
+                let slot = word(capture)?;
+                let dir = directory.checked_add((slot >> 8) * 4)?;
+                let owner = word(dir)?.checked_add((slot & 255) * 16)?;
+                let data = word(owner)?;
+                let length = word(owner + 4)?;
+                if word(owner + 12)? != word(capture + 4)? {
+                    return None;
+                }
+                let (start, len) = if view { (word(capture + 8)?, word(capture + 12)?) } else { (0, length) };
+                if start.checked_add(len)? > length {
+                    return None;
+                }
+                let first = data.checked_add(start.checked_mul(stride)?)?;
+                let last = first.checked_add(len.checked_mul(stride)?)?;
+                bytes.get(first..last)?;
+                inputs.extend([dir..dir + 4, owner..owner + 16, first..last]);
             }
         }
+        // Views can overlap, or share an owner. Copy the union only once.
+        inputs.sort_unstable_by_key(|r| r.start);
+        inputs.dedup_by(|next, prev| {
+            if next.start > prev.end {
+                return false;
+            }
+            prev.end = prev.end.max(next.end);
+            true
+        });
+        Some(Self { inputs, results })
+    }
+
+    fn merge(&self, output: &mut [u8], replicas: &[Replica]) {
+        for (i, range) in self.results.iter().enumerate() {
+            let lane = &replicas[i % replicas.len()];
+            output[range.clone()].copy_from_slice(&lane.memory.data(&lane.store)[range.clone()]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_views_transfer_only_required_words_and_distinct_result_slots() {
+        let mut bytes = vec![0u8; 65536];
+        // Two views of slot 257, generation 9, with ranges 2..6 and 4..8.
+        for (addr, value) in [
+            (16, 257u32),
+            (20, 9),
+            (24, 2),
+            (28, 4),
+            (32, 257),
+            (36, 9),
+            (40, 4),
+            (44, 4),
+            (72, 1024),
+            (76, 2),
+            (80, 48),
+            (84, 56),
+            (88, 16),
+            (92, 0x8000_0004),
+            (96, 32),
+            (100, 0x8000_0004),
+            (1028, 4096),
+            (4112, 8192),
+            (4116, 32),
+            (4124, 9),
+        ] {
+            bytes[addr..addr + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let layout = 0x5311_0000 | 72;
+        let plan = Transfers::read(&bytes, 0, layout, 2).unwrap();
+        assert_eq!(plan.inputs, [0..72, 1028..1032, 4112..4128, 8200..8224]);
+        assert_eq!(plan.results, [48..56, 56..72]);
+        bytes[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Transfers::read(&bytes, 0, layout, 2).is_none());
+        assert!(Transfers::read(&bytes[..100], 0, layout, 2).is_none());
     }
 }

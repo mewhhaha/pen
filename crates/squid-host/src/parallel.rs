@@ -3,6 +3,7 @@
 use super::*;
 use rayon::prelude::*;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use wasmtime::{InstancePre, Ref};
 
 const IMPORT: &str = "squid:par";
@@ -171,29 +172,44 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
         else {
             return sequential(caller, pointer);
         };
-        // Measure the first invocation of each worker. Cheap jobs stay local.
-        // Recheck periodically as the inputs and cost of replication change.
-        if configured.is_none() {
-            let remaining = caller.data_mut().parallel.budget.entry(slot).or_default();
-            if *remaining == 0 {
+        // A single call site can alternate between small and large inputs.
+        // Compare wall times within the same transfer size class. Explicit
+        // thread settings bypass both sampling and admission control.
+        static BUSY: AtomicUsize = AtomicUsize::new(0);
+        let mut lease = None;
+        let sample = if configured.is_none() {
+            let copied: usize = plan.inputs.iter().map(std::ops::Range::len).sum();
+            let key = (slot, copied.max(1).ilog2());
+            let overhead = Duration::from_micros(60 + (copied * threads / 4096) as u64);
+            let dispatch = caller.data_mut().parallel.timing.entry(key).or_default().dispatch(overhead);
+            if dispatch {
+                lease = Lanes::acquire(&BUSY, threads, pool.current_num_threads());
+            }
+            if lease.is_none() {
                 let started = Instant::now();
                 let result = run_local(&mut caller, pointer)?;
-                let copied: usize = plan.inputs.iter().map(std::ops::Range::len).sum();
-                let overhead = Duration::from_micros(60 + (copied * threads / 4096) as u64);
-                if started.elapsed() > overhead {
-                    caller.data_mut().parallel.budget.insert(slot, 31);
+                // A saturated pool says nothing about local execution cost.
+                if !dispatch {
+                    caller.data_mut().parallel.timing.get_mut(&key).unwrap().local(started.elapsed());
                 }
                 return Ok(result);
             }
-            *remaining -= 1;
-        }
+            Some((key, Instant::now()))
+        } else {
+            None
+        };
         let mut replicas = std::mem::take(&mut caller.data_mut().parallel.replicas);
+        let cold = replicas.len() < threads || replicas[0].memory.data_size(&replicas[0].store) != size;
         let batch = Batch::capture(&mut caller, memory, &globals, pointer, slot, count, threads)
             .map_err(wasmtime::Error::from_anyhow)?;
         let result = batch.run(&template, &globals, pool, &mut replicas, &plan);
+        drop(lease);
         match result {
             Ok(()) => {
                 plan.merge(memory.data_mut(&mut caller), &replicas[..threads]);
+                if let Some((key, started)) = sample {
+                    caller.data_mut().parallel.timing.get_mut(&key).unwrap().workers(started.elapsed(), cold);
+                }
                 caller.data_mut().parallel.replicas = replicas;
                 Ok(0)
             }
@@ -201,7 +217,12 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
                 Err(wasmtime::Error::from_anyhow(error))
             }
             // The parent is pristine. Replay in source order for precise trap provenance.
-            Err(_) => sequential(caller, pointer),
+            Err(_) => {
+                if let Some((key, _)) = sample {
+                    caller.data_mut().parallel.timing.get_mut(&key).unwrap().back_off();
+                }
+                sequential(caller, pointer)
+            }
         }
     })?;
     Ok(())
@@ -210,7 +231,69 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
 #[derive(Default)]
 pub(super) struct Cache {
     replicas: Vec<Replica>,
-    budget: std::collections::HashMap<u32, u8>,
+    timing: std::collections::HashMap<(u32, u32), Timing>,
+}
+
+// Reserve a whole batch or execute locally. Never queue another guest
+// behind a full pool. The counter protects no guest data.
+struct Lanes<'a>(&'a AtomicUsize, usize);
+
+impl<'a> Lanes<'a> {
+    fn acquire(busy: &'a AtomicUsize, lanes: usize, capacity: usize) -> Option<Self> {
+        busy.try_update(Ordering::Relaxed, Ordering::Relaxed, |used| (used + lanes <= capacity).then_some(used + lanes))
+            .ok()
+            .map(|_| Self(busy, lanes))
+    }
+}
+
+impl Drop for Lanes<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(self.1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct Timing {
+    serial: Duration,
+    runs: u8,
+    misses: u8,
+    cooldown: u8,
+}
+
+impl Timing {
+    fn dispatch(&self, overhead: Duration) -> bool {
+        self.serial > overhead && self.cooldown == 0 && self.runs < 31
+    }
+
+    fn local(&mut self, elapsed: Duration) {
+        self.runs = 0;
+        self.cooldown = self.cooldown.saturating_sub(1);
+        // Limit the influence of a preempted serial sample.
+        self.serial = if self.serial.is_zero() { elapsed } else { (self.serial + elapsed.min(self.serial * 2)) / 2 };
+    }
+
+    fn workers(&mut self, elapsed: Duration, cold: bool) {
+        self.runs += 1;
+        // Allow one replica setup per sampling period. Repeated memory
+        // growth is a real cost and participates in the comparison.
+        if cold && self.runs == 1 {
+            return;
+        }
+        // Require a margin over serial and tolerate a single slow wakeup.
+        if elapsed < self.serial - self.serial / 20 {
+            self.misses = 0;
+        } else {
+            self.misses += 1;
+            if self.misses == 2 {
+                self.back_off();
+            }
+        }
+    }
+
+    fn back_off(&mut self) {
+        self.misses = 0;
+        self.cooldown = 16;
+    }
 }
 
 struct Batch<'a> {
@@ -420,6 +503,48 @@ impl Transfers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_workers_back_off_and_retry_without_penalizing_cold_start_or_one_stall() {
+        let us = Duration::from_micros;
+        let mut cost = Timing::default();
+        assert!(!cost.dispatch(us(60)));
+        cost.local(us(200));
+        assert!(cost.dispatch(us(60)));
+        cost.workers(us(4000), true);
+        cost.workers(us(240), false);
+        assert!(cost.dispatch(us(60)));
+        cost.workers(us(120), false);
+        cost.workers(us(220), false);
+        assert!(cost.dispatch(us(60)));
+        cost.workers(us(210), false);
+        for _ in 0..16 {
+            assert!(!cost.dispatch(us(60)));
+            cost.local(us(200));
+        }
+        for _ in 0..31 {
+            assert!(cost.dispatch(us(60)));
+            cost.workers(us(120), false);
+        }
+        assert!(!cost.dispatch(us(60)));
+        cost.local(us(30));
+        cost.local(us(30));
+        cost.local(us(30));
+        assert!(!cost.dispatch(us(60)));
+    }
+
+    #[test]
+    fn concurrent_guests_only_reserve_available_lanes() {
+        let used = AtomicUsize::new(0);
+        let first = Lanes::acquire(&used, 3, 5).unwrap();
+        assert!(Lanes::acquire(&used, 3, 5).is_none());
+        let second = Lanes::acquire(&used, 2, 5).unwrap();
+        assert!(Lanes::acquire(&used, 2, 5).is_none());
+        drop(first);
+        assert!(Lanes::acquire(&used, 3, 5).is_some());
+        drop(second);
+        assert_eq!(used.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn overlapping_views_transfer_only_required_words_and_distinct_result_slots() {

@@ -5,11 +5,25 @@
 Native ABI 8 guests importing `squid:par::dispatch` use Wasmtime, including
 precompiled packages. The pinned wtime-aot lacks the worker entry point.
 Independent pure `<~` expressions can run on a reusable pool of isolated
-instances. Pen samples serial cost before scheduling workers. Set
+instances. Pen samples local and worker wall time per guest, slot and
+transfer size class. Automatic dispatch reserves available lanes and backs
+off for 16 local runs after two misses. Set
 `SQUID_THREADS=1` for serial or 2–32 to request a specific pool size.
 Fuel, sandbox limits, controlled guests, tracing, profiling and more than
 16 MiB of replicated linear memory select the compiler's serial helper.
 Session protocol 2 and copied host packets are unchanged.
+
+With both workers sharing a busy logical CPU and the caller free on
+other cores, five paired Ink `incremental-group_hashes` runs at 8,192 rows
+measured 5.03 ms before and 3.45 ms after (median of medians). The serial
+reference was 3.10 ms. With the caller pinned during a concurrent build,
+the same size regressed from 6.71 ms to 8.91 ms. A repeat with the caller
+pinned after that build measured 6.54 ms before and 4.93 ms after.
+Unrestricted speedups remain unproven. All runs used the Wasm hash below.
+Pen CLI `10a02229519ed077cae5dd06cbf0e861dfc810e36179b022b8a1c1daa8382967`
+reproduced 120 Gdev packets with game Wasm
+`f3d02a87c31b91298278aa6ec765b7dc822b6b64165787fa171ba36db5ea44b7`.
+The optional tracing fixture still requires a `squid:allocation` export.
 
 Squid compiler SHA-256 `ee58b044e9c417bb25b2e17bb19fd3f19c0598b81e51ad38abbc221266c799ca`
 adds a transfer layout to pure batch descriptors. The host resolves flat

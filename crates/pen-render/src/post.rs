@@ -1080,19 +1080,14 @@ impl Post {
         {
             self.jittered = taa.then(|| {
                 self.jitters += 1;
-                // MSAA already pre-filters subpixel coverage within each pixel; keep it centred at
-                // rest and step within one sample spacing during motion, while MSAA=1 runs the full
-                // Halton cycle across the low-res pixel for temporal super-resolution.
+                // MSAA resolves an entire pixel footprint. Keep its grid centred through
+                // camera motion so the upscaler never switches those resolved pixels to
+                // point samples, and ray histories keep the same subpixel alignment.
                 if samples > 1 {
-                    let camera = multiply(&frame.projection, &frame.view);
-                    if self.memory.previous().is_none_or(|previous| previous == camera) {
-                        return (frame.projection, (0.0, 0.0));
-                    }
+                    return (frame.projection, (0.0, 0.0));
                 }
                 let phases = crate::taa::fsr_jitter_phase_count(width, taa_width);
-                let (x, y) = crate::taa::jitter_for(self.jitters, phases);
-                let spacing = 1.0 / f64::from(samples);
-                let offset = (x * spacing, y * spacing);
+                let offset = crate::taa::jitter_for(self.jitters, phases);
                 (crate::taa::jittered(&frame.projection, offset, (width, height)), offset)
             });
         }

@@ -2,6 +2,27 @@
 
 ## Current status
 
+MSAA stays centred during camera motion. The ray tracer adjusts depth
+to the centre of each reduced-resolution ray, and ReSTIR GI now measures
+directions from the same origin it traced from. Limiting the contribution
+of a reused path reduces flashes at the cost of some bounce brightness.
+
+In the nighttime Gdev colony replay at 1600×900 on the RTX 4080 SUPER
+(Ultra, FSR Quality, 4× MSAA), the camera alternated between two adjacent
+angles. Comparing each frame with the same angle two frames earlier,
+the gym's mean largest RGB channel change fell from 3.72 to 3.09 levels
+and the 99th percentile from 57 to 50. At native resolution the latter
+fell from 37 to 29. Neon trim still shows some variation. Thirteen focused
+GPU and renderer checks passed, including starts and stops in an
+orthographic camera with unchanged edge coverage.
+
+With four camera sweeps per build (1,680 moving frames each), median
+frame time rose from 3.05 to 3.73 ms under heavy system load. Guest time
+also increased. Six separate GPU diagnostic samples per build had medians
+of 3.23 and 3.11 ms. These measurements do not establish a speedup.
+
+## Earlier rendering measurements
+
 The renderer now honours the requested MSAA count during temporal upscaling.
 Forcing one sample had bypassed the centred MSAA path below native resolution.
 On the RTX 4080 SUPER, the first frame of repeated identical camera cuts
@@ -9,8 +30,6 @@ at Quality scale changed by 172 levels on a test edge before the fix and
 at most one after. The Gdev Ultra + FSR Quality colony captures showed
 clearer grass, moving bricks and roof trim. Four samples cost more bandwidth.
 The single-sample path still uses full jitter.
-
-## Earlier rendering measurements
 
 At a fixed camera, temporal upscaling with MSAA now centres the projection.
 Ray Traced mode accumulates more diffuse samples on this stationary grid and

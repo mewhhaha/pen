@@ -54,6 +54,16 @@ fn covered(px: vec2i, dims: vec2i) -> bool {
   return false;
 }
 
+// A depth from the nearest G-buffer pixel belongs to its own camera ray.
+// Move it along the local depth plane to the actual RT sample centre. Device
+// depth is affine on a triangle. Reject neighbours across silhouette edges.
+fn depth_step(p: vec2i, axis: vec2i, dims: vec2i, depth: f32) -> f32 {
+  let lo = depth - textureLoad(gbuf_depth_tex, max(p - axis, vec2i(0)), 0);
+  let hi = textureLoad(gbuf_depth_tex, min(p + axis, dims - vec2i(1)), 0) - depth;
+  let step = select(lo, hi, abs(hi) < abs(lo));
+  return select(0.0, step, abs(step) < 0.015 * abs(depth - u.cam_and_clear.w));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   let out_dims = vec2i(i32(u.dims.x), i32(u.dims.y));
@@ -101,7 +111,10 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   if (g_valid && (rel_dz <= 0.015 || m_s > m_g)) {
     let am = textureLoad(gbuf_am, g_px, 0);
     let is_unlit = am.w < -0.5;
-    textureStore(out_depth, px, vec4f(d_g, 0.0, 0.0, 1.0));
+    let offset = (vec2f(px) + 0.5) * vec2f(g_dims) / vec2f(out_dims) - (vec2f(g_px) + 0.5);
+    let slope = vec2f(depth_step(g_px, vec2i(1, 0), g_dims, d_g), depth_step(g_px, vec2i(0, 1), g_dims, d_g));
+    let depth = d_g + dot(offset, slope);
+    textureStore(out_depth, px, vec4f(depth, 0.0, 0.0, 1.0));
     textureStore(out_nr, px, select(nr, vec4f(nr.xyz, 0.99), is_unlit));
     textureStore(out_am, px, vec4f(am.rgb, max(am.w, 0.0)));
     return;

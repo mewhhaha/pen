@@ -1489,4 +1489,15 @@ fn taa_fsr_pre_exposure_depth_disocclusion_and_easu_fxaa_witness() {
         let drift = image.iter().zip(&first).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         assert!(drift <= 1, "upscaled MSAA edge changed by {drift} levels between identical cuts");
     }
+
+    // Moving along the optical axis changes depth but not projected coverage
+    // under this orthographic camera. Include both starts and stops.
+    f_easu.exposure.cut = false;
+    for z in [0.0, 0.02, 0.04, 0.04, 0.02, 0.0, 0.0] {
+        f_easu.view[14] = z;
+        renderer.submit(&f_easu, &catalog, &mut target).unwrap();
+        let image = target.read(&device, &queue);
+        let drift = image.iter().zip(&first).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(drift <= 1, "orthographic camera motion shifted MSAA coverage by {drift} levels at z={z}");
+    }
 }

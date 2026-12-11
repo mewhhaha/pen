@@ -636,8 +636,15 @@ fn cosine_direction(nrm: vec3f, rng: ptr<function, u32>) -> vec3f {
                    + sqrt(1.0 - r2) * nrm);
 }
 
+// Measure incoming directions from the same biased origin that generated
+// the cosine-weighted ray. At close range even a small offset otherwise
+// turns a grazing ray into a much brighter, near-normal sample.
+fn gi_origin(g: Geometry) -> vec3f {
+  return g.pos + g.nrm * ray_bias();
+}
+
 fn gi_cosine(g: Geometry, sample: GiReservoir) -> f32 {
-  let delta = sample.sample_pos_m.xyz - g.pos;
+  let delta = sample.sample_pos_m.xyz - gi_origin(g);
   let dir = delta / max(length(delta), EPS);
   // A surface sample stores radiance on the side seen by the generating ray.
   if (sample.vis_pad.y < u.sun_and_max_distance.w && dot(sample.sample_nrm_w.xyz, -dir) <= 0.0) {
@@ -662,7 +669,13 @@ fn gi_add(r: ptr<function, GiReservoir>, sample: GiReservoir, m: f32, mass: f32,
 
 fn gi_finish(r: GiReservoir, g: Geometry) -> GiReservoir {
   var result = r;
-  result.sample_nrm_w.w = r.radiance_wsum.w / max(r.sample_pos_m.w * gi_target(g, r), EPS);
+  // Bound a reused path by its single cosine-sampled contribution. In
+  // particular, a grazing sample reprojected onto a different surface
+  // must not amplify its radiance on every trip through the cache.
+  let cosine = gi_cosine(g, r);
+  let target_pdf = luma(r.radiance_wsum.rgb) * cosine;
+  let weight = r.radiance_wsum.w / max(r.sample_pos_m.w * target_pdf, EPS);
+  result.sample_nrm_w.w = min(weight, PI / max(cosine, EPS));
   return result;
 }
 
@@ -677,9 +690,9 @@ fn restir_gi_initial(@builtin(global_invocation_id) id: vec3u) {
     var rng = rng_for(index, 4u);
     let dir = cosine_direction(g.nrm, &rng);
     let max_dist = u.sun_and_max_distance.w;
-    let origin = g.pos + g.nrm * ray_bias();
+    let origin = gi_origin(g);
     let hit = trace(origin, dir, max_dist, false);
-    var pos = g.pos + dir * max_dist;
+    var pos = origin + dir * max_dist;
     var nrm = -dir;
     var radiance = safe_rgb(sky(dir));
     var hit_albedo_ddgi = 0.0;
@@ -727,8 +740,8 @@ fn restir_gi_temporal(@builtin(global_invocation_id) id: vec3u) {
 
 fn gi_jacobian(neighbor: Geometry, receiver: Geometry, sample: GiReservoir) -> f32 {
   if (sample.vis_pad.y >= u.sun_and_max_distance.w) { return 1.0; }
-  let q = receiver.pos - sample.sample_pos_m.xyz;
-  let r = neighbor.pos - sample.sample_pos_m.xyz;
+  let q = gi_origin(receiver) - sample.sample_pos_m.xyz;
+  let r = gi_origin(neighbor) - sample.sample_pos_m.xyz;
   let dq2 = dot(q, q);
   let dr2 = dot(r, r);
   let cos_q = abs(dot(q, sample.sample_nrm_w.xyz)) / max(sqrt(dq2), EPS);
@@ -738,10 +751,10 @@ fn gi_jacobian(neighbor: Geometry, receiver: Geometry, sample: GiReservoir) -> f
 
 fn gi_sample_visible(g: Geometry, sample: GiReservoir) -> bool {
   let bias = ray_bias();
-  let origin = g.pos + g.nrm * bias;
+  let origin = gi_origin(g);
   let max_dist = u.sun_and_max_distance.w;
   if (sample.vis_pad.y >= max_dist) {
-    let dir = normalize(sample.sample_pos_m.xyz - g.pos);
+    let dir = normalize(sample.sample_pos_m.xyz - origin);
     return !trace_any(origin, dir, max_dist);
   }
   // Offset the endpoint onto the radiating side of the hit surface.

@@ -97,7 +97,8 @@ fn restir_gi_sharc_bounce(@builtin(global_invocation_id) id: vec3u) {
   if (!g.valid) {
     return;
   }
-  let delta = r.sample_pos_m.xyz - g.pos;
+  let origin = g.pos + g.nrm * max(u.sun_color_and_bias.w, 1e-4);
+  let delta = r.sample_pos_m.xyz - origin;
   let dir = delta / max(length(delta), EPS);
   var cos_term = max(dot(g.nrm, dir), 0.0);
   if (dot(r.sample_nrm_w.xyz, -dir) <= 0.0) {

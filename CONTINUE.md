@@ -2,6 +2,16 @@
 
 ## Current status
 
+The renderer now honours the requested MSAA count during temporal upscaling.
+Forcing one sample had bypassed the centred MSAA path below native resolution.
+On the RTX 4080 SUPER, the first frame of repeated identical camera cuts
+at Quality scale changed by 172 levels on a test edge before the fix and
+at most one after. The Gdev Ultra + FSR Quality colony captures showed
+clearer grass, moving bricks and roof trim. Four samples cost more bandwidth.
+The single-sample path still uses full jitter.
+
+## Earlier rendering measurements
+
 At a fixed camera, temporal upscaling with MSAA now centres the projection.
 Ray Traced mode accumulates more diffuse samples on this stationary grid and
 discards them on a sudden sun or sky change. In 24 consecutive frames of the

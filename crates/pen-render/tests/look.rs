@@ -1476,4 +1476,17 @@ fn taa_fsr_pre_exposure_depth_disocclusion_and_easu_fxaa_witness() {
         let drift = image.iter().zip(&still).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         assert!(drift <= 1, "stationary MSAA edge shifted by {drift} levels at phase {phase}");
     }
+
+    // A converged history can hide lost MSAA coverage. On a camera cut
+    // the same edge must resolve consistently even on the first frame.
+    f_easu.quality.scale = 2.0 / 3.0;
+    f_easu.exposure.cut = true;
+    renderer.submit(&f_easu, &catalog, &mut target).unwrap();
+    let first = target.read(&device, &queue);
+    for _ in 0..4 {
+        renderer.submit(&f_easu, &catalog, &mut target).unwrap();
+        let image = target.read(&device, &queue);
+        let drift = image.iter().zip(&first).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(drift <= 1, "upscaled MSAA edge changed by {drift} levels between identical cuts");
+    }
 }

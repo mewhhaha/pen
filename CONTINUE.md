@@ -2,6 +2,22 @@
 
 ## Current status
 
+Native ABI 8 guests importing `squid:par::dispatch` use Wasmtime, including
+precompiled packages. The pinned wtime-aot lacks the worker entry point.
+Independent pure `<~` expressions can run on a reusable pool of isolated
+instances. Pen samples serial cost before scheduling workers. Set
+`SQUID_THREADS=1` for serial or 2–32 to request a specific pool size.
+Fuel, sandbox limits, controlled guests, tracing, profiling and more than
+16 MiB of replicated linear memory select the compiler's serial helper.
+Session protocol 2 and copied host packets are unchanged.
+
+Ink's `incremental-group_hashes` benchmark at 8,192 rows took 2.07 ms serial,
+1.39 ms with two threads and 1.55 ms with automatic selection (three runs
+each, Wasm SHA-256 `0ec59fad79e25fb68be9be1850540d7e2db239eaa8cb73a507563a4530547671`).
+At 128 rows serial and automatic both took 0.034 ms. The rebuilt Pen CLI
+(`78846230607834419647a580827e45d08e3508769c180cfefaf0cf28fcffd50d`)
+reproduced 120 Gdev output packets byte for byte. Browser support is separate.
+
 MSAA stays centred during camera motion. The ray tracer adjusts depth
 to the centre of each reduced-resolution ray, and ReSTIR GI now measures
 directions from the same origin it traced from. Limiting the contribution

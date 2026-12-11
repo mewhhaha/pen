@@ -378,7 +378,7 @@ func s_step (st: own U32) -> (cmd: U32): (U32, U32) =>
     // Ordinary legacy ABI 8 module WITH exported squid:memory and ZERO kernels/processes still loads cleanly!
     let legacy_wasm = compile_squid(
         r#"
-io echo (xs: #[U32]): #[U32] => return copy xs
+io echo (xs: #[U32]): #[U32] => return @copy xs
 "#,
     )?;
     let (legacy_meta, legacy_code) = GuestModule::native_bytes(&engine, &legacy_wasm)?;
@@ -511,7 +511,7 @@ fn kernel_pool_prefix_errors_prepared_empty_bisection_precedence_and_chunking() 
     }
     let wasm = compile_squid(
         r#"
-func prep (ctx: #[U32]): #[U32] => return copy ctx
+func prep (ctx: #[U32]): #[U32] => return @copy ctx
 func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
   if x == 999:
     return @panic "trap_item"
@@ -520,7 +520,9 @@ func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
     for i in 0..50000:
       sum := @u32.add sum i
     return @panic "slow_trap"
-  return @u32.add x ctx[0]
+  if 0 < ctx.length:
+    return @u32.add x ctx[0]
+  return @panic "missing context"
 
 #kernel const prepared_k: Kernel [#[U32], U32, U32] = { prepare: prep, run: run_ctx }
 
@@ -699,7 +701,10 @@ func alloc_class_blocks (class_words: U32) -> (blocks: U32): U32 =>
     let arr: #[U32] = #[]
     for j in 0..class_words:
       arr := @storage.push self (@u32.add i j)
-    sum := @u32.add sum arr[0]
+    if 0 < arr.length:
+      sum := @u32.add sum arr[0]
+    else:
+      return @panic "empty class block"
   return sum
 
 // cmd encoding: 1 = class-A warmup (small blocks), 2 = class-B test (larger blocks), 3 = huge OOM always
@@ -713,7 +718,9 @@ func alloc_class_blocks (class_words: U32) -> (blocks: U32): U32 =>
 // Witness (2): retained stack chunks (60 MB then 80 MB) + reversed-order inner rewind
 func touch_stack (n: U32): U32 =>
   let a = @array.fill n 7
-  return a[0]
+  if 0 < a.length:
+    return a[0]
+  return @panic "empty stack block"
 
 #kernel func stack_frag (n: U32): U32 => return touch_stack n
 
@@ -728,19 +735,21 @@ func touch_stack (n: U32): U32 =>
   return out
 
 // Witness (6): context replacement + rollback preserving rev 1 (with start-time static pool!)
-const STATIC_POOL: #[U32] = #[100, 200, 300, 400]
+const STATIC_POOL: #[4; U32] = #[100, 200, 300, 400]
 
 func prep_ctx (w: #[U32]): #[U32] =>
-  if w.length > 0 and w[0] == 999999:
+  if 0 < w.length and w[0] == 999999:
     return @panic "bad_rev"
   let big: #[U32] = #[]
-  let n = if w.length > 0 then w[0] else 1
+  let n = if 0 < w.length then w[0] else 1
   for i in 0..n:
     big := @storage.push self (@u32.add i STATIC_POOL[0])
   return big
 
 func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
-  return @u32.add x ctx[0]
+  if 0 < ctx.length:
+    return @u32.add x ctx[0]
+  return @panic "missing context"
 
 #kernel const ctx_k: Kernel [#[U32], U32, U32] = { prepare: prep_ctx, run: run_ctx }
 "#,
@@ -748,7 +757,8 @@ func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
     let engine = squid_host::engine()?;
     let module = GuestModule::new(&engine, &wasm, None)?;
 
-    // Witness (2): retained stack chunk 60 MB (15M words) then 80 MB (20M words) on warm worker under 128 MiB stack budget!
+    // A logical stack overflow now spills to the heap. Set a physical limit
+    // that fits either allocation alone and cannot hold both together.
     for workers in [0usize, 1, 2] {
         let mut sp = KernelPool::open(
             &engine,
@@ -756,7 +766,7 @@ func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
             "stack_frag",
             KernelConfig {
                 workers,
-                memory: Some(Limits { memory: 256 << 20 }),
+                memory: Some(Limits { memory: 112 << 20 }),
                 default_chunk_items: 1,
                 ..KernelConfig::default()
             },
@@ -768,7 +778,7 @@ func run_ctx (ctx: #[U32]) -> (x: U32): U32 =>
         let big_in = vec![20_000_000u32; workers.max(1)];
         let expected_big = vec![7u32; workers.max(1)];
         assert_eq!(sp.run_fixed(&big_in)?, expected_big);
-        // Fresh retry must have kicked in cleanly since warm retained 60MB + 80MB > 128MB stack_budget!
+        // The retained 60 MB chunk forces a fresh retry for the 80 MB request.
         assert!(sp.stats().fresh_oom_retries >= 1, "workers={workers} should retire+retry fragmented stack store");
     }
 
@@ -1126,6 +1136,62 @@ func s_step (st: own U32) -> (cmd: U32): (U32, U32) =>
                         }
                     }
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn pure_batches_refresh_captures_preserve_order_and_recover_after_traps() -> Result<()> {
+    use squid_host::{Guest, Value};
+    if !has_squid_compiler() {
+        return Ok(());
+    }
+    let wasm = compile_squid(
+        r#"
+func fold (values: &[U32]) -> (factor: U32) =>
+  let total = 0u32
+  for value in values:
+    total := self * factor + value
+  return total
+
+func checked (n: U32) =>
+  if n == 0:
+    return @panic "empty batch"
+  return n + 7
+
+io batch (values: #[U32]) =>
+  let view = &values[0..values.length]
+  let n = values.length
+  use a <~ fold view 3
+  use b <~ checked n
+  use c <~ fold view 5
+  return #[a, b, c]
+"#,
+    )?;
+    let engine = squid_host::engine()?;
+    let module = GuestModule::new_run(&engine, &wasm, None)?;
+    assert_eq!(module.backend_name(), "wasmtime");
+    assert!(module.wasmtime_module().unwrap().imports().any(|i| i.module() == "squid:par"));
+    let (meta, code) = GuestModule::native_bytes(&engine, &wasm)?;
+    // SAFETY: this test generated both artifacts above for this engine.
+    let native = unsafe { GuestModule::from_native(&engine, &meta, &code)? };
+    for mut guest in [
+        Guest::new(&engine, &module)?,
+        Guest::new(&engine, &native)?,
+        Guest::sandboxed(&engine, &module, Limits { memory: 4 << 20 })?,
+    ] {
+        for n in [3u32, 0, 7, 40_000, 2] {
+            let values: Vec<u32> = (0..n).map(|i| i.wrapping_mul(47) ^ n).collect();
+            let fold = |factor| values.iter().fold(0u32, |v, x| v.wrapping_mul(factor).wrapping_add(*x));
+            let expected = vec![fold(3), n + 7, fold(5)];
+            let result = guest.call("batch", Value::ArrayU32(values));
+            if n == 0 {
+                let err = result.unwrap_err();
+                assert!(format!("{err:#}").contains("empty batch"), "{err:#}");
+            } else {
+                assert_eq!(result?, Value::ArrayU32(expected));
             }
         }
     }

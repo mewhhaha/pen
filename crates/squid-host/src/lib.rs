@@ -13,6 +13,7 @@
 //! memory, ownership counters and, sampled, where it spends its time.
 pub mod kernels;
 mod native;
+mod parallel;
 mod probe;
 pub use native::native_fingerprint;
 #[cfg(feature = "compiler")]
@@ -226,7 +227,12 @@ impl GuestModule {
             let shape = read_memory_shape(wasm)?;
             validate_memory_shape(&shape)?;
             let use_aot = if prefer_aot { wtime_aot::preferred_for_run() } else { wtime_aot::enabled() };
-            let (module, imaged) = if use_aot && engine_allows_aot(engine) && abi.tasks.is_none() && !abi.simple_guest {
+            let (module, imaged) = if use_aot
+                && engine_allows_aot(engine)
+                && abi.tasks.is_none()
+                && !abi.simple_guest
+                && !parallel::imported(wasm)?
+            {
                 let (aot, imaged) = wtime_aot::AotModule::compile(wasm, &abi, cache)?;
                 (CompiledModule::WtimeAot { engine: engine.clone(), aot }, Arc::new(imaged))
             } else {
@@ -329,7 +335,7 @@ pub fn precompile(engine: &Engine, wasm: &[u8]) -> Result<Vec<u8>> {
     let shape = read_memory_shape(wasm)?;
     validate_memory_shape(&shape)?;
     #[cfg(feature = "compiler")]
-    return Ok(engine.precompile_module(wasm)?);
+    return Ok(engine.precompile_module(&parallel::prepare(wasm)?)?);
     #[cfg(not(feature = "compiler"))]
     {
         let _ = engine;
@@ -339,6 +345,8 @@ pub fn precompile(engine: &Engine, wasm: &[u8]) -> Result<Vec<u8>> {
 
 #[cfg(feature = "compiler")]
 fn compile(engine: &Engine, wasm: &[u8], cache: Option<&Path>) -> Result<Module> {
+    let prepared = parallel::prepare(wasm)?;
+    let wasm = prepared.as_ref();
     match cache {
         Some(directory) => compile_cached(engine, wasm, directory),
         None => Ok(Module::new(engine, wasm)?),
@@ -691,14 +699,12 @@ fn validate_module(module: &Module, abi: &GuestAbi) -> Result<()> {
         }
         return Ok(());
     }
-    ensure!(
-        abi.tasks.is_none(),
-        "unsupported_abi: retired squid:tasks modules are no longer supported"
-    );
+    ensure!(abi.tasks.is_none(), "unsupported_abi: retired squid:tasks modules are no longer supported");
     let adapters: Vec<String> = abi.callbacks().into_iter().map(CallbackType::import_name).collect();
     for import in module.imports() {
         ensure!(
-            import.module() == HOST_MODULE && adapters.iter().any(|name| name == import.name()),
+            parallel::validate(module, &import)?
+                || import.module() == HOST_MODULE && adapters.iter().any(|name| name == import.name()),
             "invalid_abi: unexpected import {}::{}",
             import.module(),
             import.name()
@@ -903,6 +909,7 @@ impl ResourceLimiter for MemoryTrackerLimiter {
 
 #[derive(Default)]
 struct State {
+    parallel: parallel::Cache,
     tracing: Option<system_trace::Tracing>,
     active: Option<Active>,
     arena: Option<Arena>,
@@ -1474,6 +1481,7 @@ impl WasmtimeGuest {
                 })?;
             }
         } else {
+            parallel::link(&mut linker, wt_module, !controlled && limits.is_none() && module.trace.is_none())?;
             for signature in module.abi.callbacks() {
                 let ty = FuncType::new(
                     engine,

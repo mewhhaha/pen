@@ -3783,6 +3783,7 @@ dependencies = [
  "pen-plugins",
  "pen-protocol",
  "pen-runtime",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

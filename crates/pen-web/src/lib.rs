@@ -340,7 +340,11 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
     let catalog: serde_json::Value = serde_json::from_slice(&catalog.map_err(failed)?).map_err(failed)?;
     let catalog = pen_protocol::boundary::parse_catalog(&catalog).map_err(failed)?;
     let mut screen = screen.map_err(failed)?;
-    screen.renderer.preload(&catalog);
+    // The renderer requests missing dependencies as frames reference them.
+    // On large sites this keeps unseen meshes out of the first frame's queue.
+    if development || !flag("onDemandAssets") {
+        screen.renderer.preload(&catalog);
+    }
     let (name, scene, devtools, state_adapter, captions, locales) = content?;
     #[cfg(not(feature = "locales"))]
     let _ = locales;

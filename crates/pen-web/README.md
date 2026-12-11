@@ -107,6 +107,9 @@ await init();
 await start(canvas, {
   game: 'game.wasm', devtools: 'devtools.wasm', catalog: 'catalog.json',
   scene: 'scene.bin', manifest: 'game.json', assets: 'assets',
+  // Set true to load meshes and materials on first use in a static export.
+  // This reduces startup traffic but a new scene may wait for its own assets.
+  onDemandAssets: false,
   development: false, qualify: false,
 });
 ```

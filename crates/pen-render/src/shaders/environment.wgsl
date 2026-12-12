@@ -239,7 +239,7 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
     let off = vec3u(i & 1u, (i >> 1u) & 1u, (i >> 2u) & 1u);
     let coord = min(base_i + off, dims - vec3u(1u));
     let sc = select(sc_low, sc_high, off != vec3u(0u));
-    let trilinear = mix(vec3f(1.0) - alpha, alpha, vec3f(off));
+    let trilinear = select(vec3f(1.0) - alpha, alpha, off != vec3u(0u));
     let tri = max(trilinear.x * trilinear.y * trilinear.z, 1e-4);
     var w = tri;
 
@@ -247,14 +247,16 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
     let probe_off = select(vec3f(0.0), probe_data[offsets_off + s_idx].xyz, offsets_off > 0u);
     let probe_pos = origin + vec3f(coord) * spacing + probe_off;
     let to_probe = probe_pos - world;
-    let dist_u = length(to_probe);
-    let dir_to_probe = select(normal, to_probe / dist_u, dist_u > 1e-5);
+    let dist_sq = dot(to_probe, to_probe);
+    let dir_to_probe = select(normal, to_probe * inverseSqrt(max(dist_sq, 1e-10)), dist_sq > 1e-10);
     let wrap = (dot(dir_to_probe, normal) + 1.0) * 0.5;
     w *= wrap * wrap + 0.05;
 
     let p2pt = biased_pos - probe_pos;
     let d_pt = length(p2pt);
-    let dir_from_probe = select(-normal, p2pt / d_pt, d_pt > 1e-5);
+    // Octahedral projection divides by the L1 norm, so the input
+    // direction needs no separate Euclidean normalization.
+    let dir_from_probe = select(-normal, p2pt, d_pt > 1e-5);
     let oct_v = ddgi_env_oct_encode(dir_from_probe) * 0.5 + vec2f(0.5);
     let s_col = sc.z * dims.x + sc.x;
     let s_row = sc.y;

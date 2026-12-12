@@ -121,6 +121,9 @@ fn cluster_light(light: ClusterLight, world: vec3f, normal: vec3f) -> vec3f {
   if (light.color.w > -1.0) {
     strength *= smoothstep(light.color.w, max(light.direction.w, light.color.w + 0.0001), dot(-way, light.direction.xyz));
   }
+  if (strength == 0.0) {
+    return vec3f(0.0);
+  }
   let nl = max(dot(normal, way), 0.0);
   return light.color.rgb * strength * nl * local_shadow(light, world, normal, way, distance);
 }
@@ -184,6 +187,9 @@ fn cluster_light_sample(light: ClusterLight, world: vec3f, normal: vec3f, behind
     strength *= smoothstep(light.color.w, max(light.direction.w, light.color.w + 0.0001), dot(-way, light.direction.xyz));
   }
   taken.way = way;
+  if (strength == 0.0) {
+    return taken;
+  }
   taken.radiance = light.color.rgb * strength * local_shadow(light, world, normal, way, distance);
   return taken;
 }

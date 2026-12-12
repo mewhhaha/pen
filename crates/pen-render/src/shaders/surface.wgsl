@@ -43,14 +43,8 @@ fn surface_sky(s: StandardSurface) -> vec3f {
   let transmitting = (s.lobes & surface_transmission) != 0u && s.transmission > 0.0;
   let iridescent = (s.lobes & surface_iridescence) != 0u && s.iridescence > 0.0;
   let lightmapped = (s.lobes & surface_lightmap) != 0u && s.has_lightmap > 0.5;
-  if (!coating && !sheening && !brushing && !transmitting && !iridescent && !lightmapped && s.occlusion >= 1.0) {
-    let reflected = s.f0 * split.x + vec3f(s.f90 * split.y);
-    let diffuse = s.base_color * (1.0 - clamp(s.metallic, 0.0, 1.0)) * (vec3f(1.0) - reflected * reflecting);
-    // The base lobe alone, written as one expression: the very arithmetic
-    // `surface_ambient` always had, to the bit.
-    return diffuse * ambient_light_view(s.world, s.normal, s.view)
-      + sky_reflection_lobe_split(s.world, s.normal, s.view, s.roughness, s.f0, s.f90, split);
-  }
+  // Keep the large environment and reflection lookups at one call site
+  // each, including for materials that only use the base lobe.
   var irradiance = s.lightmap_irradiance;
   if (!lightmapped) {
     irradiance = ambient_light_view(s.world, s.normal, s.view);
@@ -66,12 +60,19 @@ fn surface_sky(s: StandardSurface) -> vec3f {
   }
   let reflected = eff_f0 * split.x + vec3f(s.f90 * split.y);
   let diffuse = s.base_color * (1.0 - clamp(s.metallic, 0.0, 1.0)) * (vec3f(1.0) - reflected * reflecting);
-  var reflection = sky_reflection_lobe_split(s.world, lookup, s.view, s.roughness, eff_f0, s.f90, split);
   if (s.occlusion < 1.0) {
     irradiance *= s.occlusion;
+  }
+  // Form the diffuse product before the reflection lookup to preserve
+  // the rounding of the original base lobe.
+  var base = diffuse * irradiance;
+  var reflection = sky_reflection_lobe_split(s.world, lookup, s.view, s.roughness, eff_f0, s.f90, split);
+  if (s.occlusion < 1.0) {
     reflection *= specular_occlusion(nv, s.occlusion, s.roughness);
   }
-  var base = diffuse * irradiance;
+  if (!coating && !sheening && !transmitting) {
+    return base + reflection;
+  }
   if (transmitting) {
     // The diffuse lobe gives way to the picture behind: what the base lobe's
     // reflection leaves of it, by the albedo and not the metal.

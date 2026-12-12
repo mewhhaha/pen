@@ -192,8 +192,16 @@ pub(super) fn print(frame: usize, timing: &FrameTimings, stats: pen_render::Rend
     );
     if let Some(t) = stats.submission {
         eprintln!(
-            "submission {frame}: setup {:.3} batches {:.3} items {:.3} resources {:.3} encode {:.3} finish {:.3} submit {:.3} ms",
-            t.setup, t.batches, t.items, t.resources, t.encode, t.finish, t.submit
+            "submission {frame}: setup {:.3} batches {:.3} items {:.3} resources {:.3} encode {:.3} finish {:.3} submit {:.3} ms shadow_reused {} shadow_recorded {}",
+            t.setup,
+            t.batches,
+            t.items,
+            t.resources,
+            t.encode,
+            t.finish,
+            t.submit,
+            stats.shadow_draws_reused,
+            stats.shadow_draws_recorded
         );
     }
 }

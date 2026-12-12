@@ -955,11 +955,13 @@ impl State {
         evicted
     }
 
-    /// Lets go of what depended on an asset a new revision replaced. Shader,
-    /// sprite shader, mesh and material assets carry their own pipelines and
-    /// buffers, and frames look them up afresh, so dropping them is enough;
-    /// a texture's views are also held by cached bind groups.
+    /// Replaced and evicted assets may still be held by recorded commands.
+    /// A texture's views are also held by cached bind groups.
     pub(super) fn retire(&mut self, previous: Option<GpuAsset>) {
+        // Bundles hold the previous mesh buffers, pipeline or material bindings.
+        if previous.is_some() {
+            self.shadow_commands = Default::default();
+        }
         if let Some(GpuAsset::Texture(texture)) = previous {
             self.forget_views(texture.view_id);
         }

@@ -43,6 +43,15 @@ Loading covers and split-screen composites have no submission breakdown.
 A shorter `finish` can expose waiting in `submit`. Check the whole frame
 when comparing runs.
 
+After the durations, `shadow_reused` and `shadow_recorded` count mesh
+draws replayed from existing render bundles and encoded into new bundles.
+They exclude direct draws and local-light faces that needed no redraw.
+The renderer records a list only when it repeats with at least 16 visible
+individual meshes. Each light view has a list for each active joint
+palette slot. Updated transforms and poses use the same commands while
+a changed binding, mesh, draw offset or level of detail requires a fresh
+list. Instance batches, solids and camera depth still draw directly.
+
 Measured on 2026-10-16 on Linux with an NVIDIA GeForce RTX 2070 SUPER
 (driver 615.78, Vulkan), a 16-thread CPU and wgpu 30. Other work was
 light (load average under 6). Native and browser builds use the same production WGSL. The

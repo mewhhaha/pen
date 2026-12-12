@@ -304,6 +304,10 @@ impl Skinning {
         }
     }
 
+    pub(super) fn slot(&self) -> usize {
+        self.current
+    }
+
     /// The bind group of this frame's palettes, if any draw is posed.
     pub fn group(&self) -> Option<&wgpu::BindGroup> {
         if self.data.is_empty() { None } else { self.slots[self.current].group.as_ref().map(|(group, _)| group) }

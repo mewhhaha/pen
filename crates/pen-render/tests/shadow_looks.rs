@@ -487,3 +487,36 @@ fn the_new_game_template_shades_with_the_suns_shadows() {
     let darker = shadowed.iter().zip(&open).filter(|(a, b)| luminance(**a) + 20.0 < luminance(**b)).count();
     assert!(darker > 3000, "the template's floor is shadowed behind the column: {darker} pixels");
 }
+
+#[test]
+fn replayed_shadows_follow_transforms_and_drop_removed_casters() {
+    let Some(mut scene) = Scene::new("replay") else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut frame = sun_frame(&scene, 0);
+    // Per-draw uniforms keep these columns independent of instancing.
+    for i in 0..24 {
+        let x = -3.0 + (i % 8) as f32 * 0.8;
+        let z = -2.0 + (i / 8) as f32 * 0.7;
+        let mut column = draw(1, 1, scale_at(0.14, 1.0, 0.14, x, 0.0, z));
+        column.extra = Some(vec![1.0; 4]);
+        frame.draws.push(column);
+    }
+    let before = scene.draw(&frame);
+    scene.draw(&frame);
+    scene.draw(&frame);
+    frame.draws.last_mut().unwrap().transform = scale_at(0.6, 3.0, 0.6, 2.0, 0.0, 2.0);
+    let moved = scene.draw(&frame);
+    assert!(scene.renderer.stats().shadow_draws_reused >= 24);
+    assert_ne!(before, moved);
+    let last = frame.draws.pop().unwrap();
+    let removed = scene.draw(&frame);
+    assert_eq!(scene.renderer.stats().shadow_draws_reused, 0);
+    assert_ne!(removed, moved);
+    // Reintroducing the caster forces a fresh pass with the same transforms.
+    frame.draws.push(last);
+    let direct = scene.draw(&frame);
+    assert_eq!(scene.renderer.stats().shadow_draws_reused, 0);
+    assert!(moved == direct, "replayed and freshly encoded shadow maps must shade the same pixels");
+}

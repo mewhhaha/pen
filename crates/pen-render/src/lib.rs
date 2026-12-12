@@ -474,6 +474,10 @@ pub struct RenderStats {
     pub local_shadow_casters: u32,
     pub local_shadow_faces: u32,
     pub local_shadow_kept: u32,
+    /// Depth draws executed from an existing shadow bundle this frame.
+    pub shadow_draws_reused: u32,
+    /// Depth draws recorded into a new shadow bundle this frame.
+    pub shadow_draws_recorded: u32,
     /// The render scale the scene drew at: the frame's, times what dynamic
     /// resolution took off it.
     pub scale: f32,

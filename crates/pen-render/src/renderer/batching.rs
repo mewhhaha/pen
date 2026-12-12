@@ -1486,10 +1486,14 @@ impl State {
                     }
                 }
             }
-            for list in [&mut scratch.casters, &mut scratch.contact_casters] {
+            // Group the depth-only mesh draws into one contiguous range.
+            // Instance ranges change independently as visibility changes.
+            for (list, bundle) in [(&mut scratch.casters, true), (&mut scratch.contact_casters, false)] {
                 crate::sort::sort_by_u64_key(list, |&index| {
                     let item = &items[ready[index].item];
-                    (u64::from(item.material) << 1) | u64::from(matches!(item.shape, Shape::Batch(_)))
+                    (u64::from(bundle && !matches!(item.shape, Shape::Mesh(_))) << 33)
+                        | (u64::from(item.material) << 1)
+                        | u64::from(matches!(item.shape, Shape::Batch(_)))
                 });
             }
         }

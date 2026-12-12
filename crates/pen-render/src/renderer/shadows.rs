@@ -713,6 +713,7 @@ impl State {
     #[allow(clippy::too_many_arguments, reason = "what the passes draw")]
     pub(super) fn cast_shadows(
         &self,
+        commands: &mut super::bundles::Cache,
         encoder: &mut wgpu::CommandEncoder,
         drawing: &Drawing<'_>,
         frame: &RenderFrame,
@@ -739,10 +740,16 @@ impl State {
                     }),
                     ..Default::default()
                 });
-                casting.set_bind_group(0, &shadows.groups[map], &[]);
-                casting.set_bind_group(2, self.clusters.empty(), &[]);
-                // The maps are the views after the camera's.
-                draw_casters(&mut casting, drawing, casters, ready, map + 1);
+                commands.cast(
+                    &self.device,
+                    &mut casting,
+                    drawing,
+                    casters,
+                    ready,
+                    map + 1,
+                    &shadows.groups[map],
+                    self.clusters.empty(),
+                );
             }
         }
         // The local lights' faces: the views after the sun's maps'.
@@ -767,9 +774,16 @@ impl State {
                         }),
                         ..Default::default()
                     });
-                    casting.set_bind_group(0, &shadows.groups[MAX_CASCADES + index], &[]);
-                    casting.set_bind_group(2, self.clusters.empty(), &[]);
-                    draw_casters(&mut casting, drawing, casters, ready, 1 + count + index);
+                    commands.cast(
+                        &self.device,
+                        &mut casting,
+                        drawing,
+                        casters,
+                        ready,
+                        1 + count + index,
+                        &shadows.groups[MAX_CASCADES + index],
+                        self.clusters.empty(),
+                    );
                 }
             }
         }
@@ -802,7 +816,7 @@ impl State {
 }
 
 /// Draws the casters (indices into `ready`) that `view` sees, depth only.
-fn draw_casters(
+pub(super) fn draw_casters(
     pass: &mut wgpu::RenderPass<'_>,
     drawing: &Drawing<'_>,
     casters: &[usize],

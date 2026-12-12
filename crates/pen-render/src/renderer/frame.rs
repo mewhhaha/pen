@@ -121,28 +121,11 @@ impl Drawing<'_> {
                 let Some(GpuAsset::Mesh(mesh)) = entry.mesh.and_then(|slot| self.assets.current(slot)) else {
                     return false;
                 };
-                // A posed draw: its joints and weights, and its joint matrices.
-                let mut has_slot2 = false;
-                if let (Some(at), Some(skin), Some(group)) = (entry.skin, &mesh.skin, self.skin) {
-                    pass.set_vertex_buffer(2, skin.vertices.slice(..));
+                let (lod, count, joints) =
+                    self.mesh_streams(entry, mesh, |slot, buffer| pass.set_vertex_buffer(slot, buffer));
+                if let Some((group, at)) = joints {
                     pass.set_bind_group(3, group, &[at]);
-                    has_slot2 = true;
                 }
-                let lod = mesh.lods.get(usize::from(item.lod)).unwrap_or(&mesh.lods[0]);
-                if let (Some((start, end)), Some(morphed)) = (entry.morph, self.morphed) {
-                    pass.set_vertex_buffer(0, morphed.slice(start..end));
-                } else {
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-                }
-                pass.set_vertex_buffer(1, self.tangents(mesh).slice(..));
-                let count = if let Some(instances) = &mesh.instances {
-                    pass.set_vertex_buffer(2, instances.buffer.slice(..));
-                    has_slot2 = true;
-                    instances.count
-                } else {
-                    1
-                };
-                pass.set_vertex_buffer(if has_slot2 { 3 } else { 2 }, self.extra_attrs(mesh).slice(..));
                 if view == 0
                     && item.lod == 0
                     && let (Some(slot), Some(dag)) = (entry.dag_slot, &mesh.meshlet_dag)
@@ -255,6 +238,39 @@ impl Drawing<'_> {
             }
         }
         true
+    }
+
+    /// One mesh's vertex inputs, shared by live passes and recorded shadows.
+    pub(super) fn mesh_streams<'a>(
+        &'a self,
+        entry: &ReadyEntry,
+        mesh: &'a MeshAsset,
+        mut bind: impl FnMut(u32, wgpu::BufferSlice<'a>),
+    ) -> (&'a crate::asset_store::Lod, u32, Option<(&'a wgpu::BindGroup, u32)>) {
+        let mut joints = None;
+        // A posed draw: its joints and weights, and its joint matrices.
+        let mut has_slot2 = false;
+        if let (Some(at), Some(skin), Some(group)) = (entry.skin, &mesh.skin, self.skin) {
+            bind(2, skin.vertices.slice(..));
+            joints = Some((group, at));
+            has_slot2 = true;
+        }
+        let lod = mesh.lods.get(usize::from(self.items[entry.item].lod)).unwrap_or(&mesh.lods[0]);
+        if let (Some((start, end)), Some(morphed)) = (entry.morph, self.morphed) {
+            bind(0, morphed.slice(start..end));
+        } else {
+            bind(0, mesh.vertices.slice(..));
+        }
+        bind(1, self.tangents(mesh).slice(..));
+        let count = if let Some(instances) = &mesh.instances {
+            bind(2, instances.buffer.slice(..));
+            has_slot2 = true;
+            instances.count
+        } else {
+            1
+        };
+        bind(if has_slot2 { 3 } else { 2 }, self.extra_attrs(mesh).slice(..));
+        (lod, count, joints)
     }
 
     /// The mesh's tangents, or zeros for each of its vertices.
@@ -837,7 +853,15 @@ impl State {
             );
         }
         if shadowed {
+            let mut commands = if self.wired.in_secondary_camera {
+                super::bundles::Cache::default()
+            } else {
+                let mut cache = std::mem::take(&mut self.shadow_commands);
+                cache.begin(&drawing, self.skinning.slot(), scratch.views.count(), &scratch.casters, ready);
+                cache
+            };
             self.cast_shadows(
+                &mut commands,
                 &mut encoder,
                 &drawing,
                 frame,
@@ -846,6 +870,13 @@ impl State {
                 &redraw,
                 ready,
             );
+            stats.shadow_draws_reused = commands.reused;
+            stats.shadow_draws_recorded = commands.recorded;
+            if !self.wired.in_secondary_camera {
+                self.shadow_commands = commands;
+            }
+        } else if !self.wired.in_secondary_camera {
+            self.shadow_commands = Default::default();
         }
         // The probe's faces, once the shadows they read are drawn, ahead of the
         // scene that reads the cubes.

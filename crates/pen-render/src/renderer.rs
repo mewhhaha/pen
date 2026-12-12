@@ -13,6 +13,7 @@
 // passes on the GPU (timing.rs).
 mod assets;
 mod batching;
+mod bundles;
 mod cascades;
 mod fields;
 mod frame;
@@ -939,6 +940,7 @@ pub(crate) struct State {
     asset_revision: u64,
     checked_retained_epoch: u64,
     checked_catalog_len: (usize, usize),
+    shadow_commands: bundles::Cache,
     last_stats: RenderStats,
     pub(super) time_submissions: bool,
     // Timestamps around the frame's passes, where the device has them, and
@@ -1359,6 +1361,7 @@ impl State {
             asset_revision: 1,
             checked_retained_epoch: 0,
             checked_catalog_len: (0, 0),
+            shadow_commands: Default::default(),
             last_stats: RenderStats::default(),
             time_submissions: false,
             timer: timing::GpuTimer::new(&device, &queue),

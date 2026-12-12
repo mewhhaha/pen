@@ -1356,13 +1356,16 @@ pub(super) fn parse_x64_target_cpu_syntax(target_cpu: &str) -> Result<Option<&'s
     match target_cpu {
         "native" => Ok(None),
         "x86-64-v2" | "generic" => Ok(Some("x64-v2")),
-        "x86-64-v3" | "x86-64-v4" | "haswell" | "broadwell" | "skylake" | "skylake-avx512" | "cascadelake"
-        | "cooperlake" | "cannonlake" | "icelake-client" | "icelake-server" | "tigerlake" | "rocketlake"
-        | "alderlake" | "raptorlake" | "sapphirerapids" | "emeraldrapids" | "graniterapids" => Ok(Some("x64-v3")),
+        "x86-64-v3" | "haswell" | "broadwell" | "skylake" | "alderlake" | "raptorlake" => Ok(Some("x64-v3")),
+        "x86-64-v4" | "skylake-avx512" | "cascadelake" | "cooperlake" | "cannonlake" | "icelake-client"
+        | "icelake-server" | "tigerlake" | "rocketlake" | "sapphirerapids" | "emeraldrapids" | "graniterapids" => {
+            Ok(Some("x64-v4"))
+        }
         other
             if other.strip_prefix("znver").is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) =>
         {
-            Ok(Some("x64-v3"))
+            let ver = other["znver".len()..].parse::<u32>().unwrap_or(0);
+            if ver >= 4 { Ok(Some("x64-v4")) } else { Ok(Some("x64-v3")) }
         }
         other => bail!(
             "unsupported PEN_WTIME_AOT_TARGET_CPU={other:?} (expected native, x86-64-v2, generic, x86-64-v3, x86-64-v4, znver<N>, or haswell+)"
@@ -1373,7 +1376,7 @@ pub(super) fn parse_x64_target_cpu_syntax(target_cpu: &str) -> Result<Option<&'s
 /// Canonical internal cache profile tag matching `wtime-aot --backend x64 --target-cpu`,
 /// validating `target_cpu` syntax FIRST (unconditionally across all platforms), then checking host
 /// platform (`Linux x86-64 LP64`), calling-thread CET `SHSTK` status (failing closed when enabled
-/// or indeterminate), and CPU capability (`SSE4.1 + POPCNT`, plus `ABM/LZCNT + BMI1` for `x64-v3`)
+/// or indeterminate), and CPU capability (`SSE4.1 + POPCNT`, plus the selected BMI and vector extensions)
 /// BEFORE cache lookup so unsupported hosts fail with a typed `X64FallbackError` while `wasm` &
 /// `cache` are still available for default-path fallback (and bad CPU names always fail loudly).
 pub(super) fn resolved_x64_isa_tag(target_cpu: &str) -> Result<&'static str> {
@@ -1403,19 +1406,25 @@ pub(super) fn resolved_x64_isa_tag(target_cpu: &str) -> Result<&'static str> {
                 "host CPU lacks baseline SSE4.1 + POPCNT required by wtime-aot --backend x64".into(),
             ))));
         }
-        let tag = match explicit_tag {
-            Some(t) => t,
-            None => {
-                if std::is_x86_feature_detected!("lzcnt") && std::is_x86_feature_detected!("bmi1") {
-                    "x64-v3"
-                } else {
-                    "x64-v2"
-                }
-            }
-        };
-        if tag == "x64-v3" && (!std::is_x86_feature_detected!("lzcnt") || !std::is_x86_feature_detected!("bmi1")) {
+        let v3 = std::is_x86_feature_detected!("lzcnt")
+            && std::is_x86_feature_detected!("bmi1")
+            && std::is_x86_feature_detected!("bmi2")
+            && std::is_x86_feature_detected!("avx2");
+        let v4 = v3
+            && std::is_x86_feature_detected!("avx512f")
+            && std::is_x86_feature_detected!("avx512dq")
+            && std::is_x86_feature_detected!("avx512bw")
+            && std::is_x86_feature_detected!("avx512vl");
+        let tag = explicit_tag.unwrap_or(if v4 {
+            "x64-v4"
+        } else if v3 {
+            "x64-v3"
+        } else {
+            "x64-v2"
+        });
+        if (tag == "x64-v3" && !v3) || (tag == "x64-v4" && !v4) {
             return Err(anyhow::Error::new(X64FallbackError(X64FallbackReason::UnsupportedIsa(format!(
-                "host CPU lacks ABM/LZCNT + BMI1 required by PEN_WTIME_AOT_TARGET_CPU={target_cpu:?}"
+                "host CPU lacks {tag} features required by PEN_WTIME_AOT_TARGET_CPU={target_cpu:?}"
             )))));
         }
         Ok(tag)

@@ -6,11 +6,11 @@ pen := "cargo run --release -q -p pen --"
 pnpm := "npx --yes pnpm@12.8.2"
 playwright := "1.63.0"
 # Pinned wtime-aot release (Linux x86-64 & aarch64 Squid ABI 8 AOT compiler).
-wtime_version := "v0.1.7"
-wtime_aot_x86_64_archive_sha256 := "12929eb09c95d5abd0adbae27d744f7b190158282d1900401581617c380fd512"
-wtime_aot_x86_64_bin_sha256 := "88f6507b29c1cff3e06a6cabe65ad7b192b5e016a77609332187e6d9c21d6d12"
-wtime_aot_aarch64_archive_sha256 := "c2de73564bb1b8eeb9863c2fdc1e0fda3a8c9b033056e0400454abfd5bc2be49"
-wtime_aot_aarch64_bin_sha256 := "d7d2755a074c2286f960a10942951724195381b1d13b4dc05d766872b252bb87"
+wtime_version := "v0.10.0"
+wtime_aot_x86_64_archive_sha256 := "085de9038736631d64c9b58b6f9d6cec562a97a117105e2a29dfbc0181784232"
+wtime_aot_x86_64_bin_sha256 := "b00a28aa1509c295afb674f14370bfed26fb0152d2626dbf28bd494312a20d8d"
+wtime_aot_aarch64_archive_sha256 := "b52d6f0c3579ca5ebba15061ed720cc3617989af833c416553c99d420fcd3c77"
+wtime_aot_aarch64_bin_sha256 := "4bfca44edca5d585e8cced6fe66b3f5214f3a2d5e6ff993966f0298494ab6ea7"
 
 # Then removes what earlier installs left in plugins/ and web/ that this one
 # no longer builds, saying what it removes.

@@ -2,7 +2,7 @@
 //!
 //! Used by default for `pen run` builds when `wtime-aot` is available (disable
 //! with `PEN_WTIME_AOT=0`), or for non-`dev_engine` engines when `PEN_WTIME_AOT=1`.
-//! Compiles the guest Wasm module once via `wtime-aot build --backend x64 --blot-cdylib`
+//! Compiles the guest Wasm module once via `wtime-aot build --backend x64 --cdylib`
 //! on Linux x86-64 (automatically falling back to `--backend c --c-opt auto --target-cpu native`
 //! on unsupported platforms, ISAs/SHSTK, or admission rejections; override backend with
 //! `PEN_WTIME_AOT_BACKEND=x64|c|rust`, C optimization mode with
@@ -592,12 +592,12 @@ impl AotModule {
         abi.check_hostable()?;
         let validated = validate_aot_wasm(wasm, abi)?;
         let lib = cache::load_verified_so(wasm, cache)?;
-        let abi_version: FnAbiVersion = *unsafe { lib.get(b"blot_aot_abi_version\0")? };
+        let abi_version: FnAbiVersion = *unsafe { lib.get(b"wtime_aot_abi_version\0")? };
         let version = unsafe { abi_version() };
         ensure!(version == 1, "unsupported wtime-aot squid ABI version {version}");
 
-        let import_count_fn: FnImportCount = *unsafe { lib.get(b"blot_aot_import_count\0")? };
-        let import_name_fn: FnImportName = *unsafe { lib.get(b"blot_aot_import_name\0")? };
+        let import_count_fn: FnImportCount = *unsafe { lib.get(b"wtime_aot_import_count\0")? };
+        let import_name_fn: FnImportName = *unsafe { lib.get(b"wtime_aot_import_name\0")? };
         let callbacks = abi.callbacks();
         let n_imports = unsafe { import_count_fn() };
         if let Some(expected) = &validated.expected_imports {
@@ -615,7 +615,7 @@ impl AotModule {
             let module = unsafe { read_aot_str(&lib, mp, ml) }?;
             let name = unsafe { read_aot_str(&lib, np, nl) }?;
             ensure!(
-                module == HOST_MODULE || module == "blot:host/1",
+                module == HOST_MODULE || module == "wtime:host/1",
                 "invalid_abi: unexpected import {module}::{name}"
             );
             let sig = callbacks
@@ -633,22 +633,22 @@ impl AotModule {
         }
 
         let syms = unsafe {
-            let _active_reset: FnCallI32I32 = *lib.get(b"blot_aot_active_reset\0")?;
+            let _active_reset: FnCallI32I32 = *lib.get(b"wtime_aot_active_reset\0")?;
             AotSymbols {
-                trap_message: *lib.get(b"blot_aot_trap_message\0")?,
-                new: *lib.get(b"blot_aot_new\0")?,
-                drop: *lib.get(b"blot_aot_drop\0")?,
-                call_export: *lib.get(b"blot_aot_call_export\0")?,
-                call_allocate: *lib.get(b"blot_aot_call_allocate\0")?,
-                call_reset: *lib.get(b"blot_aot_call_reset\0")?,
-                call_finish_invocation: *lib.get(b"blot_aot_call_finish_invocation\0")?,
-                mem_data: *lib.get(b"blot_aot_mem_data\0")?,
-                mem_grow: *lib.get(b"blot_aot_mem_grow\0")?,
-                get_global: *lib.get(b"blot_aot_get_global\0")?,
-                set_global: *lib.get(b"blot_aot_set_global\0")?,
-                active_mem_data: *lib.get(b"blot_aot_active_mem_data\0")?,
-                active_allocate: *lib.get(b"blot_aot_active_allocate\0")?,
-                active_get_global: *lib.get(b"blot_aot_active_get_global\0")?,
+                trap_message: *lib.get(b"wtime_aot_trap_message\0")?,
+                new: *lib.get(b"wtime_aot_new\0")?,
+                drop: *lib.get(b"wtime_aot_drop\0")?,
+                call_export: *lib.get(b"wtime_aot_call_export\0")?,
+                call_allocate: *lib.get(b"wtime_aot_call_allocate\0")?,
+                call_reset: *lib.get(b"wtime_aot_call_reset\0")?,
+                call_finish_invocation: *lib.get(b"wtime_aot_call_finish_invocation\0")?,
+                mem_data: *lib.get(b"wtime_aot_mem_data\0")?,
+                mem_grow: *lib.get(b"wtime_aot_mem_grow\0")?,
+                get_global: *lib.get(b"wtime_aot_get_global\0")?,
+                set_global: *lib.get(b"wtime_aot_set_global\0")?,
+                active_mem_data: *lib.get(b"wtime_aot_active_mem_data\0")?,
+                active_allocate: *lib.get(b"wtime_aot_active_allocate\0")?,
+                active_get_global: *lib.get(b"wtime_aot_active_get_global\0")?,
             }
         };
         Ok((
@@ -1043,7 +1043,7 @@ impl AotGuest {
                     }
                     if max_allowed_pages == 0 {
                         // Squid ABI v1 reserves `mem_limit_pages == 0` as unlimited; reject growable memories
-                        // BEFORE `blot_aot_new` (so `start` never runs and `memory.grow` cannot bypass a <64 KiB cap).
+                        // BEFORE `wtime_aot_new` (so `start` never runs and `memory.grow` cannot bypass a <64 KiB cap).
                         if max_p != Some(0) {
                             bail!(
                                 "memory_limit: wtime-aot ABI v1 cannot enforce sub-page limit ({} B) on growable memory",

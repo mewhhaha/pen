@@ -941,7 +941,7 @@ pub(super) fn run_cmd_output_with_deadline(
     Ok(std::process::Output { status, stdout, stderr })
 }
 
-/// Default `wtime-aot` backend when `PEN_WTIME_AOT_BACKEND` is unset (`wtime` v0.1.7).
+/// Default `wtime-aot` backend when `PEN_WTIME_AOT_BACKEND` is unset (`wtime` v0.10.0).
 /// Uses native Linux `"aarch64"` on ARM64 Linux and `"x64"` elsewhere, falling back
 /// automatically to `"c"` (`--c-opt auto --target-cpu native`) on [`X64FallbackError`].
 #[cfg(all(target_os = "linux", target_arch = "aarch64", target_pointer_width = "64"))]
@@ -954,6 +954,7 @@ pub(super) const DEFAULT_AOT_BACKEND: &str = "x64";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AotCompileConfig {
     pub(super) backend: String,
+    pub(super) baseline: bool,
     pub(super) c_opt: String,
     pub(super) toolchain: String,
     pub(super) target_cpu: String,
@@ -970,6 +971,7 @@ impl AotCompileConfig {
         };
         Self {
             backend,
+            baseline: super::parse_env_bool("PEN_WTIME_AOT_BASELINE").unwrap_or(false),
             c_opt: std::env::var("PEN_WTIME_AOT_C_OPT")
                 .ok()
                 .filter(|s| !s.is_empty())
@@ -989,6 +991,7 @@ impl AotCompileConfig {
     pub(super) fn x64_fallback_to_c(&self) -> Self {
         Self {
             backend: "c".to_string(),
+            baseline: false,
             c_opt: self.c_opt.clone(),
             toolchain: self.toolchain.clone(),
             target_cpu: "native".to_string(),
@@ -1086,8 +1089,8 @@ pub(super) fn try_load_warm_verified_so(
 
 /// Adapts Squid's ABI 8 special hook names (`squid:allocate`, `squid:reset`,
 /// `squid:finish_invocation`, `squid:ownership_enter`, `squid:ownership_leave`,
-/// `squid:host/1`) to the `blot:*` spellings expected by the pinned external
-/// `wtime-aot v0.1.7` binary (`--blot-cdylib`), leaving all other exports/sections intact.
+/// `squid:host/1`) to the `wtime:*` spellings expected by the pinned external
+/// `wtime-aot v0.10.0` binary (`--cdylib`), leaving all other exports/sections intact.
 fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
     use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
     use wasm_encoder::{ExportKind, ExportSection, ImportSection, Module, RawSection};
@@ -1103,7 +1106,7 @@ fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
                 let mut imports = ImportSection::new();
                 for imp in reader.into_imports() {
                     let imp = imp.context("reading import for wtime-aot adapter")?;
-                    let mod_name = if imp.module == "squid:host/1" { "blot:host/1" } else { imp.module };
+                    let mod_name = if imp.module == "squid:host/1" { "wtime:host/1" } else { imp.module };
                     let ty = reencoder.entity_type(imp.ty).context("reencoding import type for wtime-aot")?;
                     imports.import(mod_name, imp.name, ty);
                 }
@@ -1114,11 +1117,11 @@ fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
                 for exp in reader {
                     let exp = exp.context("reading export for wtime-aot adapter")?;
                     let name = match exp.name {
-                        "squid:allocate" => "blot:allocate",
-                        "squid:reset" => "blot:reset",
-                        "squid:finish_invocation" => "blot:finish_invocation",
-                        "squid:ownership_enter" => "blot:ownership_enter",
-                        "squid:ownership_leave" => "blot:ownership_leave",
+                        "squid:allocate" => "wtime:allocate",
+                        "squid:reset" => "wtime:reset",
+                        "squid:finish_invocation" => "wtime:finish_invocation",
+                        "squid:ownership_enter" => "wtime:ownership_enter",
+                        "squid:ownership_leave" => "wtime:ownership_leave",
                         other => other,
                     };
                     let kind = match exp.kind {
@@ -1182,6 +1185,7 @@ pub(super) fn load_verified_so_with_config(
         "invalid PEN_WTIME_AOT_TARGET_CPU={target_cpu:?}"
     );
     let deadline = Instant::now() + build_timeout()?;
+    ensure!(!cfg.baseline || backend == "x64", "PEN_WTIME_AOT_BASELINE requires x64");
     let native_isa = match backend.as_str() {
         "c" => {
             ensure!(
@@ -1203,7 +1207,7 @@ pub(super) fn load_verified_so_with_config(
 
     let bin = resolve_wtime_aot_bin().ok_or_else(|| {
         anyhow!(
-            "wtime-aot binary not found (install wtime v0.1.7 with `just install-wtime-aot`, put `wtime-aot` on PATH, or set PEN_WTIME_AOT_BIN)"
+            "wtime-aot binary not found (install wtime v0.10.0 with `just install-wtime-aot`, put `wtime-aot` on PATH, or set PEN_WTIME_AOT_BIN)"
         )
     })?;
     let (canon_bin, bin_hash) = bin_digest(&bin, &canon_cache)?;
@@ -1253,13 +1257,13 @@ pub(super) fn load_verified_so_with_config(
             resolved_rust = Some((rust_id, rt_fp));
             tag
         }
-        "x64" => format!("x64-{}", native_isa.expect("validated above")),
+        "x64" => format!("x64-{}-baseline{}", native_isa.expect("validated above"), u8::from(cfg.baseline)),
         "aarch64" => format!("aarch64-{}", native_isa.expect("validated above")),
         _ => unreachable!(),
     };
 
     let digest = fast_wasm_cache_digest(wasm);
-    let fast_key = format!("{digest}-{profile_tag}-{bin_hash}");
+    let fast_key = format!("wtime-abi8-{digest}-{profile_tag}-{bin_hash}");
     // Hash `fast_key` to a fixed 64-hex-char filename so long profile/toolchain tags never exceed
     // Linux's 255-byte `NAME_MAX`, while still checking full `fast_key` exactness on line 1.
     let fast_link_name = wasm_sha256_hex(fast_key.as_bytes());
@@ -1349,7 +1353,7 @@ pub(super) fn load_verified_so_with_config(
     cmd.env("WTIME_AOT_INHERIT_PGID", "1").args(["build"]).arg(&tmp_wasm).args(["--cache"]).arg(&canon_cache).args([
         "--backend",
         backend.as_str(),
-        "--blot-cdylib",
+        "--cdylib",
         "--target-cpu",
         target_cpu.as_str(),
         "--time-limit",
@@ -1361,6 +1365,9 @@ pub(super) fn load_verified_so_with_config(
         }
         "rust" => {
             cmd.args(["--toolchain", toolchain.as_str()]);
+        }
+        "x64" if cfg.baseline => {
+            cmd.arg("--baseline");
         }
         "x64" | "aarch64" => {}
         _ => unreachable!(),

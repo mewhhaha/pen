@@ -2,8 +2,17 @@
 
 ## Current status
 
+Pen now uses wtime-aot v0.10.0. Update the compiler with
+`just install-wtime-aot` when switching to this Pen build, or set
+`PEN_WTIME_AOT_BIN` to the new binary. Linux x64 can select the faster
+baseline compiler with `PEN_WTIME_AOT_BASELINE=1`. Its cached images are
+separate from fully optimized builds. The x64 release binary
+`b00a28aa1509c295afb674f14370bfed26fb0152d2626dbf28bd494312a20d8d`
+matched all 1,200 tutorial input and output packet hashes for Gdev Wasm
+`1112cfcb755f908bcc7827d663cc96642286e755cabc981c9e8e35ff1b734e45`.
+
 Native ABI 8 guests importing `squid:par::dispatch` use Wasmtime, including
-precompiled packages. The pinned wtime-aot lacks the worker entry point.
+precompiled packages. The AOT adapter does not wire up that worker entry point.
 Independent pure `<~` expressions can run on a reusable pool of isolated
 instances. Pen samples local and worker wall time per guest, slot and
 transfer size class. Automatic dispatch reserves available lanes and backs

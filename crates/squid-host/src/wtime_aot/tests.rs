@@ -26,6 +26,7 @@ fn default_x64_cfg() -> AotCompileConfig {
         c_opt: "auto".to_string(),
         toolchain: "stable".to_string(),
         target_cpu: "x86-64-v3".to_string(),
+        baseline: false,
         explicit_backend: false,
     }
 }
@@ -45,6 +46,7 @@ fn aarch64_backend_fallback_and_classification() {
         c_opt: "auto".to_string(),
         toolchain: "stable".to_string(),
         target_cpu: "native".to_string(),
+        baseline: false,
         explicit_backend: false,
     };
     let mut seen = Vec::new();
@@ -313,4 +315,14 @@ fn parallel_merkle256k_matches_serial_and_verified_so_digest_roundtrips() {
     assert_eq!(parsed_plain.filename(), format!("{plain_hex}.so"));
     assert!(parsed_plain.matches_bytes(b"tiny"));
     assert!(VerifiedSoDigest::parse("merkle256k:short").is_none());
+}
+
+#[test]
+fn separate_compiler_isa_profiles_in_the_cache() {
+    for name in ["x86-64-v3", "haswell", "znver3"] {
+        assert_eq!(parse_x64_target_cpu_syntax(name).unwrap(), Some("x64-v3"));
+    }
+    for name in ["x86-64-v4", "skylake-avx512", "znver4"] {
+        assert_eq!(parse_x64_target_cpu_syntax(name).unwrap(), Some("x64-v4"));
+    }
 }

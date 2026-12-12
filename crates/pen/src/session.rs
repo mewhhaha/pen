@@ -1606,6 +1606,7 @@ impl Session {
                     }
                     self.build = Some((module, catalog));
                 }
+                Update::Shot(path) => self.capture.screenshots.push(path),
                 Update::Assets(keys) => {
                     if keys.iter().any(|key| key == state::CONFIG_FILE) {
                         self.state_adapter = load_state_adapter(&self.paths.assets);

@@ -96,6 +96,7 @@ struct RtFrame {
     index: u64,
     tier: u32,
     ddgi: bool,
+    occlusion: bool,
     view_projection: Matrix,
     jitter_uv: [f32; 2],
     lighting: [[f32; 3]; 4],
@@ -533,6 +534,7 @@ impl State {
                     && previous.index + 1 == frames_count
                     && previous.tier == tier
                     && previous.ddgi == ddgi_active
+                    && previous.occlusion == frame.quality.occlusion
                     && state.buffers.as_ref().is_some_and(|buffers| buffers.size == rt_size)
             })
         });
@@ -601,7 +603,7 @@ impl State {
             ao_radius: 2.0,
             max_ray_distance: 64.0,
             shadow_samples: 1,
-            ao_samples: 4,
+            ao_samples: if frame.quality.occlusion { 4 } else { 0 },
             reflection_samples: if tier >= 2 && !use_restir_specular { 2 } else { 0 },
             gi_samples: if tier >= 2 && !ddgi_active && !use_restir_gi { 1 } else { 0 },
             gi_bounce_scale: 1.0,
@@ -949,6 +951,7 @@ impl State {
                 index: frames_count,
                 tier,
                 ddgi: ddgi_active,
+                occlusion: frame.quality.occlusion,
                 view_projection: active_vp,
                 jitter_uv,
                 lighting,

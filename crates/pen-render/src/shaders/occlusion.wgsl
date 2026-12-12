@@ -107,11 +107,15 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
   let proj_scale = abs(occlusion.projection[1][1]) * 0.5 * occlusion.size.y;
   let screen_radius = clamp(radius * proj_scale / max(-middle.z, 0.05), 2.0, 48.0);
 
-  let jitter = sample_jitter(vec2u(position.xy));
+  // Near the resolution limit, jittering a short march moves taps from
+  // one side of a small object to the other. Use a fixed pattern there.
+  let support = smoothstep(4.0, 15.0, screen_radius);
+  let jitter = mix(vec2f(0.5), sample_jitter(vec2u(position.xy)), support);
 
   let slices = 4;
   let steps = 5;
   var visibility = 0.0;
+  var darkest = 1.0;
   for (var s = 0; s < slices; s++) {
     let phi = (f32(s) + jitter.x) * (PI / f32(slices));
     let dir_px = vec2f(cos(phi), sin(phi));
@@ -154,7 +158,7 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
         if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
-          let falloff = smoothstep(radius, radius * 0.35, dist);
+          let falloff = 1.0 - smoothstep(radius * 0.35, radius, dist);
           let h = dot(delta, view_dir) * inv_dist;
           max_cos_pos = max(max_cos_pos, mix(-1.0, h, falloff));
         }
@@ -169,7 +173,7 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
         if (dist2 < max_r2 && dot(delta, normal) > bias) {
           let inv_dist = inverseSqrt(dist2);
           let dist = dist2 * inv_dist;
-          let falloff = smoothstep(radius, radius * 0.35, dist);
+          let falloff = 1.0 - smoothstep(radius * 0.35, radius, dist);
           let h = dot(delta, view_dir) * inv_dist;
           max_cos_neg = max(max_cos_neg, mix(-1.0, h, falloff));
         }
@@ -182,9 +186,16 @@ fn sample_jitter(pixel: vec2u) -> vec2f {
     let theta1 = clamp(-acos(clamp(max_cos_neg, -1.0, 1.0)), h_lo, h_hi);
     let full_slice = max(cos_gamma + gamma * sin_gamma, 1e-4);
     let slice_vis = clamp((gtao_arc_cs(theta1, gamma, cos_gamma, sin_gamma) + gtao_arc_cs(theta2, gamma, cos_gamma, sin_gamma)) / full_slice, 0.0, 1.0);
+    darkest = min(darkest, slice_vis);
     visibility += slice_vis;
   }
 
-  let ao = clamp(visibility / f32(slices), 0.0, 1.0);
-  return vec4f(pow(ao, occlusion.settings.y));
+  // A lone horizon hit on a subpixel occluder can switch sides on
+  // consecutive frames. Limit its contrast relative to the other slices.
+  let others = (visibility - darkest) / f32(slices - 1);
+  let bounded = max(darkest, others - 0.22);
+  let ao = clamp((visibility + bounded - darkest) / f32(slices), 0.0, 1.0);
+  // Fade under-resolved contacts towards ambient light without
+  // weakening nearby creases or spending more rays on a tiny silhouette.
+  return vec4f(mix(1.0, pow(ao, occlusion.settings.y), mix(0.45, 1.0, support)));
 }

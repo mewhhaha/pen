@@ -142,6 +142,7 @@ struct RtCompUniform {
     let base_h = vec2i(floor(f_coord));
     let frac = clamp(f_coord - vec2f(base_h), vec2f(0.0), vec2f(1.0));
     var s_sum = vec4f(0.0);
+    var ao_weight = 0.0;
     var r_sum = vec3f(0.0);
     var g_sum = vec3f(0.0);
     var d_sum = vec3f(0.0);
@@ -168,7 +169,13 @@ struct RtCompUniform {
         let rel_dz = abs(m_d - m_dh) / max(max(m_d, m_dh), 1e-5);
         let dw = 1.0 / (1.0 + rel_dz * rel_dz * 4000.0);
         let w = bw * dw + 1e-5;
-        s_sum += textureLoad(sao_tex, hp, 0) * w;
+        // A thin foreground object can fall between all four half-resolution
+        // samples. Normalizing tiny weights would give the background full
+        // influence. Reconstruct contact shading only from nearby depths.
+        let sample_sao = textureLoad(sao_tex, hp, 0);
+        let contact = bw * (1.0 - smoothstep(0.006, 0.024, rel_dz));
+        ao_weight += contact;
+        s_sum += sample_sao * vec4f(w, contact, w, w);
         if (cfg.refl_weight > 0.0) {
           r_sum += max(textureLoad(refl_tex, hp, 0).rgb, vec3f(0.0)) * w;
         }
@@ -183,6 +190,7 @@ struct RtCompUniform {
     }
     let inv_w = 1.0 / max(w_sum, 1e-5);
     sao = s_sum * inv_w;
+    sao.g = mix(1.0, s_sum.g / max(ao_weight, 1e-5), smoothstep(0.0, 0.22, ao_weight));
     refl = r_sum * inv_w;
     gi = g_sum * inv_w;
     di = d_sum * inv_w;

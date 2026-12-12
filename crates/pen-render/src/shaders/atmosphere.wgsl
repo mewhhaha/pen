@@ -108,13 +108,11 @@ fn occlusion(pixel: vec2f, point: vec3f, direction: vec3f, camera: vec3f) -> f32
   let ao_pos = pixel / scale;
   let center = vec2i(floor(ao_pos));
   let cam_dist = length(point - camera);
-  let sigma_z = max(0.05, cam_dist * 0.01);
+  let sigma_z = max(0.05, cam_dist * 0.004);
   let inv_two_sigma2 = 0.5 / (sigma_z * sigma_z);
 
   var sum = 0.0;
   var weight_sum = 0.0;
-  var best_dz = 1e30;
-  var best_ao = 1.0;
   for (var dy = -1; dy <= 1; dy++) {
     for (var dx = -1; dx <= 1; dx++) {
       let coord = clamp(center + vec2i(dx, dy), vec2i(0), ao_last);
@@ -126,22 +124,19 @@ fn occlusion(pixel: vec2f, point: vec3f, direction: vec3f, camera: vec3f) -> f32
       let sample_ao = textureLoad(occlusion_map, coord, 0).r;
       let sample_point = unproject(vec2f(src_texel) + vec2f(0.5), depth);
       let dz = abs(dot(sample_point - point, direction));
-      if (dz < best_dz) {
-        best_dz = dz;
-        best_ao = sample_ao;
-      }
-      let d_ao = (vec2f(coord) + vec2f(0.5)) - ao_pos;
-      let w_spatial = exp(-dot(d_ao, d_ao) * 0.85);
+      // Weight the texel actually sampled. A half-res tap sits at the
+      // centre of a full pixel, not at the corner between four pixels.
+      let d_ao = (vec2f(src_texel) + 0.5 - pixel) / scale;
+      let w_spatial = exp(-dot(d_ao, d_ao) * 0.72);
       let w_depth = exp(-(dz * dz) * inv_two_sigma2);
       let w = w_spatial * w_depth;
       sum += sample_ao * w;
       weight_sum += w;
     }
   }
-  if (weight_sum > 1e-4) {
-    return sum / weight_sum;
-  }
-  return select(1.0, best_ao, best_dz < sigma_z * 3.0);
+  // At silhouettes there may be no sample on the visible surface.
+  // Fade low support instead of amplifying one unrelated dark texel.
+  return mix(1.0, sum / max(weight_sum, 1e-5), smoothstep(0.0, 1.25, weight_sum));
 }
 
 fn unproject(pixel: vec2f, depth: f32) -> vec3f {

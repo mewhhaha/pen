@@ -28,6 +28,8 @@ pub enum Update {
     Build(GuestModule, Catalog),
     /// Asset keys whose files changed.
     Assets(Vec<String>),
+    /// A one-shot game capture requested in the local build directory.
+    Shot(PathBuf),
 }
 
 pub struct Dev {
@@ -113,6 +115,7 @@ impl Dev {
     /// What changed since the last call, once the files have settled.
     pub fn poll(&mut self, engine: &wasmtime::Engine) -> Vec<Update> {
         let now = Instant::now();
+        let mut updates = Vec::new();
         loop {
             match self.events.try_recv() {
                 Ok(Ok(event)) => {
@@ -122,6 +125,21 @@ impl Dev {
                     for path in &event.paths {
                         if path == &self.wasm {
                             self.wasm_changed = true;
+                        } else if path.parent() == self.wasm.parent()
+                            && path.extension().is_some_and(|ext| ext == "shot")
+                            && path
+                                .file_stem()
+                                .and_then(|stem| stem.to_str())
+                                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                            && path.is_file()
+                            && std::fs::remove_file(path).is_ok()
+                        {
+                            // Claim the request once even if multiple watchers see it. No path
+                            // or command is read from the file and existing captures stay intact.
+                            let png = path.with_extension("png");
+                            if png.symlink_metadata().is_err() {
+                                updates.push(Update::Shot(png));
+                            }
                         } else if let Some(key) = asset_key(&self.assets, path) {
                             self.changed_keys.insert(key);
                             self.assets_changed = Some(now);
@@ -132,7 +150,6 @@ impl Dev {
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
             }
         }
-        let mut updates = Vec::new();
         if self.assets_changed.is_some_and(|at| now - at >= DEBOUNCE) {
             self.assets_changed = None;
             // Files gone again were editors' and tools' temporaries; a

@@ -631,7 +631,8 @@ impl State {
             msaa: samples,
             scale,
             taa: wants_taa,
-            occlusion: frame.quality.occlusion && !traced_bounce,
+            // All active RT tiers supply ambient visibility, even the shadows-only tier.
+            occlusion: frame.quality.occlusion && !rt_active,
             ..frame.quality
         };
         // Translucent surfaces, particles, overlays, 3D debug lines and JFA outlines draw

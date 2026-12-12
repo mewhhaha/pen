@@ -422,6 +422,11 @@ pub struct RenderStats {
     /// Instance bytes and queue writes submitted this frame; unchanged runs stay on the GPU.
     pub instance_upload_bytes: u64,
     pub instance_upload_calls: u32,
+    /// Full culling inputs (including padded views) vs actual host writes.
+    pub cull_input_bytes: u64,
+    pub cull_upload_bytes: u64,
+    /// Fixed GPU slots in the active retained scene.
+    pub resident_instances: u32,
     /// Source bytes passed to field texture writes, queue calls and incoming samples.
     pub field_upload_bytes: u64,
     pub field_upload_calls: u32,

@@ -715,7 +715,7 @@ impl State {
         self.environment.encode(&device, &mut encoder);
         // Evaluate morph targets and cull instanced batches on the GPU before any pass draws them.
         self.morphing.dispatch(&device, &mut encoder, &self.assets);
-        self.culling.dispatch(&mut encoder, &self.timer, &self.instance_buffer, &self.hiz);
+        self.culling.dispatch(&mut encoder, &self.timer, &self.instance_buffer, &self.hiz, &mut stats);
         let redraw = if shadowed {
             let signatures = self.local_signatures(frame, scratch);
             self.plan_local_shadows(&signatures, &mut stats)

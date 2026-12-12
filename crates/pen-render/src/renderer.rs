@@ -934,7 +934,7 @@ pub(crate) struct State {
     // Indirect draw-command outputs populated by continuous meshlet DAG LOD cut culling (two-phase Hi-Z).
     meshlet_dag_outputs: Vec<crate::meshlet_dag::MeshletDagTwoPhaseOutput>,
     instance_data: Vec<f32>,
-    instance_uploads: instance_upload::Uploads,
+    instance_uploads: instance_upload::Streams,
     retained_gpu: retained::RetainedGpuTable,
     asset_revision: u64,
     checked_retained_epoch: u64,
@@ -1353,7 +1353,7 @@ impl State {
             meshlet_indirect: Vec::new(),
             meshlet_dag_outputs: Vec::new(),
             instance_data: vec![0.0; 20],
-            instance_uploads: instance_upload::Uploads::default(),
+            instance_uploads: instance_upload::Streams::default(),
             retained_gpu: retained::RetainedGpuTable::default(),
             asset_revision: 1,
             checked_retained_epoch: 0,

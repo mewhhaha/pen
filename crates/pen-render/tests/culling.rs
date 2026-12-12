@@ -144,6 +144,36 @@ fn culls_on(device: &wgpu::Device, queue: &wgpu::Queue, gpu: bool) {
     assert!(r < 2 && b < 2 && g > 200, "middle pixel {r} {g} {b}");
 
     assert_eq!(stats.instance_upload_bytes, 0, "an unchanged settled scene needs no instance writes");
+    if gpu {
+        // Reuse a resident block, patch its centre instance, and verify
+        // repeated culls do not accumulate counts from previous dispatches.
+        let mut scene = frame.clone();
+        let mut submit = |frame: &RenderFrame, revision, dirty_slots: &[u32]| {
+            let hint = pen_render::RetainedHint {
+                topology_epoch: 1,
+                revision,
+                range: 0..4,
+                dirty_slots,
+                topology_changed: revision == 1,
+            };
+            renderer.submit_validated_retained(frame, &catalog, &mut target, Some(hint)).unwrap();
+            renderer.stats()
+        };
+        let cold = submit(&scene, 1, &[]);
+        assert_eq!((cold.resident_instances, cold.instance_upload_bytes), (4, 4 * 80));
+        scene.draws[0].transform[12] = 3.0;
+        let edited = submit(&scene, 2, &[0]);
+        assert_eq!(edited.instance_upload_bytes, 80);
+        for _ in 0..4 {
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let quiet = submit(&scene, 2, &[]);
+            assert!(quiet.cull_input_bytes > 0);
+            assert_eq!((quiet.instance_upload_bytes, quiet.cull_upload_bytes), (0, 0));
+        }
+        let [_, green, _, _] = middle(device, queue, &target.0);
+        assert!(green < 2, "resident centre instance must disappear: {green}");
+        assert_eq!(renderer.stats().instances, 1);
+    }
     let mut moved = frame.clone();
     moved.draws[0].transform[12] = 0.9;
     renderer.submit(&moved, &catalog, &mut target).unwrap();

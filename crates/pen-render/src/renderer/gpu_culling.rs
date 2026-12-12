@@ -117,6 +117,45 @@ impl Grown {
     }
 }
 
+/// Mirror of a GPU buffer with a single writer. Upload the smallest contiguous
+/// patch, keeping a stable prefix and suffix (including inactive view planes).
+/// Buffer growth discards all previous words. Shrinking a logical table does
+/// not shrink its allocation, so its unused tail is still valid on the GPU.
+#[derive(Default)]
+struct ResidentWords(Vec<u32>);
+
+impl ResidentWords {
+    fn patch(&mut self, words: &[u32], replaced: bool) -> std::ops::Range<usize> {
+        if replaced {
+            self.0.clear();
+        }
+        let common = words.len().min(self.0.len());
+        let start = if self.0[..common] == words[..common] {
+            common
+        } else {
+            (0..common).find(|&i| self.0[i] != words[i]).unwrap()
+        };
+        let mut end = words.len();
+        if common == end {
+            while end > start && self.0[end - 1] == words[end - 1] {
+                end -= 1;
+            }
+        } else {
+            self.0.resize(end, 0);
+        }
+        self.0[start..end].copy_from_slice(&words[start..end]);
+        start..end
+    }
+
+    fn upload(&mut self, queue: &wgpu::Queue, buffer: &wgpu::Buffer, words: &[u32], replaced: bool) -> u64 {
+        let patch = self.patch(words, replaced);
+        if !patch.is_empty() {
+            queue.write_buffer(buffer, patch.start as u64 * 4, bytemuck::cast_slice(&words[patch.clone()]));
+        }
+        patch.len() as u64 * 4
+    }
+}
+
 pub(crate) struct GpuCulling {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -130,6 +169,10 @@ pub(crate) struct GpuCulling {
     pub from: Option<u32>,
     uniform: wgpu::Buffer,
     batches: Grown,
+    templates: Grown,
+    view_cache: ResidentWords,
+    batch_cache: ResidentWords,
+    template_cache: ResidentWords,
     culled: Grown,
     draws: Grown,
     /// The bind group, the buffers it binds, and the Hi-Z pyramid view ID it bound.
@@ -166,6 +209,10 @@ impl GpuCulling {
             from: Some(GPU_CULLING_FROM),
             uniform: super::uniform_buffer(device, "cull views", (UNIFORM_WORDS * 4) as u64),
             batches: Grown::new("cull batches", storage),
+            templates: Grown::new("indirect templates", wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST),
+            view_cache: ResidentWords::default(),
+            batch_cache: ResidentWords::default(),
+            template_cache: ResidentWords::default(),
             culled: Grown::new("culled instances", wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX),
             draws: Grown::new("culled draws", storage | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_SRC),
             group: None,
@@ -326,6 +373,7 @@ impl GpuCulling {
         timer: &GpuTimer,
         instances: &wgpu::Buffer,
         hiz: &super::hiz::HiZ,
+        stats: &mut crate::RenderStats,
     ) {
         let Some(pipeline) = &self.pipeline else { return };
         if self.batch_count == 0 || self.total_instances == 0 {
@@ -362,11 +410,25 @@ impl GpuCulling {
         for (dst, lane) in uniform[32..].iter_mut().zip(self.views.planes().flatten()) {
             *dst = lane.to_bits();
         }
-        self.queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&uniform));
-        let batches = self.batches.at_least(device, (self.batch_words.len() * 4) as u64).clone();
-        self.queue.write_buffer(&batches, 0, bytemuck::cast_slice(&self.batch_words));
-        let draws = self.draws.at_least(device, (self.draw_words.len() * 4) as u64).clone();
-        self.queue.write_buffer(&draws, 0, bytemuck::cast_slice(&self.draw_words));
+        let batch_bytes = (self.batch_words.len() * 4) as u64;
+        let draw_bytes = (self.draw_words.len() * 4) as u64;
+        stats.cull_input_bytes += uniform.len() as u64 * 4 + batch_bytes + draw_bytes;
+        // Only active planes are indexed. Camera movement should not resend
+        // batch topology, LODs or indirect draw arguments.
+        let active = 32 + self.views.count() * 24;
+        stats.cull_upload_bytes += self.view_cache.upload(&self.queue, &self.uniform, &uniform[..active], false);
+        let replace = self.batches.buffer.as_ref().is_none_or(|b| b.size() < batch_bytes);
+        let batches = self.batches.at_least(device, batch_bytes).clone();
+        stats.cull_upload_bytes += self.batch_cache.upload(&self.queue, &batches, &self.batch_words, replace);
+
+        // Culling atomically increments the live instance counts. Restore
+        // them from immutable resident templates before every dispatch,
+        // even on an unchanged frame or after a camera switch.
+        let replace = self.templates.buffer.as_ref().is_none_or(|b| b.size() < draw_bytes);
+        let templates = self.templates.at_least(device, draw_bytes);
+        stats.cull_upload_bytes += self.template_cache.upload(&self.queue, templates, &self.draw_words, replace);
+        let draws = self.draws.at_least(device, draw_bytes).clone();
+        encoder.copy_buffer_to_buffer(templates, 0, &draws, 0, draw_bytes);
         let culled = self.culled.at_least(device, u64::from(self.out) * INSTANCE_BYTES).clone();
         // The batches' instances lie first in the buffer, within what a
         // storage buffer binds (`add`).
@@ -530,6 +592,28 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_words_survive_shorter_views_changes_and_reallocation() {
+        let mut cache = ResidentWords::default();
+        let mut gpu = [u32::MAX; 8];
+        for (words, replaced, range) in [
+            (&[0, 3, 5, 0][..], true, 0..4),
+            (&[0, 3], false, 2..2),
+            (&[0, 7, 5, 0], false, 1..2),
+            (&[0, 7, 5, 0], false, 4..4),
+            (&[0, 7, 5, 0, 1], false, 4..5),
+            (&[0, 7, 5, 0, 1, 0], true, 0..6),
+        ] {
+            if replaced {
+                gpu.fill(u32::MAX);
+            }
+            let patch = cache.patch(words, replaced);
+            assert_eq!(patch, range);
+            gpu[patch.clone()].copy_from_slice(&words[patch]);
+            assert_eq!(&gpu[..words.len()], words);
+        }
+    }
 
     #[test]
     fn readbacks_count_what_each_view_kept() {

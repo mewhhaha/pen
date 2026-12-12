@@ -73,6 +73,63 @@ impl Uploads {
     }
 }
 
+/// Live ranges on either side of the alignment gap. The CPU stream can
+/// move when a GPU batch grows or disappears. Always visit both streams,
+/// even when empty, so reusing a formerly occupied span cannot expose stale data.
+#[derive(Default)]
+pub(super) struct Streams {
+    gpu: Stream,
+    cpu: Stream,
+}
+
+#[derive(Default)]
+struct Stream {
+    first: usize,
+    uploads: Uploads,
+}
+
+impl Stream {
+    fn changed(&mut self, data: &[f32], slots: Range<usize>) -> &[Range<usize>] {
+        if self.first != slots.start {
+            self.first = slots.start;
+            self.uploads.invalidate();
+        }
+        let base = slots.start * LANES;
+        self.uploads.changed(&data[base..slots.end * LANES]);
+        for range in &mut self.uploads.ranges {
+            range.start += base;
+            range.end += base;
+        }
+        &self.uploads.ranges
+    }
+}
+
+impl Streams {
+    pub(super) fn invalidate(&mut self) {
+        self.gpu.uploads.invalidate();
+        self.cpu.uploads.invalidate();
+    }
+
+    pub(super) fn write(
+        &mut self,
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        data: &[f32],
+        gpu: Range<usize>,
+        cpu: Range<usize>,
+        stats: &mut crate::RenderStats,
+    ) {
+        debug_assert!(gpu.end <= cpu.start);
+        for (stream, slots) in [(&mut self.gpu, gpu), (&mut self.cpu, cpu)] {
+            for range in stream.changed(data, slots) {
+                queue.write_buffer(buffer, range.start as u64 * 4, bytemuck::cast_slice(&data[range.clone()]));
+                stats.instance_upload_bytes += range.len() as u64 * 4;
+                stats.instance_upload_calls += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +144,26 @@ mod tests {
         }
         assert_eq!(&gpu[..], words);
         (ranges.len(), bytes)
+    }
+
+    #[test]
+    fn streams_skip_alignment_and_republish_slots_reused_by_another_stream() {
+        let mut streams = Streams::default();
+        let data = vec![1.0; LANES * 520];
+        let mut gpu = vec![0.0; data.len()];
+        for (first, last, expected) in [(0, 3, 5), (0, 3, 0), (0, 0, 2), (0, 3, 5), (1, 3, 2)] {
+            let cpu = if last == 0 { 0 } else { 512 };
+            let mut written = 0;
+            for (stream, slots, value) in [(&mut streams.gpu, first..last, 1.0), (&mut streams.cpu, cpu..cpu + 2, 2.0)]
+            {
+                for patch in stream.changed(&data, slots.clone()) {
+                    gpu[patch.clone()].fill(value);
+                    written += patch.len();
+                }
+                assert!(gpu[slots.start * LANES..slots.end * LANES].iter().all(|v| *v == value));
+            }
+            assert_eq!(written, expected * LANES);
+        }
     }
 
     #[test]

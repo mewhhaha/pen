@@ -5,6 +5,10 @@
 Use `PEN_GPU_TIMES=1` for current draw counts and the latest asynchronously
 read GPU pass times on timestamp-capable devices. Samples can repeat.
 Leave it unset for frame pacing measurements since timestamps limit overlap.
+The same output includes fixed GPU instance slots (resident), full culling
+input bytes (cull_input) and host writes (cull_upload). Batch data, active
+view planes and indirect draw templates persist between dispatches. Instance
+uploads exclude the padding between GPU and CPU batches.
 Retained GPU slots now survive changes to the immediate prefix. Small
 batches can include both immediate and retained draws. DDGI shares wrapped
 grid coordinates across each pixel's eight probe samples.

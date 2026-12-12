@@ -541,6 +541,7 @@ impl State {
                 instance_count += batch.count;
             }
         }
+        let dynamic_gpu = gpu_reserved as usize..instance_count as usize;
         let dyn_gpu_end =
             if instance_count > gpu_reserved { instance_count.next_multiple_of(512) } else { gpu_reserved };
         instance_count = dyn_gpu_end;
@@ -623,7 +624,6 @@ impl State {
                 stats.instance_upload_calls += 1;
             }
             self.retained_gpu.uploaded = true;
-            self.instance_uploads.invalidate();
         } else if hint.revision != self.retained_gpu.last_revision {
             self.retained_gpu.dirty_gpu_slots.clear();
             for &r in hint.dirty_slots {
@@ -691,22 +691,15 @@ impl State {
             write_dynamic(index, draw, scratch, &mut self.instance_data);
         }
 
-        // Diff & upload only the dynamic tail [gpu_reserved .. total_instances).
-        let dyn_start_f = gpu_reserved as usize * 20;
-        let dyn_end_f = total_instances * 20;
-        if dyn_end_f > dyn_start_f {
-            let dyn_slice = &self.instance_data[dyn_start_f..dyn_end_f];
-            let base_bytes = u64::from(gpu_reserved) * 80;
-            for upload_range in self.instance_uploads.changed(dyn_slice) {
-                self.queue.write_buffer(
-                    &self.instance_buffer,
-                    base_bytes + upload_range.start as u64 * 4,
-                    bytemuck::cast_slice(&dyn_slice[upload_range.clone()]),
-                );
-                stats.instance_upload_bytes += upload_range.len() as u64 * 4;
-                stats.instance_upload_calls += 1;
-            }
-        }
+        stats.resident_instances = gpu_used;
+        self.instance_uploads.write(
+            &self.queue,
+            &self.instance_buffer,
+            &self.instance_data,
+            dynamic_gpu,
+            dyn_gpu_end as usize..total_instances,
+            stats,
+        );
 
         // Build draw items: solo draws (only immediate + non-GPU retained), batches, solids, insets.
         let push_alone = |index: usize, draw: &Draw, scratch: &mut Scratch| {
@@ -845,7 +838,6 @@ impl State {
         // Standard full-frame path (non-retained scenes, secondary cameras, or fallback).
         if self.retained_gpu.gpu_reserved > 0 {
             self.retained_gpu.invalidate_all();
-            self.instance_uploads.invalidate();
         } else {
             self.retained_gpu.uploaded = false;
         }
@@ -896,6 +888,7 @@ impl State {
         } else if self.gpu_instance_base > instance_count + 2048 {
             self.gpu_instance_base = instance_count.next_multiple_of(512);
         }
+        let dynamic_gpu = 0..instance_count as usize;
         instance_count = self.gpu_instance_base;
         // The rest cull here, but posed draws: their joints move their
         // vertices past their mesh's bounds, so every view they may be in
@@ -1015,18 +1008,14 @@ impl State {
                 });
             }
         }
-        if instance_count > 0 {
-            let current = &self.instance_data[..instance_count * 20];
-            for range in self.instance_uploads.changed(current) {
-                self.queue.write_buffer(
-                    &self.instance_buffer,
-                    range.start as u64 * 4,
-                    bytemuck::cast_slice(&current[range.clone()]),
-                );
-                stats.instance_upload_bytes += range.len() as u64 * 4;
-                stats.instance_upload_calls += 1;
-            }
-        }
+        self.instance_uploads.write(
+            &self.queue,
+            &self.instance_buffer,
+            &self.instance_data,
+            dynamic_gpu,
+            self.gpu_instance_base as usize..instance_count,
+            stats,
+        );
         self.grow_draw_uniforms(scratch.items.len())?;
         Ok(())
     }

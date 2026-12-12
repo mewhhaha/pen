@@ -559,10 +559,7 @@ func append_render_streams (packet: types.RenderHeader) -> collections -> projec
     encoded := @storage.push self (U32.to_f32 (field.z))
     encoded := @storage.push self (U32.to_f32 (field.columns))
     encoded := @storage.push self (U32.to_f32 (field.rows))
-    let count: U32 = field.values.length
-    for i in 0 .. count:
-      let item = field.values.at i
-      encoded := @storage.push self item
+    encoded := self.extend_view field.values
   encoded[start + 158] := U32.to_f32 ((encoded.length - fields_start))
   let ui_start = encoded.length
   for i in 0 .. ui_count:
@@ -592,10 +589,7 @@ func append_render_streams (packet: types.RenderHeader) -> collections -> projec
     encoded := @storage.push self (U32.to_f32 (ui.text_length))
     encoded := @storage.push self (U32.to_f32 (ui.name_length))
     encoded := @storage.push self (U32.to_f32 (ui.description_length))
-    let count: U32 = ui.text.length
-    for i in 0 .. count:
-      let item = ui.text.at i
-      encoded := @storage.push self item
+    encoded := self.extend_view ui.text
   encoded[start + 160] := U32.to_f32 ((encoded.length - ui_start))
   let services_start = encoded.length
   for i in 0 .. services_count:
@@ -609,10 +603,7 @@ func append_render_streams (packet: types.RenderHeader) -> collections -> projec
     encoded := @storage.push self (service.c)
     encoded := @storage.push self (service.d)
     encoded := @storage.push self (U32.to_f32 (service.value_count))
-    let count: U32 = service.values.length
-    for i in 0 .. count:
-      let item = service.values.at i
-      encoded := @storage.push self item
+    encoded := self.extend_view service.values
   encoded[start + 162] := U32.to_f32 ((encoded.length - services_start))
   for i in 0 .. buses_count:
     let source = collections.buses[i]

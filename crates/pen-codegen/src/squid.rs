@@ -413,16 +413,16 @@ fn render_views(model: &Model) -> Vec<String> {
             } else {
                 append_fields(&mut out, &section.head, &row, indent);
                 let rest = s(&section.section["record"]["rest"]["name"]);
-                out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
-                if section.item.is_some() {
-                    out.push(format!("{indent}encoded := @storage.push self (U32.to_f32 count)"));
-                }
-                out.push(format!("{indent}for i in 0 .. count:"));
-                out.push(format!("{indent}  let item = {row}.{rest}.at i"));
                 if let Some(layout) = &section.item {
+                    out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
+                    out.push(format!("{indent}encoded := @storage.push self (U32.to_f32 count)"));
+                    out.push(format!("{indent}for i in 0 .. count:"));
+                    out.push(format!("{indent}  let item = {row}.{rest}.at i"));
                     append_fields(&mut out, &layout.fields, "item", &format!("{indent}  "));
                 } else {
-                    out.push(format!("{indent}  encoded := @storage.push self item"));
+                    // Scalar tails are already wire lanes. Let Squid specialize the
+                    // borrowed append without staging rows.
+                    out.push(format!("{indent}encoded := self.extend_view {row}.{rest}"));
                 }
             }
         }

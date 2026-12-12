@@ -11,6 +11,21 @@ separate from fully optimized builds. The x64 release binary
 matched all 1,200 tutorial input and output packet hashes for Gdev Wasm
 `1112cfcb755f908bcc7827d663cc96642286e755cabc981c9e8e35ff1b734e45`.
 
+For opt-in online optimization on Linux x64, build the `wtime_tier` cdylib
+example in the Wtime AOT host checkout and point `PEN_WTIME_AOT_TIER_LIB`
+at the trusted `libwtime_tier.so`. Set `PEN_WTIME_AOT_TIER_TRACE=1` to see
+promotions during a long-lived game call. Omit the baseline and prebuilt
+library overrides. This mode compiles in process on every module load.
+Unsupported modules use the regular compiler. Keep the cached compiler
+as the default for warm loads and steady-state speed.
+
+Pen binary `52fcf4431a101fb38774fdb46bd750f7fc02759cec0a7e944446ef8962f6f0b3`
+with tier library `91139a0c002993a161f9eb42722b15d6b6bd8ea327332b2a2f8d95f9b2642071`
+promoted 832 functions in the tutorial above. All 1,200 input and frame
+packet hashes matched the ordinary compiler. Repeating with Gdev Wasm
+`0f2fa2693482a2d18f3a9f074119640f8c46a8f187bcb56b0a0ba0916adbbd49`
+matched again with 826 promotions.
+
 Native ABI 8 guests importing `squid:par::dispatch` use Wasmtime, including
 precompiled packages. The AOT adapter does not wire up that worker entry point.
 Independent pure `<~` expressions can run on a reusable pool of isolated

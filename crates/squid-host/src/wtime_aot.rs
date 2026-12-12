@@ -16,6 +16,8 @@ mod cache;
 #[cfg(all(test, feature = "compiler"))]
 mod tests;
 #[cfg(feature = "compiler")]
+mod tier;
+#[cfg(feature = "compiler")]
 mod toolchain;
 
 #[cfg(all(feature = "compiler", unix))]
@@ -39,12 +41,11 @@ use pen_runtime::abi::{CallbackType, GuestAbi, GuestFunction, Parameter, ValueTy
 use pen_runtime::memory_image::{Captured, MemoryImage, PAGE};
 use wasmtime::Val;
 
-#[cfg(feature = "compiler")]
-use crate::HOST_MODULE;
 use crate::{
-    Active, Argument, GuestImage, LEFT_FAILING, LEFT_NORMALLY, Limits, OWNERSHIP_ENTER, OWNERSHIP_LEAVE, Probe,
-    TEARDOWN, TOKENS, Value, array_range,
+    Active, Argument, GuestImage, LEFT_FAILING, LEFT_NORMALLY, Limits, Probe, TEARDOWN, TOKENS, Value, array_range,
 };
+#[cfg(feature = "compiler")]
+use crate::{HOST_MODULE, OWNERSHIP_ENTER, OWNERSHIP_LEAVE};
 
 #[cfg(feature = "compiler")]
 fn parse_env_bool(name: &str) -> Option<bool> {
@@ -154,8 +155,12 @@ pub fn preferred_for_run() -> bool {
     if std::env::var("PEN_WTIME_AOT_SO").ok().is_some_and(|v| !v.is_empty()) {
         return true;
     }
-    resolve_wtime_aot_bin().is_some()
+    std::env::var_os("PEN_WTIME_AOT_TIER_LIB").is_some_and(|v| !v.is_empty()) || resolve_wtime_aot_bin().is_some()
 }
+
+// These hooks go through call_export by name, unlike the dedicated arena functions.
+const AOT_ENTER: &str = "wtime:ownership_enter";
+const AOT_LEAVE: &str = "wtime:ownership_leave";
 
 type HostFn = unsafe extern "C" fn(*mut c_void, *mut c_void, u32, u64, u64, *mut u64) -> i32;
 
@@ -196,6 +201,8 @@ struct AotSymbols {
 struct AotLibrary {
     // Keep the loaded shared object alive for as long as any symbols or instances exist.
     _lib: Library,
+    #[cfg(feature = "compiler")]
+    tier: Option<tier::Module>,
     syms: AotSymbols,
     imports: Vec<CallbackType>,
     counter_names: Vec<String>,
@@ -591,7 +598,7 @@ impl AotModule {
         ensure!(abi.tasks.is_none(), "wtime-aot experimental backend does not support legacy tasks");
         abi.check_hostable()?;
         let validated = validate_aot_wasm(wasm, abi)?;
-        let lib = cache::load_verified_so(wasm, cache)?;
+        let (lib, tier) = tier::load(wasm, cache)?;
         let abi_version: FnAbiVersion = *unsafe { lib.get(b"wtime_aot_abi_version\0")? };
         let version = unsafe { abi_version() };
         ensure!(version == 1, "unsupported wtime-aot squid ABI version {version}");
@@ -655,6 +662,7 @@ impl AotModule {
             Self {
                 lib: Arc::new(AotLibrary {
                     _lib: lib,
+                    tier,
                     syms,
                     imports,
                     counter_names: validated.counter_names,
@@ -673,6 +681,8 @@ struct SendPtr(*mut c_void);
 unsafe impl Send for SendPtr {}
 
 struct AotHostState {
+    #[cfg(feature = "compiler")]
+    tier: Option<tier::Session>,
     lib: Arc<AotLibrary>,
     active: Option<Active>,
     memory: Option<Arc<AtomicUsize>>,
@@ -845,6 +855,12 @@ fn invoke_aot_import(
     let (signature, lib, uses_arrays, memory_gauge, probe, mut spare, mut callback) = {
         let mut state =
             host_box.state.try_lock().map_err(|_| anyhow!("reentrant_call: host state lock unexpectedly contended"))?;
+        #[cfg(feature = "compiler")]
+        if let Some(session) = &mut state.tier {
+            // SAFETY: all guest frames are suspended on this thread. Release
+            // the borrow before the callback or active allocator can reenter.
+            unsafe { session.tick() };
+        }
         let signature =
             *state.lib.imports.get(import_idx as usize).ok_or_else(|| anyhow!("unknown import index {import_idx}"))?;
         let expected = match &state.active {
@@ -1063,6 +1079,8 @@ impl AotGuest {
         };
         let host_ptr = Box::into_raw(Box::new(AotHostBox {
             state: Mutex::new(AotHostState {
+                #[cfg(feature = "compiler")]
+                tier: None,
                 lib: module.lib.clone(),
                 active: None,
                 memory: None,
@@ -1102,6 +1120,15 @@ impl AotGuest {
                 unsafe { (module.lib.syms.drop)(handle) };
                 unsafe { drop(Box::from_raw(host_ptr)) };
                 bail!("memory_limit: guest initial memory ({n} B) exceeds limit ({} B)", lim.memory);
+            }
+        }
+        #[cfg(feature = "compiler")]
+        if let Some(tier) = &module.lib.tier {
+            // SAFETY: the fresh handle was instantiated from this exact module.
+            // Start has returned. No callback can run until the next invocation.
+            unsafe {
+                (*host_ptr).state.get_mut().unwrap_or_else(|e| e.into_inner()).tier =
+                    Some(tier.attach(handle, module.lib.syms.call_export));
             }
         }
         Ok(Self {
@@ -1404,6 +1431,15 @@ impl AotGuest {
             )
         };
         self.maybe_resume_panic();
+        #[cfg(feature = "compiler")]
+        if rc == 0 && self.lib.tier.is_some() {
+            self.with_host_mut(|state| {
+                if let Some(session) = &mut state.tier {
+                    // SAFETY: the top-level call has returned on the owner thread.
+                    unsafe { session.tick() };
+                }
+            });
+        }
         match rc {
             0 => Ok(res_out),
             2 => {
@@ -1463,7 +1499,7 @@ impl AotGuest {
         let name = &function.name;
         self.clear_pending();
         if self.abi.ownership {
-            self.call_export_raw(OWNERSHIP_ENTER, 0)?;
+            self.call_export_raw(AOT_ENTER, 0)?;
             self.entered = true;
         }
         if self.abi.uses_arrays() {
@@ -1562,7 +1598,7 @@ impl AotGuest {
         self.with_host_mut(|host| host.active = None);
         let mut left = Ok(());
         if std::mem::take(&mut self.entered) && self.abi.ownership {
-            left = self.call_export_raw(OWNERSHIP_LEAVE, u64::from(outcome.cast_unsigned())).map(|_| ());
+            left = self.call_export_raw(AOT_LEAVE, u64::from(outcome.cast_unsigned())).map(|_| ());
         }
         let invocation = if self.abi.invocation_finish {
             self.last_reclaimed_owners = None;
@@ -1607,7 +1643,7 @@ impl AotGuest {
         self.clear_pending();
         let mut left = Ok(());
         if self.abi.ownership {
-            left = self.call_export_raw(OWNERSHIP_LEAVE, u64::from(TEARDOWN.cast_unsigned())).map(|_| ());
+            left = self.call_export_raw(AOT_LEAVE, u64::from(TEARDOWN.cast_unsigned())).map(|_| ());
             if self.abi.uses_arrays() {
                 let reset = self.call_reset();
                 left?;

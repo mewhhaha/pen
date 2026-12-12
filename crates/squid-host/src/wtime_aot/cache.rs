@@ -1091,7 +1091,7 @@ pub(super) fn try_load_warm_verified_so(
 /// `squid:finish_invocation`, `squid:ownership_enter`, `squid:ownership_leave`,
 /// `squid:host/1`) to the `wtime:*` spellings expected by the pinned external
 /// `wtime-aot v0.10.0` binary (`--cdylib`), leaving all other exports/sections intact.
-fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
     use wasm_encoder::reencode::{Reencode, RoundtripReencoder};
     use wasm_encoder::{ExportKind, ExportSection, ImportSection, Module, RawSection};
     use wasmparser::{ExternalKind, Parser, Payload};
@@ -1120,8 +1120,8 @@ fn adapt_wasm_for_wtime_aot(wasm: &[u8]) -> Result<Vec<u8>> {
                         "squid:allocate" => "wtime:allocate",
                         "squid:reset" => "wtime:reset",
                         "squid:finish_invocation" => "wtime:finish_invocation",
-                        "squid:ownership_enter" => "wtime:ownership_enter",
-                        "squid:ownership_leave" => "wtime:ownership_leave",
+                        super::OWNERSHIP_ENTER => super::AOT_ENTER,
+                        super::OWNERSHIP_LEAVE => super::AOT_LEAVE,
                         other => other,
                     };
                     let kind = match exp.kind {

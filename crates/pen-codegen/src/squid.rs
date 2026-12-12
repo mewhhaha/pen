@@ -293,7 +293,10 @@ fn render_views(model: &Model) -> Vec<String> {
         "  encoded := @storage.truncate self 0".into(),
         "  return append_render_views packet collections project context encoded".into(),
         "func append_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
+        "  return append_render_streams packet collections project context %[] %[] %[] (own encoded)".into(),
+        "func append_render_streams (packet: types.RenderHeader) -> collections -> project -> context -> (extra_draws: %[d]) -> (extra_sounds: %[s]) -> (extra_voices: %[v]) -> (encoded: own #[F32]) =>".into(),
         "  let start = encoded.length".into()];
+    let streamed = |name: &str| matches!(name, "draws" | "sounds" | "voices");
     for section in &model.sections {
         if kind(&section.section) != "trailing" && section.owner.is_none() {
             let name = s(&section.section["name"]);
@@ -312,6 +315,8 @@ fn render_views(model: &Model) -> Vec<String> {
                 let value = if dynamic {
                     patches.insert(name, (entry.laid.offset, s(&field["of"])));
                     "0.0".into()
+                } else if streamed(name) {
+                    format!("U32.to_f32 ({name}_count + extra_{name}.length)")
                 } else {
                     format!("U32.to_f32 {name}_count")
                 };
@@ -335,11 +340,17 @@ fn render_views(model: &Model) -> Vec<String> {
             for owner in owners {
                 let section = model.section(&owner.section);
                 let indent = view_rows(&mut out, section);
-                out.push(format!("{indent}encoded := project.append_extra context source (own self)"));
+                let append = format!("{indent}encoded := project.append_extra context source (own self)");
+                out.push(append.clone());
+                if streamed(&owner.section) {
+                    out.push(format!("  for source in extra_{}:", owner.section));
+                    out.push(append);
+                }
             }
             continue;
         }
         let indent = view_rows(&mut out, section);
+        let row_start = out.len();
         if kind(&section.section) == "lanes" {
             out.push(format!("{indent}encoded := @storage.push self source"));
         } else if name == "draws" || name == "inset_draws" {
@@ -414,6 +425,12 @@ fn render_views(model: &Model) -> Vec<String> {
                     out.push(format!("{indent}  encoded := @storage.push self item"));
                 }
             }
+        }
+        // Preserve the schema projection and row order for both storage types.
+        if streamed(name) {
+            let row = row_start..out.len();
+            out.push(format!("  for source in extra_{name}:"));
+            out.extend_from_within(row);
         }
         if let Some((offset, unit)) = patches.get(name) {
             let mut size = format!("(encoded.length - {name}_start)");

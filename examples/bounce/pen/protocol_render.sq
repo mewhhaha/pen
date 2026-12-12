@@ -10,6 +10,8 @@ func encode_render_views (packet: types.RenderHeader) -> collections -> project 
   encoded := @storage.truncate self 0
   return append_render_views packet collections project context encoded
 func append_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>
+  return append_render_streams packet collections project context %[] %[] %[] (own encoded)
+func append_render_streams (packet: types.RenderHeader) -> collections -> project -> context -> (extra_draws: %[d]) -> (extra_sounds: %[s]) -> (extra_voices: %[v]) -> (encoded: own #[F32]) =>
   let start = encoded.length
   let state_count: U32 = collections.state.length
   let draws_count: U32 = collections.draws.length
@@ -49,11 +51,11 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
   encoded := @storage.push self (protocol.packet_magic)
   encoded := @storage.push self (U32.to_f32 packet.schema)
   encoded := @storage.push self (0.0)
-  encoded := @storage.push self (U32.to_f32 draws_count)
+  encoded := @storage.push self (U32.to_f32 (draws_count + extra_draws.length))
   encoded := @storage.push self (U32.to_f32 solids_count)
   encoded := @storage.push self (0.0)
   encoded := @storage.push self (U32.to_f32 decals_count)
-  encoded := @storage.push self (U32.to_f32 sounds_count)
+  encoded := @storage.push self (U32.to_f32 (sounds_count + extra_sounds.length))
   encoded := @storage.push self (U32.to_f32 sprites_count)
   encoded := @storage.push self (U32.to_f32 insets_count)
   encoded := @storage.push self (0.0)
@@ -213,7 +215,7 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
   encoded := @storage.push self (U32.to_f32 services_count)
   encoded := @storage.push self (0.0)
   encoded := @storage.push self (U32.to_f32 buses_count)
-  encoded := @storage.push self (U32.to_f32 voices_count)
+  encoded := @storage.push self (U32.to_f32 (voices_count + extra_voices.length))
   encoded := @storage.push self (U32.to_f32 poses_count)
   encoded := @storage.push self (U32.to_f32 emitters_count)
   encoded := @storage.push self (lanes.bit packet.quality.taa)
@@ -349,6 +351,34 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
     encoded := @storage.push self (p2)
     encoded := @storage.push self (p3)
     encoded := @storage.push self (U32.to_f32 (project.extra_count context source))
+  for source in extra_draws:
+    let (mesh, material) = project.draw_metadata context source
+    let (m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15) = project.draw_transform context source
+    let (present, p0, p1, p2, p3) = project.draw_parameters context source
+    encoded := @storage.push self (U32.to_f32 mesh)
+    encoded := @storage.push self (U32.to_f32 material)
+    encoded := @storage.push self (m0)
+    encoded := @storage.push self (m1)
+    encoded := @storage.push self (m2)
+    encoded := @storage.push self (m3)
+    encoded := @storage.push self (m4)
+    encoded := @storage.push self (m5)
+    encoded := @storage.push self (m6)
+    encoded := @storage.push self (m7)
+    encoded := @storage.push self (m8)
+    encoded := @storage.push self (m9)
+    encoded := @storage.push self (m10)
+    encoded := @storage.push self (m11)
+    encoded := @storage.push self (m12)
+    encoded := @storage.push self (m13)
+    encoded := @storage.push self (m14)
+    encoded := @storage.push self (m15)
+    encoded := @storage.push self (present)
+    encoded := @storage.push self (p0)
+    encoded := @storage.push self (p1)
+    encoded := @storage.push self (p2)
+    encoded := @storage.push self (p3)
+    encoded := @storage.push self (U32.to_f32 (project.extra_count context source))
   let solids_start = encoded.length
   for i in 0 .. solids_count:
     let source = collections.solids[i]
@@ -387,6 +417,15 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
     encoded := @storage.push self (decal.opacity)
   for i in 0 .. sounds_count:
     let source = collections.sounds[i]
+    let sound: types.Sound = project.sound context source
+    encoded := @storage.push self (U32.to_f32 (sound.clip))
+    encoded := @storage.push self (U32.to_f32 (sound.bus))
+    encoded := @storage.push self (sound.gain)
+    encoded := @storage.push self (sound.pan)
+    encoded := @storage.push self (sound.pitch)
+    encoded := @storage.push self (sound.lowpass)
+    encoded := @storage.push self (sound.reverb)
+  for source in extra_sounds:
     let sound: types.Sound = project.sound context source
     encoded := @storage.push self (U32.to_f32 (sound.clip))
     encoded := @storage.push self (U32.to_f32 (sound.bus))
@@ -590,6 +629,20 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
     encoded := @storage.push self (buse.eq_high_db)
   for i in 0 .. voices_count:
     let source = collections.voices[i]
+    let voice: types.Voice = project.voice context source
+    encoded := @storage.push self (U32.to_f32 (voice.id))
+    encoded := @storage.push self (U32.to_f32 (voice.clip))
+    encoded := @storage.push self (U32.to_f32 (voice.bus))
+    encoded := @storage.push self (voice.gain)
+    encoded := @storage.push self (voice.pan)
+    encoded := @storage.push self (voice.pitch)
+    encoded := @storage.push self (voice.lowpass)
+    encoded := @storage.push self (voice.reverb)
+    encoded := @storage.push self (lanes.bit voice.looping)
+    encoded := @storage.push self (voice.start)
+    encoded := @storage.push self (voice.fade_in)
+    encoded := @storage.push self (voice.fade_out)
+  for source in extra_voices:
     let voice: types.Voice = project.voice context source
     encoded := @storage.push self (U32.to_f32 (voice.id))
     encoded := @storage.push self (U32.to_f32 (voice.clip))
@@ -1064,6 +1117,8 @@ func append_render_views (packet: types.RenderHeader) -> collections -> project 
     encoded := @storage.push self (video_stream.speed)
   for i in 0 .. draws_count:
     let source = collections.draws[i]
+    encoded := project.append_extra context source (own self)
+  for source in extra_draws:
     encoded := project.append_extra context source (own self)
   for parent in 0 .. insets_count:
     let children = project.inset_draws context collections.insets[parent]

@@ -770,31 +770,21 @@ fn sky_reflection_lobe_split(world: vec3f, normal: vec3f, view: vec3f, roughness
   if (sky_light.tint.w < 0.5 && !probes && !traced) {
     return vec3f(0.0);
   }
-  let rough = clamp(roughness, 0.04, 1.0);
-  let fresnel_scale = f0 * split.x + vec3f(f90 * split.y);
-  var screen = vec4f(0.0);
-  if (traced) {
-    screen = screen_reflection(world, normal, view, rough);
-    if (screen.a >= 0.999) {
-      return screen.rgb * fresnel_scale;
-    }
-  }
   let toward = reflect(-view, normal);
+  let rough = clamp(roughness, 0.04, 1.0);
   var radiance = vec3f(0.0);
-  var local_cov = 0.0;
+  if (sky_light.tint.w >= 0.5) {
+    radiance = textureSampleLevel(sky_cube, sky_sampler, toward, rough * sky_light.reflection.x).rgb * sky_light.tint.rgb;
+  }
   if (probes) {
     let local = local_reflection(world, toward, rough);
-    radiance = local.rgb;
-    local_cov = local.a;
-  }
-  if (local_cov < 0.999 && sky_light.tint.w >= 0.5) {
-    let sky_r = textureSampleLevel(sky_cube, sky_sampler, toward, rough * sky_light.reflection.x).rgb * sky_light.tint.rgb;
-    radiance += sky_r * (1.0 - local_cov);
+    radiance = radiance * (1.0 - local.a) + local.rgb;
   }
   if (traced) {
+    let screen = screen_reflection(world, normal, view, rough);
     radiance = mix(radiance, screen.rgb, screen.a);
   }
-  return radiance * fresnel_scale;
+  return radiance * (f0 * split.x + vec3f(f90 * split.y));
 }
 
 fn sky_reflection_lobe(world: vec3f, normal: vec3f, view: vec3f, normal_dot_view: f32, roughness: f32, f0: vec3f, f90: f32) -> vec3f {

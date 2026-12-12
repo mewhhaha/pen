@@ -118,7 +118,10 @@ fn ellipse_distance(point: vec2f, half_size: vec2f) -> f32 {
         }
         hi = max(lo, hi);
         let r1 = r - 1.0;
-        var t = (lo + hi) * 0.5;
+        // The constraint is decreasing and convex. Newton steps from the
+        // lower bound approach the root without crossing it. At a thin tip
+        // the upper bound can be millions of times larger than the root.
+        var t = lo;
         for (var i = 0u; i < 16u; i++) {
             let tr = t + r1;
             let px = n / tr;
@@ -134,7 +137,7 @@ fn ellipse_distance(point: vec2f, half_size: vec2f) -> f32 {
             } else {
                 hi = t;
             }
-            if hi - lo <= max(1e-6 * hi, 1e-7) {
+            if hi - lo <= 1e-6 * hi {
                 break;
             }
             let df_neg = 2.0 * (px * px / tr + py * py / t);

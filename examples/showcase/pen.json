@@ -17,6 +17,7 @@
   "compiler": {
     "plugin": "squid",
     "settings": {
+      "runtimeIndexChecks": true,
       "std": "../../../squid-lang/std",
       "imports": {
         "pen/": "pen/",

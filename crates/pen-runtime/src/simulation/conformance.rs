@@ -5,8 +5,8 @@
 //! registry; the browser host checks it in wasm32
 //! (pen-web's `qualify_services`, which crates/pen-web/tests/services.mjs
 //! runs under node and `just conformance` in headless Chromium).
-use pen_protocol::{GameEvent, ServiceRequest, noise_op, service};
 use crate::services::Services;
+use pen_protocol::{GameEvent, ServiceRequest, noise_op, service};
 
 /// The digest every host's answers to [`requests`] must have.
 pub const EXPECTED: u64 = 0x25b2_9823_ddf7_d625;
@@ -83,8 +83,8 @@ pub fn check<Input>(services: &mut Services<Input>) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use pen_protocol::service_status;
     use crate::services::{Answer, Request, Service};
+    use pen_protocol::service_status;
 
     use super::*;
 

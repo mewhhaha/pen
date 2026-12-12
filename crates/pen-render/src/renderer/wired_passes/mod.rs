@@ -198,7 +198,8 @@ pub(super) struct WiredPasses {
     #[cfg(feature = "render-oit")]
     pub oit_pass: Option<OitPass>,
     #[cfg(feature = "render-oit")]
-    pub oit_pipelines: HashMap<(usize, u64, u32, bool, crate::camera_precision::DepthMode), Option<wgpu::RenderPipeline>>,
+    pub oit_pipelines:
+        HashMap<(usize, u64, u32, bool, crate::camera_precision::DepthMode), Option<wgpu::RenderPipeline>>,
     #[cfg(feature = "render-oit")]
     pub oit_pending: HashMap<
         (usize, u64, u32, bool, crate::camera_precision::DepthMode),

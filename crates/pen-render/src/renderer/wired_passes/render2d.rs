@@ -1092,7 +1092,15 @@ impl State {
         all_base_sdf.extend_from_slice(&ext_base_sdf);
         all_overlay_sdf.extend_from_slice(&ext_overlay_sdf);
 
-        wired.render2d.draw_sdf_layers(device, queue, encoder, viewport, target_view, target_format, [&all_base_sdf[..]]);
+        wired.render2d.draw_sdf_layers(
+            device,
+            queue,
+            encoder,
+            viewport,
+            target_view,
+            target_format,
+            [&all_base_sdf[..]],
+        );
         Ok(all_overlay_sdf)
     }
 
@@ -1129,7 +1137,15 @@ impl State {
         }
         let devtools = std::mem::take(&mut wired.render2d.devtools_sdf_overlay);
         let viewport = [size.0.max(1) as f32, size.1.max(1) as f32];
-        wired.render2d.draw_sdf_layers(device, queue, encoder, viewport, target_view, target_format, [shapes, &devtools]);
+        wired.render2d.draw_sdf_layers(
+            device,
+            queue,
+            encoder,
+            viewport,
+            target_view,
+            target_format,
+            [shapes, &devtools],
+        );
         wired.render2d.devtools_sdf_overlay = devtools;
     }
 }

@@ -385,15 +385,15 @@ fn render_frame_end_to_end_drives_agx_hdri_physical_sky_pbr_decals_polish_and_sp
     let catalog = Catalog {
         meshes: vec!["quad.mesh.json".into()],
         materials: vec![
-            "wall_red.mat.json".into(),             // 0
-            "wall_green.mat.json".into(),           // 1
-            "decal.mat.json".into(),                // 2
-            "lit_plain.mat.json".into(),            // 3
-            "lit_lightmap.mat.json".into(),         // 4
-            "lit_irid.mat.json".into(),             // 5
-            "hud.mat.json".into(),                  // 6
-            "filter.mat.json".into(),               // 7
-            "cookie.mat.json".into(),               // 8
+            "wall_red.mat.json".into(),     // 0
+            "wall_green.mat.json".into(),   // 1
+            "decal.mat.json".into(),        // 2
+            "lit_plain.mat.json".into(),    // 3
+            "lit_lightmap.mat.json".into(), // 4
+            "lit_irid.mat.json".into(),     // 5
+            "hud.mat.json".into(),          // 6
+            "filter.mat.json".into(),       // 7
+            "cookie.mat.json".into(),       // 8
         ],
         sounds: vec![],
     };

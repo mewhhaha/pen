@@ -1751,9 +1751,7 @@ mod tests {
         let skipped =
             parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit","raytrace":false}"#).unwrap();
         assert!(!skipped.raytrace);
-        assert!(
-            parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit","raytrace":"no"}"#).is_err()
-        );
+        assert!(parse_material(br#"{"shader":"s.wgsl","color":[1,1,1,1],"lighting":"lit","raytrace":"no"}"#).is_err());
     }
 
     #[test]

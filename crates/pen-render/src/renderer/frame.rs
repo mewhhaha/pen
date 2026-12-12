@@ -872,8 +872,7 @@ impl State {
         // surfaces, particles or overlays then has its opaque picture misted, and
         // draws those over it in a second pass, with the mist and the opaque
         // picture to read.
-        let has_pbr_decals =
-            !prepared_pbr_decals.is_empty() && crate::deferred_shaders::ready_all(&["decal_pbr.wgsl"]);
+        let has_pbr_decals = !prepared_pbr_decals.is_empty() && crate::deferred_shaders::ready_all(&["decal_pbr.wgsl"]);
         let has_gpu_particles = self.has_active_gpu_particles(frame)
             && crate::deferred_shaders::ready_all(&["gpu_particles_sim.wgsl", "gpu_particles_draw.wgsl"]);
         let layered = !scratch.decals.is_empty() || has_pbr_decals || has_gpu_particles;

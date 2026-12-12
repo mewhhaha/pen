@@ -62,11 +62,9 @@ impl Stream {
             for connection in listener.incoming() {
                 let Ok(connection) = connection else { continue };
                 if active_viewers
-                    .try_update(
-                        std::sync::atomic::Ordering::AcqRel,
-                        std::sync::atomic::Ordering::Acquire,
-                        |n| (n < MAX_VIEWERS).then_some(n + 1),
-                    )
+                    .try_update(std::sync::atomic::Ordering::AcqRel, std::sync::atomic::Ordering::Acquire, |n| {
+                        (n < MAX_VIEWERS).then_some(n + 1)
+                    })
                     .is_err()
                 {
                     drop(connection);

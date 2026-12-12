@@ -457,8 +457,7 @@ impl State {
                 };
                 let view_mask = if spec.casts { scratch.views.all() } else { CAMERA | scratch.capture_bit };
                 let lods = &mesh.lods[..usize::from(spec.lod_levels).min(mesh.lods.len()).max(1)];
-                let Some(added) = self.culling.add(&bounds, lods, spec.persistent_first, spec.count, view_mask)
-                else {
+                let Some(added) = self.culling.add(&bounds, lods, spec.persistent_first, spec.count, view_mask) else {
                     return Ok(false);
                 };
                 Some(added)

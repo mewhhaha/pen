@@ -36,7 +36,10 @@ fn naga_validates_all_builtin_shader_variants() {
         validate(&format!("taa(msaa={samples})"), &crate::taa::shader(samples));
         validate(&format!("pbr_decal(msaa={samples})"), &crate::decals::pbr_shader(samples));
         for depth in depths {
-            validate(&format!("atmosphere(msaa={samples}, {depth:?})"), &crate::post::atmosphere_shader(samples, depth));
+            validate(
+                &format!("atmosphere(msaa={samples}, {depth:?})"),
+                &crate::post::atmosphere_shader(samples, depth),
+            );
             validate(
                 &format!("opaque_depth(msaa={samples}, {depth:?})"),
                 &crate::post::opaque_depth_shader(samples, depth),
@@ -83,8 +86,14 @@ fn naga_validates_all_builtin_shader_variants() {
     let toned = include_str!("shaders/toned.wgsl");
     validate("composite", &include_str!("shaders/composite.wgsl").replace("${tonedWgsl}", toned));
     validate("veil", &include_str!("shaders/veil.wgsl").replace("${tonedWgsl}", toned));
-    validate("decode", &include_str!("shaders/decode.wgsl").replace("${fullscreen}", include_str!("shaders/fullscreen.wgsl")));
-    validate("meter", &include_str!("shaders/meter.wgsl").replace("${transfer}", include_str!("shaders/transfer.wgsl")));
+    validate(
+        "decode",
+        &include_str!("shaders/decode.wgsl").replace("${fullscreen}", include_str!("shaders/fullscreen.wgsl")),
+    );
+    validate(
+        "meter",
+        &include_str!("shaders/meter.wgsl").replace("${transfer}", include_str!("shaders/transfer.wgsl")),
+    );
     for depth in depths {
         let (init_depth, far_op) = if depth == DepthMode::ReversedZ { ("1.0", "min") } else { ("0.0", "max") };
         validate(&format!("hiz({depth:?})"), &include_str!("shaders/hiz.wgsl").replace("${far_op}", far_op));
@@ -165,25 +174,28 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
     let restir_body = include_str!("shaders/restir.wgsl").replace("// __TLAS_BINDING_1__", sw_tlas_decl);
     validate("restir(sw)", &format!("{traversal}\n{restir_body}"));
 
-    let restir_spec_body =
-        format!("{traversal}\n{restir_body}\n{sharc_hash}\n{sharc_ro}\n{}", include_str!("shaders/restir_specular.wgsl"));
+    let restir_spec_body = format!(
+        "{traversal}\n{restir_body}\n{sharc_hash}\n{sharc_ro}\n{}",
+        include_str!("shaders/restir_specular.wgsl")
+    );
     validate("restir_specular(sw)", &restir_spec_body);
 
     let restir_sharc_body =
         format!("{}\n{}", crate::sharc::SHARC_COMMON_WGSL, include_str!("shaders/restir_sharc.wgsl"));
     validate("restir_sharc", &restir_sharc_body);
 
-    let lightmap_body =
-        format!("{traversal}\n{}", include_str!("shaders/lightmap_bake.wgsl").replace("// __TLAS_BINDING_1__", sw_tlas_decl));
+    let lightmap_body = format!(
+        "{traversal}\n{}",
+        include_str!("shaders/lightmap_bake.wgsl").replace("// __TLAS_BINDING_1__", sw_tlas_decl)
+    );
     validate("lightmap_bake(sw)", &lightmap_body);
 
     // Validate expanded standard_pbr.wgsl (via #include "pen/lighting.wgsl") and its OIT derivative.
-    let standard_pbr = crate::preprocess_wgsl(
-        "standard_pbr.wgsl",
-        include_str!("shaders/standard_pbr.wgsl"),
-        &mut |k| anyhow::bail!("unexpected local include {k}"),
-    )
-    .expect("standard_pbr.wgsl must preprocess");
+    let standard_pbr =
+        crate::preprocess_wgsl("standard_pbr.wgsl", include_str!("shaders/standard_pbr.wgsl"), &mut |k| {
+            anyhow::bail!("unexpected local include {k}")
+        })
+        .expect("standard_pbr.wgsl must preprocess");
     validate("standard_pbr.wgsl", &standard_pbr);
     let oit_pbr = crate::oit::derive_oit_wgsl(&standard_pbr).expect("standard_pbr.wgsl must derive OIT");
     validate("standard_pbr.wgsl(oit)", &oit_pbr);

@@ -120,15 +120,15 @@ pub mod restir_specular;
 #[cfg(feature = "render-3d")]
 mod shader;
 #[cfg(feature = "render-3d")]
-mod wgsl_include;
-#[cfg(all(test, not(target_arch = "wasm32"), feature = "render-3d"))]
-mod wgsl_validate;
-#[cfg(feature = "render-3d")]
 pub mod sharc;
 #[cfg(all(feature = "render-3d", feature = "simplify"))]
 mod simplify;
 #[cfg(feature = "render-3d")]
 mod solids;
+#[cfg(feature = "render-3d")]
+mod wgsl_include;
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "render-3d"))]
+mod wgsl_validate;
 pub(crate) use pen_protocol::sort;
 mod sprites;
 #[cfg(feature = "render-3d")]

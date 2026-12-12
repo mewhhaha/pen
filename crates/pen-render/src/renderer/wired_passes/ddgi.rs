@@ -265,8 +265,8 @@ impl State {
             // Non-emissive materials that opt out of casting shadows (such as billboarded/swaying
             // grass or decorative cards) or static ray tracing (custom vertex-animated meshes)
             // should not cast misaligned static RT self-shadows either.
-            let is_emissive =
-                mat.surface.emissive_strength > 1.0 || (!mat.lit && super::super::thin_gbuffer::uses_builtin_shader(mat));
+            let is_emissive = mat.surface.emissive_strength > 1.0
+                || (!mat.lit && super::super::thin_gbuffer::uses_builtin_shader(mat));
             if !mat.raytrace || (!mat.casts_shadow() && !is_emissive) {
                 continue;
             }

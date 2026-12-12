@@ -813,7 +813,6 @@ mod tests {
         assert_eq!(FsrQualityPreset::from_scale(0.59), FsrQualityPreset::Balanced);
         assert_eq!(FsrQualityPreset::from_scale(0.50), FsrQualityPreset::Performance);
         assert_eq!(FsrQualityPreset::from_scale(0.33), FsrQualityPreset::UltraPerformance);
-
     }
 
     #[test]

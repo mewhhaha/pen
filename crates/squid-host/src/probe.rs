@@ -167,7 +167,8 @@ impl Profile {
         }
         let (profile, engine) = (Arc::downgrade(self), engine.weak());
         let ticker = move || {
-            let ticks = |profile: &Weak<Profile>| profile.upgrade().filter(|profile| profile.sampling.load(Ordering::SeqCst));
+            let ticks =
+                |profile: &Weak<Profile>| profile.upgrade().filter(|profile| profile.sampling.load(Ordering::SeqCst));
             loop {
                 while let Some(sampling) = ticks(&profile) {
                     let Some(engine) = engine.upgrade() else { break };

@@ -15,15 +15,15 @@ use pen_protocol::boundary::{EVENT_FLOATS, FRAME_HEADER_FLOATS};
 use pen_protocol::{ServiceRequest, service_status};
 #[cfg(test)]
 use pen_protocol::{kernel_op, service};
-#[cfg(test)]
-pub use pen_runtime::kernels::{CAP_EVENTS, ERR_NONE, ERR_STALE_EPOCH, REPLY_KIND_BATCH_OK, REPLY_KIND_CTL};
-pub use pen_runtime::kernels::{has_kernel_requests, strip_trailing_events};
 use pen_runtime::kernels::{
     BatchJob, ERR_EXECUTION_FAILED, ERR_OUTPUT_TOO_LARGE, ERR_TIMEOUT, ERR_UNAVAILABLE, KernelCore, KernelReply,
     encode_outputs,
 };
 #[cfg(test)]
+pub use pen_runtime::kernels::{CAP_EVENTS, ERR_NONE, ERR_STALE_EPOCH, REPLY_KIND_BATCH_OK, REPLY_KIND_CTL};
+#[cfg(test)]
 use pen_runtime::kernels::{fnv1a64_words, pack_u32, pack_u64, unpack_u32, unpack_u64};
+pub use pen_runtime::kernels::{has_kernel_requests, strip_trailing_events};
 use squid_host::GuestModule;
 use squid_host::kernels::{KernelConfig, KernelError, KernelPool};
 

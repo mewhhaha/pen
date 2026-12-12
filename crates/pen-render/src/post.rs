@@ -1715,7 +1715,8 @@ impl Post {
             0,
             bytemuck::bytes_of(&grade::uniform_with_tonemap(&frame.grade, tables, self.tonemap, self.display_peak)),
         );
-        let (tonemap_late, present_late) = self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, tables);
+        let (tonemap_late, present_late) =
+            self.tables_group(built_ins, self.targets.as_ref().unwrap().key.samples, tables);
         let (targets, exposure) = (self.targets.as_ref().unwrap(), &mut self.exposure);
         let graphs = match &targets.split {
             Some(split) if self.translucent => &split.after,

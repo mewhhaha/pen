@@ -47,11 +47,7 @@ fn parse_include_line(line: &str) -> Option<&str> {
     let end = after_open.find('"')?;
     let target = &after_open[..end];
     let trailing = after_open[end + 1..].trim();
-    if trailing.is_empty() || trailing.starts_with("//") {
-        Some(target)
-    } else {
-        None
-    }
+    if trailing.is_empty() || trailing.starts_with("//") { Some(target) } else { None }
 }
 
 /// Resolves `target` relative to `base_key` (using forward slashes), rejecting root escapes.
@@ -190,11 +186,8 @@ pub fn preprocess_wgsl(
             if !included.insert(resolved.clone()) {
                 continue;
             }
-            let child_src = if let Some(builtin) = builtin_wgsl(&resolved) {
-                builtin.to_owned()
-            } else {
-                read_local(&resolved)?
-            };
+            let child_src =
+                if let Some(builtin) = builtin_wgsl(&resolved) { builtin.to_owned() } else { read_local(&resolved)? };
             stack.push(Frame {
                 key: resolved,
                 lines: child_src.lines().map(str::to_owned).collect(),
@@ -288,10 +281,8 @@ mod tests {
 
     #[test]
     fn rejects_cycles_and_root_escape() {
-        let files: HashMap<&str, &str> = HashMap::from([
-            ("a.wgsl", "#include \"b.wgsl\"\n"),
-            ("b.wgsl", "#include \"a.wgsl\"\n"),
-        ]);
+        let files: HashMap<&str, &str> =
+            HashMap::from([("a.wgsl", "#include \"b.wgsl\"\n"), ("b.wgsl", "#include \"a.wgsl\"\n")]);
         let err = preprocess_wgsl("a.wgsl", files["a.wgsl"], &mut |k| {
             files.get(k).map(|s| (*s).to_owned()).ok_or_else(|| anyhow::anyhow!("missing {k}"))
         })
@@ -304,9 +295,8 @@ mod tests {
 
     #[test]
     fn supports_wgsl_comment_compatible_pragma_include() {
-        let files: HashMap<&str, &str> = HashMap::from([
-            ("common/a.wgsl", "//#include \"pen/toned.wgsl\"\nconst A: f32 = 1.0;\n"),
-        ]);
+        let files: HashMap<&str, &str> =
+            HashMap::from([("common/a.wgsl", "//#include \"pen/toned.wgsl\"\nconst A: f32 = 1.0;\n")]);
         let root = "//#include \"common/a.wgsl\"\n// #include \"disabled.wgsl\"\nfn f() -> f32 { return A; }\n";
         let expanded = preprocess_wgsl("mat.wgsl", root, &mut |k| {
             files.get(k).map(|s| (*s).to_owned()).ok_or_else(|| anyhow::anyhow!("missing {k}"))

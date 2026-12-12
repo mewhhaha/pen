@@ -44,7 +44,13 @@ fn wav(bytes: &[u8]) -> Option<Header> {
         let size = usize::try_from(size).ok()?;
         let body = at.checked_add(8)?;
         match id {
-            b"fmt " => format = Some((u16_at(bytes, at.checked_add(10)?)?, u32_at(bytes, at.checked_add(12)?)?, u16_at(bytes, at.checked_add(20)?)?)),
+            b"fmt " => {
+                format = Some((
+                    u16_at(bytes, at.checked_add(10)?)?,
+                    u32_at(bytes, at.checked_add(12)?)?,
+                    u16_at(bytes, at.checked_add(20)?)?,
+                ))
+            }
             // A data chunk may claim more than the file holds.
             b"data" => data = Some(size.min(bytes.len().saturating_sub(body))),
             _ => {}
@@ -64,7 +70,9 @@ fn opus(bytes: &[u8]) -> Option<Header> {
         return None;
     }
     let (mut at, mut head, mut granule): (usize, _, _) = (0, None, None);
-    while let Some(page) = at.checked_add(27).and_then(|end| bytes.get(at..end)).filter(|page| page.starts_with(b"OggS")) {
+    while let Some(page) =
+        at.checked_add(27).and_then(|end| bytes.get(at..end)).filter(|page| page.starts_with(b"OggS"))
+    {
         let segments = usize::from(page[26]);
         let table_start = at.checked_add(27)?;
         let body = table_start.checked_add(segments)?;

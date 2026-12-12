@@ -8,11 +8,11 @@ use std::collections::HashMap;
 
 use js_sys::{Object, Promise, Reflect, Uint8Array, Uint32Array};
 use pen_protocol::{ServiceRequest, service_status};
-pub use pen_runtime::kernels::{has_kernel_requests, strip_trailing_events};
 use pen_runtime::kernels::{
     BatchJob, ERR_EXECUTION_FAILED, ERR_OUTPUT_TOO_LARGE, ERR_TIMEOUT, ERR_UNAVAILABLE, KernelCore, KernelReply,
     encode_outputs,
 };
+pub use pen_runtime::kernels::{has_kernel_requests, strip_trailing_events};
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 

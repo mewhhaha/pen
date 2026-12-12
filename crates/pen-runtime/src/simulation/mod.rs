@@ -4,8 +4,8 @@
 //! reserved and receive the registry's ordinary unknown answer.
 //! Noise requests carry the whole problem, keeping replay and
 //! save state in the game. `conformance` checks equal native/browser answers.
-use pen_protocol::boundary::MAX_SERVICE_DATA;
 use crate::services::{Answer, Services};
+use pen_protocol::boundary::MAX_SERVICE_DATA;
 
 pub mod conformance;
 mod noise;

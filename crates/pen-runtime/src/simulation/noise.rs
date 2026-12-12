@@ -8,9 +8,9 @@
     clippy::cast_sign_loss,
     reason = "heights narrowed to f32 lanes, lattice cells wrapped into u32"
 )]
+use crate::services::{Answer, Request, Service};
 use pen_protocol::boundary::{MAX_SERVICE_DATA, whole};
 use pen_protocol::{noise_op, noise_style, service};
-use crate::services::{Answer, Request, Service};
 
 use super::{Lanes, counted};
 

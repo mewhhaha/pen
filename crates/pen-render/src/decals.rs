@@ -680,10 +680,7 @@ impl PbrDecalPass {
         queue.write_buffer(&self.view_uniform, u64::from(dyn_offset), bytemuck::bytes_of(&uniform));
 
         let group = if let Some((_, cached)) = self.bind_groups.iter().find(|(views, _)| {
-            views[0] == *depth_view
-                && views[1] == *albedo_view
-                && views[2] == *normal_view
-                && views[3] == *orm_view
+            views[0] == *depth_view && views[1] == *albedo_view && views[2] == *normal_view && views[3] == *orm_view
         }) {
             cached.clone()
         } else {

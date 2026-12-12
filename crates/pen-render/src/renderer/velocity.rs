@@ -365,7 +365,8 @@ impl Velocity {
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] encoder: &mut wgpu::CommandEncoder,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] target: &wgpu::TextureView,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] depth: &wgpu::TextureView,
-        #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] depth_mode: crate::camera_precision::DepthMode,
+        #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))]
+        depth_mode: crate::camera_precision::DepthMode,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] frame: &RenderFrame,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] jittered_projection: &Matrix,
         #[cfg_attr(not(feature = "render-taa"), allow(unused_variables))] previous_vp: Option<Matrix>,
@@ -576,7 +577,10 @@ impl Velocity {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(depth_mode.clear_value()), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(depth_mode.clear_value()),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                     stencil_ops: None,
                 }),
                 ..Default::default()

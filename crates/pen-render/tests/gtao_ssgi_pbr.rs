@@ -316,7 +316,10 @@ fn gtao_darkens_concave_corners_and_ssgi_bleeds_red_floor_onto_white_wall() {
             max_halo = max_halo.max(sil_no_ao[at][0].saturating_sub(sil_ao[at][0]));
         }
     }
-    assert!(max_halo <= 3, "disconnected foreground silhouette must not cast/bleed a dark AO halo: max_halo={max_halo}");
+    assert!(
+        max_halo <= 3,
+        "disconnected foreground silhouette must not cast/bleed a dark AO halo: max_halo={max_halo}"
+    );
 }
 
 #[test]

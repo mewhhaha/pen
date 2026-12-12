@@ -150,12 +150,14 @@ impl State {
                 .iter()
                 .rev()
                 .find(|ext| ext.tag == crate::renderer::wired_passes::SCENE_STYLE_EXT_TAG)
-                .map(|ext| [
-                    ext.values.first().copied().unwrap_or(0.0),
-                    ext.values.get(1).copied().unwrap_or(0.0),
-                    ext.values.get(2).copied().unwrap_or(0.0),
-                    ext.values.get(3).copied().unwrap_or(0.0),
-                ])
+                .map(|ext| {
+                    [
+                        ext.values.first().copied().unwrap_or(0.0),
+                        ext.values.get(1).copied().unwrap_or(0.0),
+                        ext.values.get(2).copied().unwrap_or(0.0),
+                        ext.values.get(3).copied().unwrap_or(0.0),
+                    ]
+                })
                 .unwrap_or([0.0; 4]);
             let scene = self.inset_scenes[index].as_ref().unwrap();
             self.queue.write_buffer(&scene.uniform, 0, data.bytes());

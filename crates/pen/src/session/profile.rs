@@ -192,6 +192,30 @@ pub(super) fn print(frame: usize, timing: &FrameTimings, stats: pen_render::Rend
     );
 }
 
+/// Counts belong to this submission. Pass times arrive asynchronously and
+/// may repeat until the next GPU timestamp readback completes.
+pub(super) fn print_gpu(frame: usize, stats: pen_render::RenderStats) {
+    let Some(t) = stats.gpu else { return };
+    eprintln!(
+        "gpu at {frame}: draws {} instanced {} instances {} triangles {} shadow_faces {} kept {} recent_ms shadow {:.4} culling {:.4} volume {:.4} scene {:.4} subsurface {:.4} opaque {:.4} post {:.4} overlay {:.4} total {:.4}",
+        stats.draw_calls,
+        stats.instanced_draw_calls,
+        stats.instances,
+        stats.triangles,
+        stats.local_shadow_faces,
+        stats.local_shadow_kept,
+        t.shadow,
+        t.culling,
+        t.volume,
+        t.scene,
+        t.subsurface,
+        t.opaque,
+        t.post,
+        t.overlay,
+        t.total,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

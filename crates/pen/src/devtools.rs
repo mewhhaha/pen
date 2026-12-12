@@ -669,7 +669,6 @@ impl tools::Host for Answering<'_> {
 
     fn measure_frames(&mut self, enabled: bool) {
         self.session.measure_frames(enabled);
-        self.session.gpu.renderer.time_passes(enabled);
     }
 
     fn gpu(&self) -> String {

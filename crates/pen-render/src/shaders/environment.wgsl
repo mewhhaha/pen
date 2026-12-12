@@ -177,7 +177,8 @@ fn ddgi_env_oct_encode(v: vec3f) -> vec2f {
 
 fn ddgi_env_wrap(v: i32, n: u32) -> u32 {
   let ni = max(i32(n), 1);
-  return u32(((v % ni) + ni) % ni);
+  let r = v % ni;
+  return u32(select(r, r + ni, r < 0));
 }
 
 fn ddgi_env_sample_irr(irr_off: u32, w: u32, h: u32, fpx: vec2f) -> vec4f {
@@ -257,6 +258,16 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
   let alpha = clamped - vec3f(base_i);
   let oct_n = ddgi_env_oct_encode(normalize(normal)) * 0.5 + vec2f(0.5);
 
+  // The eight corners share two indices per axis. Wrap the low corner
+  // once and advance only axes that did not clamp at the volume edge.
+  let sc_low = vec3u(
+    ddgi_env_wrap(i32(base_i.x) + scroll.x, dims.x),
+    ddgi_env_wrap(i32(base_i.y) + scroll.y, dims.y),
+    ddgi_env_wrap(i32(base_i.z) + scroll.z, dims.z),
+  );
+  let next = sc_low + select(vec3u(0u), vec3u(1u), base_i + vec3u(1u) < dims);
+  let sc_high = select(next, vec3u(0u), next == dims);
+
   var sum_irr = vec3f(0.0);
   var sum_w = 0.0;
   var share = 0.0;
@@ -264,11 +275,7 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
   for (var i = 0u; i < 8u; i++) {
     let off = vec3u(i & 1u, (i >> 1u) & 1u, (i >> 2u) & 1u);
     let coord = min(base_i + off, dims - vec3u(1u));
-    let sc = vec3u(
-      ddgi_env_wrap(i32(coord.x) + scroll.x, dims.x),
-      ddgi_env_wrap(i32(coord.y) + scroll.y, dims.y),
-      ddgi_env_wrap(i32(coord.z) + scroll.z, dims.z),
-    );
+    let sc = select(sc_low, sc_high, off != vec3u(0u));
     let trilinear = mix(vec3f(1.0) - alpha, alpha, vec3f(off));
     let tri = max(trilinear.x * trilinear.y * trilinear.z, 1e-4);
     var w = tri;

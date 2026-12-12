@@ -564,6 +564,7 @@ pub struct Session {
     dev: Option<Dev>,
     profile: Option<Profile>,
     frame_times: bool,
+    gpu_times: bool,
     /// Steps taken (frames run or paused ones presented).
     frames: usize,
     /// Paces a window's frames to game time (a steady clock, a replay):
@@ -787,6 +788,8 @@ impl Session {
         }
         let profile = Profile::from_env()?;
         let frame_times = std::env::var_os("PEN_FRAME_TIMES").is_some();
+        let gpu_times = std::env::var_os("PEN_GPU_TIMES").is_some();
+        gpu.renderer.time_passes(gpu_times);
         runtime.measure_frames(profile.is_some() || frame_times);
         let script = (!options.script.is_empty()).then(|| Script::new(options.script.clone()));
         let mut timeline = Timeline::default();
@@ -824,6 +827,7 @@ impl Session {
             dev,
             profile,
             frame_times,
+            gpu_times,
             frames: 0,
             pacer: None,
             timeline,
@@ -1066,6 +1070,7 @@ impl Session {
     /// Times each frame's phases (`frame_timings`), as PEN_PROFILE_FRAMES does.
     pub fn measure_frames(&mut self, enabled: bool) {
         self.runtime.measure_frames(enabled || self.profile.is_some() || self.frame_times);
+        self.gpu.renderer.time_passes(enabled || self.gpu_times);
     }
 
     #[cfg(feature = "devtools")]
@@ -2087,6 +2092,9 @@ impl Session {
             && let Some(timing) = &self.timings
         {
             profile::print(self.frames, timing, self.gpu.renderer.stats());
+        }
+        if self.gpu_times {
+            profile::print_gpu(self.frames, self.gpu.renderer.stats());
         }
         if let Some(profile) = &mut self.profile
             && profile.sample(self.frames, self.timings)

@@ -1078,7 +1078,7 @@ const OPTIONS: &[OptionSpec] = &[
 
 /// Every variable of the environment pen reads, and what it does.
 #[cfg(feature = "compiler")]
-const ENVIRONMENT: [(&str, &str); 38] = [
+const ENVIRONMENT: [(&str, &str); 39] = [
     ("PEN_PRESENT_MODE=MODE", "auto-vsync (the default), auto-no-vsync, fifo, fifo-relaxed, immediate or mailbox"),
     ("PEN_SOFTWARE=1", "as --software"),
     ("PEN_HDR=1", "HDR output where the display and surface can (not while recording or taking shots)"),
@@ -1093,6 +1093,10 @@ const ENVIRONMENT: [(&str, &str); 38] = [
     (
         "PEN_PROFILE_FRAMES=N",
         "after PEN_PROFILE_WARMUP=N frames (default 90), time N frames' phases, say each one's median and stop",
+    ),
+    (
+        "PEN_GPU_TIMES=1",
+        "print draw counts and the latest asynchronous GPU pass times in ms when timestamps are supported. Timing can reduce pass overlap",
     ),
     (
         "PEN_FRAME_TIMES=1",
@@ -1573,6 +1577,7 @@ mod tests {
             "PEN_PRESENT_MODE",
             "PEN_SOFTWARE",
             "PEN_FRAME_TIMES",
+            "PEN_GPU_TIMES",
             "PEN_RECORD_PCM",
             "PEN_PLUGINS",
             "PEN_ASSET_CACHE",

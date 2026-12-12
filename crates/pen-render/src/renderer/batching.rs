@@ -400,8 +400,15 @@ impl State {
         table.samples = samples;
         table.asset_revision = self.asset_revision;
         table.gpu_culling_ready = self.culling.takes(u32::MAX);
-        table.range = hint.range.clone();
         table.choices = std::mem::take(&mut scratch.choices);
+        table.shared_choices.clear();
+        for (&key, &choice) in &scratch.chosen {
+            if let Batching::Into(batch, _) = table.choices[choice as usize].batch
+                && persistent_firsts[batch] == u32::MAX
+            {
+                table.shared_choices.push((key, choice));
+            }
+        }
         table.placements = placements;
         table.batches = batches;
         table.gpu_slot = gpu_slot;
@@ -480,6 +487,9 @@ impl State {
         }
 
         // Immediate prefix + cached retained middle + immediate suffix.
+        // Keep small batches together across that boundary. Only batches
+        // without fixed slots can grow to include immediate draws.
+        scratch.chosen.extend(self.retained_gpu.shared_choices.iter().copied());
         scratch.placements.reserve(frame.draws.len());
         let mut last = ((u32::MAX, u32::MAX), u32::MAX);
         for (index, draw) in frame.draws[..range.start].iter().enumerate() {
@@ -500,13 +510,14 @@ impl State {
             scratch.placements.push(placement);
         }
 
-        // Register any GPU-culled dynamic batches (from immediate draws) after `gpu_reserved`.
+        // A shared batch can now be large enough for GPU culling too.
         let gpu_reserved = self.retained_gpu.gpu_reserved;
         let mut instance_count = gpu_reserved;
         scratch.gpu_order.clear();
-        for i in retained_batch_count..scratch.batches.len() {
+        for i in 0..scratch.batches.len() {
             let batch = &scratch.batches[i];
-            if batch.bounds.is_some()
+            if batch.gpu.is_none()
+                && batch.bounds.is_some()
                 && matches!(self.assets.current(batch.mesh), Some(GpuAsset::Mesh(_)))
                 && self.culling.takes(batch.count)
             {
@@ -801,7 +812,7 @@ impl State {
                 samples,
                 self.asset_revision,
                 gpu_cull_ready,
-                &hint.range,
+                hint.range.len(),
             );
             if !ready {
                 ready = self.build_retained_table(frame, catalog, samples, hint, scratch)?;

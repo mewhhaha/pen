@@ -2,6 +2,13 @@
 
 ## Current status
 
+Use `PEN_GPU_TIMES=1` for current draw counts and the latest asynchronously
+read GPU pass times on timestamp-capable devices. Samples can repeat.
+Leave it unset for frame pacing measurements since timestamps limit overlap.
+Retained GPU slots now survive changes to the immediate prefix. Small
+batches can include both immediate and retained draws. DDGI shares wrapped
+grid coordinates across each pixel's eight probe samples.
+
 Materials can share one patched texture via [fieldSource](docs/materials.md#sharing-a-field).
 Wchair now sends a single sight field and needs a host with this support.
 The packet layout, ABI 8 and session protocol 2 are unchanged.

@@ -39,8 +39,9 @@ pub(super) struct RetainedGpuTable {
     pub samples: u32,
     pub asset_revision: u64,
     pub gpu_culling_ready: bool,
-    pub range: Range<usize>,
     pub choices: Vec<Choice>,
+    /// Mesh/material choices with no fixed GPU slots can take immediate draws.
+    pub shared_choices: Vec<((u32, u32), u32)>,
     pub placements: Vec<Placement>,
     pub batches: Vec<RetainedBatchSpec>,
     /// Persistent slot in `State::instance_buffer` for each retained draw `r in 0..range.len()`,
@@ -74,14 +75,16 @@ impl RetainedGpuTable {
         samples: u32,
         asset_revision: u64,
         gpu_culling_ready: bool,
-        range: &Range<usize>,
+        count: usize,
     ) -> bool {
         self.topology_epoch != 0
             && self.topology_epoch == topology_epoch
             && self.samples == samples
             && self.asset_revision == asset_revision
             && self.gpu_culling_ready == gpu_culling_ready
-            && self.range == *range
+            // Slots and placements are relative to the retained block. An
+            // immediate draw appearing before it only moves the splice point.
+            && self.placements.len() == count
     }
 
     /// Coalesces `self.dirty_gpu_slots` into bounded contiguous instance-slot runs in `self.upload_runs`.

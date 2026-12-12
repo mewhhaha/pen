@@ -47,6 +47,17 @@ even with an opaque `color` alpha (it reads the opaque picture behind it), casts
 shadow and does not share an instanced batch (the tests in `tests/materials_integration.rs`
 hold each of these to the renderer). Textures for these lobes are not supported.
 
+## Using Pen lighting in custom shaders
+
+Use `//#include "pen/standard_pbr.wgsl"` for the whole stock shader.
+For custom materials with the same scene layout, include
+`pen/lighting.wgsl` or the individual modules you use. For example,
+`//#include "pen/environment.wgsl"` declares the sky bindings and
+provides `sky_brdf(normal_dot_view, roughness)` and `ambient_light`.
+Replace local copies of those functions and bindings when adopting the
+include. Sampling binding 5 with normalized BRDF coordinates across the
+whole texture will read the wrong region on devices that support DDGI.
+
 ## What a draw binds
 
 Group 0, the frame's, the same for every draw:
@@ -58,10 +69,10 @@ Group 0, the frame's, the same for every draw:
 | 2 | Its `sampler_comparison`. |
 | 3 | Every sun map, a `texture_depth_2d_array` (`shadow_cascades`). |
 | 4 | The sky's reflection, a `texture_cube<f32>` whose levels are the sky blurred by GGX lobes of growing roughness. |
-| 5 | The split-sum BRDF table, a `texture_2d<f32>`. |
+| 5 | A filterable `texture_2d<f32>` containing the 32 × 32 split-sum BRDF table at the top left and, on supported devices, live DDGI irradiance and visibility tiles below it. |
 | 6 | A filtering sampler for both. |
 | 7 | The sky's light, a uniform: nine diffuse spherical-harmonic coefficients, the reflection tint, the cube's last level and the probe volume's origin, spacing and counts. |
-| 8 | The baked light probes, a read-only storage array of `vec4f`: seven a probe (nine RGB terms and a validity weight). |
+| 8 | The baked light probes, a read-only storage array of `vec4f`: seven a probe (nine RGB terms and a validity weight). Live DDGI reuses this binding for cascade headers, relocation offsets and optional secondary-ray data. |
 | 9 | The camera's depth from the frame's casters, a `texture_depth_2d` of the scene's size, drawn only when the frame asks for contact shadows. |
 | 14 | The opaque picture, a `texture_2d<f32>` (`Rgba16Float`) with its whole chain of levels: level 0 is the frame's opaque surfaces after the sky, the ambient occlusion and the mist, at the scene's size, and each next level the last halved by a 4 x 4 tent, down to a texel. Fragment stage only. |
 | 15 | The nearest depth buffer value of each pixel of that picture (the projection's own, 0 to 1; the nearest of a pixel's samples; 1 where nothing opaque is), a `texture_2d<f32>` (`R32Float`, read with `textureLoad`). Fragment stage only. |

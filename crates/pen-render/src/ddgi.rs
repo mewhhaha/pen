@@ -205,6 +205,7 @@ impl DdgiVolume {
     #[cfg_attr(not(feature = "render-rt"), allow(dead_code))]
     pub(crate) fn supported(device: &wgpu::Device) -> bool {
         device.limits().max_storage_buffers_per_shader_stage >= 7
+            && device.limits().max_texture_dimension_2d >= 8 * 8 * DDGI_VISIBILITY_TILE
     }
 
     pub fn new(device: &wgpu::Device, config: DdgiGridConfig) -> Result<Self> {
@@ -910,9 +911,8 @@ impl DdgiVolume {
         Ok(out)
     }
 
-    /// Packs this cascade's metadata, irradiance atlas, visibility atlas, and probe offsets into a
-    /// flat `array<vec4f>` storage buffer so forward PBR materials (`environment.wgsl`) and RT
-    /// reflections can sample DDGI directly without consuming any extra sampled-texture slots.
+    /// Publish metadata and probe offsets. Only ray-traced reflections need the
+    /// extra storage-buffer copy of the texels. Raster shading reads the atlas.
     #[allow(clippy::too_many_arguments)]
     pub fn pack_cascade(
         &self,
@@ -924,10 +924,11 @@ impl DdgiVolume {
         irr_offset_vec4s: u32,
         vis_offset_vec4s: u32,
         strength: f32,
+        include_texels: bool,
     ) {
         let pu = DdgiPackUniform {
             meta: [cascade_idx, cascade_count, irr_offset_vec4s, vis_offset_vec4s],
-            strength: [strength.max(0.0), 0.0, 0.0, 0.0],
+            strength: [strength.max(0.0), f32::from(include_texels), 0.0, 0.0],
         };
         encode_copy(device, encoder, &self.pack_uniform, bytemuck::bytes_of(&pu));
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -944,7 +945,7 @@ impl DdgiVolume {
         });
         let (irr_v4, vis_v4) = self.packed_data_vec4_counts();
         let off_v4 = self.packed_probe_offset_vec4_count();
-        let work = irr_v4.max(vis_v4).max(off_v4).max(1);
+        let work = if include_texels { irr_v4.max(vis_v4).max(off_v4) } else { off_v4 }.max(1);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ddgi_pack_cascade"),
             timestamp_writes: None,

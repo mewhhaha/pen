@@ -11,7 +11,18 @@ view planes and indirect draw templates persist between dispatches. Instance
 uploads exclude the padding between GPU and CPU batches.
 Retained GPU slots now survive changes to the immediate prefix. Small
 batches can include both immediate and retained draws. DDGI shares wrapped
-grid coordinates across each pixel's eight probe samples.
+grid coordinates across each pixel's eight probe samples. Forward lighting
+samples two hardware-filtered tiles per corner in the BRDF atlas. Use
+[Pen's shader includes](docs/materials.md#using-pen-lighting-in-custom-shaders)
+when updating games with copied lighting code. Wchair uses the shared
+lights, environment and surface modules with its own shadows.
+
+`cluster_input` and `cluster_upload` compare the full tile ranges and light
+indices with the bytes actually sent. Unchanged tile coverage keeps the
+lists. `tlas_input` and `tlas_upload` measure traversal records on frames
+that update the ray scene, excluding driver acceleration structure builds.
+Material changes update those records without rebuilding a static hardware
+hierarchy. These changes preserve ABI 8 and session protocol 2.
 
 Materials can share one patched texture via [fieldSource](docs/materials.md#sharing-a-field).
 Wchair now sends a single sight field and needs a host with this support.

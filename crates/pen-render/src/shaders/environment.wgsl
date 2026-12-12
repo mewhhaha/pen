@@ -161,7 +161,7 @@ fn probe_ambient(world: vec3f, normal: vec3f) -> vec4f {
   return vec4f(sum / weight, reach * reach * (3.0 - 2.0 * reach) * (share / total));
 }
 
-// Live GPU DDGI dual-cascade lookup packed into `probe_data` (activated when `sky_light.probe_counts.w >= 1.5`).
+// Live DDGI. Headers and relocation offsets live in probe_data, bordered tiles in sky_table.
 fn ddgi_env_sign_nz(v: vec2f) -> vec2f {
   return vec2f(select(-1.0, 1.0, v.x >= 0.0), select(-1.0, 1.0, v.y >= 0.0));
 }
@@ -179,42 +179,6 @@ fn ddgi_env_wrap(v: i32, n: u32) -> u32 {
   let ni = max(i32(n), 1);
   let r = v % ni;
   return u32(select(r, r + ni, r < 0));
-}
-
-fn ddgi_env_sample_irr(irr_off: u32, w: u32, h: u32, fpx: vec2f) -> vec4f {
-  let p = fpx - vec2f(0.5);
-  let x0 = u32(clamp(floor(p.x), 0.0, f32(w - 1u)));
-  let y0 = u32(clamp(floor(p.y), 0.0, f32(h - 1u)));
-  let x1 = min(x0 + 1u, w - 1u);
-  let y1 = min(y0 + 1u, h - 1u);
-  let fx = clamp(p.x - f32(x0), 0.0, 1.0);
-  let fy = clamp(p.y - f32(y0), 0.0, 1.0);
-  let c00 = probe_data[irr_off + y0 * w + x0];
-  let c10 = probe_data[irr_off + y0 * w + x1];
-  let c01 = probe_data[irr_off + y1 * w + x0];
-  let c11 = probe_data[irr_off + y1 * w + x1];
-  return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
-}
-
-fn ddgi_env_vis_at(vis_off: u32, w: u32, x: u32, y: u32) -> vec2f {
-  let idx = y * w + x;
-  let packed = probe_data[vis_off + (idx >> 1u)];
-  return select(packed.xy, packed.zw, (idx & 1u) != 0u);
-}
-
-fn ddgi_env_sample_vis(vis_off: u32, w: u32, h: u32, fpx: vec2f) -> vec2f {
-  let p = fpx - vec2f(0.5);
-  let x0 = u32(clamp(floor(p.x), 0.0, f32(w - 1u)));
-  let y0 = u32(clamp(floor(p.y), 0.0, f32(h - 1u)));
-  let x1 = min(x0 + 1u, w - 1u);
-  let y1 = min(y0 + 1u, h - 1u);
-  let fx = clamp(p.x - f32(x0), 0.0, 1.0);
-  let fy = clamp(p.y - f32(y0), 0.0, 1.0);
-  let c00 = ddgi_env_vis_at(vis_off, w, x0, y0);
-  let c10 = ddgi_env_vis_at(vis_off, w, x1, y0);
-  let c01 = ddgi_env_vis_at(vis_off, w, x0, y1);
-  let c11 = ddgi_env_vis_at(vis_off, w, x1, y1);
-  return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
 }
 
 fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec3f) -> vec4f {
@@ -235,13 +199,12 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
   let nbias = h1.w;
   let vbias = h2.w;
   let scroll = vec3i(i32(round(h3.x)), i32(round(h3.y)), i32(round(h3.z)));
-  let irr_off = u32(max(h3.w, 0.0));
-  let vis_off = u32(max(h4.x, 0.0));
   let strength = max(h4.y, 0.0);
-  let irr_w = u32(max(h4.z, 1.0));
-  let irr_h = u32(max(h4.w, 1.0));
-  let vis_w = u32(max(h5.x, 1.0));
-  let vis_h = u32(max(h5.y, 1.0));
+  // Matching Environment::publish_cascade. Octahedral directions map
+  // between interior and border texel centres, including at the seam.
+  let atlas_scale = 1.0 / vec2f(textureDimensions(sky_table, 0));
+  let irr_origin = vec2f(1.0, f32(33u + cascade_idx * 112u));
+  let vis_origin = irr_origin + vec2f(0.0, 40.0);
   let offsets_off = u32(max(h5.z, 0.0));
 
   let min_sp = min(spacing.x, min(spacing.y, spacing.z));
@@ -295,8 +258,9 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
     let oct_v = ddgi_env_oct_encode(dir_from_probe) * 0.5 + vec2f(0.5);
     let s_col = sc.z * dims.x + sc.x;
     let s_row = sc.y;
-    let vis_px = vec2f(f32(s_col * 18u + 1u), f32(s_row * 18u + 1u)) + oct_v * 16.0;
-    let moments = ddgi_env_sample_vis(vis_off, vis_w, vis_h, vis_px);
+    let tile = vec2f(f32(s_col), f32(s_row));
+    let vis_px = vis_origin + tile * 18.0 + oct_v * 16.0;
+    let moments = textureSampleLevel(sky_table, sky_sampler, vis_px * atlas_scale, 0.0).rg;
     if (d_pt > moments.x) {
       let variance = max(abs(moments.y - moments.x * moments.x), 1e-4);
       let d = d_pt - moments.x;
@@ -305,8 +269,8 @@ fn ddgi_env_cascade(cascade_idx: u32, world: vec3f, normal: vec3f, view_dir: vec
       w *= cheb;
     }
 
-    let irr_px = vec2f(f32(s_col * 10u + 1u), f32(s_row * 10u + 1u)) + oct_n * 8.0;
-    let texel = ddgi_env_sample_irr(irr_off, irr_w, irr_h, irr_px);
+    let irr_px = irr_origin + tile * 10.0 + oct_n * 8.0;
+    let texel = textureSampleLevel(sky_table, sky_sampler, irr_px * atlas_scale, 0.0);
     let valid = clamp(texel.a, 0.0, 1.0);
     total += tri;
     share += tri * valid;
@@ -428,7 +392,9 @@ fn ambient_mean(world: vec3f) -> f32 {
 // adds to it. The same GGX, height-correlated Smith and Schlick Fresnel as the
 // point and spot lights'.
 fn sky_brdf(normal_dot_view: f32, roughness: f32) -> vec2f {
-  let uv = vec2f(clamp(normal_dot_view, 0.0, 1.0), clamp(roughness, 0.0, 1.0));
+  // Clamp to the original 32x32 lookup before normalizing into the atlas.
+  let px = clamp(vec2f(normal_dot_view, roughness) * 32.0, vec2f(0.5), vec2f(31.5));
+  let uv = px / vec2f(textureDimensions(sky_table, 0));
   return textureSampleLevel(sky_table, sky_sampler, uv, 0.0).rg;
 }
 

@@ -7,13 +7,13 @@ const LANES: usize = 20;
 const MAX_WRITES: usize = 32;
 
 #[derive(Default)]
-pub(super) struct Uploads {
+pub(crate) struct Uploads {
     previous: Vec<u32>,
     ranges: Vec<Range<usize>>,
 }
 
 impl Uploads {
-    pub(super) fn invalidate(&mut self) {
+    pub(crate) fn invalidate(&mut self) {
         self.previous.clear();
     }
 
@@ -22,9 +22,12 @@ impl Uploads {
     }
 
     pub(super) fn changed_strided(&mut self, current: &[f32], stride_words: usize) -> &[Range<usize>] {
+        self.changed_words(bytemuck::cast_slice(current), stride_words)
+    }
+
+    pub(crate) fn changed_words(&mut self, words: &[u32], stride_words: usize) -> &[Range<usize>] {
         debug_assert!(stride_words > 0);
-        assert_eq!(current.len() % stride_words, 0);
-        let words: &[u32] = bytemuck::cast_slice(current);
+        assert_eq!(words.len() % stride_words, 0);
         let merge_gap = stride_words * 4;
         self.ranges.clear();
         let common = words.len().min(self.previous.len());

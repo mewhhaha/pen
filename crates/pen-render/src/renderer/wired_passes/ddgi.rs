@@ -120,14 +120,15 @@ pub(super) fn pack_rt_local_lights(frame: &RenderFrame) -> Vec<RtLocalLight> {
 
 impl State {
     /// Ensures every opaque mesh has a resident BLAS in the persistent `GpuBlasPool` (building &
-    /// uploading each unique mesh ID once) and rebuilds ONLY the lightweight TLAS + hardware
-    /// `wgpu::Tlas` when instance transforms or material properties change.
+    /// uploading each unique mesh ID once). Material edits patch the traversal records.
+    /// Only changes to instance placement, visibility or geometry rebuild the hardware TLAS.
     pub(in crate::renderer) fn prepare_tlas_scene(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &RenderFrame,
         scratch: &Scratch,
         retained: Option<&crate::RetainedHint<'_>>,
+        stats: &mut crate::RenderStats,
     ) -> Result<bool> {
         self.wired.ddgi_active_this_frame = false;
         if (frame.quality.ray_tracing == 0 || !crate::ray_tracing::TlasRayTracer::supported(&self.device))
@@ -356,7 +357,13 @@ impl State {
         let scene_hash = hasher.finish();
         if self.wired.tlas_gpu.is_none() || self.wired.tlas_hash != scene_hash {
             pool.update_tlas(device, encoder, &instances)?;
-            self.wired.tlas_gpu = Some(pool.snapshot_scene());
+            let scene = pool.snapshot_scene();
+            stats.tlas_input_bytes = u64::from(scene.tlas_node_count)
+                * std::mem::size_of::<crate::ray_tracing::BvhNodeGpu>() as u64
+                + u64::from(scene.tlas_instance_count)
+                    * std::mem::size_of::<crate::ray_tracing::TlasInstanceGpu>() as u64;
+            stats.tlas_upload_bytes = pool.upload_bytes;
+            self.wired.tlas_gpu = Some(scene);
             self.wired.tlas_hash = scene_hash;
         }
         self.wired.tlas_instances_scratch = instances;
@@ -378,14 +385,13 @@ impl State {
         Ok(true)
     }
 
-    /// Updates live GPU DDGI probe cascade(s) BEFORE the forward PBR scene, reflection-probe
-    /// capture, and volumetric fog passes, and packs them into `environment.probe_data_buffer()`
-    /// so every lit surface receives albedo-modulated, normal-mapped, Fresnel-correct multi-bounce GI
-    /// without consuming extra sampled textures or double-counting ambient.
+    /// Publish the live cascades before forward shading, captures and fog.
+    /// Ray tracing also needs its own packed texels for secondary hits.
     pub(in crate::renderer) fn encode_ddgi_prepass(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &RenderFrame,
+        rt_active: bool,
     ) -> Result<()> {
         if self.wired.in_secondary_camera {
             return Ok(());
@@ -559,7 +565,18 @@ impl State {
             let (irr_n, vis_n) = near.packed_data_vec4_counts();
             let off_n = near.packed_probe_offset_vec4_count();
             if cursor + irr_n + vis_n + off_n <= cap_vec4s {
-                near.pack_cascade(&self.device, encoder, probe_buf, 0, cascade_count, cursor, cursor + irr_n, 1.0);
+                near.pack_cascade(
+                    &self.device,
+                    encoder,
+                    probe_buf,
+                    0,
+                    cascade_count,
+                    cursor,
+                    cursor + irr_n,
+                    1.0,
+                    rt_active,
+                );
+                self.environment.publish_cascade(encoder, near, 0);
                 cursor += irr_n + vis_n + off_n;
             }
         }
@@ -568,7 +585,18 @@ impl State {
             let (irr_f, vis_f) = far.packed_data_vec4_counts();
             let off_f = far.packed_probe_offset_vec4_count();
             if cursor + irr_f + vis_f + off_f <= cap_vec4s {
-                far.pack_cascade(&self.device, encoder, probe_buf, 1, cascade_count, cursor, cursor + irr_f, 1.0);
+                far.pack_cascade(
+                    &self.device,
+                    encoder,
+                    probe_buf,
+                    1,
+                    cascade_count,
+                    cursor,
+                    cursor + irr_f,
+                    1.0,
+                    rt_active,
+                );
+                self.environment.publish_cascade(encoder, far, 1);
             }
         }
 

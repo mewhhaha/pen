@@ -120,6 +120,7 @@ impl pen_render::RenderTarget for UnavailableTarget {
     }
 }
 
+#[track_caller]
 fn wait_ready(
     renderer: &mut Renderer,
     frame: &pen_protocol::RenderFrame,
@@ -128,7 +129,10 @@ fn wait_ready(
 ) {
     let mut events = Vec::new();
     let mut steady = 0u32;
-    for _ in 0..150 {
+    // Cold shader compilation runs on background threads. Bound the wait
+    // by elapsed time, independent of how fast incomplete frames submit.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         renderer.submit(frame, catalog, target).unwrap();
         events.extend(renderer.take_events());
         if !renderer.waiting() && renderer.pending() == 0 {
@@ -748,7 +752,7 @@ fn gpu_render_frame_drives_oit_ray_tracing_ddgi_and_temporal_upscale() {
     // 2: translucent blue (alpha 0.6)
     // 3: unlit emissive red wall (for RT GI/reflection & DDGI color bleeding)
     // 4: opaque dark receiver / blocker (simple.wgsl)
-    // 5: stock PBR lit white receiver (lit.wgsl — samples packed in-shader DDGI!)
+    // 5: stock PBR lit white receiver (lit.wgsl — samples live DDGI tiles!)
     // 6: stock PBR lit dark charcoal receiver (lit.wgsl — verifies albedo-modulated DDGI!)
     let mats = [
         (

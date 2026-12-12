@@ -5,7 +5,35 @@ use anyhow::{Result, ensure};
 use super::bvh::{
     Aabb, Blas, BlasTriGpu, BlasTriangle, BvhNodeGpu, TlasInstance, TlasInstanceGpu, TlasSceneGpu, transform_aabb,
 };
-use super::{device_supports_hardware_ray_query, encode_copy};
+use super::device_supports_hardware_ray_query;
+use crate::renderer::instance_upload::Uploads;
+
+// Keep node and instance records in their final traversal order. Reordering
+// a software BVH or replacing a buffer must never leave stale leaves behind.
+fn patch_records<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    buffer: &wgpu::Buffer,
+    cache: &mut Uploads,
+    rows: &[T],
+) -> u64 {
+    let words: &[u32] = bytemuck::cast_slice(rows);
+    let mut bytes = 0;
+    for patch in cache.changed_words(words, std::mem::size_of::<T>() / 4) {
+        let data = bytemuck::cast_slice(&words[patch.clone()]);
+        crate::staging::encode_copy(device, encoder, buffer, patch.start as u64 * 4, data);
+        bytes += data.len() as u64;
+    }
+    bytes
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(PartialEq, Eq)]
+struct Placement {
+    blas: u32,
+    transform: [u32; 12],
+    mask: u8,
+}
 
 struct PoolBlasEntry {
     aabb_min: [f32; 3],
@@ -45,6 +73,11 @@ pub struct GpuBlasPool {
     hw_tlas: Option<wgpu::Tlas>,
     #[cfg(not(target_arch = "wasm32"))]
     hw_tlas_cap: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    placements: Vec<Placement>,
+    node_cache: Uploads,
+    instance_cache: Uploads,
+    pub(crate) upload_bytes: u64,
     pub blas_upload_count: u64,
     pub tlas_update_count: u64,
 }
@@ -95,6 +128,11 @@ impl GpuBlasPool {
             hw_tlas: None,
             #[cfg(not(target_arch = "wasm32"))]
             hw_tlas_cap: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            placements: Vec::new(),
+            node_cache: Uploads::default(),
+            instance_cache: Uploads::default(),
+            upload_bytes: 0,
             blas_upload_count: 0,
             tlas_update_count: 0,
         }
@@ -328,6 +366,7 @@ impl GpuBlasPool {
         encoder: &mut wgpu::CommandEncoder,
         instances: &[TlasInstance],
     ) -> Result<()> {
+        self.upload_bytes = 0;
         let mut prepared = Vec::with_capacity(instances.len());
         #[cfg(not(target_arch = "wasm32"))]
         let hw_only = self.use_hw_rt;
@@ -335,8 +374,8 @@ impl GpuBlasPool {
         let hw_only = false;
         let mut inst_boxes = Vec::with_capacity(if hw_only { 0 } else { instances.len() });
         let mut centroids = Vec::with_capacity(if hw_only { 0 } else { instances.len() });
-        let mut world_transforms = Vec::with_capacity(instances.len());
-        let mut blas_indices = Vec::with_capacity(instances.len());
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut hardware = Vec::new();
 
         for inst in instances {
             ensure!(inst.transform.iter().all(|v| v.is_finite()), "TLAS instance transform contains non-finite value");
@@ -360,8 +399,10 @@ impl GpuBlasPool {
                 ]);
                 inst_boxes.push(wb);
             }
-            world_transforms.push(inst.transform);
-            blas_indices.push(bi);
+            #[cfg(not(target_arch = "wasm32"))]
+            if hw_only {
+                hardware.push(inst);
+            }
             prepared.push(TlasInstanceGpu {
                 inv_transform: inv,
                 normal_matrix_0: nm0,
@@ -392,6 +433,10 @@ impl GpuBlasPool {
             return Ok(());
         }
 
+        if prepared.len() > self.tlas_instances_cap as usize {
+            self.instance_cache.invalidate();
+        }
+
         // Native hardware ray-query (`tlas_traversal_hw.wgsl`) indexes `tlas_instances[custom_data]`
         // directly from `hw_tlas` and never reads `tlas_nodes`, so skip the CPU SW BVH build & upload!
         #[cfg(not(target_arch = "wasm32"))]
@@ -407,7 +452,8 @@ impl GpuBlasPool {
                 std::mem::size_of::<TlasInstanceGpu>(),
                 "pool_tlas_instances",
             )?;
-            encode_copy(device, encoder, &self.tlas_instances_buf, bytemuck::cast_slice(&prepared));
+            self.upload_bytes =
+                patch_records(device, encoder, &self.tlas_instances_buf, &mut self.instance_cache, &prepared);
             self.tlas_nodes_len = 0;
             self.tlas_instances_len = n_insts;
             self.tlas_update_count += 1;
@@ -422,28 +468,40 @@ impl GpuBlasPool {
                     update_mode: wgpu::AccelerationStructureUpdateMode::Build,
                 }));
                 self.hw_tlas_cap = cap;
+                self.placements.clear();
             }
             if let Some(hw_tlas) = &mut self.hw_tlas {
-                let total_slots = self.hw_tlas_cap as usize;
-                for slot in 0..total_slots {
-                    if slot < prepared.len() {
-                        let bi = blas_indices[slot];
-                        let m = world_transforms[slot];
-                        let row_major_3x4 =
-                            [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]];
-                        let mask = (prepared[slot].mask & 0xff) as u8;
-                        let mask = if mask == 0 { 0xff } else { mask };
-                        if let Some(hw_blas) = &self.entries[bi].hw_blas {
-                            *hw_tlas.get_mut_single(slot).unwrap() =
-                                Some(wgpu::TlasInstance::new(hw_blas, row_major_3x4, slot as u32, mask));
-                        } else {
-                            *hw_tlas.get_mut_single(slot).unwrap() = None;
-                        }
-                    } else {
-                        *hw_tlas.get_mut_single(slot).unwrap() = None;
+                // Shading-only edits change the storage buffer but do not
+                // invalidate the hardware acceleration structure.
+                let mut changed = false;
+                for (slot, inst) in hardware.iter().enumerate() {
+                    let m = inst.transform;
+                    let transform = [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]];
+                    let mask = (inst.mask & 0xff) as u8;
+                    let mask = if mask == 0 { 0xff } else { mask };
+                    let key = Placement { blas: inst.blas_index, transform: transform.map(f32::to_bits), mask };
+                    if self.placements.get(slot) == Some(&key) {
+                        continue;
                     }
+                    *hw_tlas.get_mut_single(slot).unwrap() = self.entries[key.blas as usize]
+                        .hw_blas
+                        .as_ref()
+                        .map(|blas| wgpu::TlasInstance::new(blas, transform, slot as u32, mask));
+                    if slot == self.placements.len() {
+                        self.placements.push(key);
+                    } else {
+                        self.placements[slot] = key;
+                    }
+                    changed = true;
                 }
-                encoder.build_acceleration_structures(std::iter::empty(), std::iter::once(&*hw_tlas));
+                for slot in hardware.len()..self.placements.len() {
+                    *hw_tlas.get_mut_single(slot).unwrap() = None;
+                    changed = true;
+                }
+                self.placements.truncate(hardware.len());
+                if changed {
+                    encoder.build_acceleration_structures(std::iter::empty(), std::iter::once(&*hw_tlas));
+                }
             }
             return Ok(());
         }
@@ -452,7 +510,6 @@ impl GpuBlasPool {
         let mut tlas_nodes =
             vec![BvhNodeGpu { aabb_min: [0.0; 3], left_or_first: 0, aabb_max: [0.0; 3], tri_count: 0 }];
         let mut tlas_instances = Vec::with_capacity(prepared.len());
-        let mut ordered_src = Vec::with_capacity(prepared.len());
 
         #[allow(clippy::too_many_arguments)]
         fn build_rec(
@@ -466,7 +523,6 @@ impl GpuBlasPool {
             prepared: &[TlasInstanceGpu],
             nodes: &mut Vec<BvhNodeGpu>,
             out_insts: &mut Vec<TlasInstanceGpu>,
-            out_src: &mut Vec<usize>,
         ) {
             let mut bounds = Aabb::empty();
             let mut c_bounds = Aabb::empty();
@@ -479,7 +535,6 @@ impl GpuBlasPool {
                 let first = out_insts.len() as u32;
                 for &ii in &order[start..end] {
                     out_insts.push(prepared[ii]);
-                    out_src.push(ii);
                 }
                 nodes[node_idx] = BvhNodeGpu {
                     aabb_min: bounds.min,
@@ -519,32 +574,8 @@ impl GpuBlasPool {
             nodes.push(BvhNodeGpu { aabb_min: [0.0; 3], left_or_first: 0, aabb_max: [0.0; 3], tri_count: 0 });
             nodes[node_idx] =
                 BvhNodeGpu { aabb_min: bounds.min, left_or_first: left_idx as u32, aabb_max: bounds.max, tri_count: 0 };
-            build_rec(
-                left_idx,
-                start,
-                mid,
-                depth + 1,
-                order,
-                centroids,
-                inst_boxes,
-                prepared,
-                nodes,
-                out_insts,
-                out_src,
-            );
-            build_rec(
-                left_idx + 1,
-                mid,
-                end,
-                depth + 1,
-                order,
-                centroids,
-                inst_boxes,
-                prepared,
-                nodes,
-                out_insts,
-                out_src,
-            );
+            build_rec(left_idx, start, mid, depth + 1, order, centroids, inst_boxes, prepared, nodes, out_insts);
+            build_rec(left_idx + 1, mid, end, depth + 1, order, centroids, inst_boxes, prepared, nodes, out_insts);
         }
 
         build_rec(
@@ -558,10 +589,12 @@ impl GpuBlasPool {
             &prepared,
             &mut tlas_nodes,
             &mut tlas_instances,
-            &mut ordered_src,
         );
 
         let n_nodes = tlas_nodes.len() as u32;
+        if n_nodes > self.tlas_nodes_cap {
+            self.node_cache.invalidate();
+        }
         let n_insts = tlas_instances.len() as u32;
         Self::grow_buffer(
             device,
@@ -584,49 +617,11 @@ impl GpuBlasPool {
             "pool_tlas_instances",
         )?;
 
-        encode_copy(device, encoder, &self.tlas_nodes_buf, bytemuck::cast_slice(&tlas_nodes));
-        encode_copy(device, encoder, &self.tlas_instances_buf, bytemuck::cast_slice(&tlas_instances));
+        self.upload_bytes = patch_records(device, encoder, &self.tlas_nodes_buf, &mut self.node_cache, &tlas_nodes)
+            + patch_records(device, encoder, &self.tlas_instances_buf, &mut self.instance_cache, &tlas_instances);
         self.tlas_nodes_len = n_nodes;
         self.tlas_instances_len = n_insts;
         self.tlas_update_count += 1;
-
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.use_hw_rt {
-            let needed = n_insts.max(1);
-            if self.hw_tlas.is_none() || self.hw_tlas_cap < needed {
-                let cap = needed.next_power_of_two().max(64);
-                self.hw_tlas = Some(device.create_tlas(&wgpu::CreateTlasDescriptor {
-                    label: Some("hw_tlas"),
-                    max_instances: cap,
-                    flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
-                    update_mode: wgpu::AccelerationStructureUpdateMode::Build,
-                }));
-                self.hw_tlas_cap = cap;
-            }
-            if let Some(hw_tlas) = &mut self.hw_tlas {
-                let total_slots = self.hw_tlas_cap as usize;
-                for slot in 0..total_slots {
-                    if slot < ordered_src.len() {
-                        let src_i = ordered_src[slot];
-                        let bi = blas_indices[src_i];
-                        let m = world_transforms[src_i];
-                        let row_major_3x4 =
-                            [m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14]];
-                        let mask = (tlas_instances[slot].mask & 0xff) as u8;
-                        let mask = if mask == 0 { 0xff } else { mask };
-                        if let Some(hw_blas) = &self.entries[bi].hw_blas {
-                            *hw_tlas.get_mut_single(slot).unwrap() =
-                                Some(wgpu::TlasInstance::new(hw_blas, row_major_3x4, slot as u32, mask));
-                        } else {
-                            *hw_tlas.get_mut_single(slot).unwrap() = None;
-                        }
-                    } else {
-                        *hw_tlas.get_mut_single(slot).unwrap() = None;
-                    }
-                }
-                encoder.build_acceleration_structures(std::iter::empty(), std::iter::once(&*hw_tlas));
-            }
-        }
 
         Ok(())
     }

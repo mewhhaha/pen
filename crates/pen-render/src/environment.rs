@@ -30,6 +30,12 @@ pub(crate) const SIZE: u32 = 64;
 pub(crate) const LEVELS: u32 = 6;
 /// The table's width and height in texels (the shader has the same).
 const TABLE: u32 = 32;
+// Share binding 5 and its filtering sampler with the live probe atlases.
+// Up to 8x4x8 probes, each with a 10x10 irradiance and 18x18 visibility
+// tile. Keep a fixed origin per cascade so scrolling never changes bindings.
+const ATLAS_WIDTH: u32 = 8 * 8 * crate::ddgi::DDGI_VISIBILITY_TILE;
+const IRR_ROWS: u32 = 4 * crate::ddgi::DDGI_IRRADIANCE_TILE;
+const CASCADE_ROWS: u32 = IRR_ROWS + 4 * crate::ddgi::DDGI_VISIBILITY_TILE;
 /// GGX samples per texel of a rough level.
 const SAMPLES: f32 = 128.0;
 /// A pass's uniform: three colors and its settings, in a slot of this stride.
@@ -56,7 +62,6 @@ pub(crate) struct Environment {
     cache: PipelineCache,
     cube: wgpu::Texture,
     cube_view: wgpu::TextureView,
-    _table: wgpu::Texture,
     table_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     /// The frame's light, the same without screen-space reflections (what
@@ -226,14 +231,21 @@ impl Environment {
             dimension: Some(wgpu::TextureViewDimension::Cube),
             ..Default::default()
         });
+        let live = cfg!(feature = "render-rt") && crate::ddgi::DdgiVolume::supported(device);
         let table = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sky table"),
-            size: wgpu::Extent3d { width: TABLE, height: TABLE, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: if live { ATLAS_WIDTH } else { TABLE },
+                height: if live { TABLE + 2 * CASCADE_ROWS } else { TABLE },
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let table_view = table.create_view(&Default::default());
@@ -251,7 +263,6 @@ impl Environment {
             cache,
             cube,
             cube_view,
-            _table: table,
             table_view,
             sampler,
             light: buffer(device, "sky light", LIGHT_BYTES, wgpu::BufferUsages::UNIFORM),
@@ -359,6 +370,23 @@ impl Environment {
 
     pub fn empty(&self) -> &wgpu::Buffer {
         &self.empty
+    }
+
+    /// Publish the bordered RGBA16F tiles as-is. The table occupies rows
+    /// 0..32. See ddgi_env_cascade for the corresponding sampling coordinates.
+    #[cfg(feature = "render-rt")]
+    pub(crate) fn publish_cascade(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        volume: &crate::ddgi::DdgiVolume,
+        index: u32,
+    ) {
+        let start = TABLE + index * CASCADE_ROWS;
+        for (src, y) in [(volume.irradiance_texture(), start), (volume.visibility_texture(), start + IRR_ROWS)] {
+            let mut dst = self.table_view.texture().as_image_copy();
+            dst.origin.y = y;
+            encoder.copy_texture_to_texture(src.as_image_copy(), dst, src.size());
+        }
     }
 
     /// Storage buffer bound at `@group(0) @binding(8)` (`probe_data`), reused by live GPU DDGI
@@ -555,6 +583,7 @@ impl Environment {
                 color_attachments: &[Some(clear(&self.table_view))],
                 ..Default::default()
             });
+            pass.set_scissor_rect(0, 0, TABLE, TABLE);
             pass.set_pipeline(&pipelines.table);
             pass.draw(0..3, 0..1);
             self.table_drawn = true;
@@ -684,6 +713,73 @@ mod gpu {
         }
         let mut encoder = device.create_command_encoder(&Default::default());
         environment.encode(device, &mut encoder);
+        render_probe(device, queue, &environment, encoder, body)
+    }
+
+    #[cfg(feature = "render-rt")]
+    #[test]
+    fn forward_ddgi_samples_both_bordered_cascades_without_packed_texels() {
+        use crate::ddgi::{DdgiGridConfig, DdgiVolume};
+        let Some((device, queue)) = device() else { return };
+        if !DdgiVolume::supported(&device) {
+            return;
+        }
+        let mut environment = Environment::new(&device, PipelineCache::open(&device, None));
+        let mut encoder = device.create_command_encoder(&Default::default());
+        environment.encode(&device, &mut encoder);
+        let mut header = [[0f32; 4]; 13];
+        header[0][0] = 2.0;
+        for i in 0..2 {
+            let volume = DdgiVolume::new(&device, DdgiGridConfig { dims: [2; 3], ..Default::default() }).unwrap();
+            let base = 1 + i * 6;
+            header[base][3] = 2.0;
+            header[base + 1] = [1.0, 1.0, 1.0, 0.0];
+            header[base + 2] = [2.0, 2.0, 2.0, 0.0];
+            header[base + 3][0] = -1.0;
+            header[base + 4][1] = 1.0;
+            // Half-float 0.5 in red or green, with full validity and unoccluded moments.
+            let mut color = [0u16, 0, 0, 0x3c00];
+            color[i] = 0x3800;
+            for (texture, pixel) in
+                [(volume.irradiance_texture(), color), (volume.visibility_texture(), [0x4000, 0x4400, 0, 0])]
+            {
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    bytemuck::cast_slice(&vec![pixel; (texture.width() * texture.height()) as usize]),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(texture.width() * 8),
+                        rows_per_image: None,
+                    },
+                    texture.size(),
+                );
+            }
+            environment.publish_cascade(&mut encoder, &volume, i as u32);
+        }
+        queue.write_buffer(&environment.probe_data, 0, bytemuck::cast_slice(&header));
+        let pixels = render_probe(
+            &device,
+            &queue,
+            &environment,
+            encoder,
+            "return ddgi_env_cascade(select(0u, 1u, position.x > 8.0), vec3f(0.5), direction, direction);",
+        );
+        for (i, pixel) in pixels.iter().enumerate() {
+            let channel = usize::from(i % SIDE as usize >= 8);
+            assert!(
+                (pixel[channel] - 0.25).abs() < 0.001 && pixel[1 - channel] < 0.001 && pixel[3] > 0.999,
+                "pixel {i}: {pixel:?}"
+            );
+        }
+    }
+
+    fn render_probe(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        environment: &Environment,
+        mut encoder: wgpu::CommandEncoder,
+        body: &str,
+    ) -> Vec<[f32; 4]> {
         let source = format!(
             "{ENVIRONMENT_WGSL}
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {{

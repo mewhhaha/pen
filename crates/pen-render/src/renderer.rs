@@ -21,7 +21,7 @@ mod grading;
 mod hiz;
 mod insets;
 mod inspect;
-mod instance_upload;
+pub(crate) mod instance_upload;
 mod materials;
 mod morphing;
 mod particles;

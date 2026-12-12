@@ -114,6 +114,8 @@ mod renderer;
 #[cfg(not(feature = "render-3d"))]
 mod renderer2d_host;
 #[cfg(feature = "render-3d")]
+mod resident;
+#[cfg(feature = "render-3d")]
 pub mod restir;
 #[cfg(feature = "render-3d")]
 pub mod restir_specular;
@@ -427,6 +429,12 @@ pub struct RenderStats {
     pub cull_upload_bytes: u64,
     /// Fixed GPU slots in the active retained scene.
     pub resident_instances: u32,
+    /// Full cluster range/index tables vs host writes for the main camera.
+    pub cluster_input_bytes: u64,
+    pub cluster_upload_bytes: u64,
+    /// Full ray scene storage records vs encoded writes, excluding native driver builds.
+    pub tlas_input_bytes: u64,
+    pub tlas_upload_bytes: u64,
     /// Source bytes passed to field texture writes, queue calls and incoming samples.
     pub field_upload_bytes: u64,
     pub field_upload_calls: u32,

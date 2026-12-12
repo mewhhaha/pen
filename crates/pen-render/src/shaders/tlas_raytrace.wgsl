@@ -406,6 +406,8 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
 
   // Prefer rasterized Thin G-Buffer (zero primary rays, exact skinned/instanced/sheared vertex normals
   // and per-instance material overrides); skip 4-neighbor depth unprojection when Thin G-Buffer hits.
+  let refl_samples = clamp(u32(round(u.bias_and_refl.y)), 0u, 8u);
+  let gi_samples = clamp(u32(round(u.samples_seed.z)), 0u, 8u);
   let use_thin_gbuf = (u.extra_counts.w & 4u) != 0u;
   var n = vec3f(0.0, 1.0, 0.0);
   var mat_albedo = vec3f(1.0);
@@ -423,15 +425,19 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
     );
     let g_nr = textureLoad(gbuf_normal_roughness, g_px, 0);
     if (dot(g_nr.xyz, g_nr.xyz) >= 0.01) {
-      let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
       has_mat_hit = true;
       n = normalize(g_nr.xyz);
       if (dot(n, view_dir) < 0.0) {
         n = -n;
       }
-      mat_albedo = max(g_am.rgb, vec3f(0.0));
       mat_roughness = clamp(g_nr.w, 0.04, 1.0);
-      mat_metallic = clamp(g_am.w, 0.0, 1.0);
+      // Screen-space roughness already classifies matte surfaces. Shadow
+      // and AO rays need normals, but only active bounce lobes need color.
+      if (use_mat_gbuf && (gi_samples > 0u || (refl_samples > 0u && mat_roughness <= 0.75))) {
+        let g_am = textureLoad(gbuf_albedo_metallic, g_px, 0);
+        mat_albedo = max(g_am.rgb, vec3f(0.0));
+        mat_metallic = clamp(g_am.w, 0.0, 1.0);
+      }
     }
   }
   if (!has_mat_hit) {
@@ -568,7 +574,6 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
   }
   // 3. Heitz VNDF GGX Specular Ray-Traced Reflections with matte roughness cutoff (> 0.75)
   //    and energy-conserving local-hit coverage for sky IBL attenuation.
-  let refl_samples = clamp(u32(round(u.bias_and_refl.y)), 0u, 8u);
   let roughness = select(clamp(u.sun_color_and_rough.a, 0.0, 1.0), mat_roughness, use_mat_gbuf);
   let skip_matte = use_mat_gbuf && (roughness > 0.75);
   var refl_acc = vec3f(0.0);
@@ -636,7 +641,6 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
   textureStore(out_reflection, px, vec4f(refl_acc, refl_dist));
 
   // 4. 1-Bounce Cosine-Weighted Diffuse GI (skipped when DDGI supplies multi-bounce diffuse in-shader).
-  let gi_samples = clamp(u32(round(u.samples_seed.z)), 0u, 8u);
   var gi_acc = vec3f(0.0);
   if (gi_samples > 0u) {
     for (var s = 0u; s < gi_samples; s++) {

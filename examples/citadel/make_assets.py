@@ -3,7 +3,6 @@ arena geometry, visual shader graph, UI font/shader, materials, and SFX for Cita
 import json
 import math
 import os
-import shutil
 import struct
 import wave
 import zlib
@@ -206,7 +205,8 @@ make_sphere(f"{ASSETS}/sentinel.mesh.json", around=20, rings=12)
 make_blade(f"{ASSETS}/blade.mesh.json")
 
 # Stock full-featured PBR shader (supports vertex_skinned, LTC area lights, cookies, decals)
-shutil.copyfile("../../crates/pen/templates/new/src/assets/lit.wgsl", f"{ASSETS}/lit.wgsl")
+with open(f"{ASSETS}/lit.wgsl", "w", encoding="utf-8") as shader:
+    shader.write('//#include "pen/standard_pbr.wgsl"\n')
 
 # Procedural textures
 write_png(

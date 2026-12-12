@@ -1106,7 +1106,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
   frame := render.push_skin_palette 0 hero_draw_idx skin_mats self
 
   let blade_aff = hero_blade_world_affine world world_bones
-  frame := push_draw meshes.blade materials.blade (animation.affine_to_mat4 blade_aff) self
+  frame := push_draw meshes.blade materials.blade (transform.affine_to_mat4 blade_aff) self
 
   // 3. GPU meshlet-culled Sentinels (dense > 400 tri spheres) with hit-flash material swap.
   for i in 0 .. world.sentinels.length:

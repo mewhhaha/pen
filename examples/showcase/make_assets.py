@@ -3,7 +3,6 @@ and audio chime for the Ink + Pen High-Fidelity Showcase & Scene Editor."""
 import json
 import math
 import os
-import shutil
 import struct
 import wave
 import zlib
@@ -127,7 +126,8 @@ make_box(f"{ASSETS}/box.mesh.json")
 make_sphere(f"{ASSETS}/sphere.mesh.json")
 
 # Stock full-featured PBR shader (LTC area lights, cookies, lightmaps, iridescence)
-shutil.copyfile("../../crates/pen/templates/new/src/assets/lit.wgsl", f"{ASSETS}/lit.wgsl")
+with open(f"{ASSETS}/lit.wgsl", "w", encoding="utf-8") as shader:
+    shader.write('//#include "pen/standard_pbr.wgsl"\n')
 
 # Procedural textures
 write_png(

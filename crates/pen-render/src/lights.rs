@@ -11,6 +11,7 @@ use anyhow::{Result, ensure};
 use pen_protocol::{Light, Matrix, RenderFrame};
 
 use crate::local_shadows::{MAX_FACES, Selection};
+use crate::resident::ResidentWords;
 
 /// Tiles across and down the picture, and slices of depth.
 pub(crate) const TILES: (u32, u32) = (16, 9);
@@ -123,6 +124,8 @@ pub(crate) fn assign(lights: &[Light], view: &Matrix, projection: &Matrix) -> As
 struct AssignScratch {
     spheres: Vec<([f64; 3], f64)>,
     boxes: Vec<Option<[u32; 6]>>,
+    previous: Vec<Option<[u32; 6]>>,
+    reused: bool,
     counts: Vec<u32>,
     ranges: Vec<[u32; 2]>,
     indices: Vec<u32>,
@@ -134,6 +137,7 @@ fn assign_into(lights: &[Light], view: &Matrix, projection: &Matrix, scratch: &m
     let farthest = scratch.spheres.iter().map(|(center, radius)| radius - center[2]).fold(1.0, f64::max);
     let slicing = slicing(projection, farthest);
     // Each light's box of clusters, if it reaches any.
+    std::mem::swap(&mut scratch.previous, &mut scratch.boxes);
     scratch.boxes.clear();
     for &(center, radius) in &scratch.spheres {
         let (closest, farthest) = (-(center[2] + radius), -(center[2] - radius));
@@ -173,6 +177,13 @@ fn assign_into(lights: &[Light], view: &Matrix, projection: &Matrix, scratch: &m
             slicing.slice(closest.max(slicing.near)),
             slicing.slice(farthest.min(slicing.far)),
         ]));
+    }
+    // Identical per-light cluster bounds imply identical packed lists,
+    // even with a moving camera or changing light colors. Slicing and the
+    // light records themselves are still refreshed.
+    scratch.reused = !scratch.ranges.is_empty() && scratch.boxes == scratch.previous;
+    if scratch.reused {
+        return slicing;
     }
     scratch.counts.resize(CLUSTERS, 0);
     scratch.counts.fill(0);
@@ -533,6 +544,9 @@ pub(crate) struct Clusters {
     face_data: Vec<f32>,
     area_data: Vec<crate::area_lights::AreaLight>,
     assign_scratch: AssignScratch,
+    range_cache: ResidentWords,
+    index_cache: ResidentWords,
+    pub(crate) grid_bytes: (u64, u64),
 }
 
 impl Clusters {
@@ -649,6 +663,9 @@ impl Clusters {
             face_data: vec![0.0; MAX_FACES * 16],
             area_data: Vec::new(),
             assign_scratch: AssignScratch::default(),
+            range_cache: ResidentWords::default(),
+            index_cache: ResidentWords::default(),
+            grid_bytes: (0, 0),
         }
     }
 
@@ -800,6 +817,7 @@ impl Clusters {
         atlas: Option<(&wgpu::TextureView, u64)>,
         cookie_slots: &[Option<u32>],
     ) {
+        self.grid_bytes = (0, 0);
         let area_count = self.upload_area_lights(queue, frame, cookie_slots);
         let mut area_only_words = [0u32; 12];
         area_only_words[9] = crate::matrix::narrow(f64::from(area_count)).to_bits();
@@ -853,6 +871,10 @@ impl Clusters {
         };
         // One tile and one slice, whatever the fragment's position.
         let words = [1, 1, 1, count, 0, 0, 0, 0, 0, 0, 0, 0];
+        // This capture replaces the main view's bindings, even if the
+        // next main camera covers the same clusters as the previous one.
+        self.assign_scratch.reused = false;
+        self.assign_scratch.ranges.clear();
         self.upload(device, queue, lights, shadows, atlas, &assignment, words);
     }
 
@@ -898,6 +920,7 @@ impl Clusters {
         }
         let light_bytes: &[u8] = bytemuck::cast_slice(&self.data);
         let index_bytes: &[u8] = bytemuck::cast_slice(indices);
+        let replace_indices = index_bytes.len() as u64 > self.indices.size();
         let mut grown = false;
         for (buffer, label, bytes) in
             [(&mut self.lights, "lights", light_bytes.len()), (&mut self.indices, "light indices", index_bytes.len())]
@@ -952,15 +975,18 @@ impl Clusters {
             queue.write_buffer(&self.faces, 0, bytemuck::cast_slice(&self.face_data));
         }
         queue.write_buffer(&self.lights, 0, light_bytes);
-        if !index_bytes.is_empty() {
-            queue.write_buffer(&self.indices, 0, index_bytes);
-        }
-        if let Some(packed) = &mut self.packed_ranges {
-            packed.clear();
-            packed.extend(ranges.iter().map(|&[start, count]| start | (count << RANGE_OFFSET_BITS)));
-            queue.write_buffer(&self.ranges, 0, bytemuck::cast_slice(packed));
-        } else {
-            queue.write_buffer(&self.ranges, 0, bytemuck::cast_slice(ranges));
+        let stride = if self.packed_ranges.is_some() { 4 } else { 8 };
+        self.grid_bytes = ((index_bytes.len() + ranges.len() * stride) as u64, 0);
+        if !self.assign_scratch.reused {
+            let grid: &[u32] = if let Some(packed) = &mut self.packed_ranges {
+                packed.clear();
+                packed.extend(ranges.iter().map(|&[start, count]| start | (count << RANGE_OFFSET_BITS)));
+                packed
+            } else {
+                bytemuck::cast_slice(ranges)
+            };
+            self.grid_bytes.1 = self.index_cache.upload(queue, &self.indices, indices, replace_indices)
+                + self.range_cache.upload(queue, &self.ranges, grid, false);
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&words));
     }
@@ -1121,6 +1147,26 @@ mod tests {
                     assert!(found.contains(&index), "light {index} misses the point at {world:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn resident_clusters_track_coverage_and_keep_exact_membership() {
+        let projection = perspective(0.1, 200.0);
+        let mut scratch = AssignScratch::default();
+        let mut lights = vec![point(0.0, 0.0, -8.0, 1.0); 257];
+        for (index, reused) in [false, true, false, false, true].into_iter().enumerate() {
+            match index {
+                1 => lights[0].color.x = 0.25,
+                2 => lights[0].position.x = 100.0,
+                3 => lights.truncate(3),
+                _ => {}
+            }
+            assign_into(&lights, &IDENTITY, &projection, &mut scratch);
+            assert_eq!(scratch.reused, reused);
+            let fresh = assign(&lights, &IDENTITY, &projection);
+            assert_eq!(scratch.ranges, fresh.ranges);
+            assert_eq!(scratch.indices, fresh.indices);
         }
     }
 

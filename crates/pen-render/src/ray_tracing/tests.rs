@@ -186,6 +186,15 @@ fn gpu_tlas_blas_dynamic_transform_refit_reflection_and_gi_witness() {
 #[test]
 fn gpu_blas_pool_zero_reupload_and_hw_ray_query_parity() {
     let (device, queue) = crate::testing::device_with_optional().expect("GPU adapter required");
+    let hardware = super::device_supports_hardware_ray_query(&device);
+    verify_pool_edits(device, queue);
+    if hardware {
+        let (device, queue) = crate::testing::device().expect("GPU adapter required");
+        verify_pool_edits(device, queue);
+    }
+}
+
+fn verify_pool_edits(device: wgpu::Device, queue: wgpu::Queue) {
     let quad_tris = [
         BlasTriangle::flat([-0.6, 0.0, -1.5], [0.6, 0.0, -1.5], [0.6, 0.0, 1.5]),
         BlasTriangle::flat([-0.6, 0.0, -1.5], [0.6, 0.0, 1.5], [-0.6, 0.0, 1.5]),
@@ -266,6 +275,29 @@ fn gpu_blas_pool_zero_reupload_and_hw_ray_query_parity() {
         pool.uses_hardware_ray_query(),
         last_refl[idx_right]
     );
+
+    // Force growth, then shrink and edit only the middle material. A stale
+    // hardware placement at the left would keep casting a shadow after shrink.
+    let mut roofs: Vec<_> = (0..257).map(|i| TlasInstance::new(0, translate(5.0 + i as f32 * 2.0, 1.5, 0.0))).collect();
+    roofs[1] = TlasInstance::new(0, translate(1.15, 1.5, 0.0));
+    roofs[256] = TlasInstance::new(0, translate(-1.15, 1.5, 0.0));
+    let mut enc = device.create_command_encoder(&Default::default());
+    pool.update_tlas(&device, &mut enc, &roofs).unwrap();
+    queue.submit(Some(enc.finish()));
+    roofs.truncate(3);
+    let mut enc = device.create_command_encoder(&Default::default());
+    pool.update_tlas(&device, &mut enc, &roofs).unwrap();
+    pool.update_tlas(&device, &mut enc, &roofs).unwrap();
+    assert_eq!(pool.upload_bytes, 0);
+    roofs[1].emissive = [4.0, 0.0, 0.0];
+    pool.update_tlas(&device, &mut enc, &roofs).unwrap();
+    assert_eq!(pool.upload_bytes, std::mem::size_of::<super::bvh::TlasInstanceGpu>() as u64);
+    rt.trace_with_scene(&device, &mut enc, &pool.snapshot_scene(), &depth_view, (w, h), &params).unwrap();
+    queue.submit(Some(enc.finish()));
+    let shadows = read_rgba16f(&device, &queue, rt.shadow_ao_texture().unwrap(), w, h);
+    let reflections = read_rgba16f(&device, &queue, rt.reflection_texture().unwrap(), w, h);
+    assert!(shadows[idx_left][0] > 0.95);
+    assert!(reflections[idx_right][0] > 2.0 && reflections[idx_right][1] < 0.5, "{:?}", reflections[idx_right]);
 }
 
 #[test]

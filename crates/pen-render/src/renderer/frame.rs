@@ -619,7 +619,7 @@ impl State {
         // Decide before allocating post targets. Keep the screen-space passes
         // as a fallback on unsupported devices and in scenes with no TLAS.
         #[cfg(feature = "render-rt")]
-        let tlas_ready = self.prepare_tlas_scene(&mut encoder, frame, scratch, retained.as_ref())?;
+        let tlas_ready = self.prepare_tlas_scene(&mut encoder, frame, scratch, retained.as_ref(), &mut stats)?;
         #[cfg(feature = "render-rt")]
         let rt_active = frame.quality.ray_tracing > 0 && tlas_ready && self.rt_ready();
         #[cfg(not(feature = "render-rt"))]
@@ -707,6 +707,7 @@ impl State {
             super::shadows::local_atlas(&self.shadows),
             &cookie_slots,
         );
+        (stats.cluster_input_bytes, stats.cluster_upload_bytes) = self.clusters.grid_bytes;
         // Timestamps around all GPU passes, read back a few frames later, while
         // the host or a frame budget wants them.
         self.timer.begin(self.timing || self.resolution.budgeted());
@@ -727,7 +728,7 @@ impl State {
         #[cfg(feature = "render-rt")]
         let restir_di_active = {
             if tlas_ready && frame.quality.ddgi && crate::ddgi::DdgiVolume::supported(&device) {
-                self.encode_ddgi_prepass(&mut encoder, frame)?;
+                self.encode_ddgi_prepass(&mut encoder, frame, rt_active)?;
             }
             rt_active && frame.quality.ray_tracing >= 3 && super::wired_passes::has_active_point_spot_lights(frame)
         };

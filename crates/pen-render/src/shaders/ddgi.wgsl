@@ -718,7 +718,7 @@ fn ddgi_eval_points(@builtin(global_invocation_id) id: vec3u) {
 //   [vis_offset .. +(vis_w*vis_h + 1)/2]:      vec4f(m0.x, m0.y, m1.x, m1.y) (2 visibility texels per vec4f)
 struct DdgiPackUniform {
   pack_info: vec4u, // x = cascade_idx, y = cascade_count, z = irr_offset_vec4s, w = vis_offset_vec4s
-  strength: vec4f,  // x = indirect_strength, yzw = 0
+  strength: vec4f,  // x = indirect_strength, y = include texels for RT
 };
 
 @group(0) @binding(1) var<uniform> pack_u: DdgiPackUniform;
@@ -760,6 +760,10 @@ fn ddgi_pack_cascade(@builtin(global_invocation_id) id: vec3u) {
   }
 
   let idx = id.x;
+  if (idx < total_probes) {
+    packed_out[offsets_off + idx] = probe_offsets_ro[idx];
+  }
+  if (pack_u.strength.y == 0.0) { return; }
   if (idx < irr_count) {
     let px = vec2i(i32(idx % irr_dims.x), i32(idx / irr_dims.x));
     packed_out[pack_u.pack_info.z + idx] = textureLoad(pack_irr_tex, px, 0);
@@ -772,8 +776,5 @@ fn ddgi_pack_cascade(@builtin(global_invocation_id) id: vec3u) {
     let m0 = textureLoad(pack_vis_tex, p0, 0).rg;
     let m1 = textureLoad(pack_vis_tex, p1, 0).rg;
     packed_out[pack_u.pack_info.w + idx] = vec4f(m0.x, m0.y, m1.x, m1.y);
-  }
-  if (idx < total_probes) {
-    packed_out[offsets_off + idx] = probe_offsets_ro[idx];
   }
 }

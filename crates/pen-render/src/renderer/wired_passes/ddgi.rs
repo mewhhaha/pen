@@ -5,7 +5,6 @@ use crate::ray_tracing::{GpuBlasPool, MAX_RT_LOCAL_LIGHTS, RtLocalLight, TlasIns
 use crate::restir::RESTIR_MAX_LIGHTS;
 use anyhow::Result;
 use pen_protocol::RenderFrame;
-use std::hash::{Hash, Hasher};
 
 /// Resolves sky zenith/horizon colors for DDGI and RT miss rays.
 /// Falls back to `frame.ambient` (and subtle sky gradient when `physical_sky` is active) whenever
@@ -131,6 +130,9 @@ impl State {
         stats: &mut crate::RenderStats,
     ) -> Result<bool> {
         self.wired.ddgi_active_this_frame = false;
+        if let Some(pool) = &mut self.wired.blas_pool {
+            pool.changed_bounds.clear();
+        }
         if (frame.quality.ray_tracing == 0 || !crate::ray_tracing::TlasRayTracer::supported(&self.device))
             && !(frame.quality.ddgi && DdgiVolume::supported(&self.device))
         {
@@ -155,9 +157,6 @@ impl State {
         let pool = self.wired.blas_pool.get_or_insert_with(|| GpuBlasPool::new(device));
         let mut instances = std::mem::take(&mut self.wired.tlas_instances_scratch);
         instances.clear();
-        let mut world_min = [f32::INFINITY; 3];
-        let mut world_max = [f32::NEG_INFINITY; 3];
-
         struct MatShade {
             albedo: [f32; 3],
             emissive: [f32; 3],
@@ -202,12 +201,7 @@ impl State {
             MatShade { albedo, emissive, base_metallic, base_roughness, pbr_params, clearcoat_cap }
         };
 
-        let mut push_inst_blas = |bi: u32,
-                                  bmin: [f32; 3],
-                                  bmax: [f32; 3],
-                                  transform: [f32; 16],
-                                  shade: &MatShade,
-                                  draw_params: Option<[f32; 4]>| {
+        let mut push_inst_blas = |bi: u32, transform: [f32; 16], shade: &MatShade, draw_params: Option<[f32; 4]>| {
             if !transform.iter().all(|v| v.is_finite()) {
                 return;
             }
@@ -219,21 +213,6 @@ impl State {
                 && !invert(&transform).iter().all(|v| v.is_finite())
             {
                 return;
-            }
-            for &x in &[bmin[0], bmax[0]] {
-                for &y in &[bmin[1], bmax[1]] {
-                    for &z in &[bmin[2], bmax[2]] {
-                        let wx = transform[0] * x + transform[4] * y + transform[8] * z + transform[12];
-                        let wy = transform[1] * x + transform[5] * y + transform[9] * z + transform[13];
-                        let wz = transform[2] * x + transform[6] * y + transform[10] * z + transform[14];
-                        world_min[0] = world_min[0].min(wx);
-                        world_min[1] = world_min[1].min(wy);
-                        world_min[2] = world_min[2].min(wz);
-                        world_max[0] = world_max[0].max(wx);
-                        world_max[1] = world_max[1].max(wy);
-                        world_max[2] = world_max[2].max(wz);
-                    }
-                }
             }
             let mut metallic = shade.base_metallic;
             let mut roughness = shade.base_roughness;
@@ -279,7 +258,6 @@ impl State {
                         && let Some(src) = &mesh.rt_source
                         && let Some(bi) = pool.ensure_blas_with(device, encoder, src.id, || src.triangles())?
                     {
-                        let (bmin, bmax) = pool.blas_bounds(bi);
                         let draw_params = match item.source {
                             Source::Draw(idx) => frame.draws.get(idx).and_then(|d| d.parameters),
                             Source::Inset(inset_idx, idx) => frame
@@ -289,7 +267,7 @@ impl State {
                                 .and_then(|d| d.parameters),
                             Source::World => None,
                         };
-                        push_inst_blas(bi, bmin, bmax, *item.transform(frame), &shade, draw_params);
+                        push_inst_blas(bi, *item.transform(frame), &shade, draw_params);
                     }
                 }
                 Shape::Solid(idx) => {
@@ -297,8 +275,7 @@ impl State {
                         && let Some(src) = &solid.rt_source
                         && let Some(bi) = pool.ensure_blas_with(device, encoder, src.id, || src.triangles())?
                     {
-                        let (bmin, bmax) = pool.blas_bounds(bi);
-                        push_inst_blas(bi, bmin, bmax, IDENTITY, &shade, None);
+                        push_inst_blas(bi, IDENTITY, &shade, None);
                     }
                 }
                 Shape::Batch(batch_idx) => {
@@ -307,7 +284,6 @@ impl State {
                         && let Some(src) = &mesh.rt_source
                         && let Some(bi) = pool.ensure_blas_with(device, encoder, src.id, || src.triangles())?
                     {
-                        let (bmin, bmax) = pool.blas_bounds(bi);
                         let by_batch = batch_draws.get_or_insert_with(|| {
                             let mut grouped = vec![Vec::new(); scratch.batches.len()];
                             for (draw_idx, placement) in scratch.placements.iter().enumerate() {
@@ -320,7 +296,7 @@ impl State {
                         if let Some(draw_indices) = by_batch.get(batch_idx) {
                             for &draw_idx in draw_indices {
                                 if let Some(draw) = frame.draws.get(draw_idx) {
-                                    push_inst_blas(bi, bmin, bmax, draw.transform, &shade, draw.parameters);
+                                    push_inst_blas(bi, draw.transform, &shade, draw.parameters);
                                 }
                             }
                         }
@@ -338,24 +314,7 @@ impl State {
             return Ok(false);
         }
 
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        instances.len().hash(&mut hasher);
-        for inst in &instances {
-            inst.blas_index.hash(&mut hasher);
-            for v in inst.transform {
-                v.to_bits().hash(&mut hasher);
-            }
-            for v in inst.albedo {
-                v.to_bits().hash(&mut hasher);
-            }
-            for v in inst.emissive {
-                v.to_bits().hash(&mut hasher);
-            }
-            inst.roughness.to_bits().hash(&mut hasher);
-            inst.metallic.to_bits().hash(&mut hasher);
-        }
-        let scene_hash = hasher.finish();
-        if self.wired.tlas_gpu.is_none() || self.wired.tlas_hash != scene_hash {
+        if self.wired.tlas_gpu.is_none() || !pool.unchanged(&instances) {
             pool.update_tlas(device, encoder, &instances)?;
             let scene = pool.snapshot_scene();
             stats.tlas_input_bytes = u64::from(scene.tlas_node_count)
@@ -364,10 +323,10 @@ impl State {
                     * std::mem::size_of::<crate::ray_tracing::TlasInstanceGpu>() as u64;
             stats.tlas_upload_bytes = pool.upload_bytes;
             self.wired.tlas_gpu = Some(scene);
-            self.wired.tlas_hash = scene_hash;
+            stats.tlas_transformed = pool.transformed;
         }
         self.wired.tlas_instances_scratch = instances;
-        self.wired.tlas_bounds = Some((world_min, world_max));
+        self.wired.tlas_bounds = Some(pool.world_bounds);
         if let Some(hint) = retained
             && hint.topology_epoch != 0
             && hint.range.start == 0
@@ -392,6 +351,7 @@ impl State {
         encoder: &mut wgpu::CommandEncoder,
         frame: &RenderFrame,
         rt_active: bool,
+        stats: &mut crate::RenderStats,
     ) -> Result<()> {
         if self.wired.in_secondary_camera {
             return Ok(());
@@ -441,16 +401,7 @@ impl State {
                 hysteresis: 0.85,
                 ..Default::default()
             };
-            let need_recreate = match &self.wired.ddgi_near {
-                None => true,
-                Some(existing) => {
-                    let c = existing.config();
-                    c.dims != desired.dims
-                        || (0..3).any(|k| (c.origin[k] - desired.origin[k]).abs() > 1e-2)
-                        || (0..3).any(|k| (c.spacing[k] - desired.spacing[k]).abs() > 1e-2)
-                }
-            };
-            if need_recreate {
+            if !self.wired.ddgi_near.as_mut().is_some_and(|v| v.follow(&desired)) {
                 self.wired.ddgi_near = Some(DdgiVolume::new(&self.device, desired)?);
             }
             self.wired.ddgi_far = None;
@@ -559,9 +510,15 @@ impl State {
         let cap_vec4s = self.environment.probe_data_capacity_vec4s();
         let cascade_count = if self.wired.ddgi_far.is_some() { 2u32 } else { 1u32 };
 
+        let refresh = crate::ddgi::Refresh {
+            view: crate::culling::Frustum::of(&frame.projection, &frame.view),
+            geometry: &self.wired.blas_pool.as_ref().expect("TLAS has a pool").changed_bounds,
+            params: &ddgi_params,
+            lights: &local_lights,
+        };
         let mut cursor = DDGI_PACKED_HEADER_VEC4S;
         if let Some(near) = &mut self.wired.ddgi_near {
-            near.update_with_lights(&self.device, encoder, tlas, &ddgi_params, &local_lights);
+            near.refresh(&self.device, encoder, tlas, &refresh, stats);
             let (irr_n, vis_n) = near.packed_data_vec4_counts();
             let off_n = near.packed_probe_offset_vec4_count();
             if cursor + irr_n + vis_n + off_n <= cap_vec4s {
@@ -581,7 +538,7 @@ impl State {
             }
         }
         if let Some(far) = &mut self.wired.ddgi_far {
-            far.update_with_lights(&self.device, encoder, tlas, &ddgi_params, &local_lights);
+            far.refresh(&self.device, encoder, tlas, &refresh, stats);
             let (irr_f, vis_f) = far.packed_data_vec4_counts();
             let off_f = far.packed_probe_offset_vec4_count();
             if cursor + irr_f + vis_f + off_f <= cap_vec4s {

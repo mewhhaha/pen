@@ -428,7 +428,8 @@ impl State {
             {
                 self.wired.blas_pool = None;
                 self.wired.tlas_gpu = None;
-                self.wired.tlas_hash = 0;
+                self.wired.ddgi_near = None;
+                self.wired.ddgi_far = None;
                 self.wired.tlas_bounds = None;
                 self.wired.tlas_retained_epoch = 0;
                 self.wired.tlas_retained_revision = 0;
@@ -728,7 +729,12 @@ impl State {
         #[cfg(feature = "render-rt")]
         let restir_di_active = {
             if tlas_ready && frame.quality.ddgi && crate::ddgi::DdgiVolume::supported(&device) {
-                self.encode_ddgi_prepass(&mut encoder, frame, rt_active)?;
+                self.encode_ddgi_prepass(&mut encoder, frame, rt_active, &mut stats)?;
+            } else if !self.wired.in_secondary_camera {
+                // A disabled interval can hide edits from the per-frame bounds list.
+                for grid in [&mut self.wired.ddgi_near, &mut self.wired.ddgi_far].into_iter().flatten() {
+                    grid.reset();
+                }
             }
             rt_active && frame.quality.ray_tracing >= 3 && super::wired_passes::has_active_point_spot_lights(frame)
         };

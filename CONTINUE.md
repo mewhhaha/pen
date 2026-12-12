@@ -24,6 +24,21 @@ that update the ray scene, excluding driver acceleration structure builds.
 Material changes update those records without rebuilding a static hardware
 hierarchy. These changes preserve ABI 8 and session protocol 2.
 
+GPU timing now separates DDGI trace, blend, borders, relocation and
+packing from `scene`. The counters `probes`, `rays` and `scroll_in` count
+refreshed cells, primary rays and newly exposed cells across cascades.
+`transformed` counts TLAS instances needing new bounds and inverses.
+
+Live DDGI keeps integer-cell shifts of explicit grids. Ink's
+`render.follow_probe_center` aligns movement relative to the starting
+grid. Fractional shifts or changed dimensions or spacing rebuild it.
+After 12 full frames, the renderer schedules a quarter of the grid plus
+a quarter of the cells still settling. It prioritizes the camera frustum,
+edited geometry and local lights. New slices and cells eight frames old
+can exceed that budget. This is a deterministic ray budget. It keeps
+authored spacing and varies the density of updates. Standalone
+`DdgiVolume::update` still refreshes every probe.
+
 Materials can share one patched texture via [fieldSource](docs/materials.md#sharing-a-field).
 Wchair now sends a single sight field and needs a host with this support.
 The packet layout, ABI 8 and session protocol 2 are unchanged.

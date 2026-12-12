@@ -435,6 +435,11 @@ pub struct RenderStats {
     /// Full ray scene storage records vs encoded writes, excluding native driver builds.
     pub tlas_input_bytes: u64,
     pub tlas_upload_bytes: u64,
+    /// Instance transforms recomputed, probe cells refreshed, primary probe rays and newly exposed cells.
+    pub tlas_transformed: u32,
+    pub probes: u32,
+    pub rays: u32,
+    pub scroll_in: u32,
     /// Source bytes passed to field texture writes, queue calls and incoming samples.
     pub field_upload_bytes: u64,
     pub field_upload_calls: u32,
@@ -485,6 +490,11 @@ pub struct GpuTimes {
     pub culling: f32,
     pub volume: f32,
     pub scene: f32,
+    pub probe_trace: f32,
+    pub probe_blend: f32,
+    pub probe_borders: f32,
+    pub probe_relocate: f32,
+    pub probe_pack: f32,
     pub subsurface: f32,
     pub opaque: f32,
     pub post: f32,

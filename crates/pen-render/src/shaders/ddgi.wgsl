@@ -1,6 +1,6 @@
 // Dynamic Diffuse Global Illumination (DDGI, Majercik et al., JCGT 2019)
 // with dynamic local-light bounce injection, backface inside-wall probe classification,
-// toroidal camera scrolling, and flat-buffer cascade packing for zero-sampler PBR lookup.
+// toroidal camera scrolling, and compact scheduling of live probe cells.
 // Prefixed at compile time with tlas_traversal.wgsl or tlas_traversal_hw.wgsl.
 //
 // Atlas layout:
@@ -22,7 +22,8 @@ struct DdgiUniform {
   grid_dims: vec4u,               // x = nx, y = ny, z = nz, w = rays_per_probe
   tlas_counts: vec4u,             // x = tlas_nodes, y = tlas_insts, z = blas_tris, w = visibility_mask
   scroll_and_lights: vec4i,       // xyz = toroidal scroll offset, w = local_light_count
-  scroll_delta: vec4i,            // xyz = cells scrolled this frame (dx, dy, dz), w = 0
+  scroll_delta: vec4i,            // xyz = cells scrolled this frame, w = worklist length (zero for a full grid)
+  work: array<vec4u, 16>,         // four 8-bit logical probe IDs per word
 };
 
 struct RtLocalLight {
@@ -144,6 +145,7 @@ fn ddgi_sample_irradiance(
   irr_atlas: texture_2d<f32>,
   vis_atlas: texture_2d<f32>,
   atlas_samp: sampler,
+  previous: bool,
 ) -> vec3f {
   let dims = u.grid_dims.xyz;
   if (dims.x == 0u || dims.y == 0u || dims.z == 0u) {
@@ -168,6 +170,8 @@ fn ddgi_sample_irradiance(
   for (var i = 0u; i < 8u; i++) {
     let off = vec3u(i & 1u, (i >> 1u) & 1u, (i >> 2u) & 1u);
     let coord = min(base_i + off, dims - vec3u(1u));
+    // A wrapped cell's old light and relocation belong to a different world position.
+    if (previous && ddgi_is_scrolled_in(coord, dims, u.scroll_delta.xyz)) { continue; }
     let sc = ddgi_storage_coord(coord, dims, scroll);
     let trilinear = mix(vec3f(1.0) - alpha, alpha, vec3f(off));
     var w = max(trilinear.x * trilinear.y * trilinear.z, 1e-4);
@@ -239,22 +243,34 @@ fn ddgi_sample_irradiance(
 @group(0) @binding(8) var<storage, read_write> ray_radiance: array<vec4f>;
 @group(0) @binding(9) var<storage, read> local_lights: array<RtLocalLight>;
 
+// Keep the ray scratch buffer dense even when the atlas is sparse.
+fn ddgi_probe_id(slot: u32) -> u32 {
+  if (u.scroll_delta.w == 0) { return slot; }
+  let word = u.work[slot >> 4u][(slot >> 2u) & 3u];
+  return (word >> ((slot & 3u) * 8u)) & 255u;
+}
+
+fn ddgi_work_count() -> u32 {
+  let dims = u.grid_dims.xyz;
+  return select(u32(u.scroll_delta.w), dims.x * dims.y * dims.z, u.scroll_delta.w == 0);
+}
+
 @compute @workgroup_size(64, 1, 1)
 fn ddgi_trace_probes(@builtin(global_invocation_id) id: vec3u) {
   let dims = u.grid_dims.xyz;
   let rays_per_probe = max(u.grid_dims.w, 1u);
-  let total_probes = dims.x * dims.y * dims.z;
   let global_idx = id.x;
-  let probe_idx = global_idx / rays_per_probe;
+  let slot = global_idx / rays_per_probe;
   let ray_idx = global_idx % rays_per_probe;
-  if (probe_idx >= total_probes) {
-    return;
-  }
+  if (slot >= ddgi_work_count()) { return; }
+  let probe_idx = ddgi_probe_id(slot);
 
   let ix = probe_idx % dims.x;
   let iz = (probe_idx / dims.x) % dims.z;
   let iy = probe_idx / (dims.x * dims.z);
-  let probe_pos = ddgi_probe_world_pos(vec3u(ix, iy, iz), u);
+  let coord = vec3u(ix, iy, iz);
+  let reset = u.rot_col1.w < 0.5 || ddgi_is_scrolled_in(coord, dims, u.scroll_delta.xyz);
+  let probe_pos = select(ddgi_probe_world_pos(coord, u), u.origin_and_hysteresis.xyz + vec3f(coord) * u.spacing_and_max_dist.xyz, reset);
 
   let rot = mat3x3f(u.rot_col0.xyz, u.rot_col1.xyz, u.rot_col2.xyz);
   let ray_dir = normalize(rot * ddgi_spherical_fibonacci(ray_idx, rays_per_probe));
@@ -360,6 +376,7 @@ fn ddgi_trace_probes(@builtin(global_invocation_id) id: vec3u) {
       prev_irr_tex,
       prev_vis_tex,
       atlas_sampler,
+      true,
     );
     rad += diffuse_albedo * prev_gi * u.rot_col0.w;
   }
@@ -387,18 +404,11 @@ fn ddgi_blend_irradiance(
 ) {
   let dims = u.grid_dims.xyz;
   let cols = dims.x * dims.z;
-  let rows = dims.y;
   let tx = id.x % IRR_INNER;
   let ty = id.y % IRR_INNER;
-  let col = id.x / IRR_INNER;
-  let row = id.y / IRR_INNER;
-  let in_bounds = col < cols && row < rows;
-
-  let ix = col % max(dims.x, 1u);
-  let iz = col / max(dims.x, 1u);
-  let iy = row;
-  let logical = vec3u(ix, iy, iz);
-  let probe_idx = (iy * dims.z + iz) * dims.x + ix;
+  let slot = (id.y / IRR_INNER) * cols + id.x / IRR_INNER;
+  let probe_idx = ddgi_probe_id(slot);
+  let logical = vec3u(probe_idx % dims.x, probe_idx / cols, (probe_idx / dims.x) % dims.z);
   let rays_per_probe = max(u.grid_dims.w, 1u);
   let rot = mat3x3f(u.rot_col0.xyz, u.rot_col1.xyz, u.rot_col2.xyz);
 
@@ -408,36 +418,30 @@ fn ddgi_blend_irradiance(
   var acc = vec3f(0.0);
   var weight_sum = 0.0;
   var backface_count = 0u;
-  let base_ray = probe_idx * rays_per_probe;
+  let base_ray = slot * rays_per_probe;
   let lidx = lid.y * 8u + lid.x;
 
   for (var chunk = 0u; chunk < rays_per_probe; chunk += 64u) {
     let r = chunk + lidx;
-    if (in_bounds && r < rays_per_probe) {
+    if (r < rays_per_probe) {
       wg_ray_val[lidx] = blend_rays[base_ray + r];
       wg_ray_dir[lidx] = normalize(rot * ddgi_spherical_fibonacci(r, rays_per_probe));
     }
     workgroupBarrier();
-    if (in_bounds) {
-      let count = min(64u, rays_per_probe - chunk);
-      for (var j = 0u; j < count; j++) {
-        let ray_val = wg_ray_val[j];
-        if (ray_val.w < 0.0) {
-          backface_count += 1u;
-          continue;
-        }
-        let w = dot(texel_dir, wg_ray_dir[j]);
-        if (w > 1e-4) {
-          acc += ray_val.rgb * w;
-          weight_sum += w;
-        }
+    let count = min(64u, rays_per_probe - chunk);
+    for (var j = 0u; j < count; j++) {
+      let ray_val = wg_ray_val[j];
+      if (ray_val.w < 0.0) {
+        backface_count += 1u;
+        continue;
+      }
+      let w = dot(texel_dir, wg_ray_dir[j]);
+      if (w > 1e-4) {
+        acc += ray_val.rgb * w;
+        weight_sum += w;
       }
     }
     workgroupBarrier();
-  }
-
-  if (!in_bounds) {
-    return;
   }
 
   // Classify probe as inactive when >= 25% of rays hit backfaces (trapped inside solid geometry).
@@ -466,14 +470,49 @@ fn ddgi_blend_irradiance(
 // ---------------- Pass 2b: Probe Offset Relocation (Escape Solid Geometry & Surface Grazing) ----------------
 @group(0) @binding(11) var<storage, read_write> probe_offsets_rw: array<vec4f>;
 
+// One workgroup per active probe. Reduce nearest back/front and
+// farthest front in parallel. Equal distances keep the earliest ray,
+// as in a serial scan. Reconstruct only the winning directions.
+struct Extremes {
+  distances: vec3f,
+  indices: vec3u,
+  backfaces: u32,
+}
+var<workgroup> extrema: array<Extremes, 64>;
+
+fn merge_extremes(a: Extremes, b: Extremes) -> Extremes {
+  let nearest = b.distances < a.distances;
+  let earlier = (b.distances == a.distances) & (b.indices < a.indices);
+  return Extremes(min(a.distances, b.distances), select(a.indices, b.indices, nearest | earlier),
+                  a.backfaces + b.backfaces);
+}
+
 @compute @workgroup_size(64, 1, 1)
-fn ddgi_relocate_probes(@builtin(global_invocation_id) id: vec3u) {
+fn ddgi_relocate_probes(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
   let dims = u.grid_dims.xyz;
-  let total_probes = dims.x * dims.y * dims.z;
-  let probe_idx = id.x;
-  if (probe_idx >= total_probes) {
-    return;
+  let slot = group.y * dims.x * dims.z + group.x;
+  let rays_per_probe = max(u.grid_dims.w, 1u);
+  let base_ray = slot * rays_per_probe;
+  var best = Extremes(vec3f(1e9, 1e9, 0.0), vec3u(0u), 0u);
+  for (var r = lane; r < rays_per_probe; r += 64u) {
+    let d = blend_rays[base_ray + r].w;
+    let dist = select(vec3f(1e9, d, -d), vec3f(-d, 1e9, 0.0), d < 0.0);
+    best = merge_extremes(best, Extremes(dist, vec3u(r), u32(d < 0.0)));
   }
+  extrema[lane] = best;
+  for (var stride = 32u; stride > 0u; stride >>= 1u) {
+    workgroupBarrier();
+    if (lane < stride) {
+      extrema[lane] = merge_extremes(extrema[lane], extrema[lane + stride]);
+    }
+  }
+  if (lane != 0u) { return; }
+  let result = extrema[0];
+  let closest_back_dist = result.distances.x;
+  let closest_front_dist = result.distances.y;
+  let farthest_front_dist = -result.distances.z;
+  let backface_count = result.backfaces;
+  let probe_idx = ddgi_probe_id(slot);
 
   let ix = probe_idx % dims.x;
   let iz = (probe_idx / dims.x) % dims.z;
@@ -481,43 +520,11 @@ fn ddgi_relocate_probes(@builtin(global_invocation_id) id: vec3u) {
   let logical = vec3u(ix, iy, iz);
   let sc = ddgi_storage_coord(logical, dims, u.scroll_and_lights.xyz);
   let s_idx = ddgi_storage_index(sc, dims);
-  let rays_per_probe = max(u.grid_dims.w, 1u);
   let rot = mat3x3f(u.rot_col0.xyz, u.rot_col1.xyz, u.rot_col2.xyz);
 
   let scrolled_in = ddgi_is_scrolled_in(logical, dims, u.scroll_delta.xyz);
   let reset = (u.rot_col1.w < 0.5) || scrolled_in;
   let offset = select(probe_offsets_rw[s_idx].xyz, vec3f(0.0), reset);
-
-  var closest_back_dist = 1e9;
-  var closest_back_dir = vec3f(0.0);
-  var closest_front_dist = 1e9;
-  var closest_front_dir = vec3f(0.0);
-  var farthest_front_dist = 0.0;
-  var farthest_front_dir = vec3f(0.0);
-  var backface_count = 0u;
-
-  let base_ray = probe_idx * rays_per_probe;
-  for (var r = 0u; r < rays_per_probe; r++) {
-    let raw_d = blend_rays[base_ray + r].w;
-    let ray_dir = normalize(rot * ddgi_spherical_fibonacci(r, rays_per_probe));
-    if (raw_d < 0.0) {
-      backface_count += 1u;
-      let bd = -raw_d;
-      if (bd < closest_back_dist) {
-        closest_back_dist = bd;
-        closest_back_dir = ray_dir;
-      }
-    } else {
-      if (raw_d < closest_front_dist) {
-        closest_front_dist = raw_d;
-        closest_front_dir = ray_dir;
-      }
-      if (raw_d > farthest_front_dist) {
-        farthest_front_dist = raw_d;
-        farthest_front_dir = ray_dir;
-      }
-    }
-  }
 
   let spacing = max(u.spacing_and_max_dist.xyz, vec3f(1e-3));
   let min_sp = min(spacing.x, min(spacing.y, spacing.z));
@@ -527,10 +534,13 @@ fn ddgi_relocate_probes(@builtin(global_invocation_id) id: vec3u) {
 
   if (backface_count * 4u >= rays_per_probe && closest_back_dist < 1e8) {
     // Trapped inside geometry: push through nearest backface toward open space.
+    let closest_back_dir = normalize(rot * ddgi_spherical_fibonacci(result.indices.x, rays_per_probe));
     full_offset = offset + closest_back_dir * (closest_back_dist + 0.15 * min_sp);
     state = 0.0;
   } else if (closest_front_dist < min_front && farthest_front_dist > closest_front_dist + 0.05 * min_sp) {
     // Grazing a surface: nudge away from the closest frontface toward open space.
+    let closest_front_dir = normalize(rot * ddgi_spherical_fibonacci(result.indices.y, rays_per_probe));
+    let farthest_front_dir = normalize(rot * ddgi_spherical_fibonacci(result.indices.z, rays_per_probe));
     let nudge_raw = farthest_front_dir - closest_front_dir * 0.5;
     let nudge_len = length(nudge_raw);
     if (nudge_len > 1e-4) {
@@ -556,18 +566,11 @@ fn ddgi_blend_visibility(
 ) {
   let dims = u.grid_dims.xyz;
   let cols = dims.x * dims.z;
-  let rows = dims.y;
   let tx = id.x % VIS_INNER;
   let ty = id.y % VIS_INNER;
-  let col = id.x / VIS_INNER;
-  let row = id.y / VIS_INNER;
-  let in_bounds = col < cols && row < rows;
-
-  let ix = col % max(dims.x, 1u);
-  let iz = col / max(dims.x, 1u);
-  let iy = row;
-  let logical = vec3u(ix, iy, iz);
-  let probe_idx = (iy * dims.z + iz) * dims.x + ix;
+  let slot = (id.y / VIS_INNER) * cols + id.x / VIS_INNER;
+  let probe_idx = ddgi_probe_id(slot);
+  let logical = vec3u(probe_idx % dims.x, probe_idx / cols, (probe_idx / dims.x) % dims.z);
   let rays_per_probe = max(u.grid_dims.w, 1u);
   let rot = mat3x3f(u.rot_col0.xyz, u.rot_col1.xyz, u.rot_col2.xyz);
 
@@ -582,39 +585,34 @@ fn ddgi_blend_visibility(
   var acc_d = 0.0;
   var acc_d2 = 0.0;
   var weight_sum = 0.0;
-  let base_ray = probe_idx * rays_per_probe;
+  let base_ray = slot * rays_per_probe;
   let lidx = lid.y * 8u + lid.x;
 
   for (var chunk = 0u; chunk < rays_per_probe; chunk += 64u) {
     let r = chunk + lidx;
-    if (in_bounds && r < rays_per_probe) {
+    if (r < rays_per_probe) {
       let raw_d = blend_rays[base_ray + r].w;
       let dist = select(min(raw_d, clamped_max), min(-raw_d * 0.2, max_probe_dist), raw_d < 0.0);
       wg_ray_val[lidx] = vec4f(dist, dist * dist, 0.0, 0.0);
       wg_ray_dir[lidx] = normalize(rot * ddgi_spherical_fibonacci(r, rays_per_probe));
     }
     workgroupBarrier();
-    if (in_bounds) {
-      let count = min(64u, rays_per_probe - chunk);
-      for (var j = 0u; j < count; j++) {
-        let ndot = dot(texel_dir, wg_ray_dir[j]);
-        if (ndot > 0.0) {
-          let w = pow(ndot, sharp);
-          if (w > 1e-6) {
-            let dm = wg_ray_val[j];
-            acc_d += dm.x * w;
-            acc_d2 += dm.y * w;
-            weight_sum += w;
-          }
+    let count = min(64u, rays_per_probe - chunk);
+    for (var j = 0u; j < count; j++) {
+      let ndot = dot(texel_dir, wg_ray_dir[j]);
+      if (ndot > 0.0) {
+        let w = pow(ndot, sharp);
+        if (w > 1e-6) {
+          let dm = wg_ray_val[j];
+          acc_d += dm.x * w;
+          acc_d2 += dm.y * w;
+          weight_sum += w;
         }
       }
     }
     workgroupBarrier();
   }
 
-  if (!in_bounds) {
-    return;
-  }
   let new_m = select(vec2f(max_probe_dist, max_probe_dist * max_probe_dist), vec2f(acc_d, acc_d2) / weight_sum, weight_sum > 1e-6);
 
   let sc = ddgi_storage_coord(logical, dims, u.scroll_and_lights.xyz);
@@ -701,7 +699,7 @@ fn ddgi_eval_points(@builtin(global_invocation_id) id: vec3u) {
   let q = query_points[id.x];
   let n = normalize(q.normal.xyz);
   let v = select(n, normalize(q.view.xyz), length(q.view.xyz) > 1e-5);
-  let irr = ddgi_sample_irradiance(q.pos.xyz, n, v, u, eval_irr_tex, eval_vis_tex, eval_samp);
+  let irr = ddgi_sample_irradiance(q.pos.xyz, n, v, u, eval_irr_tex, eval_vis_tex, eval_samp, false);
   query_out[id.x] = vec4f(irr, 1.0);
 }
 

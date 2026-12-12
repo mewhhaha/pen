@@ -197,7 +197,7 @@ pub(super) fn print(frame: usize, timing: &FrameTimings, stats: pen_render::Rend
 pub(super) fn print_gpu(frame: usize, stats: pen_render::RenderStats) {
     let Some(t) = stats.gpu else { return };
     eprintln!(
-        "gpu at {frame}: draws {} instanced {} instances {} triangles {} shadow_faces {} kept {} resident {} cull_input {} cull_upload {} cluster_input {} cluster_upload {} tlas_input {} tlas_upload {} recent_ms shadow {:.4} culling {:.4} volume {:.4} scene {:.4} subsurface {:.4} opaque {:.4} post {:.4} overlay {:.4} total {:.4}",
+        "gpu at {frame}: draws {} instanced {} instances {} triangles {} shadow_faces {} kept {} resident {} cull_input {} cull_upload {} cluster_input {} cluster_upload {} tlas_input {} tlas_upload {} transformed {} probes {} rays {} scroll_in {} recent_ms shadow {:.4} culling {:.4} volume {:.4} scene {:.4} probe_trace {:.4} probe_blend {:.4} probe_borders {:.4} probe_relocate {:.4} probe_pack {:.4} subsurface {:.4} opaque {:.4} post {:.4} overlay {:.4} total {:.4}",
         stats.draw_calls,
         stats.instanced_draw_calls,
         stats.instances,
@@ -211,10 +211,19 @@ pub(super) fn print_gpu(frame: usize, stats: pen_render::RenderStats) {
         stats.cluster_upload_bytes,
         stats.tlas_input_bytes,
         stats.tlas_upload_bytes,
+        stats.tlas_transformed,
+        stats.probes,
+        stats.rays,
+        stats.scroll_in,
         t.shadow,
         t.culling,
         t.volume,
         t.scene,
+        t.probe_trace,
+        t.probe_blend,
+        t.probe_borders,
+        t.probe_relocate,
+        t.probe_pack,
         t.subsurface,
         t.opaque,
         t.post,

@@ -82,6 +82,11 @@ pub(crate) enum Span {
     Volume,
     /// The scene's passes: opaque surfaces, decals, translucent ones and overlays.
     Scene,
+    ProbeTrace,
+    ProbeBlend,
+    ProbeBorders,
+    ProbeRelocate,
+    ProbePack,
     /// The scene's picture blurred where surfaces are marked subsurface: two passes.
     Subsurface,
     /// The opaque picture of a frame with translucent surfaces: occlusion, sky and
@@ -275,6 +280,11 @@ fn times(spans: &[Span], ticks: &[u64], period: f64) -> GpuTimes {
             Span::Shadow => times.shadow += taken,
             Span::Culling => times.culling += taken,
             Span::Volume => times.volume += taken,
+            Span::ProbeTrace => times.probe_trace += taken,
+            Span::ProbeBlend => times.probe_blend += taken,
+            Span::ProbeBorders => times.probe_borders += taken,
+            Span::ProbeRelocate => times.probe_relocate += taken,
+            Span::ProbePack => times.probe_pack += taken,
             Span::Scene => times.scene += taken,
             Span::Subsurface => times.subsurface += taken,
             Span::Opaque => times.opaque += taken,

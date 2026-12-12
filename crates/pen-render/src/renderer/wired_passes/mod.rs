@@ -208,8 +208,6 @@ pub(super) struct WiredPasses {
     #[cfg(feature = "render-rt")]
     pub blas_pool: Option<GpuBlasPool>,
     #[cfg(feature = "render-rt")]
-    pub tlas_hash: u64,
-    #[cfg(feature = "render-rt")]
     pub tlas_gpu: Option<TlasSceneGpu>,
     #[cfg(feature = "render-rt")]
     pub tlas_bounds: Option<([f32; 3], [f32; 3])>,

@@ -35,6 +35,14 @@ struct Placement {
     mask: u8,
 }
 
+// Source order is stable across most frames even when the software BVH
+// reorders leaves. Reuse transforms here, before either traversal path.
+struct Geometry {
+    source: TlasInstance,
+    inverse: [f32; 16],
+    bounds: Aabb,
+}
+
 struct PoolBlasEntry {
     aabb_min: [f32; 3],
     aabb_max: [f32; 3],
@@ -75,6 +83,10 @@ pub struct GpuBlasPool {
     hw_tlas_cap: u32,
     #[cfg(not(target_arch = "wasm32"))]
     placements: Vec<Placement>,
+    geometry: Vec<Geometry>,
+    pub(crate) changed_bounds: Vec<([f32; 3], [f32; 3])>,
+    pub(crate) world_bounds: ([f32; 3], [f32; 3]),
+    pub(crate) transformed: u32,
     node_cache: Uploads,
     instance_cache: Uploads,
     pub(crate) upload_bytes: u64,
@@ -130,6 +142,10 @@ impl GpuBlasPool {
             hw_tlas_cap: 0,
             #[cfg(not(target_arch = "wasm32"))]
             placements: Vec::new(),
+            geometry: Vec::new(),
+            changed_bounds: Vec::new(),
+            world_bounds: ([0.0; 3], [0.0; 3]),
+            transformed: 0,
             node_cache: Uploads::default(),
             instance_cache: Uploads::default(),
             upload_bytes: 0,
@@ -353,9 +369,10 @@ impl GpuBlasPool {
         Ok(Some(idx))
     }
 
-    pub fn blas_bounds(&self, pool_index: u32) -> ([f32; 3], [f32; 3]) {
-        let e = &self.entries[pool_index as usize];
-        (e.aabb_min, e.aabb_max)
+    #[cfg(feature = "render-rt")]
+    pub(crate) fn unchanged(&self, instances: &[TlasInstance]) -> bool {
+        self.geometry.len() == instances.len()
+            && self.geometry.iter().zip(instances).all(|(g, i)| bytemuck::bytes_of(&g.source) == bytemuck::bytes_of(i))
     }
 
     /// Rebuilds ONLY the lightweight top-level acceleration structure over `instances`
@@ -367,6 +384,10 @@ impl GpuBlasPool {
         instances: &[TlasInstance],
     ) -> Result<()> {
         self.upload_bytes = 0;
+        self.transformed = 0;
+        self.changed_bounds.clear();
+        let mut geometry = std::mem::take(&mut self.geometry);
+        let mut world = Aabb::empty();
         let mut prepared = Vec::with_capacity(instances.len());
         #[cfg(not(target_arch = "wasm32"))]
         let hw_only = self.use_hw_rt;
@@ -385,13 +406,36 @@ impl GpuBlasPool {
             if entry.node_count == 0 || entry.tri_count == 0 {
                 continue;
             }
-            let inv = crate::matrix::invert(&inst.transform);
-            ensure!(inv.iter().all(|v| v.is_finite()), "TLAS instance transform is singular / non-invertible");
+            let slot = prepared.len();
+            let (inv, wb) = if let Some(old) = geometry.get(slot)
+                && old.source.blas_index == inst.blas_index
+                && bytemuck::bytes_of(&old.source.transform) == bytemuck::bytes_of(&inst.transform)
+            {
+                (old.inverse, old.bounds)
+            } else {
+                let inv = crate::matrix::invert(&inst.transform);
+                ensure!(inv.iter().all(|v| v.is_finite()), "TLAS instance transform is singular / non-invertible");
+                self.transformed += 1;
+                (inv, transform_aabb(&inst.transform, entry.aabb_min, entry.aabb_max))
+            };
+            world.grow_box(&wb);
+            let record = Geometry { source: *inst, inverse: inv, bounds: wb };
+            if let Some(old) = geometry.get_mut(slot) {
+                if bytemuck::bytes_of(&old.source) != bytemuck::bytes_of(inst) {
+                    self.changed_bounds.push((old.bounds.min, old.bounds.max));
+                    if old.bounds.min != wb.min || old.bounds.max != wb.max {
+                        self.changed_bounds.push((wb.min, wb.max));
+                    }
+                    *old = record;
+                }
+            } else {
+                self.changed_bounds.push((wb.min, wb.max));
+                geometry.push(record);
+            }
             let nm0 = [inv[0], inv[4], inv[8], 0.0];
             let nm1 = [inv[1], inv[5], inv[9], 0.0];
             let nm2 = [inv[2], inv[6], inv[10], 0.0];
             if !hw_only {
-                let wb = transform_aabb(&inst.transform, entry.aabb_min, entry.aabb_max);
                 centroids.push([
                     0.5 * (wb.min[0] + wb.max[0]),
                     0.5 * (wb.min[1] + wb.max[1]),
@@ -427,6 +471,11 @@ impl GpuBlasPool {
             });
         }
 
+        for old in geometry.drain(prepared.len()..) {
+            self.changed_bounds.push((old.bounds.min, old.bounds.max));
+        }
+        self.world_bounds = (world.min, world.max);
+        self.geometry = geometry;
         if prepared.is_empty() {
             self.tlas_nodes_len = 0;
             self.tlas_instances_len = 0;

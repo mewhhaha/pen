@@ -12,6 +12,17 @@ use crate::ray_tracing::{MAX_RT_LOCAL_LIGHTS, RtLocalLight, TlasSceneGpu};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ray_tracing::{TLAS_TRAVERSAL_HW_WGSL, device_supports_hardware_ray_query};
 
+#[cfg(feature = "render-rt")]
+mod schedule;
+#[cfg(feature = "render-rt")]
+pub(crate) use schedule::Refresh;
+
+#[derive(Default)]
+struct Work {
+    len: u32,
+    ids: [[u32; 4]; 16],
+}
+
 pub const DDGI_WGSL: &str = crate::wgsl!("ddgi.wgsl");
 
 /// Number of `vec4f` header slots reserved at the start of the packed DDGI storage buffer (1 global + 2 cascades * 6).
@@ -105,6 +116,7 @@ struct DdgiUniform {
     tlas_counts: [u32; 4],
     scroll_and_lights: [i32; 4],
     scroll_delta: [i32; 4],
+    work: [[u32; 4]; 16],
 }
 
 #[repr(C)]
@@ -197,6 +209,8 @@ pub struct DdgiVolume {
     _vis_tmp: AtlasTex,
     scroll_offset: [i32; 3],
     pending_scroll_delta: [i32; 3],
+    #[cfg(feature = "render-rt")]
+    schedule: schedule::Schedule,
     frame_index: u32,
     trace_bg: Option<(Option<usize>, [wgpu::Buffer; 4], wgpu::BindGroup)>,
 }
@@ -523,6 +537,8 @@ impl DdgiVolume {
             _vis_tmp: vis_tmp,
             scroll_offset: [0; 3],
             pending_scroll_delta: [0; 3],
+            #[cfg(feature = "render-rt")]
+            schedule: schedule::Schedule::default(),
             frame_index: 0,
             trace_bg: None,
         })
@@ -634,6 +650,18 @@ impl DdgiVolume {
         params: &DdgiFrameParams,
         local_lights: &[RtLocalLight],
     ) {
+        self.dispatch(device, encoder, scene, params, local_lights, Work::default());
+    }
+
+    fn dispatch(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        scene: &TlasSceneGpu,
+        params: &DdgiFrameParams,
+        local_lights: &[RtLocalLight],
+        work: Work,
+    ) {
         if params.reset_history {
             self.frame_index = 0;
         }
@@ -690,7 +718,8 @@ impl DdgiVolume {
                 self.scroll_offset[2],
                 i32::try_from(light_count).unwrap_or(0),
             ],
-            scroll_delta: [scroll_delta[0], scroll_delta[1], scroll_delta[2], 0],
+            scroll_delta: [scroll_delta[0], scroll_delta[1], scroll_delta[2], work.len as i32],
+            work: work.ids,
         };
         let u_bytes = bytemuck::bytes_of(&u);
         encode_copy(device, encoder, &self.uniform, u_bytes);
@@ -699,7 +728,9 @@ impl DdgiVolume {
         }
 
         let [nx, ny, nz] = self.config.dims;
-        let total_rays = nx * ny * nz * self.config.rays_per_probe;
+        let (cols_active, rows_active) = if work.len == 0 { (nx * nz, ny) } else { (work.len, 1) };
+        let active = cols_active * rows_active;
+        let total_rays = active * self.config.rays_per_probe;
 
         // 1. Trace probe rays (hardware ray-query on native RT GPUs when available, else portable compute BVH).
         #[allow(unused_mut)]
@@ -753,7 +784,7 @@ impl DdgiVolume {
                 ));
             }
             let (_, _, trace_bg) = self.trace_bg.as_ref().unwrap();
-            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::Scene);
+            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::ProbeTrace);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ddgi_trace_hw"),
                 timestamp_writes: ts.compute(),
@@ -809,7 +840,7 @@ impl DdgiVolume {
                 ));
             }
             let (_, _, trace_bg) = self.trace_bg.as_ref().unwrap();
-            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::Scene);
+            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::ProbeTrace);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ddgi_trace"),
                 timestamp_writes: ts.compute(),
@@ -822,7 +853,7 @@ impl DdgiVolume {
         // 2. Blend interior octahedral texels into tmp atlases.
         let cols = nx * nz;
         {
-            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::Scene);
+            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::ProbeBlend);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ddgi_blend"),
                 timestamp_writes: ts.compute(),
@@ -830,23 +861,23 @@ impl DdgiVolume {
             pass.set_pipeline(&self.blend_irr_pipe);
             pass.set_bind_group(0, &self.blend_bg, &[]);
             pass.dispatch_workgroups(
-                (cols * DDGI_IRRADIANCE_INNER).div_ceil(8),
-                (ny * DDGI_IRRADIANCE_INNER).div_ceil(8),
+                (cols_active * DDGI_IRRADIANCE_INNER).div_ceil(8),
+                (rows_active * DDGI_IRRADIANCE_INNER).div_ceil(8),
                 1,
             );
 
             pass.set_pipeline(&self.blend_vis_pipe);
             pass.set_bind_group(0, &self.blend_bg, &[]);
             pass.dispatch_workgroups(
-                (cols * DDGI_VISIBILITY_INNER).div_ceil(8),
-                (ny * DDGI_VISIBILITY_INNER).div_ceil(8),
+                (cols_active * DDGI_VISIBILITY_INNER).div_ceil(8),
+                (rows_active * DDGI_VISIBILITY_INNER).div_ceil(8),
                 1,
             );
         }
 
         // 3. Copy interior + wrap borders from tmp -> curr so curr is always sampling-ready!
         {
-            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::Scene);
+            let ts = crate::renderer::timing::scope(crate::renderer::timing::Span::ProbeBorders);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ddgi_borders"),
                 timestamp_writes: ts.compute(),
@@ -869,15 +900,15 @@ impl DdgiVolume {
         }
 
         // 4. Relocate probes trapped inside solid geometry or hugging surfaces for subsequent frames.
-        let total_probes = nx * ny * nz;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ddgi_relocate"),
-                timestamp_writes: None,
+                timestamp_writes: crate::renderer::timing::scope(crate::renderer::timing::Span::ProbeRelocate)
+                    .compute(),
             });
             pass.set_pipeline(&self.relocate_pipe);
             pass.set_bind_group(0, &self.reloc_bg, &[]);
-            pass.dispatch_workgroups(total_probes.div_ceil(64), 1, 1);
+            pass.dispatch_workgroups(cols_active, rows_active, 1);
         }
 
         self.frame_index = self.frame_index.saturating_add(1);
@@ -948,7 +979,7 @@ impl DdgiVolume {
         let work = if include_texels { irr_v4.max(vis_v4).max(off_v4) } else { off_v4 }.max(1);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("ddgi_pack_cascade"),
-            timestamp_writes: None,
+            timestamp_writes: crate::renderer::timing::scope(crate::renderer::timing::Span::ProbePack).compute(),
         });
         pass.set_pipeline(&self.pack_pipe);
         pass.set_bind_group(0, &bg, &[]);
@@ -1279,6 +1310,49 @@ mod tests {
             scrolled_bounce[1] > 0.15 && scrolled_bounce[1] > scrolled_bounce[0] * 2.5,
             "toroidally scrolled DDGI volume must maintain accurate green bounce irradiance: {scrolled_bounce:?}"
         );
+
+        #[cfg(feature = "render-rt")]
+        {
+            // Warm up the scheduled path. Move the light and change its
+            // colour after convergence. Verify the actual GPU response.
+            let red = RtLocalLight {
+                position_range: [1.0, 2.0, 0.0, 12.0],
+                color_outer_cos: [24.0, 0.0, 0.0, -1.0],
+                ..green_point
+            };
+            for step in 0..32 {
+                if step == 20 {
+                    let mut moved = ddgi.config();
+                    moved.origin[0] -= 0.25;
+                    assert!(!ddgi.follow(&moved));
+                    moved.origin[0] -= 1.75;
+                    assert!(ddgi.follow(&moved));
+                }
+                let changes = Refresh {
+                    view: Default::default(),
+                    geometry: &[],
+                    params: &frame_params,
+                    lights: std::slice::from_ref(if step < 20 { &green_point } else { &red }),
+                };
+                let mut stats = crate::RenderStats::default();
+                let mut enc = device.create_command_encoder(&Default::default());
+                ddgi.refresh(&device, &mut enc, &scene_gpu, &changes, &mut stats);
+                queue.submit(Some(enc.finish()));
+                if step == 19 {
+                    assert_eq!(stats.rays, 6 * 128);
+                }
+                if step == 20 {
+                    assert_eq!(stats.scroll_in, 6);
+                }
+            }
+            let at_center = DdgiQueryPoint {
+                pos: [0.0, 2.5, 0.0, 0.0],
+                normal: [0.0, -1.0, 0.0, 0.0],
+                view: [0.0, -1.0, 0.0, 0.0],
+            };
+            let lit = ddgi.evaluate_points(&device, &queue, &[at_center]).unwrap()[0];
+            assert!(lit[0] > 0.15 && lit[0] > lit[1] * 3.0, "red light must replace old green bounce: {lit:?}");
+        }
     }
 
     #[test]

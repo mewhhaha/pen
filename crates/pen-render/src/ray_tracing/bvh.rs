@@ -398,7 +398,8 @@ impl Blas {
 }
 
 /// Dynamic scene instance referencing a shared [`Blas`] with a world transform and shading parameters.
-#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct TlasInstance {
     pub blas_index: u32,
     pub transform: [f32; 16],

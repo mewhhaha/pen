@@ -289,9 +289,12 @@ fn verify_pool_edits(device: wgpu::Device, queue: wgpu::Queue) {
     pool.update_tlas(&device, &mut enc, &roofs).unwrap();
     pool.update_tlas(&device, &mut enc, &roofs).unwrap();
     assert_eq!(pool.upload_bytes, 0);
+    assert!(pool.changed_bounds.is_empty());
     roofs[1].emissive = [4.0, 0.0, 0.0];
     pool.update_tlas(&device, &mut enc, &roofs).unwrap();
     assert_eq!(pool.upload_bytes, std::mem::size_of::<super::bvh::TlasInstanceGpu>() as u64);
+    assert_eq!(pool.transformed, 0);
+    assert_eq!(pool.changed_bounds.len(), 1);
     rt.trace_with_scene(&device, &mut enc, &pool.snapshot_scene(), &depth_view, (w, h), &params).unwrap();
     queue.submit(Some(enc.finish()));
     let shadows = read_rgba16f(&device, &queue, rt.shadow_ao_texture().unwrap(), w, h);

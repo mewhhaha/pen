@@ -256,3 +256,14 @@ Run GPU checks headlessly and sequentially. A local Vulkan software adapter may
 be used; SwiftShader paths are machine-specific conveniences. Never open desktop
 windows, start Steam app 480 or accept the cargo-xwin license as part of this
 work. Preserve unrelated sibling source and assets.
+
+## Sparse worker context revisions
+
+The shared kernel service accepts an optional extension to CTX_BEGIN for
+a variable F32 context with zero chunks. After the usual 14 lanes, supply
+the committed base hash (four 16-bit words) and one or more pairs of
+absolute lane index and replacement F32. The base must match the epoch,
+kernel, binding and length. A normal CTX_COMMIT checks the reconstructed
+hash and publishes a new immutable revision. Missing bases and malformed
+updates fail the control request. Resend the full context on the next
+attempt. ABI 8 and session protocol 2 are unchanged.

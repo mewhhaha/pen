@@ -530,6 +530,27 @@ impl KernelCore {
         }
     }
 
+    // A zero-chunk begin can carry a sparse revision of a committed F32
+    // context. Keep the old image immutable while jobs still reference it.
+    // The usual commit verifies the entire reconstructed image before use.
+    fn patched_words(&self, key: CtxKey, total: usize, patch: &[f32]) -> Result<Vec<u32>, u32> {
+        let base_hash = unpack_u64(&patch[..4]).ok_or(ERR_INVALID_REQUEST)?;
+        let base = CtxKey { geom_hash: base_hash, ..key };
+        let row = self.lru.iter().find(|r| r.key == base).ok_or(ERR_CTX_MISSING)?;
+        if row.words.len() != total {
+            return Err(ERR_INVALID_REQUEST);
+        }
+        let mut words = row.words.to_vec();
+        for edit in patch[4..].chunks_exact(2) {
+            let at = whole(edit[0]).ok_or(ERR_INVALID_REQUEST)? as usize;
+            if !edit[1].is_finite() {
+                return Err(ERR_INVALID_REQUEST);
+            }
+            *words.get_mut(at).ok_or(ERR_INVALID_REQUEST)? = edit[1].to_bits();
+        }
+        Ok(words)
+    }
+
     fn handle_ctx_begin(&mut self, req: &ServiceRequest) {
         let (Some(kernel_id), Some(upload_seq), Some(total_chunks)) =
             (whole(req.a), unpack_u32(req.b, req.d), whole(req.c))
@@ -537,7 +558,12 @@ impl KernelCore {
             self.ready_replies.push(KernelReply::ctl(req.request, service_status::FAILED, ERR_INVALID_REQUEST));
             return;
         };
-        if req.values.len() != 14 {
+        let patch = req.values.len() != 14;
+        if patch
+            && (total_chunks != 0
+                || !(20..=MAX_SERVICE_DATA).contains(&req.values.len())
+                || !req.values.len().is_multiple_of(2))
+        {
             self.ready_replies.push(KernelReply::ctl(req.request, service_status::FAILED, ERR_INVALID_REQUEST));
             return;
         }
@@ -580,10 +606,24 @@ impl KernelCore {
             return;
         }
         let max_chunks = u32::try_from((self.max_ctx_bytes() / 4).div_ceil(16_380).max(1)).unwrap_or(u32::MAX);
-        if (total_words > 0 && total_chunks == 0) || total_chunks > max_chunks {
+        if (!patch && total_words > 0 && total_chunks == 0)
+            || total_chunks > max_chunks
+            || (patch && !matches!(manifest.ctx_schema.as_ref().map(|s| s.kind), Some(WireSchemaKind::VarF32)))
+        {
             self.ready_replies.push(KernelReply::ctl(req.request, service_status::FAILED, ERR_INVALID_REQUEST));
             return;
         }
+        let words = if patch {
+            match self.patched_words(CtxKey { kernel_id, binding_hash, geom_hash }, total_words, &req.values[14..]) {
+                Ok(words) => words,
+                Err(code) => {
+                    self.ready_replies.push(KernelReply::ctl(req.request, service_status::FAILED, code));
+                    return;
+                }
+            }
+        } else {
+            Vec::with_capacity(total_words)
+        };
         self.last_accepted_upload_seq.insert(kernel_id, upload_seq);
         self.active_uploads.insert(
             kernel_id,
@@ -595,7 +635,7 @@ impl KernelCore {
                 total_chunks,
                 total_words,
                 next_chunk: 0,
-                words: Vec::with_capacity(total_words),
+                words,
             },
         );
         self.ready_replies.push(KernelReply::ctl(req.request, service_status::OK, ERR_NONE));
@@ -842,5 +882,77 @@ impl KernelCore {
             input[3] = (base_count + events.len()) as f32;
         }
         cap_reserve
+    }
+}
+
+#[cfg(test)]
+mod revisions {
+    use super::*;
+
+    #[test]
+    fn patches_are_isolated_and_commit_only_after_full_hash_validation() {
+        let schema = WireSchema {
+            kind: WireSchemaKind::VarF32,
+            wire_tag: ValueType::F32,
+            stride: 1,
+            word_tags: vec![],
+            schema_hash: 0,
+        };
+        let manifest = KernelManifest {
+            id: 0,
+            name: "test".into(),
+            flags: crate::abi::KERNEL_FLAG_HAS_CONTEXT,
+            in_schema: schema.clone(),
+            out_schema: schema.clone(),
+            ctx_schema: Some(schema),
+            io_schema_hash: 0,
+            impl_hash: 0,
+            binding_hash: 7,
+            ctx_export: None,
+            clear_export: None,
+        };
+        let mut core = KernelCore::new(vec![manifest], 4096, 1);
+        let old = [1.0f32, 2.0, 3.0].map(f32::to_bits);
+        let new = [1.0f32, 4.0, 3.0].map(f32::to_bits);
+        let base = fnv1a64_words(&old);
+        let target = fnv1a64_words(&new);
+        let key = CtxKey { kernel_id: 0, binding_hash: 7, geom_hash: base };
+        core.insert_lru(key, Arc::from(old), (1, 1, 3)).unwrap();
+        let held = core.lru[0].words.clone();
+        let send = |core: &mut KernelCore, op, seq, hash, extra: &[f32]| {
+            let mut values = pack_u64(1).to_vec();
+            values.extend(pack_u64(hash));
+            values.extend(pack_u64(7));
+            values.extend(pack_u32(3));
+            values.extend(extra);
+            let request = ServiceRequest {
+                request: 1,
+                service: service::KERNEL,
+                operation: op,
+                a: 0.,
+                b: seq,
+                c: 0.,
+                d: 0.,
+                value_count: values.len() as u32,
+                values,
+            };
+            core.submit(&[request], |_| unreachable!());
+            core.ready_replies.pop().unwrap().values[1] as u32
+        };
+        let mut patch = pack_u64(base).to_vec();
+        patch.extend([1., 4.]);
+        assert_eq!(send(&mut core, kernel_op::CTX_BEGIN, 2., target, &patch), ERR_NONE);
+        assert_eq!(core.lru.len(), 1);
+        assert_eq!(send(&mut core, kernel_op::CTX_COMMIT, 2., target, &[]), ERR_NONE);
+        assert_eq!(core.lru[1].words.as_ref(), new);
+        assert_eq!(held.as_ref(), old);
+        assert_eq!(send(&mut core, kernel_op::CTX_BEGIN, 3., 11, &patch), ERR_NONE);
+        assert_eq!(send(&mut core, kernel_op::CTX_COMMIT, 3., 11, &[]), ERR_HASH_MISMATCH);
+        assert_eq!(core.lru.len(), 2);
+        patch[4] = 3.;
+        assert_eq!(send(&mut core, kernel_op::CTX_BEGIN, 4., target, &patch), ERR_INVALID_REQUEST);
+        patch[4] = 1.;
+        core.clear_lru();
+        assert_eq!(send(&mut core, kernel_op::CTX_BEGIN, 5., target, &patch), ERR_CTX_MISSING);
     }
 }

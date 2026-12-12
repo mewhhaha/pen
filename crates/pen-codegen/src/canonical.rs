@@ -480,14 +480,14 @@ fn render_stream(model: &Model) -> Vec<String> {
         out.push(format!("  let {name}_start: U32 = stream.output.length"));
         match kind(&entry.section) {
             "trailing" => {
-                out.push("  for value in stream.extras:".to_owned());
-                out.push("    stream.output := @storage.push self value".to_owned());
+                out.push("  for index in 0 .. stream.extras.length:".to_owned());
+                out.push("    stream.output := @storage.push self stream.extras[index]".to_owned());
             }
             _ if entry.owner.is_some() => {
                 let width = entry.fixed.as_ref().unwrap().lanes;
                 out.push(format!("  let {name}_count: U32 = stream.children.length / {width}"));
-                out.push("  for value in stream.children:".to_owned());
-                out.push("    stream.output := @storage.push self value".to_owned());
+                out.push("  for index in 0 .. stream.children.length:".to_owned());
+                out.push("    stream.output := @storage.push self stream.children[index]".to_owned());
             }
             "lanes" => {
                 out.push(format!("  let {name}_count: U32 = 0"));

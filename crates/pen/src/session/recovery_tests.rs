@@ -220,6 +220,16 @@ fn start(engine: &wasmtime::Engine, gpu: Gpu, directory: &Path, module: GuestMod
 
 #[test]
 fn malformed_native_frames_pause_without_rolling_back_simulation() {
+    // Debug builds retain several native sessions on the stack during recovery.
+    std::thread::Builder::new()
+        .stack_size(squid_host::GUEST_STACK_BYTES + (8 << 20))
+        .spawn(check_frame_recovery)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_frame_recovery() {
     let directory = PathBuf::from("/var/tmp").join(format!(
         "pen-frame-recovery-{}-{}",
         std::process::id(),

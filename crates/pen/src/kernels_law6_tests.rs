@@ -22,49 +22,26 @@ fn repo_paths() -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     (squid_lang, pen, ink, gdev)
 }
 
-fn compile_squid_project(entry: &std::path::Path, extra_aliases: &[(&str, &std::path::Path)]) -> Vec<u8> {
-    let (squid_lang, _, ink, gdev) = repo_paths();
-    let squidc = squid_lang.join("compiler-goose/build/squidc-goose");
-    let prelude = squid_lang.join("std/prelude.sq");
-    let std_root = squid_lang.join("std").canonicalize().unwrap();
-    let ink_lib = ink.join("lib").canonicalize().unwrap();
-    let gdev_pen = gdev.join("pen").canonicalize().unwrap();
-    let gdev_src = gdev.join("src").canonicalize().unwrap();
-    let out = std::env::temp_dir().join(format!(
-        "pen-law6-{}-{}.wasm",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-    ));
-    let mut cmd = std::process::Command::new(&squidc);
-    cmd.args([
-        "build-project",
-        entry.to_str().unwrap(),
-        out.to_str().unwrap(),
-        "--prelude",
-        prelude.to_str().unwrap(),
-        "--std-root",
-        std_root.to_str().unwrap(),
-        "--alias",
-        &format!("ink/={}", ink_lib.display()),
-        "--alias",
-        &format!("pen/={}", gdev_pen.display()),
-        "--alias",
-        &format!("game/={}", gdev_src.display()),
-    ]);
-    for (prefix, root) in extra_aliases {
-        cmd.args(["--alias", &format!("{prefix}={}", root.canonicalize().unwrap().display())]);
-    }
-    let output = cmd.output().expect("spawn squidc-goose");
-    assert!(
-        output.status.success(),
-        "squidc-goose build-project failed for {}:\nstdout: {}\nstderr: {}",
-        entry.display(),
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let bytes = std::fs::read(&out).unwrap();
-    let _ = std::fs::remove_file(&out);
-    bytes
+// Use the game's compiler settings and keep the module path stable across
+// the two builds. Only the immutable pool changes during the reload.
+fn compile_session_guests() -> [Vec<u8>; 2] {
+    use pen_plugins::{BuildResult, Overlay, Plugins};
+
+    let (_, _, _, gdev) = repo_paths();
+    let plugins = Plugins::load(&gdev, std::sync::Arc::new(|_, message| eprintln!("{message}")))
+        .unwrap()
+        .expect("Gdev compiler plugin");
+    let entry = plugins.root().join("src/main.sq");
+    let mut compiler = plugins.compiler(&entry).unwrap();
+    let builds = [0.0, 1.0].map(|bias| {
+        let source = Overlay { path: entry.display().to_string(), contents: Some(session_guest(bias)) };
+        match compiler.build(&[source]).unwrap() {
+            BuildResult::Built(wasm) => wasm,
+            BuildResult::Rejected(diagnostics) => panic!("session guest rejected: {diagnostics:#?}"),
+        }
+    });
+    compiler.close().unwrap();
+    builds
 }
 
 struct SessionGuest {
@@ -122,9 +99,8 @@ fn validate_old_pen_render_packet(packet: &[f32], catalog: &Catalog) -> Result<V
 /// Shared Session-2 Squid guest wired directly to real `game/world/colony_paths`,
 /// `ink/kernel_transport`, `ink/services`, `ink/pen/host`, and `#kernel const plan_routes`
 /// (with Save Schema 26 persistence and optional immutable pool initializer for Law #6e).
-fn write_law6_session_guest(dir: &std::path::Path, name: &str, pool_bias: f32) -> PathBuf {
-    let path = dir.join(name);
-    let src = format!(
+fn session_guest(pool_bias: f32) -> String {
+    format!(
         r#"
 import {{ Vec3 }} from "std/vector"
 import * as array from "std/array"
@@ -229,7 +205,7 @@ func ensure_ground_and_mesh (own access) =>
     access.g_stored[0] := stored
     let next_cp = do:
       let solids = navigation.read access.g_storage stored
-      break colony_paths.prepare_access access.colony_paths solids derived.initial
+      return colony_paths.prepare_access access.colony_paths solids derived.initial
     access.colony_paths := next_cp
   return access
 
@@ -241,11 +217,11 @@ func step_world (own access) -> (seconds: F32) =>
   if n >= 5:
     let (wp0, cp1) = do:
       let solids = navigation.read access.g_storage access.g_stored[0]
-      break colony_paths.toward_access access.colony_paths solids 0 (math.vec3 q0_ox 0.0 q0_oz) (math.vec3 q0_tx 0.0 q0_tz)
+      return colony_paths.toward_access access.colony_paths solids 0 (math.vec3 q0_ox 0.0 q0_oz) (math.vec3 q0_tx 0.0 q0_tz)
     access.colony_paths := cp1
     let (wp1, cp2) = do:
       let solids = navigation.read access.g_storage access.g_stored[0]
-      break colony_paths.toward_access access.colony_paths solids 1 (math.vec3 q1_ox 0.0 q1_oz) (math.vec3 q1_tx 0.0 q1_tz)
+      return colony_paths.toward_access access.colony_paths solids 1 (math.vec3 q1_ox 0.0 q1_oz) (math.vec3 q1_tx 0.0 q1_tz)
     access.colony_paths := cp2
     if let $Some p0 = wp0:
       access.sim[1] := p0.x
@@ -344,7 +320,7 @@ func emit_kernels_fn (own access) -> (canonical_count: U32) -> (admitted: own #[
     let (ctx_ready, next_kt) = do:
       let cp: colony_paths.Access = access.colony_paths
       let wire = &cp.wire_ctx[0..cp.wire_ctx.length]
-      break kernel_transport.ensure_context access.kernel_transport kid bh gh wire
+      return kernel_transport.ensure_context access.kernel_transport kid bh gh wire
     access.kernel_transport := next_kt
     if ctx_ready:
       let batch: #[F32] = #[]
@@ -411,9 +387,7 @@ const application = {{
 io main (h: #[F32] -> #[F32] ! {{Foreign}}): Unit ! {{Foreign}} => return
   host.run application (fresh_world ()) h
 "#
-    );
-    std::fs::write(&path, src).unwrap();
-    path
+    )
 }
 
 type SessionRunResult = (Vec<Vec<f32>>, Vec<u64>, Vec<f32>, Vec<f32>, Vec<Vec<ServiceRequest>>);
@@ -546,12 +520,7 @@ fn law6_end_to_end_replay_old_pen_moment_hot_reload_mods_and_equivalence() {
     if !has_sibling_checkouts() {
         return;
     }
-    let dir = std::env::temp_dir().join(format!("pen-law6-suite-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let v1_path = write_law6_session_guest(&dir, "law6_v1.sq", 0.0);
-    let v2_path = write_law6_session_guest(&dir, "law6_v2.sq", 1.0);
-    let v1_wasm = compile_squid_project(&v1_path, &[]);
-    let v2_wasm = compile_squid_project(&v2_path, &[]);
+    let [v1_wasm, v2_wasm] = compile_session_guests();
 
     let eng = engine().unwrap();
     let mod_v1 = GuestModule::new(&eng, &v1_wasm, None).unwrap();
@@ -765,8 +734,6 @@ fn law6_end_to_end_replay_old_pen_moment_hot_reload_mods_and_equivalence() {
         telemetry_v2_replay[1], 0.0,
         "Law #6(e): v2 must not skip synchronous routing using stale v1 prewarmed routes"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

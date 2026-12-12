@@ -22,6 +22,27 @@ queue submission still count as rendering. GPU pass timestamps remain separate
 and can overlap host work. The renderer-only benchmark figures below have their
 original measurement scope.
 
+For a normal 3D frame, `PEN_FRAME_TIMES=1` also prints a `submission`
+line with the frame number. It needs no GPU timestamps. Each duration
+measures wall time in milliseconds on the submitting thread.
+
+| Field | Work measured |
+| --- | --- |
+| `setup` | Validate names, apply fields, poll the device and prepare the camera |
+| `batches` | Place instances and prepare draw batches |
+| `items` | Prepare lights, materials, sprites and particles, then sort passes |
+| `resources` | Prepare targets, ray scene, bindings and light clusters |
+| `encode` | Record passes and readbacks |
+| `finish` | Finalize the command encoder, including deferred driver work |
+| `submit` | Submit the command buffer to the queue, including any waits |
+
+These intervals cover the main camera inside the renderer. They exclude
+target acquisition, presentation and work outside the submission such as
+the developer overlay. The frame line remains the source for total time.
+Loading covers and split-screen composites have no submission breakdown.
+A shorter `finish` can expose waiting in `submit`. Check the whole frame
+when comparing runs.
+
 Measured on 2026-10-16 on Linux with an NVIDIA GeForce RTX 2070 SUPER
 (driver 615.78, Vulkan), a 16-thread CPU and wgpu 30. Other work was
 light (load average under 6). Native and browser builds use the same production WGSL. The

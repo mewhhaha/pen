@@ -940,6 +940,7 @@ pub(crate) struct State {
     checked_retained_epoch: u64,
     checked_catalog_len: (usize, usize),
     last_stats: RenderStats,
+    pub(super) time_submissions: bool,
     // Timestamps around the frame's passes, where the device has them, and
     // whether the host wants them.
     timer: timing::GpuTimer,
@@ -1359,6 +1360,7 @@ impl State {
             checked_retained_epoch: 0,
             checked_catalog_len: (0, 0),
             last_stats: RenderStats::default(),
+            time_submissions: false,
             timer: timing::GpuTimer::new(&device, &queue),
             timing: false,
             frame_staging: crate::staging::FrameStaging::new(queue.clone()),

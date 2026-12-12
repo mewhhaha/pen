@@ -1098,10 +1098,7 @@ const ENVIRONMENT: [(&str, &str); 39] = [
         "PEN_GPU_TIMES=1",
         "print draw counts and the latest asynchronous GPU pass times in ms when timestamps are supported. Timing can reduce pass overlap",
     ),
-    (
-        "PEN_FRAME_TIMES=1",
-        "a line on stderr for each frame, with its phases' times, and the renderer's pipeline compile times",
-    ),
+    ("PEN_FRAME_TIMES=1", "print frame and 3D submission phase times and pipeline compile times on stderr"),
     (
         "RUST_LOG=LEVEL",
         "more of the libraries' log on stderr: debug, or per crate (pen_render=debug); warnings always show",

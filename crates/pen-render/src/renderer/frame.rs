@@ -449,6 +449,13 @@ impl State {
         validate: bool,
         retained: Option<crate::RetainedHint<'_>>,
     ) -> Result<()> {
+        let clock = self.clock;
+        let mut start = (self.time_submissions && !self.wired.in_secondary_camera).then(|| clock.now());
+        let mut lap = || {
+            let Some(previous) = start.as_mut() else { return 0.0 };
+            let now = clock.now();
+            (now - std::mem::replace(previous, now)) * 1000.0
+        };
         if validate {
             validate_frame(frame)?;
         }
@@ -547,6 +554,7 @@ impl State {
         let wants_motion_blur =
             frame.quality.effects && frame.motion_blur.strength > 0.0 && frame.motion_blur.max_radius > 0.0;
         let needs_velocity = cfg!(feature = "render-taa") && (wants_taa || wants_motion_blur);
+        let setup = lap();
         self.batch(
             frame,
             catalog,
@@ -558,6 +566,7 @@ impl State {
             needs_velocity,
             retained.as_ref(),
         )?;
+        let batches = lap();
         let shadowed = self.light(frame) || reflected > 0;
         self.prepare_items(frame, catalog, samples, scratch)?;
         // Decals whose material and texture are ready, by material.
@@ -608,7 +617,10 @@ impl State {
             target.present();
             return Ok(());
         }
+        let items = lap();
         let Some(surface) = target.view() else { return Ok(()) };
+        // Surface acquisition is timed separately by the host.
+        lap();
         // Each inset's targets and scene, ready to draw into.
         let (output_width, output_height) = target.size();
         self.prepare_insets(frame, (output_width, output_height), &mut scratch.insets);
@@ -712,6 +724,7 @@ impl State {
         // Timestamps around all GPU passes, read back a few frames later, while
         // the host or a frame budget wants them.
         self.timer.begin(self.timing || self.resolution.budgeted());
+        let resources = lap();
         self.clusters.encode_cookies(&device, &mut encoder, &cookie_uploads);
         // The sky's reflection, drawn again if its colors changed.
         self.environment.encode(&device, &mut encoder);
@@ -1641,7 +1654,15 @@ impl State {
         if let Some(post) = &mut self.post {
             post.exposure_finish(&mut encoder);
         }
-        self.queue.submit([encoder.finish()]);
+        let encode = lap();
+        let commands = encoder.finish();
+        let finish = lap();
+        self.queue.submit([commands]);
+        let submit = lap();
+        if start.is_some() {
+            self.last_stats.submission =
+                Some(crate::SubmissionTimes { setup, batches, items, resources, encode, finish, submit });
+        }
         if let Some(step) = particle_step {
             self.wired.gpu_particles.submitted(step);
         }

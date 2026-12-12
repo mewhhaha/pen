@@ -415,9 +415,24 @@ pub trait RenderTarget {
     fn present(&mut self);
 }
 
+/// Wall time on the submitting thread in milliseconds. These intervals can
+/// include driver waits and scheduling delays. No GPU timestamps are needed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SubmissionTimes {
+    pub setup: f64,
+    pub batches: f64,
+    pub items: f64,
+    pub resources: f64,
+    pub encode: f64,
+    pub finish: f64,
+    pub submit: f64,
+}
+
 /// What the last frame drew.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RenderStats {
+    /// Main 3D submission, when enabled and a full scene was drawn.
+    pub submission: Option<SubmissionTimes>,
     pub draw_calls: u32,
     pub instanced_draw_calls: u32,
     pub instances: u32,
@@ -816,6 +831,11 @@ impl Renderer {
     /// `target_bytes`. Returns the number of evicted assets.
     pub fn evict_unused(&mut self, max_age_frames: u64, target_bytes: u64) -> usize {
         self.state.evict_unused(max_age_frames, target_bytes)
+    }
+
+    /// Profile host work on the main camera independently of GPU timestamps.
+    pub fn time_submissions(&mut self, enabled: bool) {
+        self.state.time_submissions = enabled;
     }
 
     /// Times the GPU's passes (`RenderStats::gpu`), where the device has

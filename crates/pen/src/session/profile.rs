@@ -170,7 +170,7 @@ pub fn write_chrome_trace_with_intervals(
     Ok(())
 }
 
-/// PEN_FRAME_TIMES: frame `frame`'s timings, a line on stderr.
+/// Print the frame and, when available, the main 3D submission phases.
 pub(super) fn print(frame: usize, timing: &FrameTimings, stats: pen_render::RenderStats) {
     eprintln!(
         "frame {frame}: guest {:.3} wait {:.3} decode {:.3} validate {:.3} render {:.3} acquire {:.3} present {:.3} pace {:.3} housekeeping {:.3} total {:.3} ms uploads {} {} fields {} {} {}",
@@ -190,6 +190,12 @@ pub(super) fn print(frame: usize, timing: &FrameTimings, stats: pen_render::Rend
         stats.field_upload_calls,
         stats.field_input_texels,
     );
+    if let Some(t) = stats.submission {
+        eprintln!(
+            "submission {frame}: setup {:.3} batches {:.3} items {:.3} resources {:.3} encode {:.3} finish {:.3} submit {:.3} ms",
+            t.setup, t.batches, t.items, t.resources, t.encode, t.finish, t.submit
+        );
+    }
 }
 
 /// Counts belong to this submission. Pass times arrive asynchronously and

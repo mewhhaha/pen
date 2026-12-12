@@ -125,6 +125,7 @@ fn renderer(
         },
     )?;
     renderer.culling_stats(false);
+    renderer.time_submissions(std::env::var_os("PEN_FRAME_TIMES").is_some());
     Ok(renderer)
 }
 

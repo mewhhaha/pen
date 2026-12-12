@@ -2,6 +2,10 @@
 
 ## Current status
 
+Use `PEN_FRAME_TIMES=1` for [host submission timings](docs/render-performance.md#reading-the-live-diagnostics).
+The `submission` line separates scene preparation, command recording,
+encoder finish and queue submission without enabling GPU timestamps.
+
 Use `PEN_GPU_TIMES=1` for current draw counts and the latest asynchronously
 read GPU pass times on timestamp-capable devices. Samples can repeat.
 Leave it unset for frame pacing measurements since timestamps limit overlap.

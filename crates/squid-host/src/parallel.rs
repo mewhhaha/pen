@@ -177,11 +177,17 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
         // thread settings bypass both sampling and admission control.
         static BUSY: AtomicUsize = AtomicUsize::new(0);
         let mut lease = None;
+        let replicas = &caller.data().parallel.replicas;
+        let cold = replicas.len() < threads || replicas[0].memory.data_size(&replicas[0].store) != size;
         let sample = if configured.is_none() {
             let copied: usize = plan.inputs.iter().map(std::ops::Range::len).sum();
             let key = (slot, copied.max(1).ilog2());
             let overhead = Duration::from_micros(60 + (copied * threads / 4096) as u64);
-            let dispatch = caller.data_mut().parallel.timing.entry(key).or_default().dispatch(overhead);
+            let timing = caller.data_mut().parallel.timing.entry(key).or_default();
+            // The pool is already provisioned for this guest. A new size
+            // class can try it after just one local measurement.
+            timing.confirmed |= !cold;
+            let dispatch = timing.dispatch(overhead, threads);
             if dispatch {
                 lease = Lanes::acquire(&BUSY, threads, pool.current_num_threads());
             }
@@ -199,7 +205,6 @@ pub(super) fn link(linker: &mut Linker<State>, module: &Module, allow: bool) -> 
             None
         };
         let mut replicas = std::mem::take(&mut caller.data_mut().parallel.replicas);
-        let cold = replicas.len() < threads || replicas[0].memory.data_size(&replicas[0].store) != size;
         let batch = Batch::capture(&mut caller, memory, &globals, pointer, slot, count, threads)
             .map_err(wasmtime::Error::from_anyhow)?;
         let result = batch.run(&template, &globals, pool, &mut replicas, &plan);
@@ -255,21 +260,32 @@ impl Drop for Lanes<'_> {
 #[derive(Default)]
 struct Timing {
     serial: Duration,
+    confirmed: bool,
     runs: u8,
     misses: u8,
     cooldown: u8,
 }
 
 impl Timing {
-    fn dispatch(&self, overhead: Duration) -> bool {
-        self.serial > overhead && self.cooldown == 0 && self.runs < 31
+    fn dispatch(&self, overhead: Duration, threads: usize) -> bool {
+        // Even perfect load balancing can save only (N - 1) / N of
+        // serial work. Do not start replicas unless that pays for dispatch.
+        let saving = self.serial - self.serial / threads as u32;
+        self.confirmed && saving > overhead && self.cooldown == 0 && self.runs < 31
     }
 
     fn local(&mut self, elapsed: Duration) {
         self.runs = 0;
         self.cooldown = self.cooldown.saturating_sub(1);
-        // Limit the influence of a preempted serial sample.
-        self.serial = if self.serial.is_zero() { elapsed } else { (self.serial + elapsed.min(self.serial * 2)) / 2 };
+        // One preempted first call should not pay for cold replicas on the next.
+        self.serial = if self.serial.is_zero() {
+            elapsed
+        } else if !self.confirmed {
+            self.confirmed = true;
+            self.serial.min(elapsed)
+        } else {
+            (self.serial + elapsed.min(self.serial * 2)) / 2
+        };
     }
 
     fn workers(&mut self, elapsed: Duration, cold: bool) {
@@ -505,32 +521,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn short_batches_need_enough_parallel_savings_even_after_a_slow_first_call() {
+        let us = Duration::from_micros;
+        let mut cost = Timing::default();
+        cost.local(us(5000));
+        assert!(!cost.dispatch(us(60), 2));
+        cost.local(us(100));
+        assert!(!cost.dispatch(us(60), 2));
+        assert!(cost.dispatch(us(60), 4));
+    }
+
+    #[test]
     fn slow_workers_back_off_and_retry_without_penalizing_cold_start_or_one_stall() {
         let us = Duration::from_micros;
         let mut cost = Timing::default();
-        assert!(!cost.dispatch(us(60)));
+        assert!(!cost.dispatch(us(60), 2));
         cost.local(us(200));
-        assert!(cost.dispatch(us(60)));
+        cost.local(us(200));
+        assert!(cost.dispatch(us(60), 2));
         cost.workers(us(4000), true);
         cost.workers(us(240), false);
-        assert!(cost.dispatch(us(60)));
+        assert!(cost.dispatch(us(60), 2));
         cost.workers(us(120), false);
         cost.workers(us(220), false);
-        assert!(cost.dispatch(us(60)));
+        assert!(cost.dispatch(us(60), 2));
         cost.workers(us(210), false);
         for _ in 0..16 {
-            assert!(!cost.dispatch(us(60)));
+            assert!(!cost.dispatch(us(60), 2));
             cost.local(us(200));
         }
         for _ in 0..31 {
-            assert!(cost.dispatch(us(60)));
+            assert!(cost.dispatch(us(60), 2));
             cost.workers(us(120), false);
         }
-        assert!(!cost.dispatch(us(60)));
+        assert!(!cost.dispatch(us(60), 2));
         cost.local(us(30));
         cost.local(us(30));
         cost.local(us(30));
-        assert!(!cost.dispatch(us(60)));
+        assert!(!cost.dispatch(us(60), 2));
     }
 
     #[test]

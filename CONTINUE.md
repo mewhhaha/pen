@@ -30,8 +30,11 @@ Native ABI 8 guests importing `squid:par::dispatch` use Wasmtime, including
 precompiled packages. The AOT adapter does not wire up that worker entry point.
 Independent pure `<~` expressions can run on a reusable pool of isolated
 instances. Pen samples local and worker wall time per guest, slot and
-transfer size class. Automatic dispatch reserves available lanes and backs
-off for 16 local runs after two misses. Set
+transfer size class. Automatic dispatch first checks whether perfect load
+balancing could save more than the estimated transfer and dispatch cost.
+A cold replica pool needs two local samples, an available warm pool one.
+Pen reserves available lanes and backs off for 16 local runs after two misses.
+Set
 `SQUID_THREADS=1` for serial or 2–32 to request a specific pool size.
 Fuel, sandbox limits, controlled guests, tracing, profiling and more than
 16 MiB of replicated linear memory select the compiler's serial helper.

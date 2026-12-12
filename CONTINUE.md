@@ -58,6 +58,13 @@ frame time rose from 3.05 to 3.73 ms under heavy system load. Guest time
 also increased. Six separate GPU diagnostic samples per build had medians
 of 3.23 and 3.11 ms. These measurements do not establish a speedup.
 
+A missing primary surface now contributes zero reflection occlusion in
+material mode. This prevents the half-resolution filter from darkening
+small objects. In a saved mining scene with Ultra, FSR Quality and 4× MSAA
+at 1600×900 and 144 Hz on the RTX 4080 SUPER, 58 of 90 brick samples fell
+below mean RGB 120 before the change and none after (15 patches of 7×7
+pixels across six frames). All three ray-tracing GPU tests passed.
+
 ## Earlier rendering measurements
 
 The renderer now honours the requested MSAA count during temporal upscaling.

@@ -4,7 +4,8 @@
 // shading inside secondary reflection/GI hits.
 //
 // Outputs:
-//  - out_shadow_ao  (Rgba16Float): (rt_shadow, rtao, hit_dist, 1.0)
+//  - out_shadow_ao  (Rgba16Float): (rt_shadow, rtao, hit_dist, 1.0) or, with material lookup,
+//                                  (rt_shadow, rtao, reflected_sky_occlusion, roughness)
 //  - out_reflection (Rgba16Float): (fresnel_ggx_refl.rgb, hit_dist)
 //  - out_gi         (Rgba16Float): (one_bounce_diffuse_gi.rgb, 1.0)
 //
@@ -386,9 +387,13 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
     px,
     out_dims.x == depth_dims.x && out_dims.y == depth_dims.y,
   );
+  let use_mat_gbuf = (u.extra_counts.w & 1u) != 0u;
   let center = load_world(d_px, depth_dims);
   if (!center.valid) {
-    textureStore(out_shadow_ao, px, vec4f(1.0, 1.0, 1.0, 1.0));
+    // A miss has full visibility but zero reflected-sky occlusion. Half-resolution
+    // filtering blends this sample into nearby surfaces. Only the distance
+    // layout uses one in the blue channel for a miss.
+    textureStore(out_shadow_ao, px, vec4f(1.0, 1.0, select(1.0, 0.0, use_mat_gbuf), 1.0));
     textureStore(out_reflection, px, vec4f(0.0, 0.0, 0.0, 0.0));
     textureStore(out_gi, px, vec4f(0.0, 0.0, 0.0, 1.0));
     return;
@@ -401,7 +406,6 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
 
   // Prefer rasterized Thin G-Buffer (zero primary rays, exact skinned/instanced/sheared vertex normals
   // and per-instance material overrides); skip 4-neighbor depth unprojection when Thin G-Buffer hits.
-  let use_mat_gbuf = (u.extra_counts.w & 1u) != 0u;
   let use_thin_gbuf = (u.extra_counts.w & 4u) != 0u;
   var n = vec3f(0.0, 1.0, 0.0);
   var mat_albedo = vec3f(1.0);

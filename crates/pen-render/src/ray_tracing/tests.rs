@@ -1,6 +1,4 @@
-use super::{
-    Blas, BlasTriangle, GpuBlasPool, TlasInstance, TlasRayTraceParams, TlasRayTracer, TlasScene,
-};
+use super::{Blas, BlasTriangle, GpuBlasPool, TlasInstance, TlasRayTraceParams, TlasRayTracer, TlasScene};
 
 fn f16_to_f32(bits: u16) -> f32 {
     let sign = u32::from((bits >> 15) & 1) << 31;
@@ -324,9 +322,11 @@ fn gpu_tlas_vndf_matte_cutoff_energy_conserving_occlude_and_hw_rt_skips_sw_tlas(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    let mut depth = vec![0.5f32; (w * h) as usize];
+    depth[0] = 1.0; // Uncovered texel next to a material hit.
     queue.write_texture(
         depth_tex.as_image_copy(),
-        bytemuck::cast_slice(&vec![0.5f32; (w * h) as usize]),
+        bytemuck::cast_slice(&depth),
         wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
@@ -358,6 +358,7 @@ fn gpu_tlas_vndf_matte_cutoff_energy_conserving_occlude_and_hw_rt_skips_sw_tlas(
 
     let sao = read_rgba16f(&device, &queue, rt.shadow_ao_texture().unwrap(), w, h);
     let refl = read_rgba16f(&device, &queue, rt.reflection_texture().unwrap(), w, h);
+    assert_eq!(sao[0], [1.0, 1.0, 0.0, 1.0], "clear depth must not darken adjacent reflections");
     let idx_matte = (16 * w + 8) as usize;
     let idx_metal = (16 * w + 24) as usize;
 

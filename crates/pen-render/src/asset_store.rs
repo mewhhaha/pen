@@ -136,6 +136,8 @@ pub(crate) struct Material {
     pub texture: Option<String>,
     /// Optional normal map, sampled as linear RGB data.
     pub normal_texture: Option<String>,
+    /// Catalog material key whose field replaces the normal map at binding 3.
+    pub field_source: Option<String>,
     /// Optional third image the shader reads at binding 4: an impostor
     /// outline atlas, an indexed atlas's palette or a surface's detail map.
     pub layer_texture: Option<String>,
@@ -1183,6 +1185,10 @@ pub(crate) fn parse_material(bytes: &[u8]) -> Result<Material> {
     let shader = asset_key(material.get("shader"), "shader")?;
     let texture = optional_key("texture")?;
     let normal_texture = optional_key("normalTexture")?;
+    let field_source = optional_key("fieldSource")?;
+    if let Some(key) = &field_source {
+        validate_asset_key(key)?;
+    }
     let layer_texture = optional_key("layerTexture")?;
     let orm_texture = optional_key("ormTexture")?;
     let emissive_texture = optional_key("emissiveTexture")?;
@@ -1256,6 +1262,7 @@ pub(crate) fn parse_material(bytes: &[u8]) -> Result<Material> {
         shader,
         texture,
         normal_texture,
+        field_source,
         layer_texture,
         orm_texture,
         emissive_texture,

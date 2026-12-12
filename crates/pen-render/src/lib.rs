@@ -219,7 +219,8 @@ pub use gpu_particles::{
 pub use hdri::{DEFAULT_HDRI_FACE_SIZE, DEFAULT_HDRI_SAMPLES, HdriCubemap, HdriImage, HdriPrefilterer, blend_sh_l2};
 #[cfg(feature = "render-3d")]
 pub use inspect::{
-    TextureInfo, inspect_material, inspect_material_base_texture, inspect_mesh, inspect_texture, shader_draws_sprites,
+    MaterialInfo, TextureInfo, inspect_material, inspect_material_base_texture, inspect_mesh, inspect_texture,
+    shader_draws_sprites,
 };
 #[cfg(feature = "render-3d")]
 pub use jfa_outline::{

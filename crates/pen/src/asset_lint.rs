@@ -144,6 +144,7 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
 
     // What the catalog and the materials name, and which textures meshes draw.
     let mut named: Vec<(String, String)> = Vec::new();
+    let mut catalog_materials = HashSet::new();
     let mut entry_shaders: HashSet<String> = HashSet::new();
     let mut included_shaders: HashSet<String> = HashSet::new();
     let mut on_meshes: HashMap<String, String> = HashMap::new();
@@ -152,17 +153,25 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
             for key in
                 catalog.get(kind).and_then(|keys| keys.as_array()).into_iter().flatten().filter_map(|key| key.as_str())
             {
+                if kind == "materials" {
+                    catalog_materials.insert(key.to_owned());
+                }
                 named.push(("catalog.json".to_owned(), key.to_owned()));
             }
         }
     }
     for key in keys.iter().filter(|key| key.ends_with(".material.json")) {
-        let Ok((shader, textures)) = std::fs::read(assets.join(key))
+        let Ok(pen_render::MaterialInfo { shader, textures, field_source }) = std::fs::read(assets.join(key))
             .map_err(anyhow::Error::from)
             .and_then(|bytes| pen_render::inspect_material(&bytes))
         else {
             continue;
         };
+        if let Some(source) = field_source
+            && !catalog_materials.contains(&source)
+        {
+            find("missing", key, format!("fieldSource {source} is absent from catalog.json materials"), true);
+        }
         named.push((key.clone(), shader.clone()));
         entry_shaders.insert(shader.clone());
         let sprites = std::fs::read_to_string(assets.join(&shader))
@@ -473,6 +482,34 @@ mod tests {
                         && finding.message.contains("not JSON")
                 }),
                 "{findings:#?}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn field_source_must_be_a_catalog_material_even_when_the_file_exists() {
+        let root = crate::store::scratch("field-source-lint");
+        let assets = root.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(
+            assets.join("reader.material.json"),
+            r#"{"shader":"s.wgsl","lighting":"lit","color":[1,1,1,1],"fieldSource":"owner.material.json"}"#,
+        )
+        .unwrap();
+        std::fs::write(assets.join("owner.material.json"), r#"{"shader":"s.wgsl","lighting":"lit","color":[1,1,1,1]}"#)
+            .unwrap();
+        for (materials, missing) in
+            [(vec!["reader.material.json"], true), (vec!["reader.material.json", "owner.material.json"], false)]
+        {
+            let catalog = serde_json::json!({"meshes": [], "materials": materials});
+            std::fs::write(assets.join("catalog.json"), catalog.to_string()).unwrap();
+            let findings = lint(&assets, b"", &Settings::default()).unwrap();
+            assert_eq!(
+                findings.iter().any(|issue| issue.error
+                    && issue.key == "reader.material.json"
+                    && issue.message.contains("fieldSource")),
+                missing
             );
         }
         std::fs::remove_dir_all(root).unwrap();

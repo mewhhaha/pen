@@ -1,5 +1,5 @@
 // Fields: values the game keeps per material key and patches each frame, in
-// one half-float texture each, which draws of that material read at binding
+// one half-float texture each, which one or more materials can read at binding
 // 3 in place of the normal map (vertices too).
 use pen_protocol::FieldPatch;
 
@@ -83,6 +83,15 @@ impl FieldShadow {
 }
 
 impl State {
+    // Resolve one key, without following a chain or loading another material.
+    // Writes always target the key named in the packet.
+    pub(super) fn field_index(&self, material: &crate::asset_store::Material, key: &str) -> Option<usize> {
+        if self.field_ids.is_empty() {
+            return None;
+        }
+        self.field_ids.get(material.field_source.as_deref().unwrap_or(key)).copied()
+    }
+
     /// Writes a patch into its material's field, made (zeroed) when first
     /// patched or when its size changes.
     pub(super) fn write_field(&mut self, material: &str, patch: &FieldPatch) -> (u64, u32) {
@@ -260,6 +269,11 @@ mod tests {
             },
         )
         .unwrap();
+        let reader = crate::asset_store::parse_material(
+            br#"{"shader":"terrain.wgsl","lighting":"lit","color":[1,1,1,1],"fieldSource":"snow"}"#,
+        )
+        .unwrap();
+        assert_eq!(state.field_index(&reader, "roof"), None);
         for (width, height) in [(9, 7), (9, 7), (13, 5)] {
             state.write_field("snow", &patch(width, height, 0, 0, width, height, vec![0.0; (width * height) as usize]));
             let p = patch(
@@ -307,13 +321,17 @@ mod tests {
                 usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
+            // Read the uploaded patch through another material, including
+            // after the source resizes. No texture is allocated for the reader.
+            let field = state.field_index(&reader, "roof");
+            let (textures, ..) = state.dress(&reader, field).unwrap().unwrap();
             let group = state.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&state.fields[0].1.view),
+                        resource: wgpu::BindingResource::TextureView(&state.texture(textures[1]).view),
                     },
                     wgpu::BindGroupEntry { binding: 1, resource: storage.as_entire_binding() },
                 ],

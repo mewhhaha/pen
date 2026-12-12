@@ -184,12 +184,26 @@ Group 1, the draw's:
 | 0 | The draw, a uniform: `model` and `normal` matrices, the material's `color`, `settings` (x 1 when lit, y the alpha cutoff, z 1 when it has a normal texture or a field, w 1 when it has a layer texture), the four `parameters`, then 32 `vec4f` of the draw's `extra` (zero past what it sent), then, from byte 688, `surface: array<vec4f, 5>` from the material's `surface` block: (clearcoat, clearcoat roughness, sheen roughness, anisotropy), (sheen color, anisotropy rotation), (transmission, ior, thickness, attenuation distance), (attenuation color, specular) and (specular color, emissive strength).  See [The standard surface](#the-standard-surface). |
 | 1 | The material's `texture`, or white without one (a checker when it failed to load). |
 | 2 | A filtering sampler, at the frame's quality. |
-| 3 | The normal texture, or the material's field (the render packet's `fields`), or a flat normal. |
+| 3 | A field from the render packet, falling back to the normal texture or a flat normal. |
 | 4 | The layer texture, or transparent. `parallax_uv` reads its red channel as a height field. |
 
 A shader declares only what it reads: a struct may stop after its leading
 fields, and an unused binding may be left out, as `lit.wgsl` leaves out all
 but the two uniforms.
+
+### Sharing a field
+
+When several materials sample the same changing texture, send one field
+patch to its owner. For example, patch the material ID for
+`ground.material.json` and add `"fieldSource": "ground.material.json"`
+to each reader. The key must appear in the catalog's `materials` list.
+The owner can receive patches even in frames where nothing draws it.
+
+Binding 3 reads the named field directly, including later partial updates
+and resizes. Until its first patch the reader uses its own normal texture
+or the flat normal. Omit `fieldSource` to read a material's own field.
+Writes always target the ID in the packet. Pen follows no chains and
+shares no other material properties.
 
 ## The standard surface
 

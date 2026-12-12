@@ -140,11 +140,19 @@ pub fn inspect_mesh(bytes: &[u8]) -> Result<(usize, usize)> {
     Ok((mesh.vertices.len() / crate::asset_store::MESH_VERTEX_FLOATS, mesh.indices.len() / 3))
 }
 
-/// What a material names: its shader, then its textures.
-pub fn inspect_material(bytes: &[u8]) -> Result<(String, Vec<String>)> {
+/// Assets referenced by a material and its optional shared field binding.
+#[derive(Debug)]
+pub struct MaterialInfo {
+    pub shader: String,
+    pub textures: Vec<String>,
+    /// A catalog material key, never a texture to load.
+    pub field_source: Option<String>,
+}
+
+pub fn inspect_material(bytes: &[u8]) -> Result<MaterialInfo> {
     let material = parse_material(bytes)?;
     let textures = [material.texture, material.normal_texture, material.layer_texture].into_iter().flatten().collect();
-    Ok((material.shader, textures))
+    Ok(MaterialInfo { shader: material.shader, textures, field_source: material.field_source })
 }
 
 /// Returns the material's authored base `texture` key, if any (distinct from normal/layer/PBR maps).

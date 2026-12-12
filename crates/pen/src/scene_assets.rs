@@ -148,7 +148,9 @@ impl Needs<'_> {
                 continue;
             }
             let Ok(bytes) = std::fs::read(assets.join(key)) else { continue };
-            let Ok((shader, textures)) = pen_render::inspect_material(&bytes) else { continue };
+            let Ok(pen_render::MaterialInfo { shader, textures, .. }) = pen_render::inspect_material(&bytes) else {
+                continue;
+            };
             push(if sprite_materials.contains(key.as_str()) { "spriteShader" } else { "shader" }, &shader);
             for texture in textures {
                 push("texture", &texture);

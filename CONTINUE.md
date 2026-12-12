@@ -2,6 +2,10 @@
 
 ## Current status
 
+Materials can share one patched texture via [fieldSource](docs/materials.md#sharing-a-field).
+Wchair now sends a single sight field and needs a host with this support.
+The packet layout, ABI 8 and session protocol 2 are unchanged.
+
 Pen now uses wtime-aot v0.10.0. Update the compiler with
 `just install-wtime-aot` when switching to this Pen build, or set
 `PEN_WTIME_AOT_BIN` to the new binary. Linux x64 can select the faster

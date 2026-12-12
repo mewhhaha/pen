@@ -616,8 +616,8 @@ struct Scratch {
     /// How each mesh and material's draws go, and which of those is each's.
     choices: Vec<Choice>,
     chosen: HashMap<(u32, u32), u32>,
-    /// Batches of materials with instance parameters, by mesh and render state.
-    parameter_batches: HashMap<(u32, u32), usize>,
+    /// The field binding can differ even when the static material state matches.
+    parameter_batches: HashMap<(u32, u32, Option<usize>), usize>,
     placements: Vec<Placement>,
     batches: Vec<InstanceBatch>,
     gpu_order: Vec<usize>,

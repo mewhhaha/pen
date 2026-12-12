@@ -1128,7 +1128,10 @@ impl State {
                 if material.material.opaque() && instancing && sphere.is_some() && !persistent =>
             {
                 let parameters = material.material.instance_parameters.map_or([0.0; 4], |values| values.map(narrow));
-                let key = material.material.instance_parameters.map(|_| (draw.mesh, material.state));
+                let key = material.material.instance_parameters.map(|_| {
+                    let field = self.field_index(&material.material, catalog.material(draw.material));
+                    (draw.mesh, material.state, field)
+                });
                 match key.and_then(|key| scratch.parameter_batches.get(&key).copied()) {
                     Some(batch) => Batching::Into(batch, parameters),
                     // Left out until its instanced pipeline is there.
@@ -1195,11 +1198,7 @@ impl State {
                 let built = (|| -> Result<Option<MatCache>> {
                     let Some(material) = self.material(catalog, item.material)? else { return Ok(None) };
                     let Some(shader) = self.shader(&material.material)? else { return Ok(None) };
-                    let field = if self.field_ids.is_empty() {
-                        None
-                    } else {
-                        self.field_ids.get(catalog.material(item.material)).copied()
-                    };
+                    let field = self.field_index(&material.material, catalog.material(item.material));
                     let Some(dressed) = self.dress(&material.material, field)? else { return Ok(None) };
                     let m = &material.material;
                     let (

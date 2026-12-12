@@ -127,8 +127,56 @@ struct AssignScratch {
     previous: Vec<Option<[u32; 6]>>,
     reused: bool,
     counts: Vec<u32>,
+    masks: Vec<u64>,
+    lists: std::collections::HashMap<u64, [u32; 2]>,
     ranges: Vec<[u32; 2]>,
     indices: Vec<u32>,
+}
+
+impl AssignScratch {
+    // When a cluster's membership fits one word, identical clusters can
+    // share one ordered list. Append new masks so changing a single tile
+    // does not move the ranges for every tile that follows it.
+    fn share_lists(&mut self) {
+        self.masks.resize(CLUSTERS, 0);
+        self.masks.fill(0);
+        for (light, bounds) in self.boxes.iter().enumerate() {
+            let Some([x0, x1, y0, y1, z0, z1]) = *bounds else { continue };
+            for z in z0..=z1 {
+                for y in y0..=y1 {
+                    let row = ((z * TILES.1 + y) * TILES.0) as usize;
+                    for mask in &mut self.masks[row + x0 as usize..=row + x1 as usize] {
+                        *mask |= 1u64 << light;
+                    }
+                }
+            }
+        }
+        // Limit old entries to one grid's worth of words.
+        if self.lists.is_empty() || self.indices.len() > CLUSTERS {
+            self.indices.clear();
+            self.lists.clear();
+        }
+        let mut last = 0;
+        let mut range = [0, 0];
+        self.ranges.clear();
+        for &mask in &self.masks {
+            if mask == 0 {
+                range = [0, 0];
+            } else if mask != last {
+                range = *self.lists.entry(mask).or_insert_with(|| {
+                    let start = u32::try_from(self.indices.len()).unwrap();
+                    let mut bits = mask;
+                    while bits != 0 {
+                        self.indices.push(bits.trailing_zeros());
+                        bits &= bits - 1;
+                    }
+                    [start, mask.count_ones()]
+                });
+            }
+            last = mask;
+            self.ranges.push(range);
+        }
+    }
 }
 
 fn assign_into(lights: &[Light], view: &Matrix, projection: &Matrix, scratch: &mut AssignScratch) -> Slicing {
@@ -185,6 +233,11 @@ fn assign_into(lights: &[Light], view: &Matrix, projection: &Matrix, scratch: &m
     if scratch.reused {
         return slicing;
     }
+    if lights.len() <= u64::BITS as usize {
+        scratch.share_lists();
+        return slicing;
+    }
+    scratch.lists.clear();
     scratch.counts.resize(CLUSTERS, 0);
     scratch.counts.fill(0);
     for bounds in scratch.boxes.iter().flatten() {
@@ -1146,6 +1199,32 @@ mod tests {
                 if distance < f64::from(light.radius) && inside_cone {
                     assert!(found.contains(&index), "light {index} misses the point at {world:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_ranges_preserve_order_across_motion_and_the_64_light_boundary() {
+        let projection = perspective(0.1, 200.0);
+        let mut scratch = AssignScratch::default();
+        let hidden = point(0.0, 0.0, 8.0, 1.0);
+        let mut lights = vec![hidden.clone(); 64];
+        lights[0] = point(0.0, 0.0, -6.0, 3.0);
+        lights[63] = point(1.0, 0.0, -6.0, 2.0);
+        for x in [0.0, 2.0, -12.0, 0.0] {
+            lights[1] = point(x, 0.0, -6.0, 2.0);
+            assign_into(&lights, &IDENTITY, &projection, &mut scratch);
+            // An extra light behind the eye forces independent lists.
+            let mut reference = lights.clone();
+            reference.push(hidden.clone());
+            let full = assign(&reference, &IDENTITY, &projection);
+            assert!(scratch.indices.len() < full.indices.len());
+            for (&[a, n], &[b, m]) in scratch.ranges.iter().zip(&full.ranges) {
+                assert_eq!(&scratch.indices[a as usize..(a + n) as usize], &full.indices[b as usize..(b + m) as usize],);
+            }
+            if x == 2.0 {
+                assign_into(&reference, &IDENTITY, &projection, &mut scratch);
+                assert_eq!(scratch.indices, full.indices);
             }
         }
     }

@@ -25,7 +25,10 @@ lights, environment and surface modules with its own shadows.
 
 `cluster_input` and `cluster_upload` compare the full tile ranges and light
 indices with the bytes actually sent. Unchanged tile coverage keeps the
-lists. `tlas_input` and `tlas_upload` measure traversal records on frames
+lists. With up to 64 lights, tiles with the same membership share one
+ordered list. `cluster_input` includes cached lists kept for reuse.
+Larger sets use independent lists for each tile.
+`tlas_input` and `tlas_upload` measure traversal records on frames
 that update the ray scene, excluding driver acceleration structure builds.
 Material changes update those records without rebuilding a static hardware
 hierarchy. These changes preserve ABI 8 and session protocol 2.

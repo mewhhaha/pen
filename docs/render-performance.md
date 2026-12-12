@@ -1,5 +1,48 @@
 # Renderer measurements
 
+## Shared light lists
+
+With `PEN_GPU_TIMES=1`, `cluster_input` counts the main camera's full
+range and index tables, including lists retained for reuse. Sum
+`cluster_upload` to measure bytes written to these buffers. These
+counters exclude light parameters and uniforms.
+
+At up to 64 lights the renderer uses one 64-bit membership mask per
+cluster and expands each distinct mask into an ordered list. Old lists
+keep their offsets until the index array exceeds 3,456 words and the
+next coverage change rebuilds the table. The CPU cost is 27 KiB of
+masks plus the lookup table. Larger light sets use per-cluster lists.
+Both paths keep the existing shader interface.
+
+On 12 December 2026 we replayed the frozen Wchair and Gdev exports
+described in Ink's `docs/benchmarks.md` at 1280 × 720, headless on an
+RTX 4080 SUPER with Vulkan. Runs alternated build order on CPUs 2–5.
+After dropping 120 frames, each replay gave these totals in bytes.
+
+| Replay | Frames | Full before | Full after | Written before | Written after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Wchair | 644 | 24,690,728 | 20,134,816 | 435,436 | 79,072 |
+| Gdev | 274 | 8,033,680 | 7,587,608 | 0 | 0 |
+
+Four Wchair pairs and two Gdev pairs matched draw counts on all 3,124
+measured frames. Mean absolute RGB differences in final captures were
+0.404–0.416 levels out of 255 for Wchair and below 0.0005 for Gdev.
+Wchair's baseline repeats also differed by 0.408 in the first two runs.
+
+Other GPU work overlapped these measurements. Median Wchair scene time
+in ms went from 1.61 to 1.69, 2.67 to 3.10, 1.59 to 1.63 and 3.86 to
+3.38. The upload reduction was repeatable. A frame-rate gain or cost
+remains unresolved. Separate shader experiments showed no consistent
+improvement and were removed. Both releases include concurrent checkout
+changes. SHA-256 witnesses follow.
+
+```text
+Release before 8326b61f4953626298cde74713a7dcfeb89f2017ad51ef295ef9795eeb576040
+Release after  2d84811b609d16010ed777586d8ff4494875d1d0adeb7810442430e2e2f11cf2
+lights.rs old  6949b6fc8824ee689fffc08c732374e6fdcdb91a5e2f5dec4d7b42149d21bce0
+lights.rs new  ac29fb187fb9c2fd5d1b8ab8161bf7e56090f64a1a280adab24e6296e2745272
+```
+
 ## Reading the live diagnostics
 
 The host's former `SUBMIT` phase is split into non-overlapping wall-clock

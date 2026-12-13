@@ -25,6 +25,26 @@ It produces:
 - `pen-goose/out/pen-bin` — statically linked, zero-`libc` Linux ELF executable (directly invocable with `wtime-aot`'s `--allow-files DIR` sandboxing)
 - `pen-goose/out/pen` — convenience wrapper passing `--allow-files / --allow-env '*' -- "$@"`
 
+## Running Goose sessions on the Pen platform
+
+The optional platform build runs the same Goose VM and session logic with Pen’s existing desktop and web hosts. Use the repository Rust toolchain, the native Pen build dependencies and the `wasm32-wasip2` target for the Squid plugin. From the repository root, with a built game bundle at `$GAME`, run
+
+```sh
+just pen-goose-platform
+pen-goose/out/pen-platform --game "$GAME" --headless --script 'wait=4 shot=frame' --shots /var/tmp/pen-shots
+pen-goose/out/pen-platform build --game "$GAME" --out dist/linux
+sh crates/pen-web/build.sh "$PWD/pen-goose/out/web"
+export PEN_WEB_HOST="$PWD/pen-goose/out/web"
+pen-goose/out/pen-platform build --web --game "$GAME" --out dist/web
+python3 pen-goose/tests/test_platform.py --gpu --web
+```
+
+Omit `--gpu` on machines without a graphics adapter and `--web` to skip site generation. Run the existing browser tests with `PEN_EXPECT_GOOSE=1` to require the exported interpreter. For example, with Playwright and Chromium installed, use `PEN_WEB_SITE=dist/web PEN_EXPECT_GOOSE=1 node crates/pen-web/tests/export.mjs`. For packet checks serve the site over localhost, set `PEN_CONFORMANCE_URL` to its `/qualification.html` URL and `PEN_PACKETS` to a matching native packet dump, then run `PEN_EXPECT_GOOSE=1 node crates/pen-web/tests/conformance.mjs`.
+
+The launcher selects the AOT session worker through `PEN_GOOSE_SESSION`. The platform validates each game and starts one worker with a cleared environment and no filesystem grants. A length-prefixed copy of the Wasm is followed by numeric Session Protocol 2 requests. Responses include guest memory usage. Linux packages ship the worker beside the executable and pair the original Wasm with the native metadata. A missing worker is an error. By default the package uses the current development executable, which includes the compiler. Browser exports instantiate the same `session.wasm` via `web/guest.mjs` and need WebAssembly memory64.
+
+This path adds process and packet-copy costs on Linux. Browser execution runs on the page thread. Rust still provides the platform services, rendering, audio, compiler integration, packaging and isolated kernel scheduling. Native system tracing is unavailable in Goose sessions. The standalone build is independent of these components.
+
 ## Regenerating the Goose protocol
 
 Run `just sync-protocol goose` after a change to `protocol/schema.json`. It builds the Goose generator independently of the host, so it works even when `src/packets.goose` is missing. To check the committed constants without writing them, run `pen-goose/out/pen codegen --out pen-goose/src/packets.goose --check` from the repository root. The default `just sync-protocol` continues to run the Rust and Squid generator.
@@ -50,7 +70,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 
 ## Verified results
 
-Install WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-unknown` target for the example guest. Run the end-to-end suite with `just test-pen-goose` or, after building, use
+Install Node.js 24 for the session transport test, WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-unknown` target for the example guest. Run the end-to-end suite with `just test-pen-goose` or run the standalone checks alone after building with
 
 ```sh
 python3 pen-goose/tests/test_pen_goose.py
@@ -70,7 +90,7 @@ A script can use `pause step=3 report=trace.penbug resume` to capture a precise 
 
 Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen run GAME --replay trace.penbug` to play its recording directly.
 
-## Live services
+## Standalone live services
 
 `run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
 

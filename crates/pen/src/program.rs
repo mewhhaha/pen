@@ -14,6 +14,8 @@ use pen_runtime::program::{Response, Unresponsive};
 use squid_host::{Argument, Guest, GuestModule, Overrun, Value};
 use wasmtime::Engine;
 
+mod goose;
+
 pub use pen_runtime::program::Operation;
 
 /// How long the host waits for the guest's reply before it gives the game
@@ -36,6 +38,7 @@ pub struct Program {
     requests: Option<SyncSender<Vec<f32>>>,
     replies: Receiver<Reply>,
     thread: Option<JoinHandle<()>>,
+    worker: Option<goose::Worker>,
     failure: Option<String>,
     /// The guest thread stopped answering: closing leaves it be.
     stuck: bool,
@@ -73,12 +76,31 @@ impl Program {
         let probe = squid_host::Probe::new_lazy();
         #[cfg(feature = "devtools")]
         let probing = probe.clone();
+        let (worker, pipes) = if module.session_source().is_some() {
+            let path = match std::env::var_os("PEN_GOOSE_SESSION") {
+                Some(path) => std::path::PathBuf::from(path),
+                None => std::env::current_exe()?.with_file_name("pen-goose-session"),
+            };
+            let (worker, pipes) = goose::spawn(&path)?;
+            (Some(worker), Some(pipes))
+        } else {
+            (None, None)
+        };
         let thread = std::thread::Builder::new()
             .name("pen-guest".into())
             .stack_size(squid_host::GUEST_STACK_BYTES + (8 << 20))
             .spawn(move || {
                 let finished_tx = reply_tx.clone();
                 let result = (|| -> Result<()> {
+                    if let Some(pipes) = pipes {
+                        return pipes.run(
+                            module.session_source().context("missing game Wasm")?,
+                            request_rx,
+                            reply_tx,
+                            #[cfg(feature = "devtools")]
+                            gauge,
+                        );
+                    }
                     let mut guest = Guest::new(&engine, &module)?;
                     #[cfg(feature = "devtools")]
                     {
@@ -104,6 +126,7 @@ impl Program {
             requests: Some(request_tx),
             replies: reply_rx,
             thread: Some(thread),
+            worker,
             failure: None,
             stuck: false,
             published: true,
@@ -146,6 +169,7 @@ impl Program {
             Err(RecvTimeoutError::Timeout) => {
                 self.failure = Some("it stopped answering".into());
                 self.stuck = true;
+                drop(self.worker.take());
                 Err(anyhow!("game program sent nothing for {} s", REPLY_TIMEOUT.as_secs()).context(Unresponsive))
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -227,6 +251,12 @@ impl Program {
             && self.failure.is_none()
         {
             let _ = sender.send(vec![0.0, Operation::Stop as u8 as f32]);
+        }
+        if self.worker.is_some() {
+            // A game can also stall during Stop. Reap it before joining the
+            // pipe thread so closing a window never leaves a worker behind.
+            while let Ok(Reply::Packet(..)) = self.replies.recv_timeout(REPLY_TIMEOUT) {}
+            drop(self.worker.take());
         }
         if let Some(thread) = self.thread.take()
             && !self.stuck

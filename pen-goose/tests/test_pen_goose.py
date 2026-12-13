@@ -386,6 +386,11 @@ def main():
         assert os.path.isfile(os.path.join(gp_dir, "native.snapshot"))
         assert len(glob.glob(os.path.join(gp_dir, "output", "*.f32"))) == 20
 
+        if "--sessions" in sys.argv:
+            subprocess.run(
+                ["node", Path(__file__).with_name("test_sessions.mjs"), game_wasm, gp_dir], check=True
+            )
+
         rust_pen = find_rust_pen()
         if rust_pen:
             rp_dir = os.path.join(tmp, "packets-rust")

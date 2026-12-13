@@ -300,6 +300,16 @@ fn load_module_with(
         let compiled = compiled::decode(&std::fs::read(game.join("game.cwasm"))?)?;
         // SAFETY: both files ship with this executable and are written by `pen build`.
         let module = unsafe { GuestModule::from_native(engine, &metadata, &compiled) }?;
+        // Never select an executable from a game directory. The worker is
+        // installed beside the player or specified explicitly by its caller.
+        let source = game.join("goose.wasm");
+        if source.is_file() || std::env::var_os("PEN_GOOSE_SESSION").is_some() {
+            let wasm = std::fs::read(&source).context("Goose session source missing from native package")?;
+            let module = module.with_session_source(wasm, &metadata)?;
+            eprintln!("game module ready in {:.0} ms (Goose session)", started.elapsed().as_secs_f64() * 1000.0);
+            startup::mark("program loaded");
+            return Ok(module);
+        }
         eprintln!("game module ready in {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
         startup::mark("program loaded");
         return Ok(module);
@@ -316,6 +326,13 @@ fn load_module_with(
         let run_uncached = prefer_aot && !cache;
         let cache = if cache { cache_dir().map(|directory| directory.join("wasm")) } else { None };
         let started = Instant::now();
+        if std::env::var_os("PEN_GOOSE_SESSION").is_some() {
+            ensure!(std::env::var_os("PEN_TRACE_SYSTEMS").is_none(), "system tracing is unavailable in Goose sessions");
+            let module = GuestModule::for_external_session(engine, wasm, cache.as_deref())?;
+            eprintln!("game module ready in {:.0} ms (Goose session)", started.elapsed().as_secs_f64() * 1000.0);
+            startup::mark("program loaded");
+            return Ok(module);
+        }
         #[cfg(feature = "compiler")]
         if let Some(path) = std::env::var_os("PEN_TRACE_SYSTEMS") {
             let limit = std::env::var("PEN_TRACE_LIMIT")

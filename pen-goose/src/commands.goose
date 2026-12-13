@@ -23,7 +23,7 @@ import codegen;
 import services;
 import kernels;
 
-const MOMENT_INTERVAL: i64 = 60;
+const MOMENT_INTERVAL: i64 = 30;
 
 fn fmt_pad5(out: u8[>..]&, n: i64) {
     var d: u8[5] = ['0'; 5];

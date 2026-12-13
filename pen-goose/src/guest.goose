@@ -214,6 +214,22 @@ fn session_request(
     }
     sess.published = false;
 
+    if !session_exchange(sess, m, vm, op) { return false; }
+    if op == OP_STOP { return true; }
+    if sess.raw_resp.len == 1 && sess.raw_resp[0] == -1.0 {
+        sess.err.append("game refused state or operation");
+        return false;
+    }
+    for i in 1..sess.raw_resp.len {
+        out_lanes.push(sess.raw_resp[i]);
+    }
+    return true;
+}
+
+// The platform adapters pass complete protocol requests and receive the
+// untouched response (including a refused-state packet) in raw_resp.
+fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i64) -> bool {
+    sess.raw_resp.clear();
     let ptr_u, wok = guest_write_f32_array(vm, m, sess.alloc_func, sess.req_buf, sess.err);
     if !wok {
         sess.alive = false;
@@ -247,16 +263,10 @@ fn session_request(
         sess.alive = false;
         return false;
     }
-    if sess.raw_resp.len == 1 && sess.raw_resp[0] == -1.0 {
-        sess.err.append("game refused state or operation");
-        return false;
-    }
+    if sess.raw_resp.len == 1 && sess.raw_resp[0] == -1.0 { return true; }
     if sess.raw_resp.len == 0 || sess.raw_resp[0] != (op as f32) {
         sess.err.append("game response operation does not match request");
         return false;
-    }
-    for i in 1..sess.raw_resp.len {
-        out_lanes.push(sess.raw_resp[i]);
     }
     return true;
 }

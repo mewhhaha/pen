@@ -481,4 +481,9 @@ pen-goose *args:
 
 # Build and run the end-to-end verification suite for pen-goose.
 test-pen-goose: pen-goose
-  python3 pen-goose/tests/test_pen_goose.py
+  bash pen-goose/build.sh --session
+  python3 pen-goose/tests/test_pen_goose.py --sessions
+
+# Use Goose sessions with the existing desktop, compiler and browser platform.
+pen-goose-platform *args:
+  bash pen-goose/platform.sh {{args}}

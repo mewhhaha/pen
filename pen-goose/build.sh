@@ -7,6 +7,7 @@
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
+#   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,6 +19,7 @@ grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$paren
 opt_flag="-O2"
 aot_extra=()
 check_only=0
+max_pages=524288
 entry=main
 output=pen
 for arg in "$@"; do
@@ -27,6 +29,9 @@ for arg in "$@"; do
     --O2|-O2) opt_flag="-O2" ;;
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
+    # V8 supports a maximum of 262144 memory64 pages. Use exactly the
+    # same module for the browser adapter and the native worker.
+    --session) entry=session; output=session; max_pages=262144 ;;
     --sync-protocol) entry=generate; output=generate ;;
     *)
       echo "pen-goose/build.sh: unknown option '$arg'" >&2
@@ -146,7 +151,7 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($opt_flag) via $GOOSEW"
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \
-  --wasm-max-pages 524288 \
+  --wasm-max-pages "$max_pages" \
   --cache-dir "$here/out/.goose-cache" \
   "$opt_flag" \
   -o "$here/out/${output}.wasm"
@@ -158,6 +163,12 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
   -o "$here/out/${output}-bin.new"
 mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
 chmod +x "$here/out/${output}-bin"
+
+if [[ "$entry" == session ]]; then
+  cp "$here/web/guest.mjs" "$here/out/guest.mjs"
+  echo "pen-goose: built $here/out/session.wasm and $here/out/session-bin"
+  exit 0
+fi
 
 if [[ "$entry" == generate ]]; then
   exec "$here/out/generate-bin" --allow-files "$repo_root" -- "$repo_root/protocol/schema.json" "$here/src/packets.goose"

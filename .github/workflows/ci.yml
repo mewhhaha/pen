@@ -35,6 +35,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
       - name: Example guest and service fixtures
         run: |
           sudo apt-get update
@@ -44,7 +47,8 @@ jobs:
       - name: Build with the pinned Linux releases and test
         run: |
           bash pen-goose/build.sh
-          python3 pen-goose/tests/test_pen_goose.py
+          bash pen-goose/build.sh --session
+          python3 pen-goose/tests/test_pen_goose.py --sessions
 
   linux:
     name: Linux build, clippy and tests

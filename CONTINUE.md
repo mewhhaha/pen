@@ -374,3 +374,18 @@ Use `just sync-protocol goose` to regenerate the Goose packet constants.
 The Linux x64 releases used for the generator and tests were goosew
 `ff1c2c8854fac062aad1005911e7b74198b1ce471d68cd40823cda22379fad75`
 and wtime-aot `b00a28aa1509c295afb674f14370bfed26fb0152d2626dbf28bd494312a20d8d`.
+
+The optional `just pen-goose-platform` build uses the same Goose session
+module on the desktop and in the browser. The December 13 Linux test used
+Pen platform `0b67f8aa3df6bab60e1085d39abeb725292e822473fdf7c04a8e6a589622fdc6`,
+worker `102107f64ea4bb635a2e783efe3abeb9a3df3e8043ce920b2887040399c2bb43`,
+session Wasm `e20644d95f4267c1fd47f26fd15a92b2fb647ea253429ae8b1741a9a47900cd0`
+and web platform `195bfb1b2424b345075b6ca0f8fc0f381fd28d20dc642eace9b5097a697da107`.
+The standalone CLI with reporting and 30-frame checkpoints was
+`2048b802e3cf25ed262065cb20acf180fef4d56d2a2936aed37bd5badd0a1b1d`.
+The Gdev and Wchair modules above matched Rust on native packets and state.
+Chromium matched the 120 Gdev frames and snapshot, and played the example
+offline on plain and Brotli servers. Vulkan recordings matched for both games.
+Gdev's frame matched. Wchair's image varied even between Rust runs.
+Use `PEN_WTIME_AOT=0` for the Wasmtime control because the installed wtime-aot
+does not accept this checkout's guest compilation flag `--cdylib`.

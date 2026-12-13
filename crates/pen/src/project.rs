@@ -1005,6 +1005,9 @@ pub fn package(source: GameSource, out: &Path, options: PackageOptions) -> Resul
 fn package_into(source: GameSource, out: &Path, destination: &Path, options: PackageOptions) -> Result<()> {
     let runtime = match options.runtime {
         Some(runtime) => runtime,
+        // The current development host understands Goose packages. A
+        // smaller compatible player can still be selected via --runtime.
+        None if std::env::var_os("PEN_GOOSE_SESSION").is_some() => std::env::current_exe()?,
         None => default_runtime()?,
     };
     let runtime_bytes =
@@ -1056,7 +1059,22 @@ fn package_into(source: GameSource, out: &Path, destination: &Path, options: Pac
         std::fs::write(game.join("workers.cwasm"), crate::compiled::encode(&worker_precompiled)?)?;
         std::fs::write(game.join("workers.meta"), &meta)?;
     }
-    std::fs::remove_file(game.join("game.wasm"))?;
+    if let Some(worker) = std::env::var_os("PEN_GOOSE_SESSION") {
+        // Wasmtime's precompiled module still supplies isolated kernel workers.
+        // Include the game bytes and AOT interpreter in the same version record.
+        let header = std::fs::read(&worker).context("reading Goose session binary")?;
+        ensure!(
+            target.contains("linux")
+                && executable_target(&header) == executable_target(&runtime_bytes)
+                && executable_target(&header).is_some(),
+            "Goose session worker and Linux runtime targets must match"
+        );
+        ensure!(name != "pen-goose-session", "game name conflicts with the Goose worker");
+        std::fs::copy(worker, layout.libraries.join("pen-goose-session"))?;
+        std::fs::rename(game.join("game.wasm"), game.join("goose.wasm"))?;
+    } else {
+        std::fs::remove_file(game.join("game.wasm"))?;
+    }
     Manifest {
         game: identity,
         runtime: Some(RUNTIME.to_owned()),
@@ -1461,6 +1479,23 @@ fn find_prebuilt_beside(candidates: &[&str]) -> Option<PathBuf> {
 
 #[cfg(feature = "compiler")]
 fn web_host_with_plan(
+    out: &Path,
+    compact: bool,
+    plan: Option<&WebHostPlan>,
+    explicit_features: Option<&str>,
+) -> Result<()> {
+    stage_web_platform(out, compact, plan, explicit_features)?;
+    if let Some(worker) = std::env::var_os("PEN_GOOSE_SESSION") {
+        let directory = Path::new(&worker).parent().context("Goose session directory")?;
+        for (src, dest) in [("session.wasm", "session.wasm"), ("guest.mjs", "guest.js")] {
+            std::fs::copy(directory.join(src), out.join(dest)).with_context(|| format!("copying Goose {src}"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "compiler")]
+fn stage_web_platform(
     out: &Path,
     compact: bool,
     plan: Option<&WebHostPlan>,

@@ -5,6 +5,7 @@ import os;
 import json;
 import protocol;
 import text_util;
+import texture;
 
 fn ensure_directory(path: const u8[:]) -> bool {
     if path.len == 0 || path == "." || path == "/" { return true; }
@@ -73,6 +74,12 @@ struct MaterialRec {
     a: f64,
     lit: bool,
     loaded: bool,
+    shader_id: i64 = -1,
+    texture_id: i64 = -1,
+    sprite_checked: bool = false,
+    distance_field: bool = false,
+    rounded: bool = false,
+    premultiply: bool = false,
 }
 
 root struct AssetStore {
@@ -84,6 +91,8 @@ root struct AssetStore {
     // the catalog. AssetReady and AssetFailed share one numeric event.
     dependencies: StrSpan[>..] = [],
     dependency_names: u8[>..] = [],
+    textures: TextureInfo[>..] = [],
+    pixels: u8[>..] = [],
     meshes: MeshRec[>..] = [],
     materials: MaterialRec[>..] = [],
 }
@@ -235,7 +244,7 @@ fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: Asset
     }
 }
 
-fn material_dependencies(store: AssetStore&, obj: json::Node?) {
+fn material_dependencies(store: AssetStore&, obj: json::Node?, mat: MaterialRec&) {
     if !obj || !json_is_obj(obj) { return; }
     var field = obj.first;
     while field {
@@ -243,17 +252,56 @@ fn material_dependencies(store: AssetStore&, obj: json::Node?) {
         let name, ok = json::as_string(field);
         if ok && name.len > 0 && (key == "shader" || key == "texture" ||
            (key.len >= 7 && key[key.len-7..key.len] == "Texture")) {
-            var known = false;
-            for span in store.dependencies {
-                if str_eq(store.dependency_names[span.start..span.start+span.len], name) { known = true; break; }
+            var id = store.dependencies.len;
+            for span,i in store.dependencies {
+                if str_eq(store.dependency_names[span.start..span.start+span.len], name) { id = i; break; }
             }
-            if !known {
+            if id == store.dependencies.len {
                 store.dependencies.push(StrSpan { start: store.dependency_names.len, len: name.len });
                 store.dependency_names.append(name);
+                store.textures.push(TextureInfo {});
             }
+            if key == "shader" { mat.shader_id = id; }
+            if key == "texture" { mat.texture_id = id; }
         }
         field .= field.next;
     }
+}
+
+fn dependency_bytes(dir: const u8[:], store: const AssetStore&, id: i64, data: u8[>..]&) -> bool {
+    if id < 0 || id >= store.dependencies.len { return false; }
+    let span = store.dependencies[id];
+    let name = store.dependency_names[span.start..span.start+span.len];
+    if !safe_relative(name) { return false; }
+    var path: u8[>..] = [];
+    path_join(dir,name,path);
+    return read_file(path,data);
+}
+
+fn ensure_texture_loaded(dir: const u8[:], store: AssetStore&, id: i64) {
+    if id < 0 || id >= store.textures.len || store.textures[id].attempted { return; }
+    var data: u8[>..] = [];
+    if dependency_bytes(dir,store,id,data) {
+        store.textures[id] = load_texture(data,store.pixels);
+    } else {
+        store.textures[id].attempted = true;
+    }
+}
+
+// The software fallback supports the standard texture, signed distance
+// and rounded fill shaders. A full WGSL backend can use the same asset IDs.
+fn prepare_sprite(dir: const u8[:], store: AssetStore&, id: i64) {
+    if id < 0 || id >= store.materials.len || store.materials[id].sprite_checked { return; }
+    var m = store.materials[id];
+    m.sprite_checked = true;
+    ensure_texture_loaded(dir,store,m.texture_id);
+    var shader: u8[>..] = [];
+    if dependency_bytes(dir,store,m.shader_id,shader) {
+        m.distance_field = m.texture_id >= 0 && find(shader,"fwidth") >= 0 && find(shader,"smoothstep") >= 0;
+        m.rounded = m.texture_id < 0 && find(shader,"abs(") >= 0 && find(shader,"length(") >= 0;
+        m.premultiply = find(shader,".rgb * coverage") >= 0;
+    }
+    store.materials[id] = m;
 }
 
 fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&) {
@@ -265,6 +313,8 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
     store.materials.clear();
     store.dependency_names.clear();
     store.dependencies.clear();
+    store.textures.clear();
+    store.pixels.clear();
 
     // Reserve mesh slots (meshes load lazily on demand when a frame renders them).
     for _ in cat.meshes {
@@ -290,8 +340,8 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
             let root, _ = json::parse(raw, doc, dec);
             if root && json_is_obj(root) {
                 mat.loaded = true;
-                material_dependencies(store, root);
-                material_dependencies(store, json::member(root, "surface"));
+                material_dependencies(store, root, mat);
+                material_dependencies(store, json::member(root, "surface"), mat);
                 let cnode = json::member(root, "color");
                 if cnode && json_is_arr(cnode) {
                     var comps: f32[>..] = [];

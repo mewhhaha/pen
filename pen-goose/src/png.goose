@@ -116,7 +116,7 @@ fn png_encode_rgba(width: i64, height: i64, rgba: const u8[:], out: u8[>..]&) ->
 }
 
 // =========================================================================
-// Minimal DEFLATE inflater + PNG decoder (RGBA8/RGB8) for golden visual diff
+// DEFLATE for PNG and GTEX. Both envelopes give an exact decoded size.
 // =========================================================================
 
 struct BitReader {
@@ -161,6 +161,11 @@ fn huff_build(lens: const u8[:], n: i64, ht: HuffTable&) -> bool {
         ht.counts[l] += 1;
     }
     ht.counts[0] = 0;
+    var left: i64 = 1;
+    for i in 1..16 {
+        left = left * 2 - ht.counts[i];
+        if left < 0 { return false; }
+    }
     var offs: i64[16] = [0; 16];
     for i in 1..15 {
         offs[i + 1] = offs[i] + ht.counts[i];
@@ -198,16 +203,15 @@ const DIST_BASE: i64[30] = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,5
 const DIST_EX: i64[30] = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
 const CL_ORDER: i64[19] = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
 
-fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
+fn zlib_inflate(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     out.clear();
     if src.len < 6 { return false; }
     let cmf = src[0];
     let flg = src[1];
-    if (cmf & 0x0f) != 8 || (((cmf as i64) * 256 + (flg as i64)) % 31) != 0 {
+    if (cmf & 0x0f) != 8 || cmf > 120 || (flg & 0x20) != 0 || (((cmf as i64) * 256 + (flg as i64)) % 31) != 0 {
         return false;
     }
     var br = BitReader { pos: 2, bits: 0, nbits: 0, bad: false };
-    if (flg & 0x20) != 0 { br.pos += 4; }
 
     var lit_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
     var dist_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
@@ -219,13 +223,10 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
         if btype == 0 {
             br_align(br);
             let ln = br_read(src, br, 16) as i64;
-            let _nln = br_read(src, br, 16);
-            if br.bad { return false; }
-            for _ in ln {
-                let b = br_read(src, br, 8) as! u8;
-                if br.bad { return false; }
-                out.push(b);
-            }
+            let nln = br_read(src, br, 16) as i64;
+            if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len - 4 { return false; }
+            out.append(src[br.pos..br.pos + ln]);
+            br.pos += ln;
         } else if btype == 1 || btype == 2 {
             var llens: u8[320] = [0; 320];
             var dlens: u8[32] = [0; 32];
@@ -240,7 +241,7 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
                 let hlit = (br_read(src, br, 5) as i64) + 257;
                 let hdist = (br_read(src, br, 5) as i64) + 1;
                 let hclen = (br_read(src, br, 4) as i64) + 4;
-                if br.bad || hlit > 286 || hdist > 30 { return false; }
+                if br.bad || hlit > 286 || hdist > 32 { return false; }
                 var clens: u8[19] = [0; 19];
                 for i in hclen { clens[CL_ORDER[i]] = br_read(src, br, 3) as! u8; }
                 var cl_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
@@ -258,15 +259,17 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
                         if idx == 0 { return false; }
                         let rep = (br_read(src, br, 2) as i64) + 3;
                         let prev = all_lens[idx - 1];
-                        for _ in rep { if idx < total { all_lens[idx] = prev; idx += 1; } }
+                        if idx + rep > total { return false; }
+                        for _ in rep { all_lens[idx] = prev; idx += 1; }
                     } else if sym == 17 {
                         let rep = (br_read(src, br, 3) as i64) + 3;
-                        for _ in rep { if idx < total { all_lens[idx] = 0; idx += 1; } }
+                        idx += rep;
                     } else {
                         let rep = (br_read(src, br, 7) as i64) + 11;
-                        for _ in rep { if idx < total { all_lens[idx] = 0; idx += 1; } }
+                        idx += rep;
                     }
                 }
+                if idx != total || all_lens[256] == 0 { return false; }
                 for i in hlit { llens[i] = all_lens[i]; }
                 for i in hdist { dlens[i] = all_lens[hlit + i]; }
                 if !huff_build(llens, hlit, lit_ht) || !huff_build(dlens, hdist, dist_ht) { return false; }
@@ -275,6 +278,7 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
                 let sym = huff_decode(src, br, lit_ht);
                 if sym < 0 { return false; }
                 if sym < 256 {
+                    if out.len >= expected { return false; }
                     out.push(sym as! u8);
                 } else if sym == 256 {
                     break;
@@ -285,7 +289,7 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
                     let di = huff_decode(src, br, dist_ht);
                     if di < 0 || di >= 30 { return false; }
                     let dist = DIST_BASE[di] + (br_read(src, br, DIST_EX[di]) as i64);
-                    if br.bad || dist > out.len { return false; }
+                    if br.bad || dist > out.len || length > expected - out.len { return false; }
                     for _ in length {
                         let b = out[out.len - dist];
                         out.push(b);
@@ -297,7 +301,16 @@ fn zlib_inflate(src: const u8[:], out: u8[>..]&) -> bool {
         }
         if bfinal != 0 { break; }
     }
-    return true;
+    if out.len != expected || br.bad || br.pos != src.len - 4 { return false; }
+    var a: u32 = 1;
+    var b: u32 = 0;
+    for byte in out {
+        a += byte as u32;
+        if a >= 65521 { a -= 65521; }
+        b += a;
+        if b >= 65521 { b -= 65521; }
+    }
+    return png_read_be32(src, br.pos) == ((b << 16) | a);
 }
 
 fn paeth(a: i64, b: i64, c: i64) -> i64 {
@@ -310,41 +323,69 @@ fn paeth(a: i64, b: i64, c: i64) -> i64 {
     return c;
 }
 
-// Decodes an 8-bit RGB or RGBA PNG into RGBA8 pixels. Returns (width, height, ok).
+// Non-interlaced image samples are big-endian and may share a byte.
+fn png_sample(row: const u8[:], sample: i64, bits: i64) -> i64 {
+    if bits == 8 { return row[sample] as i64; }
+    if bits == 16 { return (row[sample * 2] as i64) * 256 + (row[sample * 2 + 1] as i64); }
+    let start = sample * bits;
+    return ((row[start / 8] as i64) >> ((8 - start % 8 - bits) as! u64)) & ((1 << (bits as! u64)) - 1);
+}
+
+// Decodes grayscale, indexed, RGB and alpha images into RGBA8.
 fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
     rgba_out.clear();
-    if bytes.len < 33 || bytes[0] != 137 || bytes[1] != 80 || bytes[2] != 78 || bytes[3] != 71 {
+    if bytes.len < 33 || png_read_be32(bytes,0) != 0x89504e47 || png_read_be32(bytes,4) != 0x0d0a1a0a {
         return 0, 0, false;
     }
     var width: i64 = 0;
     var height: i64 = 0;
     var ctype: u8 = 0;
+    var bits: i64 = 0;
+    var channels: i64 = 0;
+    var palette: u8[>..] = [];
+    var trans: u8[>..] = [];
+    var ended = false;
     var idat: u8[>..] = [];
     var pos: i64 = 8;
     while pos + 12 <= bytes.len {
         let clen = png_read_be32(bytes, pos) as i64;
         let t0 = bytes[pos + 4]; let t1 = bytes[pos + 5]; let t2 = bytes[pos + 6]; let t3 = bytes[pos + 7];
         pos += 8;
-        if pos + clen + 4 > bytes.len { break; }
-        if t0 == 'I' && t1 == 'H' && t2 == 'D' && t3 == 'R' && clen >= 13 {
+        if pos + clen + 4 > bytes.len || crc32_update(0,bytes[pos-4..pos+clen]) != png_read_be32(bytes,pos+clen) {
+            return 0, 0, false;
+        }
+        if t0 == 'I' && t1 == 'H' && t2 == 'D' && t3 == 'R' && clen == 13 && pos == 16 {
             width = png_read_be32(bytes, pos) as i64;
             height = png_read_be32(bytes, pos + 4) as i64;
-            let depth = bytes[pos + 8];
+            bits = bytes[pos + 8] as i64;
             ctype = bytes[pos + 9];
-            if depth != 8 || (ctype != 2 && ctype != 6) { return 0, 0, false; }
+            if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 { return 0, 0, false; }
+            if ctype == 0 || (ctype == 3 && bits <= 8) { channels = 1; }
+            else if ctype == 2 && bits >= 8 { channels = 3; }
+            else if ctype == 4 && bits >= 8 { channels = 2; }
+            else if ctype == 6 && bits >= 8 { channels = 4; }
+            else { return 0, 0, false; }
+            if bytes[pos+10] != 0 || bytes[pos+11] != 0 || bytes[pos+12] != 0 { return 0, 0, false; }
+        } else if bytes[pos-4..pos] == "PLTE" && clen <= 768 && clen % 3 == 0 {
+            palette.append(bytes[pos..pos+clen]);
+        } else if bytes[pos-4..pos] == "tRNS" && clen <= 256 {
+            trans.append(bytes[pos..pos+clen]);
         } else if t0 == 'I' && t1 == 'D' && t2 == 'A' && t3 == 'T' {
             idat.append(bytes[pos..pos + clen]);
         } else if t0 == 'I' && t1 == 'E' && t2 == 'N' && t3 == 'D' {
+            ended = clen == 0;
             break;
+        } else if (t0 & 32) == 0 {
+            return 0, 0, false;
         }
         pos += clen + 4;
     }
-    if width <= 0 || height <= 0 || idat.len == 0 { return 0, 0, false; }
+    if !ended || width <= 0 || height <= 0 || width > 16384 || height > 16384 || idat.len == 0 { return 0, 0, false; }
     var raw: u8[>..] = [];
-    if !zlib_inflate(idat, raw) { return 0, 0, false; }
-    let bpp: i64 = if ctype == 6 { 4 } else { 3 };
-    let stride = width * bpp;
-    if raw.len < height * (1 + stride) { return 0, 0, false; }
+    let bpp = (channels * bits + 7) / 8;
+    let stride = (width * channels * bits + 7) / 8;
+    if !zlib_inflate(idat, height * (1 + stride), raw) { return 0, 0, false; }
+    let maximum: i64 = (1 << (bits as! u64)) - 1;
 
     var prev: u8[>..] = [];
     prev.resize(stride, 0);
@@ -354,6 +395,7 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
     var rpos: i64 = 0;
     for _ in height {
         let flt = raw[rpos]; rpos += 1;
+        if flt > 4 { return 0, 0, false; }
         for i in stride {
             let x = raw[rpos + i] as i64;
             let a = if i >= bpp { cur[i - bpp] as i64 } else { 0 };
@@ -367,12 +409,30 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
             cur[i] = v as! u8;
         }
         rpos += stride;
-        for x in width {
-            let off = x * bpp;
-            rgba_out.push(cur[off]);
-            rgba_out.push(cur[off + 1]);
-            rgba_out.push(cur[off + 2]);
-            rgba_out.push(if bpp == 4 { cur[off + 3] } else { 255 });
+        if ctype == 6 && bits == 8 {
+            rgba_out.append(cur);
+        } else {
+            for x in width {
+                let off = x * channels;
+                let r = png_sample(cur, off, bits);
+                if ctype == 3 {
+                    if r * 3 + 3 > palette.len { return 0, 0, false; }
+                    rgba_out.append(palette[r*3..r*3+3]);
+                    rgba_out.push(if r < trans.len { trans[r] } else { 255 });
+                    continue;
+                }
+                let g = if channels < 3 { r } else { png_sample(cur, off+1, bits) };
+                let b = if channels < 3 { r } else { png_sample(cur, off+2, bits) };
+                var a = maximum;
+                if channels == 2 || channels == 4 { a = png_sample(cur, off+channels-1, bits); }
+                else if ctype == 0 && trans.len == 2 && png_sample(trans,0,16) == r { a = 0; }
+                else if ctype == 2 && trans.len == 6 && png_sample(trans,0,16) == r &&
+                        png_sample(trans,1,16) == g && png_sample(trans,2,16) == b { a = 0; }
+                rgba_out.push(((r*255 + maximum/2) / maximum) as! u8);
+                rgba_out.push(((g*255 + maximum/2) / maximum) as! u8);
+                rgba_out.push(((b*255 + maximum/2) / maximum) as! u8);
+                rgba_out.push(((a*255 + maximum/2) / maximum) as! u8);
+            }
         }
         for i in stride { prev[i] = cur[i]; }
     }

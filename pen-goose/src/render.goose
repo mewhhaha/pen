@@ -7,6 +7,7 @@ import math_ext;
 import protocol;
 import packets;
 import assets;
+import texture;
 
 root struct Framebuffer {
     width: i64 = 0,
@@ -237,83 +238,128 @@ fn draw_mesh_3d(
     }
 }
 
-// Draws one 2D sprite matching Pen's rounded-rectangle SDF sprite shader (fill.wgsl).
-fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: const AssetStore&) {
+fn srgb_decode_table() -> f64[256] {
+    var decode: f64[256] = [0.0; 256];
+    for i in 256 {
+        let c = (i as f64) / 255.0;
+        decode[i] = if c <= 0.04045 { c / 12.92 } else { pow_pure((c + 0.055) / 1.055, 2.4) };
+    }
+    return decode;
+}
+
+// Sprite colors are already display-referred. The scene pass encodes its
+// lighting to sRGB before the sprite pipeline blends into the UNORM target.
+fn display_u8(v: f64) -> u8 {
+    let x: f32 = (clamp_f64(v,0.0,1.0) as! f32)*255.0;
+    let n = floor(x) as! i64;
+    let fraction = x - (n as f32);
+    if fraction > 0.5 || (fraction == 0.5 && (n & 1) != 0) { return (n+1) as! u8; }
+    return n as! u8;
+}
+
+fn sample_axis(uv: f64, size: i64) -> i64, i64, f64 {
+    let v = clamp_f64(uv*(size as f64) - 0.5, 0.0, (size-1) as f64);
+    let at = floor(v) as! i64;
+    let next = if at+1 == size { at } else { at+1 };
+    return at, next, v - (at as f64);
+}
+
+fn sample_sprite(
+    pixels: const u8[:], tex: const TextureInfo&, u: f64, v: f64, channel: i64, decode: const f64[:],
+) -> f64 {
+    if channel >= tex.channels { return if channel == 3 { 1.0 } else { 0.0 }; }
+    let x0,x1,tx = sample_axis(u,tex.width);
+    let y0,y1,ty = sample_axis(v,tex.height);
+    let offset = tex.offsets[0] + channel;
+    let a = pixels[offset + (y0*tex.width+x0)*tex.channels] as i64;
+    let b = pixels[offset + (y0*tex.width+x1)*tex.channels] as i64;
+    let c = pixels[offset + (y1*tex.width+x0)*tex.channels] as i64;
+    let d = pixels[offset + (y1*tex.width+x1)*tex.channels] as i64;
+    if tex.srgb && channel != 3 {
+        return (decode[a]*(1.0-tx) + decode[b]*tx)*(1.0-ty) + (decode[c]*(1.0-tx) + decode[d]*tx)*ty;
+    }
+    return (((a as f64)*(1.0-tx) + (b as f64)*tx)*(1.0-ty) + ((c as f64)*(1.0-tx) + (d as f64)*tx)*ty)/255.0;
+}
+
+fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: const AssetStore&, decode: const f64[:]) {
     let sx: f64 = packet[base + LANE_SPRITE_X];
     let sy: f64 = packet[base + LANE_SPRITE_Y];
     let sw: f64 = packet[base + LANE_SPRITE_WIDTH];
     let sh: f64 = packet[base + LANE_SPRITE_HEIGHT];
     if sw <= 0.0 || sh <= 0.0 { return; }
-
-    var cr: f64 = packet[base + LANE_SPRITE_COLOR];
-    var cg: f64 = packet[base + LANE_SPRITE_COLOR + 1];
-    var cb: f64 = packet[base + LANE_SPRITE_COLOR + 2];
-    var ca: f64 = packet[base + LANE_SPRITE_COLOR + 3];
+    let cr: f64 = packet[base + LANE_SPRITE_COLOR];
+    let cg: f64 = packet[base + LANE_SPRITE_COLOR + 1];
+    let cb: f64 = packet[base + LANE_SPRITE_COLOR + 2];
+    let ca: f64 = packet[base + LANE_SPRITE_COLOR + 3];
     let mat_idx = packet[base + LANE_SPRITE_MATERIAL] as! i64;
-    if mat_idx >= 0 && mat_idx < assets.materials.len && assets.materials[mat_idx].loaded {
-        let m = assets.materials[mat_idx];
-        cr *= m.r; cg *= m.g; cb *= m.b; ca *= m.a;
-    }
-    if ca <= 0.0 { return; }
+    if ca <= 0.0 || mat_idx < 0 || mat_idx >= assets.materials.len { return; }
+    let m = assets.materials[mat_idx];
+    var tex = TextureInfo {};
+    if m.texture_id >= 0 { tex = assets.textures[m.texture_id]; }
+    let u0: f64 = packet[base + LANE_SPRITE_U0];
+    let v0: f64 = packet[base + LANE_SPRITE_V0];
+    let du = (packet[base + LANE_SPRITE_U1] - u0)/sw;
+    let dv = (packet[base + LANE_SPRITE_V1] - v0)/sh;
+    let half_w = sw*0.5;
+    let half_h = sh*0.5;
+    let radius = clamp_f64(packet[base + LANE_SPRITE_PARAMETERS],0.0,1.0) * min_f64(half_w,half_h);
+    let x0 = ceil(clamp_f64(sx-0.5,0.0,fb.width as f64)) as! i64;
+    let y0 = ceil(clamp_f64(sy-0.5,0.0,fb.height as f64)) as! i64;
+    let x1 = ceil(clamp_f64(sx+sw-0.5,0.0,fb.width as f64)) as! i64;
+    let y1 = ceil(clamp_f64(sy+sh-0.5,0.0,fb.height as f64)) as! i64;
 
-    let round_param = clamp_f64(packet[base + LANE_SPRITE_PARAMETERS], 0.0, 1.0);
-    let half_w = sw * 0.5;
-    let half_h = sh * 0.5;
-    let radius = round_param * min_f64(half_w, half_h);
-    let cx_mid = sx + half_w;
-    let cy_mid = sy + half_h;
-    let inner_x = half_w - radius;
-    let inner_y = half_h - radius;
-
-    var x0 = floor(sx - 1.0) as! i64;
-    var y0 = floor(sy - 1.0) as! i64;
-    var x1 = ceil(sx + sw + 1.0) as! i64;
-    var y1 = ceil(sy + sh + 1.0) as! i64;
-    if x0 < 0 { x0 = 0; }
-    if y0 < 0 { y0 = 0; }
-    if x1 > fb.width { x1 = fb.width; }
-    if y1 > fb.height { y1 = fb.height; }
-
-    let sr = linear_to_srgb_u8(cr) as f64;
-    let sg = linear_to_srgb_u8(cg) as f64;
-    let sb = linear_to_srgb_u8(cb) as f64;
-
-    let w = fb.width;
     for py in y0..y1 {
-        let ly = abs_f64((py as f64) + 0.5 - cy_mid);
-        let iy = ly - inner_y;
-        let iy_pos = max_f64(iy, 0.0);
-        let row_off = py * w;
+        let local_y = (py as f64)+0.5-sy;
+        let v = v0 + local_y*dv;
+        let row = py*fb.width;
         for px in x0..x1 {
-            let lx = abs_f64((px as f64) + 0.5 - cx_mid);
-            let ix = lx - inner_x;
-            let ix_pos = max_f64(ix, 0.0);
-            let dist = sqrt(ix_pos * ix_pos + iy_pos * iy_pos) + min_f64(max_f64(ix, iy), 0.0) - radius;
-            let cov = clamp_f64(0.5 - dist, 0.0, 1.0) * ca;
-            if cov > 0.001 {
-                let o = (row_off + px) * 4;
-                if cov >= 0.999 {
-                    fb.rgba[o] = sr as! u8;
-                    fb.rgba[o + 1] = sg as! u8;
-                    fb.rgba[o + 2] = sb as! u8;
-                    fb.rgba[o + 3] = 255;
+            let local_x = (px as f64)+0.5-sx;
+            var r = cr; var g = cg; var b = cb; var a = ca;
+            if tex.levels > 0 {
+                let u = u0 + local_x*du;
+                let red = sample_sprite(assets.pixels,tex,u,v,0,decode);
+                if m.distance_field {
+                    // WGSL fwidth uses derivatives inside each aligned 2x2 quad.
+                    let ux = if (px & 1) == 0 { u+du } else { u-du };
+                    let vy = if (py & 1) == 0 { v+dv } else { v-dv };
+                    let dx = sample_sprite(assets.pixels,tex,ux,v,0,decode) - red;
+                    let dy = sample_sprite(assets.pixels,tex,u,vy,0,decode) - red;
+                    let edge = max_f64((abs_f64(dx)+abs_f64(dy))*0.7,0.001);
+                    let t = clamp_f64((red-0.5)/(2.0*edge)+0.5,0.0,1.0);
+                    a *= t*t*(3.0-2.0*t);
                 } else {
-                    let inv = 1.0 - cov;
-                    let dr = (fb.rgba[o] as f64) * inv + sr * cov;
-                    let dg = (fb.rgba[o + 1] as f64) * inv + sg * cov;
-                    let db = (fb.rgba[o + 2] as f64) * inv + sb * cov;
-                    fb.rgba[o] = clamp_f64(dr, 0.0, 255.0) as! u8;
-                    fb.rgba[o + 1] = clamp_f64(dg, 0.0, 255.0) as! u8;
-                    fb.rgba[o + 2] = clamp_f64(db, 0.0, 255.0) as! u8;
-                    fb.rgba[o + 3] = 255;
+                    r *= red;
+                    g *= sample_sprite(assets.pixels,tex,u,v,1,decode);
+                    b *= sample_sprite(assets.pixels,tex,u,v,2,decode);
+                    a *= sample_sprite(assets.pixels,tex,u,v,3,decode);
                 }
+            } else if m.rounded {
+                let ix = abs_f64(local_x-half_w) - (half_w-radius);
+                let iy = abs_f64(local_y-half_h) - (half_h-radius);
+                let mx = max_f64(ix,0.0);
+                let my = max_f64(iy,0.0);
+                let dist = sqrt(mx*mx+my*my) + min_f64(max_f64(ix,iy),0.0) - radius;
+                a *= clamp_f64(0.5-dist,0.0,1.0);
             }
+            if a <= 0.0 { continue; }
+            if m.premultiply { r *= a; g *= a; b *= a; }
+            let o = (row+px)*4;
+            if a < 1.0 {
+                let inv = (1.0-a)/255.0;
+                r = clamp_f64(r,0.0,1.0)*a + (fb.rgba[o] as f64)*inv;
+                g = clamp_f64(g,0.0,1.0)*a + (fb.rgba[o+1] as f64)*inv;
+                b = clamp_f64(b,0.0,1.0)*a + (fb.rgba[o+2] as f64)*inv;
+            }
+            fb.rgba[o] = display_u8(r);
+            fb.rgba[o+1] = display_u8(g);
+            fb.rgba[o+2] = display_u8(b);
+            fb.rgba[o+3] = 255;
         }
     }
 }
 
-// Preloads only the meshes referenced by this frame into `assets` on demand.
-fn prepare_frame_meshes(
+// Preloads only the meshes and sprite assets referenced by this frame into `assets` on demand.
+fn prepare_frame_assets(
     assets_dir: const u8[:],
     cat: const Catalog&,
     assets: AssetStore&,
@@ -321,6 +367,9 @@ fn prepare_frame_meshes(
     lay: const PacketLayout&,
     retained: const RetainedScene&,
 ) {
+    for i in lay.sprites_count {
+        prepare_sprite(assets_dir,assets,packet[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64);
+    }
     for i in lay.draws_count {
         let mesh_idx = packet[lay.draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;
         ensure_mesh_loaded(assets_dir, cat, assets, mesh_idx);
@@ -359,9 +408,9 @@ fn render_packet(
     let sh_b: f64 = packet[HDR_SKY_HORIZON + 2];
     let has_sky = (sz_r + sz_g + sz_b + sh_r + sh_g + sh_b) > 0.001;
 
-    let clear_r = linear_to_srgb_u8(cr);
-    let clear_g = linear_to_srgb_u8(cg);
-    let clear_b = linear_to_srgb_u8(cb);
+    let clear_r = display_u8(cr);
+    let clear_g = display_u8(cg);
+    let clear_b = display_u8(cb);
 
     for py in h {
         let t = (py as f64) / (h as f64);
@@ -412,9 +461,10 @@ fn render_packet(
     }
 
     // 2D sprites pass
+    let decode = srgb_decode_table();
     for i in lay.sprites_count {
         let base = lay.sprites_start + i * SPRITE_FLOATS;
-        draw_sprite_2d(fb, packet, base, assets);
+        draw_sprite_2d(fb, packet, base, assets, decode);
     }
 
     // 3D insets pass
@@ -461,11 +511,7 @@ fn filter_picture(fb: Framebuffer&, kind: i64, strength: f32, simulate: bool) {
          0.2126,   0.7152,   0.0722,   0.2126,   0.7152,   0.0722,   0.2126,   0.7152,   0.0722,
     ];
     let base = (kind - 1) * 9;
-    var decode: f64[256] = [0.0; 256];
-    for i in 256 {
-        let c = (i as f64) / 255.0;
-        decode[i] = if c <= 0.04045 { c / 12.92 } else { pow_pure((c + 0.055) / 1.055, 2.4) };
-    }
+    let decode = srgb_decode_table();
     for i in fb.width * fb.height {
         let off = i * 4;
         let r = decode[fb.rgba[off] as i64];

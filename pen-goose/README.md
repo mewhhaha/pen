@@ -166,7 +166,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
 | `packets.goose` and `protocol.goose` | Generated `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
-| `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |
+| `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
+| `texture.goose` & `png.goose` | GTEX v2 mip chains, non-interlaced PNG textures, PNG encoding and pixel comparisons |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
 | `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
 | `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
@@ -215,4 +216,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Both players use software rendering. GPU effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Both players use software rendering. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Arbitrary WGSL code, JPEG and GTEX v3 recipes require additional support. GPU effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

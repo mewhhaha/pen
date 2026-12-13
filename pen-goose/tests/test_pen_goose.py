@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tarfile
 from pathlib import Path
+from images import check_images
 from services import check_services
 from plugins import check_plugins, check_compiler
 
@@ -280,6 +281,10 @@ def main():
         sticky_png = os.path.join(shots_dir, "sticky.png")
         assert sha256_file(sticky_png) != sha256_file(start_png)
         print("[PASS] headless run, 2D rendering, and mod chaining")
+
+        check_images(tmp, bundle_dir, lambda game, shot: run([
+            PEN_GOOSE, "run", str(game), "--size", "320x240", "--frames", "1", "--shot", str(shot),
+        ]))
 
         # 4. Recording, replay, and diverge determinism
         rec_path = os.path.join(tmp, "play.penrec")

@@ -588,7 +588,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         }
 
         if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
-            prepare_frame_meshes(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
+            prepare_frame_assets(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
             render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs);
             if !Display(true,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
         }
@@ -606,7 +606,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             if fb.width != opts.width || fb.height != opts.height {
                 fb_init(fb, opts.width, opts.height);
             }
-            prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
+            prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
             render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
             if save_fb_png(fb, spath) {
                 shots_written += 1;
@@ -626,7 +626,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         if fb.width != opts.width || fb.height != opts.height {
             fb_init(fb, opts.width, opts.height);
         }
-        prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
+        prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
         render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;

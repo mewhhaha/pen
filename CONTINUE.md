@@ -533,3 +533,19 @@ Use `--clipboard` only with trusted desktop games. Pasted text enters
 recordings. Browser
 `c9f939543152ba777861748fde45988f68cba9b1e457c227a14cf19b483acefa`
 passed keyboard, audio and translation checks in Chromium.
+
+Software textures. CLI
+`8e373061a6dc119c6a81dee1b155aa5ed09162a9dbc0944972f567ce606a732c`
+passed 40 checks and all 150 frame pairs with final snapshots. Player
+`1ffa53a7794b3a0b8af1188586f7bac066504178412575bfe70cdb657f547b1b`
+and browser
+`7aadad2560cbed6d581c8c5e7533162660878b28b4ef8407fa94d9d1a523161d`
+passed Xvfb and Chromium. At 640×480 with `wait=4 shot=frame`, mean
+absolute RGB errors versus Rust
+`35a95eee238cf5e5499e61758e8242546f15b46137707db63143c972405b4f1a`
+were 0.00016 for the Rust example
+`fd01ee508fd2cbc7536821d34681c9ee3dddf5e9691425f9537c7a0e70ed73c5`
+and 0.0011 for the Gdev opening
+`04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3`.
+Both stayed within 2/255. Wchair `4bf3d562` remained at 90.88 mean error.
+The software path recognizes sprite patterns, with no arbitrary WGSL.

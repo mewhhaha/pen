@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 from images import check_images
 from packed import check_packed
+from packing import check_packing
 from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
@@ -205,7 +206,7 @@ def check_player(tmp, bundle):
     dest.mkdir()
     run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)])
     with tarfile.open(archive) as package:
-        expected = {"pen", "game/game.json", "game/game.wasm", "game/text.json",
+        expected = {"pen", "game/game.json", "game/game.wasm", "game/text.json", "game/assets/scenes.json",
                     "game/locales/sv.json", "game/locales/pt-BR.json", "game/locales/index.json"}
         assert json.load(package.extractfile("game/locales/index.json")) == ["pt-BR", "sv"]
         expected.update("game/assets/" + f.relative_to(assets).as_posix()
@@ -391,6 +392,7 @@ def main():
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
         check_packed(tmp, run, PEN_GOOSE)
+        check_packing(tmp, run, PEN_GOOSE)
 
         # 9. glTF / GLB import
         glb_path = os.path.join(tmp, "tri.glb")

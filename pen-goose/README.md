@@ -130,7 +130,9 @@ cd dist/game
 ./pen --allow-files . -- --data data --replay demo.penrec
 ```
 
-The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.
+The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep private files out of the assets directory. The packager follows the catalog, nested JSON strings and WGSL includes. It also keeps files named in guest Wasm, `captions.json`, `saved.json` and files of unknown types. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.
+
+Packaging runs 60 frames in a separate guest instance at 1920×1280 to generate the startup order in `assets/scenes.json`. This scan sends no live input. The first frame has zero elapsed time and the rest advance by 1/60 s. A failed scan stops a checkout build. For an external bundle that requires live services, `--game` reports a warning and ships without prefetch hints.
 
 With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
@@ -198,6 +200,8 @@ After building both targets, run `python3 pen-goose/tests/test_browser.py` with 
 
 The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.
 
+The packager writes PMSH v2 with byte-plane compression or PMSH v1 when smaller. It rounds positions and normals only when the author specifies `precision`. Recipes, secondary UVs and vertex colors use the compressed JSON envelope so those channels survive shipping. Existing PMSH and PMRP files are validated and copied unchanged. Authored levels of detail survive packaging. Generating new simplified geometry and baked meshlets remains open.
+
 The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
 
 ## Shared sound support
@@ -247,6 +251,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
 | `texture.goose` & `png.goose` | GTEX v2 mip chains, non-interlaced PNG textures, PNG encoding and pixel comparisons |
 | `asset_data.goose`, `geometry.goose`, `mesh_json.goose`, `mesh_format.goose` | Shared asset pools, streaming JSON channels, checked PMSH record layouts and decompression |
+| `asset_graph.goose`, `scene_assets.goose`, `mesh_pack.goose`, `deflate.goose` | Shipping dependencies, prefetch order, mesh encoding and bounded zlib compression |
 | `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
 | `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |

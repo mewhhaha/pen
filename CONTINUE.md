@@ -695,3 +695,17 @@ matched `pen-render/src/asset_store/recipe.rs` bit for bit. On the same
 mean RGB error 0.308/255 and Gdev gameplay 0.253/255. The loader checks baked clusters and animation
 data. Selecting geometry by screen-space error and sampling pose and morph
 tracks in the renderer remain separate work.
+
+Shipping assets. CLI `b9038bfa0c0ab985b1e627d20012b2c09788920a34461bf5f2b375374219c1fe`
+packaged the same asset sets and startup order as installed Rust Pen for
+Gdev (657 files including scenes.json, 33 visual resources and one sound
+in the hints) and Wchair (364 files, 91 visual resources and seven sounds).
+Rust `pack_mesh` on all 459 packaged meshes reproduced its output on the
+original sources. The independent Rust reader had SHA-256
+`93d72cbcf5d5411e23f238b17a3c7af2d3c6b070edde0e25da1315276c97a84a`.
+The two shipping players launched from extracted archives. Automatic
+simplification and meshlet baking remain open.
+CLI `d594e9fa35c8af4667fae5d8f75a506c5b9215d0bd132ebcbf9da7512887e094`
+also passed the independent packing fixture and browser suite after
+allowing externally supplied bundles that require live events to ship
+without startup hints. A checkout still requires a successful scene scan.

@@ -4,6 +4,9 @@ import std;
 import os;
 import json;
 import assets;
+import asset_graph;
+import scene_assets;
+import mesh_pack;
 import locale;
 import protocol;
 import bugreport;
@@ -56,33 +59,26 @@ fn package_file(out: Package&, src: const u8[:], name: const u8[:], executable: 
     return package_member(out,name,data,if executable { 493 } else { 420 });
 }
 
-fn package_tree(out: Package&, src: const u8[:], dest: const u8[:]) -> bool {
-    var names: u8[>..] = [];
-    var queue: StrSpan[>..] = [];
-    queue.push(StrSpan { start: 0, len: 0 });
-    var next: i64 = 0;
-    while next < queue.len {
-        let span = queue[next];
-        next += 1;
-        let prefix = str(names[span.start..span.start+span.len]);
-        let dir = str(src,prefix);
-        var list: u8[>..] = [];
-        if !list_dir(dir,list) { return package_error(str("cannot list ",dir)); }
-        var start: i64 = 0;
-        for i in list.len+1 {
-            if i < list.len && list[i] != '\n' { continue; }
-            let part = list[start..i];
-            start = i+1;
-            if part.len == 0 || part[0] == '.' { continue; }
-            if !safe_relative(part) { return package_error("invalid asset path"); }
-            let suffix = str(prefix,"/",part);
-            if suffix.len > 255 { return package_error(str("ustar path too long: ",suffix)); }
-            let path = str(src,suffix);
-            if is_dir(path) {
-                queue.push(StrSpan { start: names.len, len: suffix.len });
-                names.append(suffix);
-            } else if !package_file(out,path,str(dest,suffix),false) { return false; }
-        }
+fn package_asset(out: Package&, dir: const u8[:], key: const u8[:]) -> bool {
+    let path = str(dir,"/",key);
+    let name = str("game/assets/",key);
+    if !ends_with(key,".mesh.json") { return package_file(out,path,name,false); }
+    var raw: u8[>..] = [];
+    var packed: u8[>..] = [];
+    if !read_file(path,raw) { return package_error(str("cannot read ",path)); }
+    if !mesh_pack(raw,packed) {
+        write_stderr(str("build: shipping unrecognized mesh unchanged ",key,"\n"));
+        return package_member(out,name,raw,420);
+    }
+    return package_member(out,name,packed,420);
+}
+
+fn package_assets(out: Package&, dir: const u8[:], wasm: const u8[:]) -> bool {
+    var paths = AssetPaths {};
+    if !shipping_assets(dir,wasm,paths) { return package_error(str("cannot enumerate assets in ",dir)); }
+    for i in paths.keys.len {
+        let key = asset_key(paths,i);
+        if paths.used[i] && key != "scenes.json" && !package_asset(out,dir,key) { return false; }
     }
     return true;
 }
@@ -186,7 +182,15 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
         index.push(']');
         if !package_member(out,"game/locales/index.json",index,420) { return false; }
     }
-    if !package_tree(out,assets_dir,"game/assets") { return false; }
+    var hints: u8[>..] = [];
+    let scanned = starting_scene(wasm,scene,assets_dir,catalog,hints,err);
+    if !scanned {
+        if checkout { return package_error(str("cannot inspect starting scene ",err)); }
+        // External bundles may need live events before their first frame.
+        write_stderr(str("build: skipping prefetch hints for this bundle (",err,")\n"));
+    }
+    if !package_assets(out,assets_dir,wasm) { return false; }
+    if scanned && !package_member(out,"game/assets/scenes.json",hints,420) { return false; }
     out.bytes.resize(out.bytes.len+1024,0);
     return package_flush(out);
 }

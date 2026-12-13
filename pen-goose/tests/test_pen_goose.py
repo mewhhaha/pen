@@ -14,7 +14,7 @@ from pathlib import Path
 from asset_lint import check_lints
 from edits import check_edits
 from state_adapter import check_adapter
-from images import check_images
+from images import check_images, check_texture_command
 from loudness import check_loudness
 from packed import check_packed
 from packing import check_packing
@@ -304,9 +304,10 @@ def main():
         assert sha256_file(sticky_png) != sha256_file(start_png)
         print("[PASS] headless run, 2D rendering, and mod chaining")
 
+        check_texture_command(tmp, PEN_GOOSE, run)
         check_images(tmp, bundle_dir, lambda game, shot: run([
             PEN_GOOSE, "run", str(game), "--size", "320x240", "--frames", "1", "--shot", str(shot),
-        ]))
+        ]), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
 
         # 4. Recording, replay, and diverge determinism
         rec_path = os.path.join(tmp, "play.penrec")

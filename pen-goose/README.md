@@ -333,6 +333,8 @@ After building both targets, run `python3 pen-goose/tests/test_browser.py` with 
 
 The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.
 
+Use `pen texture IMAGE [--out NAME.ktx2]` to convert a PNG or JPEG. It builds a full mip chain with straight alpha and linear-light color filtering. Use `--linear` for normal maps or other data and `--flat` for a single level. Name the base key in materials. A 4×4 block-aligned image produces BC7, ASTC, ETC2 and RGBA variants. Other dimensions produce RGBA only and remove older compressed variants after the fallback is written. Encoding runs on one CPU thread.
+
 Loose PNG and JPEG textures get a full mip chain on the GPU. GTEX v2 and KTX2 supply their own levels. For `name.ktx2`, the player looks for the first supported variant in the order `name.bc7.ktx2`, `name.astc.ktx2`, `name.etc2.ktx2`, `name.rgba.ktx2`, then the original file. Provide an RGBA option for devices without the corresponding compression family and for software playback. KTX2 supports raw and zlib-compressed levels.
 
 GTEX v3 embeds a JPEG and an image recipe. Both players run the same Goose decoder and filters. Recipe targets use power-of-two dimensions up to 1,048,576 pixels in total. The graph accepts up to 32 nodes with backward references. Color mips average in linear space and normal mips renormalize the result.

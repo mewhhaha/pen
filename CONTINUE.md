@@ -905,3 +905,10 @@ WAV and Opus outputs matched byte for byte. The two normalized wind
 recipes decoded through Goose to PCM SHA-256
 `27c27538189a040b5d48acde5fb469470ed03fbe150f41a886eb4b6ec7424dbb`.
 Standalone, session, both SDL2 and Chromium WebGPU suites passed.
+
+Texture encoding. CLI
+`edfdc667f1777bfe77c08834e23171292f23656e185ea8c63dbf3976bb8c9d0a`
+passed standalone, session and native GPU tests. All inflated RGBA and
+GPU levels matched Rust in 106 synthetic and 29 Gdev/Wchair outputs.
+Deflate differs and block fitting runs on one thread. In this loaded
+environment the 256×256 winch brass image took 11.19 s versus 0.41 s.

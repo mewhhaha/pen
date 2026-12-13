@@ -103,7 +103,7 @@ DISTANCE = VERTEX + """
 """
 
 
-def check_images(tmp, bundle, command, *, gpu=False, compression=False):
+def check_images(tmp, bundle, command, *, gpu=False, compression=False, encoder=None):
     game = Path(tmp) / "textures"
     shutil.copytree(bundle, game)
     assets = game / "assets"
@@ -150,6 +150,11 @@ def check_images(tmp, bundle, command, *, gpu=False, compression=False):
         assert render(tree[:-1], name="image.ktx2") == [clear, fill, fill]
     (assets / "image.rgba.ktx2").write_bytes(tree)
     assert render(b"", name="image.ktx2") == colors
+    if encoder:
+        tile = assets / "encode.png"
+        tile.write_bytes(png(8, 4, 8, 6, (b"\0"+rgba[:4]*4+rgba[4:]*4)*4))
+        encoder(tile)
+        assert render(b"", name="encode.ktx2") == colors
     # Solid red in BC7 mode 6, ASTC void-extent and ETC2 individual mode.
     # A 2x2 mip must still upload a whole block. The ordinary fallback
     # is green and remains available to the software renderer.
@@ -174,3 +179,67 @@ def check_images(tmp, bundle, command, *, gpu=False, compression=False):
     truncated = gtex(4, 1, 2, 1, [bytes(4), rgba])[:-1]
     assert render(truncated) == [clear, fill, fill]
     print("[PASS] display color, PNG, progressive JPEG, KTX2 variants, GTEX levels and recipes, signed distance and incomplete textures")
+
+
+def check_texture_command(tmp, pen, run):
+    import hashlib
+
+    folder = Path(tmp) / "encoded textures"
+    folder.mkdir()
+    tile = folder / "tile.png"
+
+    def read_variant(family, vk, w, h, levels):
+        data = (folder / f"tile.{family}.ktx2").read_bytes()
+        assert data[:12] == b"\xabKTX 20\xbb\r\n\x1a\n"
+        assert struct.unpack_from("<9I", data, 12) == (vk, 1, w, h, 0, 0, 1, levels, 3)
+        df, size, kv, length = struct.unpack_from("<4I", data, 48)
+        assert df == 80+24*levels and kv == df+size
+        assert struct.unpack_from("<I", data, df)[0] == size
+        assert b"KTXwriter\0pen-texture\0" in data[kv:kv+length]
+        result = []
+        end = len(data)
+        for i in range(levels):
+            offset, n, size = struct.unpack_from("<QQQ", data, 80+24*i)
+            assert offset+n == end
+            result.append(zlib.decompress(data[offset:end]))
+            assert len(result[-1]) == size
+            end = offset
+        assert end == kv+length
+        return result
+
+    # Rust pen texture, hashing inflated levels from largest to smallest.
+    # This fixture mixes opaque and alpha blocks with nonuniform endpoints.
+    def pixel(x, y):
+        return bytes((x*32, y*32, x*y*5, 255 if x < 4 else 3*x*y))
+
+    tile.write_bytes(png(8, 8, 8, 6, b"".join(
+        b"\0"+b"".join(pixel(x, y) for x in range(8)) for y in range(8))))
+    run([pen, "texture", str(tile)])
+    for family, vk, digest in [
+        ("astc", 158, "75a29fc8a469d6d529b6ef9c6a3d6e61d736aae57366dae420b64c7401440c91"),
+        ("bc7", 146, "7cdaf5fc207b90120db7819a9d6017a04b3f1b4a1add8300b51b1f8e0162b7d1"),
+        ("etc2", 152, "3c5941d9f1136b97c16356fb79a46bd10a411cf7289149334210c58dd377f75b"),
+        ("rgba", 43, "40283fa209eb37b4d63256488432d48b99ea4b3acebf2e30b8e4c8f4f9eea5c5"),
+    ]:
+        levels = read_variant(family, vk, 8, 8, 4)
+        assert hashlib.sha256(b"".join(levels)).hexdigest() == digest, family
+
+    before = {f.name: f.read_bytes() for f in folder.glob("*.ktx2")}
+    assert run([pen, "texture", str(tile), "--out", str(folder / "tile.bc7.ktx2")], check=False).returncode
+    tile.write_bytes(b"bad")
+    assert run([pen, "texture", str(tile)], check=False).returncode
+    assert {f.name: f.read_bytes() for f in folder.glob("*.ktx2")} == before
+
+    # Resizing the source must remove all old, preferred GPU variants.
+    row = b"\xff\0\0\0\0\0\xff\xff"
+    tile.write_bytes(png(2, 1, 8, 6, b"\0"+row))
+    run([pen, "texture", str(tile)])
+    assert [f.name for f in folder.glob("*.ktx2")] == ["tile.rgba.ktx2"]
+    assert read_variant("rgba", 43, 2, 1, 2) == [row, b"\0\0\xff\x80"]
+    run([pen, "texture", "--linear", str(tile)])
+    assert read_variant("rgba", 37, 2, 1, 2) == [row, b"\x80\0\x80\x80"]
+    image = folder / "photo.jpg"
+    image.write_bytes(JPEG)
+    run([pen, "texture", str(image), "--flat", "--out", str(folder / "tile.ktx2")])
+    read_variant("rgba", 43, 2, 1, 1)
+    print("[PASS] KTX2 texture encoding, GPU blocks, coverage-weighted mips, linear data and resizing")

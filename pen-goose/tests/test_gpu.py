@@ -71,7 +71,7 @@ if __name__ == "__main__":
         families, closed = struct.unpack("<II", answer)
         assert not closed and not (families & ~7)
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
-                     gpu=True, compression=bool(families))
+                     gpu=True, compression=bool(families), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
         check_programs(tmp, bundle)
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)

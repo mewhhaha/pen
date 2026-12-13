@@ -28,6 +28,7 @@ import http;
 import asset_cache;
 import patch;
 import loudness;
+import texture_encode;
 import package_manifest;
 import web_server;
 
@@ -70,6 +71,7 @@ fn print_usage() {
     print("  patch OLD NEW --out FILE     Create a package patch from folders or stored versions");
     print("  apply PATCH [DIR]            Verify and publish a package update");
     print("    --store DIR                Version store for build or patch (default .pen/store in a checkout)");
+    print("  texture IMAGE [--out FILE]    Write KTX2 variants. Use --linear for data or --flat to skip mips");
     print("  loudness FILE...              Measure LUFS and true peak. Normalize with --normalize");
     print("    --lufs N --ceiling N --targets FILE  Set target, peak ceiling and overrides");
     print("  clean                         Clear Pen caches in the platform cache directory");
@@ -169,6 +171,7 @@ fn cli_main() -> i64 {
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
+    if cur[..] == "texture" { return texture_command(); }
     if cur[..] == "loudness" { return loudness_command(); }
     if cur[..] == "clean" {
         if argc != 2 {

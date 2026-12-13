@@ -11,7 +11,7 @@ import time
 from services import packet
 
 
-def counter(version=1, schema=1, refuse=False, bad_frame=False, finish=False):
+def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False):
     """The state counts all frame calls, including accepted validation frames."""
     header = [4670534, schema] + [0] * 264
     header[19] = int(finish)
@@ -46,8 +46,9 @@ def counter(version=1, schema=1, refuse=False, bad_frame=False, finish=False):
             (local.set $count (f32.load offset=12 (local.get $request)))
             (local.set $reply (i32.const 80))))
           br $next)))"""
-    return subprocess.run(["wat2wasm", "-", "-o", "-"], input=source.encode(), check=True,
-                          stdout=subprocess.PIPE).stdout
+    module = Path(tmp) / "counter.wasm"
+    subprocess.run(["wat2wasm", "-", "-o", module], input=source, text=True, check=True)
+    return module.read_bytes()
 
 
 def check_dev(pen, tmp, window=False, gpu=False):
@@ -67,7 +68,7 @@ def check_dev(pen, tmp, window=False, gpu=False):
     if Path(pen).with_name("pen-guest").exists():
         modes.append(["--aot"])
     for mode in modes:
-        source.write_bytes(counter())
+        source.write_bytes(counter(tmp))
         args = [pen, "dev", "--project", project, "--size", "128x96", "--record-input", rec, *mode]
         if not window:
             args.append("--headless")
@@ -88,15 +89,15 @@ def check_dev(pen, tmp, window=False, gpu=False):
                 wait_for("watching for changes")
                 source.write_bytes(b"?")
                 wait_for("build rejected")
-                source.write_bytes(counter(schema=2))
+                source.write_bytes(counter(tmp, schema=2))
                 wait_for("state schema changed")
-                source.write_bytes(counter(refuse=True))
+                source.write_bytes(counter(tmp, refuse=True))
                 wait_for("game refused")
-                source.write_bytes(counter(bad_frame=True))
+                source.write_bytes(counter(tmp, bad_frame=True))
                 wait_for("reload rejected", 3)
-                source.write_bytes(counter(version=2))
+                source.write_bytes(counter(tmp, version=2))
                 wait_for("game reloaded at frame")
-                source.write_bytes(counter(version=3, finish=True))
+                source.write_bytes(counter(tmp, version=3, finish=True))
                 stdout, _ = session.communicate(timeout=15)
                 assert session.returncode == 0, log.read_text()
             finally:

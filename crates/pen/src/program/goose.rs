@@ -67,7 +67,8 @@ impl Pipes {
             }
             bytes.resize(size, 0);
             self.output.read_exact(&mut bytes)?;
-            let packet = bytes.chunks_exact(4).map(|lane| f32::from_le_bytes(lane.try_into().unwrap())).collect();
+            let (lanes, _) = bytes.as_chunks::<4>();
+            let packet = lanes.iter().copied().map(f32::from_le_bytes).collect();
             replies.send(Reply::Packet(packet, Instant::now())).map_err(|_| anyhow::anyhow!("host closed"))?;
             let request = requests.recv().context("Goose session closed")?;
             bytes.clear();

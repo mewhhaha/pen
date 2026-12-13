@@ -195,7 +195,8 @@ fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&
         if m.frame_idx <= position - 1800 { first = m; }
     }
     var rec: u8[>..] = [];
-    rec_encode_from(hist, first.frame_idx, tl.states_pool[first.state_start..first.state_start+first.state_len], rec);
+    rec_encode_from(hist, first.frame_idx, tl.states_pool[first.state_start..first.state_start+first.state_len],
+                    tl.histories[first.edits.start..first.edits.start+first.edits.len],rec);
     var summary: u8[>..] = [];
     format(summary, "Pen Goose bug report, Unix time ", timestamp, "\ngame.wasm ");
     append_hex_u64(summary, game_hash);

@@ -15,9 +15,8 @@ fn rec_put_u32(out: u8[>..]&, v: u32) {
 
 fn rec_put_lanes(out: u8[>..]&, lanes: const f32[:]) {
     rec_put_u32(out, lanes.len as! u32);
-    for v in lanes {
-        rec_put_u32(out, binary::bits_of_f32(v));
-    }
+    // Wasm memory stores numeric lanes in the recording's little-endian order.
+    out.append(bytes_of(lanes));
 }
 
 struct RecLoad {
@@ -46,10 +45,11 @@ root struct RecordingData {
 }
 
 fn rec_encode(rec: const RecordingData&, out: u8[>..]&) {
-    rec_encode_from(rec, 0, rec.start_state, out);
+    rec_encode_from(rec,0,rec.start_state,rec.scene_header,out);
 }
 
-fn rec_encode_from(rec: const RecordingData&, start: i64, state: const f32[:], out: u8[>..]&) {
+fn rec_encode_from(rec: const RecordingData&, start: i64, state: const f32[:],
+                   edits: const u8[:], out: u8[>..]&) {
     out.clear();
     out.append("PENREC");
     out.push(0);
@@ -57,8 +57,8 @@ fn rec_encode_from(rec: const RecordingData&, start: i64, state: const f32[:], o
     rec_put_u32(out, 1);
     rec_put_u32(out, rec.schema as! u32);
     rec_put_lanes(out, state);
-    if rec.scene_header.len > 0 {
-        out.append(rec.scene_header);
+    if edits.len > 0 {
+        out.append(edits);
     } else {
         rec_put_u32(out, 0);
         rec_put_u32(out, 0);
@@ -82,17 +82,6 @@ fn rec_push_frame(rec: RecordingData&, input: const f32[:]) {
         load_start: rec.loads.len, load_count: 0,
     });
     rec.inputs_pool.append(input);
-}
-
-// Script loads happen between ticks. The file format attaches them to the
-// preceding frame, or to the starting moment when no input has run yet.
-fn rec_push_save(rec: RecordingData&, state: const f32[:]) {
-    if rec.frames.len == 0 {
-        rec.start_state.clear();
-        rec.start_state.append(state);
-        return;
-    }
-    rec_push_load(rec, state, 0);
 }
 
 fn rec_push_load(rec: RecordingData&, state: const f32[:], kind: u32) {
@@ -178,7 +167,7 @@ fn rec_decode(bytes: const u8[:], rec: RecordingData&, err_out: u8[>..]&) -> boo
         err_out.append("truncated recording scenes header");
         return false;
     }
-    if scene_cnt > 200 || _cur_scene > scene_cnt {
+    if scene_cnt > SCENE_HISTORY_LIMIT || _cur_scene > scene_cnt {
         err_out.append("invalid recording edit history");
         return false;
     }
@@ -235,18 +224,98 @@ struct MomentEntry {
     state_len: i64,
     display_frame: u32,
     elapsed: f32,
+    edits: StrSpan,
+    revision: i64,
+}
+
+// Keep only the reachable editor branch, plus the redo suffix until
+// the user actually records a new scene. This history is independent of
+// the frame timeline. A save contains one game snapshot, a moment both.
+const SCENE_HISTORY_LIMIT: i64 = 200;
+
+root struct EditHistory {
+    scenes: StrSpan[>..] = [],
+    lanes: f32[>..] = [],
+    step: i64 = -1,
+    revision: i64 = 0,
+}
+
+fn edit_scene(edits: const EditHistory&, step: i64) -> const f32[:] {
+    let span = edits.scenes[step];
+    return edits.lanes[span.start..span.start+span.len];
+}
+
+fn record_scene(edits: EditHistory&, scene: const f32[:]) {
+    if edits.step >= 0 && edit_scene(edits,edits.step) == scene { return; }
+    let keep = edits.step+1;
+    if keep < edits.scenes.len {
+        edits.lanes.resize(edits.scenes[keep].start,0.0);
+        edits.scenes.resize(keep,StrSpan {0,0});
+    }
+    if keep == SCENE_HISTORY_LIMIT {
+        let drop = edits.scenes[0].len;
+        if drop > 0 {
+            for i in drop..edits.lanes.len { edits.lanes[i-drop] = edits.lanes[i]; }
+            edits.lanes.resize(edits.lanes.len-drop,0.0);
+        }
+        for i in 1..keep {
+            let item = edits.scenes[i];
+            edits.scenes[i-1] = StrSpan {item.start-drop,item.len};
+        }
+        edits.scenes.pop();
+    }
+    edits.step = edits.scenes.len;
+    edits.scenes.push(StrSpan {edits.lanes.len,scene.len});
+    edits.lanes.append(scene);
+    edits.revision += 1;
+}
+
+fn write_edits(edits: const EditHistory&, out: u8[>..]&) {
+    rec_put_u32(out,edits.scenes.len as u32);
+    rec_put_u32(out,(edits.step+1) as u32);
+    for i in edits.scenes.len { rec_put_lanes(out,edit_scene(edits,i)); }
+}
+
+fn read_edits(edits: EditHistory&, bytes: const u8[:]) -> bool {
+    edits.scenes.clear();
+    edits.lanes.clear();
+    edits.step = -1;
+    edits.revision += 1;
+    if bytes.len == 0 { return true; }
+    var pos: i64 = 0;
+    let count,ok = rec_read_u32(bytes,pos);
+    let cursor,valid = rec_read_u32(bytes,pos);
+    if !ok || !valid || count > SCENE_HISTORY_LIMIT || cursor > count { return false; }
+    for i in count as i64 {
+        let at = edits.lanes.len;
+        let size,read = rec_read_lanes(bytes,pos,MAX_STATE_FLOATS,edits.lanes);
+        if !read { return false; }
+        edits.scenes.push(StrSpan {at,size});
+    }
+    edits.step = (cursor as i64)-1;
+    return pos == bytes.len;
 }
 
 root struct Timeline {
     states_pool: f32[>..] = [],
     moments: MomentEntry[>..] = [],
+    histories: u8[>..] = [],
 }
 
-fn timeline_push_moment(tl: Timeline&, frame_idx: i64, state: const f32[:], display_frame: u32, elapsed: f32) {
+fn timeline_push_moment(tl: Timeline&, edits: const EditHistory&, frame_idx: i64, state: const f32[:],
+                        display_frame: u32, elapsed: f32) {
+    // Consecutive checkpoints usually share the same edit history.
+    var span = StrSpan {tl.histories.len,0};
+    if tl.moments.len > 0 && tl.moments[tl.moments.len-1].revision == edits.revision {
+        span = tl.moments[tl.moments.len-1].edits;
+    } else {
+        write_edits(edits,tl.histories);
+        span.len = tl.histories.len-span.start;
+    }
     let st = tl.states_pool.len;
     tl.states_pool.append(state);
     tl.moments.push(MomentEntry { frame_idx: frame_idx, state_start: st, state_len: state.len,
-                                  display_frame: display_frame, elapsed: elapsed });
+                                  display_frame: display_frame, elapsed: elapsed, edits: span, revision: edits.revision });
 }
 
 fn timeline_truncate(tl: Timeline&, count: i64) {
@@ -254,4 +323,10 @@ fn timeline_truncate(tl: Timeline&, count: i64) {
     let cut = tl.moments[count];
     tl.states_pool.resize(cut.state_start, 0.0);
     tl.moments.resize(count, cut);
+    var size: i64 = 0;
+    if count > 0 {
+        let last = tl.moments[count-1].edits;
+        size = last.start+last.len;
+    }
+    tl.histories.resize(size,0);
 }

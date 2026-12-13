@@ -168,7 +168,7 @@ fn replace_assets(game: LiveGame&, cat: Catalog&, dir: const u8[:], width: i64, 
 }
 
 fn replace_program(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width: i64, height: i64,
-                   packet: f32[>..]&, layout: PacketLayout&, history: RecordingData&, tl: Timeline&, use_gpu: bool) -> bool {
+                   packet: f32[>..]&, layout: PacketLayout&, history: RecordingData&, tl: Timeline&, edits: EditHistory&, use_gpu: bool) -> bool {
     var err: u8[>..] = [];
     var start: f32[>..] = [];
     var scene: f32[>..] = [];
@@ -188,12 +188,11 @@ fn replace_program(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width:
     history.start_state.clear();
     history.start_state.append(start);
     history.scene_header.clear();
-    if spare.sess.has_scenes {
-        rec_put_u32(history.scene_header,1);
-        rec_put_u32(history.scene_header,1);
-        rec_put_lanes(history.scene_header,scene);
-    }
+    if !spare.sess.has_scenes {
+        let _ = read_edits(edits,history.scene_header);
+    } else if edits.scenes.len == 0 { record_scene(edits,scene); }
+    write_edits(edits,history.scene_header);
     timeline_truncate(tl,0);
-    timeline_push_moment(tl,0,start,1,0.0);
+    timeline_push_moment(tl,edits,0,start,1,0.0);
     return true;
 }

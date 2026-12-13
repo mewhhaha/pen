@@ -767,4 +767,12 @@ comparisons. With `ink-persist-v1`, all 100 generated migrations
 (43,332 float lanes) and reports matched the Rust pen-ink reference
 `4fec25891dd4e233cc541e709ffd72a425b573cbe1b6da12f92d3ffc5e3e5423`.
 Divergence checks now use each bundle's catalog and state declaration.
-Checkpoint, undo and redo need validation with an editing workload.
+
+Editing. CLI
+`bd5e4cad6b9209593795785efd85c90fc44d9e5a625b33391ec9c19085b29cf6`
+passed 61 standalone checks, Xvfb, headless Chromium and 130 recorded
+frame comparisons per guest mode. Both modes matched Rust's 1,956-byte
+recording, quicksave and scene values for 19 frames of edits and loads.
+The tests also exercise refused loads, rewind and the 200-scene limit.
+The desktop tests use Xvfb with `-noreset` to keep the display available
+between clients. See `pen-goose/QUALIFICATION.md` for device hashes.

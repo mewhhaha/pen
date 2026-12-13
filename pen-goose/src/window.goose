@@ -12,6 +12,8 @@ import window_keys;
 
 extern "libSDL2-2.0.so.0" {
     fn SDL_Init(flags: u32) -> i32;
+    fn SDL_GetError() -> u64;
+    fn SDL_SetHint(name: const u8&, value: const u8&) -> i32;
     fn SDL_InitSubSystem(flags: u32) -> i32;
     fn SDL_Quit();
     fn SDL_SetClipboardText(text: const u8&) -> i32;
@@ -45,8 +47,17 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_CloseAudioDevice(device: u32);
 }
 
-fn device_error() {
-    write_stderr("SDL2 window or presentation failed\n");
+fn device_error(operation: const u8[:]) {
+    let ptr = SDL_GetError();
+    var message: u8[>..] = [];
+    if ptr != 0 {
+        let n = min(SDL_strlen(ptr),4096 as u64);
+        if n > 0 {
+            message.resize(n as i64,0);
+            let _ = SDL_memcpy(message[0],ptr,n);
+        }
+    }
+    write_stderr(str(operation," failed: ",message,"\n"));
     exit(1);
 }
 
@@ -165,15 +176,26 @@ fn window_loop<Render>() {
     let w = integer(bytes,0);
     let h = integer(bytes,4);
     if w < 1 || h < 1 || w > 8192 || h > 8192 { exit(1); }
-    if SDL_Init(32) != 0 { device_error(); }
+    // A software renderer may still try to accelerate the window framebuffer.
+    // Avoid that extra GL context on X servers without GLX.
+    var driver: u8[>..] = [];
+    if env("SDL_RENDER_DRIVER",driver) && driver[..] == "software" {
+        var hint: u8[>..] = [];
+        hint.append("SDL_FRAMEBUFFER_ACCELERATION");
+        hint.push(0);
+        let off: u8[2] = ['0',0];
+        let _ = SDL_SetHint(hint[0],off[0]);
+    }
+    if SDL_Init(32) != 0 { device_error("SDL_Init"); }
     let _ = SDL_InitSubSystem(0x2000);
     let title: u8[4] = ['P','e','n',0];
     let window = SDL_CreateWindow(title[0],0x2fff0000,0x2fff0000,w,h,32);
-    if window == 0 { device_error(); }
+    if window == 0 { device_error("SDL_CreateWindow"); }
     let renderer = SDL_CreateRenderer(window,-1,0);
-    if renderer == 0 || SDL_RenderSetLogicalSize(renderer,w,h) != 0 { device_error(); }
+    if renderer == 0 { device_error("SDL_CreateRenderer"); }
+    if SDL_RenderSetLogicalSize(renderer,w,h) != 0 { device_error("SDL_RenderSetLogicalSize"); }
     let texture = SDL_CreateTexture(renderer,0x16762004,1,w,h);
-    if texture == 0 { device_error(); }
+    if texture == 0 { device_error("SDL_CreateTexture"); }
     SDL_StartTextInput();
     var opus = OpusDevice {};
     let audio_id = open_audio();
@@ -214,12 +236,13 @@ fn window_loop<Render>() {
             if !Render(bytes) { break; }
         } else if kind == WINDOW_SHOW {
             if !read_exact(bytes,(w as i64)*h*4) { break; }
-            if SDL_UpdateTexture(texture,0,bytes[0],w*4) != 0 || SDL_RenderClear(renderer) != 0 ||
-               SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error(); }
+            if SDL_UpdateTexture(texture,0,bytes[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
+            if SDL_RenderClear(renderer) != 0 { device_error("SDL_RenderClear"); }
+            if SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
             SDL_RenderPresent(renderer);
             if !read_exact(bytes,WINDOW_SAMPLES*8) { break; }
             if audio_id != 0 && SDL_GetQueuedAudioSize(audio_id) < WINDOW_SAMPLES*32 {
-                if SDL_QueueAudio(audio_id,bytes[0],bytes.len as u32) != 0 { device_error(); }
+                if SDL_QueueAudio(audio_id,bytes[0],bytes.len as u32) != 0 { device_error("SDL_QueueAudio"); }
             }
         } else { break; }
     }

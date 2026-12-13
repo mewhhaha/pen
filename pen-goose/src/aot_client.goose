@@ -130,6 +130,19 @@ fn aot_reply(c: PenSession&, response: f32[>..]&, stop: bool, err: u8[>..]&) -> 
     return true;
 }
 
+// Ask the idle slot to reuse the other slot's compiled module. Its new
+// guest still has independent memory, globals and invocation state.
+fn aot_copy_module(c: PenSession&) -> bool {
+    if c.aot_slot == 0 { return true; }
+    var dir: u8[>..] = [];
+    if !env("PEN_GUEST_AOT",dir) || dir.len == 0 { return false; }
+    c.aot_pipe.clear();
+    format(c.aot_pipe,dir,"/",c.aot_slot,"/requests");
+    if !write_file(c.aot_pipe,"copy 0\n") || !aot_reply(c,c.raw_resp,true,c.err) { return false; }
+    c.aot_fresh = false;
+    return true;
+}
+
 // Compile once without opening an instance. A benchmark times this load
 // separately and reuses the result for every fresh session.
 fn aot_compile(c: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool {

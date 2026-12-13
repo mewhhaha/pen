@@ -7,7 +7,6 @@ import guest;
 import ink_saved;
 import ink_restore;
 import protocol;
-import retained_scene;
 import wasm_dec;
 import math_ext;
 import packets;
@@ -133,50 +132,4 @@ fn load_scene_state(adapter: const StateAdapter&, sess: PenSession&, m: const Wa
     session_accept(sess);
     describe_scene(adapter,answer);
     return true;
-}
-
-// Apply accepted live requests in Pen order. Embed each successful load
-// in the recording so replay can proceed without accessing player files.
-fn player_requests(
-    adapter: const StateAdapter&, retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, history: RecordingData&,
-    lay: const PacketLayout&, quicksave: const u8[:], edited: const u8[:], bundled: const u8[:],
-) -> bool, bool {
-    var loaded = false;
-    for pass in 2 {
-        let scene = pass == 0;
-        if scene && !sess.has_scenes { continue; }
-        let dest = if scene { edited } else { quicksave };
-        let save = if scene { lay.scene_save_requested } else { lay.save_requested };
-        let load = if scene { lay.scene_load_requested } else { lay.load_requested };
-        var state: f32[>..] = [];
-        if save {
-            let op = if scene { OP_SCENE } else { OP_SNAPSHOT };
-            var empty: f32[>..] = [];
-            if !session_request(sess, m, vm, op, empty, state) {
-                write_stderr("error: save request failed\n"); return false, loaded;
-            }
-            session_accept(sess);
-            if !write_kept(dest, sess.schema, state) {
-                write_stderr("error: could not keep save "); write_stderr(dest); write_stderr("\n");
-                return false, loaded;
-            }
-        }
-        if !load { continue; }
-        let path = if scene && !file_exists(dest) { bundled } else { dest };
-        if !read_saved(path, sess.schema, state) { continue; }
-        if scene {
-            if !load_scene_state(adapter,sess,m,vm,state) {
-                write_stderr("error: scene load failed\n"); return false, loaded;
-            }
-            rec_push_load(history, state, 1);
-        } else {
-            if !restore_game(adapter,sess,m,vm,state) {
-                write_stderr("error: quicksave load failed\n"); return false, loaded;
-            }
-            retained.started = false;
-            rec_push_save(history, state);
-        }
-        loaded = true;
-    }
-    return true, loaded;
 }

@@ -15,6 +15,7 @@ import bugreport;
 import recording;
 import saves;
 import differences;
+import edits;
 
 root struct ReplayStep {
     state: f32[>..] = [],
@@ -36,7 +37,8 @@ fn open_replay(game: LiveGame&, dir: const u8[:], checkout: bool, rec: const Rec
     return restore_fresh(game.adapter,game.sess,game.code,game.vm,rec.start_state);
 }
 
-fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: ReplayStep&) -> bool {
+fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: ReplayStep&,
+               edits: EditHistory&, replacement: Replacement&) -> bool {
     let frame = rec.frames[i];
     if i > 0 && !replay_prepare(game.adapter,game.sess,game.code,game.vm,frame) { return false; }
     let input = rec.inputs_pool[frame.input_start..frame.input_start+frame.input_len];
@@ -46,7 +48,9 @@ fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: Repla
     result.valid = layout.valid && layout.state_lanes == 0;
     if result.valid { session_accept(game.sess); }
     result.hash = if result.valid { hash_published_frame(result.packet,layout,game.scene) } else { 0 as u64 };
-    if !replay_loads(game.adapter,game.scene,game.sess,game.code,game.vm,rec,i) { return false; }
+    replacement.changed = false;
+    if result.valid && !follow_edits(game,null,edits,layout,replacement) { return false; }
+    if !replay_loads(game,null,edits,replacement,rec,i) { return false; }
     var empty: f32[>..] = [];
     if !session_request(game.sess,game.code,game.vm,OP_SNAPSHOT,empty,result.state) { return false; }
     session_accept(game.sess);
@@ -66,13 +70,23 @@ fn compare_replays(ref_game: LiveGame&, game: LiveGame&, rec: const RecordingDat
     }
     var reference = ReplayStep {};
     var current = ReplayStep {};
+    var reference_edits = EditHistory {};
+    var current_edits = EditHistory {};
+    if !read_edits(reference_edits,rec.scene_header) || !read_edits(current_edits,rec.scene_header) { return false; }
+    var replacement = Replacement {width: opts.width,height: opts.height,layout: empty_layout()};
+    if rec.frames.len > 0 {
+        let first = rec.frames[0].input_start;
+        let width,ok_w = whole_nonneg(rec.inputs_pool[first+1]);
+        let height,ok_h = whole_nonneg(rec.inputs_pool[first+2]);
+        if ok_w && ok_h && width > 0 && height > 0 { replacement.width = width; replacement.height = height; }
+    }
     var elapsed: f64 = 0.0;
     for frame,i in rec.frames {
         if frame.input_len > 0 { elapsed += rec.inputs_pool[frame.input_start] as f64; }
-        if !step_replay(ref_game,rec,i,reference) {
+        if !step_replay(ref_game,rec,i,reference,reference_edits,replacement) {
             write_stderr(str("the reference build failed at frame ",i,": ",ref_game.sess.err,"\n")); return false;
         }
-        if !step_replay(game,rec,i,current) {
+        if !step_replay(game,rec,i,current,current_edits,replacement) {
             write_stderr(str("the builds diverge at frame ",i,": this build failed: ",game.sess.err,"\n")); return false;
         }
         let different_packet = current.valid != reference.valid || current.hash != reference.hash;

@@ -29,6 +29,7 @@ import codegen;
 import services;
 import settings;
 import saves;
+import edits;
 import ink_saved;
 import kernels;
 import aot_client;
@@ -149,24 +150,6 @@ fn replay_prepare(adapter: const StateAdapter&, sess: PenSession&, m: const Wasm
     if !session_request(sess, m, vm, OP_SNAPSHOT, empty, state) { return false; }
     session_accept(sess);
     return restore_game(adapter,sess,m,vm,state);
-}
-
-fn replay_loads(
-    adapter: const StateAdapter&, retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
-) -> bool {
-    let frame = rec.frames[idx];
-    for i in frame.load_count {
-        let item = rec.loads[frame.load_start + i];
-        if (item.schema as i64) != sess.schema { return false; }
-        let state = rec.load_states[item.start..item.start + item.len];
-        if item.kind == 0 {
-            if !restore_game(adapter,sess,m,vm,state) { return false; }
-            retained.started = false;
-        } else {
-            if !load_scene_state(adapter,sess,m,vm,state) { return false; }
-        }
-    }
-    return true;
 }
 
 // =========================================================================
@@ -339,6 +322,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     // surviving branch, including any saves loaded between input ticks.
     let recording_active = opts.record_file.len > 0;
     var tl = Timeline {};
+    var edits = EditHistory {};
+    var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
+    replacement.assets.append(assets_dir);
+    if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
     var gpu_scene = GpuScene {};
     if opts.gpu {
         gpu_scene.fields.resize(active.cat.materials.len,FieldImage {});
@@ -368,22 +355,14 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         startup_loading = output[HDR_LOADING] != 0.0;
         history.schema = active.sess.schema;
-        if active.sess.has_scenes {
-            var scene: f32[>..] = [];
-            if !session_request(active.sess, active.code, active.vm, OP_SCENE, empty_f32, scene) {
-                write_stderr("error: could not read initial scene\n"); return 1;
-            }
-            session_accept(active.sess);
-            rec_put_u32(history.scene_header, 1);
-            rec_put_u32(history.scene_header, 1);
-            rec_put_lanes(history.scene_header, scene);
-        }
+        if !checkpoint_scene(active,edits) { write_stderr("error: could not read initial scene\n"); return 1; }
+        write_edits(edits,history.scene_header);
         if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, history.start_state) {
             write_stderr("error: could not snapshot initial game state\n");
             return 1;
         }
         session_accept(active.sess);
-        timeline_push_moment(tl, 0, history.start_state,1,0.0);
+        timeline_push_moment(tl,edits,0, history.start_state,1,0.0);
     }
 
     var fb = Framebuffer {};
@@ -415,6 +394,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
+    var reset_time = true;
+    var exit_requested = false;
 
     let t_start = clock_ns();
 
@@ -430,7 +411,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             if dev.stopped { break; }
             if program {
                 var layout = empty_layout();
-                if replace_program(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,opts.gpu) {
+                if replace_program(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,edits,opts.gpu) {
                     let old: LiveGame& = active;
                     active .= spare;
                     spare .= old;
@@ -476,7 +457,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
         var cap_strip: i64 = 0;
-        let dt = if frames_run == 0 || reloaded { 0.0 } else { 1.0 / 60.0 };
+        let dt = if reset_time || reloaded { 0.0 } else { 1.0 / 60.0 };
 
         if replay_mode {
             let rf = history.frames[fidx];
@@ -503,7 +484,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     if tl.moments[mi].frame_idx < target { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
-                if !restore_game(active.adapter,active.sess, active.code, active.vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
+                if !read_edits(edits,tl.histories[mom.edits.start..mom.edits.start+mom.edits.len]) ||
+                   !restore_game(active.adapter,active.sess,active.code,active.vm,tl.states_pool[mom.state_start..mom.state_start+mom.state_len]) {
                     write_stderr("error: could not restore rewind checkpoint\n");
                     return 1;
                 }
@@ -541,17 +523,26 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         render_pkt .= previous;
                         last_lay = rlay;
                     }
-                    if !replay_loads(active.adapter,active.scene,active.sess, active.code, active.vm, history, idx) {
+                    replacement.changed = false;
+                    if (rlay.valid && !follow_edits(active,spare,edits,rlay,replacement)) ||
+                       !replay_loads(active,spare,edits,replacement,history,idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
+                    if replacement.changed {
+                        last_pkt.clear();
+                        last_pkt.append(replacement.packet);
+                        last_lay = replacement.layout;
+                        if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                    }
                 }
+                reset_time = true;
                 rec_truncate(history, target);
                 timeline_truncate(tl, m_idx + 1);
                 sc.paused = true;
             }
 
-            if sc.has_save || sc.has_report {
+            if (sc.has_save && sc.paused && !sc.advancing) || sc.has_report {
                 var state: f32[>..] = [];
                 if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, state) {
                     write_stderr("error: save snapshot failed\n");
@@ -575,24 +566,30 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
             }
 
-            if sc.has_load {
-                var bytes: u8[>..] = [];
-                if !read_file(sc.load_path, bytes) { write_stderr("error: cannot read save\n"); return 1; }
+            if sc.has_load && sc.paused && !sc.advancing {
                 var state: f32[>..] = [];
-                let schema, ok = decode_save_file(bytes, state, err);
-                if !ok || schema != active.sess.schema || !restore_game(active.adapter,active.sess, active.code, active.vm, state) {
-                    write_stderr("error: invalid or incompatible save\n");
-                    return 1;
+                if read_saved(sc.load_path,active.sess.schema,state) &&
+                   apply_load(active,spare,edits,replacement,false,state) {
+                    var snapshot: f32[>..] = [];
+                    if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
+                    let at = history.frames.len;
+                    if at == 0 {
+                        history.start_state.clear();
+                        history.start_state.append(snapshot);
+                        history.scene_header.clear();
+                        write_edits(edits,history.scene_header);
+                    } else { rec_push_load(history,state,0); }
+                    if tl.moments[tl.moments.len-1].frame_idx == at { timeline_truncate(tl,tl.moments.len-1); }
+                    timeline_push_moment(tl,edits,at,snapshot,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    last_pkt.clear();
+                    last_pkt.append(replacement.packet);
+                    last_lay = replacement.layout;
+                    if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                    pictured = false;
+                    services_forget(svcs);
+                    kernel_fence(kh);
+                    reset_time = true;
                 }
-                services_forget(svcs);
-                kernel_fence(kh);
-                active.scene.started = false;
-                rec_push_save(history, state);
-                let at = history.frames.len;
-                if tl.moments[tl.moments.len - 1].frame_idx == at {
-                    timeline_truncate(tl, tl.moments.len - 1);
-                }
-                timeline_push_moment(tl,at,state,gpu_scene.post.effects.frame,gpu_scene.elapsed);
             }
 
             if !sc.paused || sc.advancing {
@@ -660,22 +657,41 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 strip_trailing_input_events(input_pkt, cap_strip);
             }
             frames_run += 1;
+            exit_requested = lay.valid && lay.exit_requested;
+            replacement.changed = false;
+            if lay.valid && !follow_edits(active,spare,edits,lay,replacement) {
+                write_stderr("error: could not follow scene edit\n"); return 1;
+            }
             if replay_mode {
-                if !replay_loads(active.adapter,active.scene,active.sess, active.code, active.vm, history, fidx) {
-                    write_stderr("error: could not apply recorded load\n");
-                    return 1;
+                if !replay_loads(active,spare,edits,replacement,history,fidx) {
+                    write_stderr("error: could not apply recorded load\n"); return 1;
                 }
             } else {
-                rec_push_frame(history, input_pkt);
-                if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) {
-                    let ok, loaded = player_requests(active.adapter,active.scene, active.sess, active.code, active.vm, history, lay,
-                                                      quicksave, edited, scene_path);
-                    if !ok { return 1; }
-                    if loaded {
-                        services_forget(svcs);
-                        kernel_fence(kh);
-                    }
+                rec_push_frame(history,input_pkt);
+                if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
+                   !player_requests(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
+                if sc.has_save {
+                    var snapshot: f32[>..] = [];
+                    if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
+                    var bytes: u8[>..] = [];
+                    encode_save_file(active.sess.schema,snapshot,bytes);
+                    if !write_file(sc.save_path,bytes) { write_stderr("error: save write failed\n"); return 1; }
                 }
+                if sc.has_load {
+                    let _ = load_player_file(active,spare,edits,replacement,history,sc.load_path,false);
+                }
+            }
+            reset_time = replacement.changed;
+            if replacement.changed {
+                services_forget(svcs);
+                kernel_fence(kh);
+                last_pkt.clear();
+                last_pkt.append(replacement.packet);
+                last_lay = replacement.layout;
+                pictured = false;
+                if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+            }
+            if !replay_mode {
                 if !opts.headless && !has_script && !recording_active {
                     // A continuous live player without rewind need not keep
                     // past input or snapshots for the life of the tab.
@@ -687,7 +703,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         return 1;
                     }
                     session_accept(active.sess);
-                    timeline_push_moment(tl,history.frames.len,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    timeline_push_moment(tl,edits,history.frames.len,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
                 }
             }
         }
@@ -717,7 +733,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
         }
 
-        if last_lay.valid && last_lay.exit_requested {
+        if exit_requested {
             break;
         }
         if sc.quit_hit {

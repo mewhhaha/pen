@@ -21,6 +21,7 @@ aot_prepare() {
     test -s "$dir/guest.so"
     cp "$dir/module.sha256" "$PEN_GUEST_AOT/"
     ln -s "$dir/guest.so" "$PEN_GUEST_AOT/1/guest.so"
+    ln -s "$dir/guest.so" "$PEN_GUEST_AOT/2/guest.so"
     guest_compiler=""
   else
     guest_compiler="$(readlink -f "$guest_compiler")"
@@ -31,6 +32,16 @@ aot_serve() {
   local mode flags
   cd "$PEN_GUEST_AOT/$1"
   while read -r mode flags; do
+    if [[ $mode == copy ]]; then
+      # Keep the active library immutable if a later compile targets this
+      # slot. Both slots already refer to the same file in a shipped game.
+      if [[ -f ../module.sha256 ]] || cp --reflink=auto "../$((3-$1))/guest.so" guest.so; then
+        printf '\0\0\0\0'
+      else
+        printf '\377\377\377\377'
+      fi
+      continue
+    fi
     if [[ $mode == compile || $mode == build ]]; then
       if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$guest_backend" --cdylib -o guest.so </dev/null >&2; then
         printf '\377\377\377\377'

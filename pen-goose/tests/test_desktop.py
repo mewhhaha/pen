@@ -165,6 +165,10 @@ if __name__ == "__main__":
                 check_audio_reference(Path(tmp))
                 check_pcm_streams(Path(tmp))
             mode = "--virtual-gpu" if gpu else "--virtual-display"
-            subprocess.run(["xvfb-run", "-a", sys.executable, __file__, mode],
+            # ImageGrab opens short-lived clients while SDL is starting.
+            # Keep Xvfb alive between those connections so the server never
+            # resets underneath the player when the last grab disconnects.
+            subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 640x480x24 -noreset",
+                            sys.executable, __file__, mode],
                            env={**os.environ, "SDL_VIDEODRIVER": "x11", "SDL_AUDIODRIVER": "dummy",
                                 "SDL_RENDER_DRIVER": "software"}, check=True, timeout=60)

@@ -316,7 +316,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
 | `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
-| `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
+| `script.goose`, `recording.goose` & `edits.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
 | `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |
 | `math_ext.goose` & `sha256.goose` | Pure-Goose math/3D linear algebra (zero external `libm` imports) and SHA-256 / FNV-1a hashing |
 
@@ -359,6 +359,8 @@ The first retained frame of a new instance requires a reset. The host checks the
 ## Saves and scenes
 
 A live session resumes a compatible `quicksave.bin` from the data directory. Otherwise it starts a new world and prefers the player's `main.scene` over the bundled scene. Game-requested writes use stamped GDEVSAVE v2, retain up to eight ancestor identifiers and rotate five copies in `backups/`. Scripted `save=FILE` snapshots remain v1. Both formats work with `inspect` and `load=FILE`. The standalone host preserves an unrecognized local version before replacing it.
+
+Games with a scene export can checkpoint up to 200 edits. Undo and redo restore the current simulation snapshot in a fresh guest, apply the chosen scene and validate a zero-time frame before switching. A failed scene load leaves the running guest intact. New checkpoints discard later edits after an undo. Rewind and replay recover the edit cursor and redo history. Recordings embed successful loads so replay can run without the original player files.
 
 Accepted scene and save loads are embedded in recordings. Playback reads the recorded state and leaves the player's saves untouched.
 

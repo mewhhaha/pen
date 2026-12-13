@@ -296,7 +296,7 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
         }
         if bounce { g_fullscreen(g,o.colors[0],o.bounce_pipeline,o.bounce_group); }
         if !translucent {
-            g_words(g,[G_COPY,o.color,source,g.scene_w,g.scene_h]);
+            g_words(g,[G_COPY,o.color,source,g.scene_w,g.scene_h,0,0]);
             return;
         }
         // Overwrite every sample with the same misted picture. Depth and
@@ -304,7 +304,7 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
         g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,o.backdrop_pipeline,
                    G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
     } else {
-        g_words(g,[G_COPY,source,o.color,g.scene_w,g.scene_h]);
+        g_words(g,[G_COPY,source,o.color,g.scene_w,g.scene_h,0,0]);
     }
     g_fullscreen(g,o.nearest,o.depth_pipeline,o.depth_group);
     for i in 1..o.levels { g_fullscreen(g,o.colors[i],o.mip_pipeline,o.groups[i]); }

@@ -946,3 +946,14 @@ packet. Rust missed the first effects on a cold pipeline. Chromium
 vs Vulkan mean RGB difference 0.03984, peak 54 at the trail edge.
 Checked skipped frames, rejected inputs, overlays, transparency and
 animation. Wchair mean 0.25869 against the same Rust capture.
+
+Dynamic diffuse probes. CLI
+`a6bc2932ff0fedce88ee144b3d431cca902d44738112ff906439bf98da043dd8`
+vs base Rust `264de9214a0a60582c6ce4aeb20de450a69433a4eeb37668962d3129a4b26bc5`.
+Frozen Wchair mean RGB error 0.102 → 0.066. In live runs the Wchair
+mean was 0.08604, Gdev opening exact and gameplay 0.00968. A raw probe
+texel differed by seven levels during startup. Material samples matched.
+Chromium and Vulkan agreed within one level on frame two. Splitting
+the GTEX scratch arrays restored Gdev loading. The two 1024² recipes
+matched Rust over all 8,388,606 decoded bytes. Next compare traced
+shadows and reflections on Showcase and Citadel.

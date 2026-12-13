@@ -1,0 +1,349 @@
+// The portable traversal shader reads two levels of adjacent-child trees.
+// A bottom level stores local mesh triangles once. The top level stores
+// transforms and material overrides for this frame's instances.
+import std;
+import math;
+import binary;
+import packets;
+import asset_data;
+import gpu_draw;
+import gpu;
+import gpu_wire;
+import math_ext;
+import scene_data;
+
+struct RayBox {
+    lo: f32[3] = [3.4028234e38;3],
+    hi: f32[3] = [-3.4028234e38;3],
+}
+struct RayItem {
+    bounds: RayBox = RayBox {},
+    center: f32[3] = [0.0;3],
+    index: i64,
+}
+struct RayMesh {
+    bounds: RayBox = RayBox {},
+    attempted: bool = false,
+    nodes: i64 = 0, count: i64 = 0, triangles: i64 = 0,
+}
+struct RayObject {
+    mesh: i64,
+    bounds: RayBox,
+    transform: f32[16],
+    row: f32[40],
+}
+struct RayPool {
+    geometry: u32 = 0, triangles: u32 = 0, instances: u32 = 0, tree: u32 = 0,
+    tree_bytes: i64 = 0, instance_bytes: i64 = 0,
+    solid_revision: i64 = -1,
+    world: RayBox = RayBox {},
+    count: i64 = 0, node_count: i64 = 0, tri_count: i64 = 0,
+    meshes: RayMesh[>..] = [],
+}
+
+fn ray_extend(bounds: RayBox&, other: const RayBox&) {
+    for k in 3 {
+        bounds.lo[k] = min(bounds.lo[k],other.lo[k]);
+        bounds.hi[k] = max(bounds.hi[k],other.hi[k]);
+    }
+}
+
+fn ray_area(b: const RayBox&) -> f32 {
+    let x = b.hi[0]-b.lo[0];
+    let y = b.hi[1]-b.lo[1];
+    let z = b.hi[2]-b.lo[2];
+    return 2.0*(x*y+y*z+z*x);
+}
+
+// Eight bins approximate the surface area cost of splitting a mesh.
+// The smaller, dynamic instance tree uses the spatial midpoint.
+fn ray_split(items: const RayItem[:], axis: i64, left: f32, extent: f32) -> f32 {
+    var boxes: RayBox[8] = [RayBox {};8];
+    var counts: i64[8] = [0;8];
+    let scale = 8.0/extent;
+    for item in items {
+        let bin = min(7,((item.center[axis]-left)*scale) as! i64);
+        counts[bin] += 1;
+        ray_extend(boxes[bin],item.bounds);
+    }
+    var suffix: f32[8] = [0.0;8];
+    var right_box = RayBox {};
+    var n: i64 = 0;
+    for i in 7 {
+        let j = 7-i;
+        n += counts[j];
+        ray_extend(right_box,boxes[j]);
+        if n > 0 { suffix[j] = ray_area(right_box)*(n as f32); }
+    }
+    var left_box = RayBox {};
+    var best: f32 = 3.4028234e38;
+    var fraction: f32 = 0.5;
+    n = 0;
+    for i in 7 {
+        n += counts[i];
+        ray_extend(left_box,boxes[i]);
+        if n == 0 || n == items.len { continue; }
+        let cost = ray_area(left_box)*(n as f32)+suffix[i+1];
+        if cost < best {
+            best = cost;
+            fraction = ((i+1) as f32)*0.125;
+        }
+    }
+    return left+fraction*extent;
+}
+
+recursive fn ray_node(nodes: f32[>..]&, base: i64, at: i64, items: RayItem[:], first: i64, depth: i64, top: bool) -> RayBox {
+    var bounds = RayBox {};
+    var centers = RayBox {};
+    for item in items {
+        ray_extend(bounds,item.bounds);
+        for k in 3 {
+            centers.lo[k] = min(centers.lo[k],item.center[k]);
+            centers.hi[k] = max(centers.hi[k],item.center[k]);
+        }
+    }
+    copy_lanes(nodes,at,bounds.lo);
+    copy_lanes(nodes,at+4,bounds.hi);
+    if items.len <= (if top { 2 } else { 4 }) || depth >= (if top { 20 } else { 24 }) {
+        nodes[at+3] = binary::f32_of_bits(first as u32);
+        nodes[at+7] = binary::f32_of_bits(items.len as u32);
+        return bounds;
+    }
+    var axis: i64 = 0;
+    for i in 1..3 {
+        if centers.hi[i]-centers.lo[i] > centers.hi[axis]-centers.lo[axis] { axis = i; }
+    }
+    let extent = centers.hi[axis]-centers.lo[axis];
+    var mid: i64 = 0;
+    if extent > 0.000001 && extent < 3.4028234e38 {
+        let pos = if top { centers.lo[axis]+0.5*extent } else { ray_split(items,axis,centers.lo[axis],extent) };
+        for i in items.len {
+            if items[i].center[axis] < pos {
+                let tmp = items[i];
+                items[i] = items[mid];
+                items[mid] = tmp;
+                mid += 1;
+            }
+        }
+    }
+    if mid == 0 || mid == items.len { mid = items.len/2; }
+    let child = nodes.len;
+    nodes[at+3] = binary::f32_of_bits(((child-base)/8) as u32);
+    nodes.resize(child+16,0.0);
+    let _ = ray_node(nodes,base,child,items[..mid],first,depth+1,top);
+    let _ = ray_node(nodes,base,child+8,items[mid..],first+mid,depth+1,top);
+    return bounds;
+}
+
+fn ray_mesh(store: const AssetStore&, mesh: const MeshRec&, nodes: f32[>..]&, triangles: f32[>..]&) -> RayMesh {
+    var items: RayItem[>..] = [];
+    let n = if mesh.lod_counts[0] > 0 { mesh.lod_counts[0] } else { mesh.idx_count };
+    for i in n/3 {
+        let start = mesh.idx_start+3*i;
+        var item = RayItem {index: start};
+        var a = v3(0.0,0.0,0.0);
+        var b = v3(0.0,0.0,0.0);
+        for j in 3 {
+            let at = mesh.pos_start+3*(store.indices[start+j] as i64);
+            for k in 3 {
+                let x = store.positions[at+k];
+                item.bounds.lo[k] = min(item.bounds.lo[k],x);
+                item.bounds.hi[k] = max(item.bounds.hi[k],x);
+                item.center[k] += x;
+            }
+            if j > 0 {
+                let from = mesh.pos_start+3*(store.indices[start] as i64);
+                let d = v3(store.positions[at]-store.positions[from],store.positions[at+1]-store.positions[from+1],
+                           store.positions[at+2]-store.positions[from+2]);
+                if j == 1 { a = d; } else { b = d; }
+            }
+        }
+        let normal = v3_cross(a,b);
+        if v3_dot(normal,normal) <= 1e-24 { continue; }
+        for k in 3 { item.center[k] /= 3.0; }
+        items.push(item);
+    }
+    var result = RayMesh {attempted: true};
+    if items.len == 0 { return result; }
+    let base = nodes.len;
+    nodes.resize(base+8,0.0);
+    result.bounds = ray_node(nodes,base,base,items,0,0,false);
+    result.nodes = base/8;
+    result.count = (nodes.len-base)/8;
+    result.triangles = triangles.len/24;
+    for item in items {
+        for j in 3 {
+            let at = mesh.pos_start+3*(store.indices[item.index+j] as i64);
+            triangles.append(store.positions[at..at+3]);
+            triangles.push(0.0);
+        }
+        for j in 3 {
+            let at = mesh.norm_start+3*(store.indices[item.index+j] as i64);
+            triangles.append(store.normals[at..at+3]);
+            triangles.push(0.0);
+        }
+    }
+    return result;
+}
+
+fn ray_upload<Flush>(g: GpuFrame&, id: u32, values: const f32[:]) {
+    var start: i64 = 0;
+    while start < values.len {
+        let end = min(start+G_CHUNK/4,values.len);
+        if g.bytes.len+4*(end-start) > G_CHUNK { Flush(g); }
+        g_upload(g,id,(4*start) as u32,bytes_of(values[start..end]));
+        start = end;
+    }
+}
+
+fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, draws: const MeshDraw[:]) -> bool {
+    if pool.geometry == 0 {
+        pool.geometry = g_id(g);
+        pool.triangles = g_id(g);
+        pool.instances = g_id(g);
+        pool.tree = g_id(g);
+    }
+    if pool.solid_revision != assets.solid_revision {
+        pool.meshes.resize(assets.solid_base,RayMesh {});
+        pool.solid_revision = assets.solid_revision;
+    }
+    pool.meshes.resize(assets.meshes.len,RayMesh {});
+    var changed = false;
+    for draw in draws {
+        if draw.translucent || !assets.materials[draw.material].raytrace { continue; }
+        if !pool.meshes[draw.mesh].attempted {
+            pool.meshes[draw.mesh].attempted = true;
+            changed = true;
+        }
+    }
+    if !changed { return true; }
+    var nodes: f32[>..] = [];
+    var tris: f32[>..] = [];
+    for &entry,i in pool.meshes {
+        if !entry.attempted { continue; }
+        let mesh = assets.meshes[i];
+        if tris.len+mesh.idx_count*8 > 33554432 {
+            pool.meshes.clear();
+            return false;
+        }
+        entry = ray_mesh(assets,mesh,nodes,tris);
+    }
+    pool.tri_count = tris.len/24;
+    if tris.len == 0 { return false; }
+    g_words(g,[G_BUFFER,pool.geometry,(nodes.len*4) as u32,G_BUF_STORAGE,
+               G_BUFFER,pool.triangles,(tris.len*4) as u32,G_BUF_STORAGE]);
+    ray_upload<Flush>(g,pool.geometry,nodes);
+    ray_upload<Flush>(g,pool.triangles,tris);
+    return true;
+}
+
+fn ray_shade(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, params: const f32[:]) -> bool {
+    var pbr = false;
+    var builtin = false;
+    if mat.shader_id >= 0 {
+        let sp = assets.dependencies[mat.shader_id];
+        let path = assets.dependency_names[sp.start..sp.start+sp.len];
+        var start: i64 = 0;
+        for c,i in path { if c == 47 { start = i+1; } }
+        let name = path[start..];
+        pbr = name == "pbr.wgsl" || name == "lit.wgsl" || name == "standard.wgsl";
+        builtin = pbr || name == "scene.wgsl" || name == "flat.wgsl";
+    }
+    let emissive = mat.surface[19] > 1.0 || (!mat.lit && builtin);
+    if !mat.raytrace || (!mat.shadow && !emissive) { return false; }
+    let rgb = [mat.r as! f32,mat.g as! f32,mat.b as! f32];
+    for k in 3 {
+        let channel = if mat.bounce[0] >= 0.0 { mat.bounce[k] } else { rgb[k] };
+        out[k] = min(10.0,max(0.0,channel));
+        if emissive {
+            let gain: f32 = if mat.lit { mat.surface[19]-1.0 } else { max(1.0,mat.surface[19]) };
+            out[k+4] = out[k]*gain;
+        }
+    }
+    var rough: f32 = 0.85;
+    if pbr {
+        out[7] = min(1.0,max(0.0,params[0]));
+        let base = if params[1] > 0.0 { params[1] } else { mat.parameters[1] };
+        rough = if base > 0.0 { min(1.0,max(0.04,base)) } else { 0.5 };
+    }
+    if mat.surface[0] > 0.0 { rough = min(rough,min(0.35,max(0.04,mat.surface[1]))); }
+    out[3] = rough;
+    return true;
+}
+
+fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, edits: RayBox[>..]&,
+                      assets: const AssetStore&, draws: const MeshDraw[:],
+                      uniforms: const f32[:]) -> bool {
+    let revision = pool.solid_revision;
+    if !ray_geometry<Flush>(g,pool,assets,draws) { pool.count = 0; return false; }
+    var items: RayItem[>..] = [];
+
+    for draw in draws {
+        if draw.translucent { continue; }
+        let mesh = pool.meshes[draw.mesh];
+        if mesh.count == 0 { continue; }
+        let at = (draw.offset as i64)/4;
+        var row: f32[40] = [0.0;40];
+        if !ray_shade(row[28..36],assets,assets.materials[draw.material],uniforms[at+40..at+44]) { continue; }
+        let slot = items.len;
+        let model = uniforms[at..at+16];
+        if slot < objects.len {
+            let old = objects[slot];
+            if old.mesh == draw.mesh && (draw.mesh < assets.solid_base || revision == pool.solid_revision) &&
+               old.transform[..] == model && old.row[28..36] == row[28..36] &&
+               old.row[36] == binary::f32_of_bits(mesh.nodes as u32) &&
+               old.row[38] == binary::f32_of_bits(mesh.triangles as u32) {
+                items.push(RayItem {index: slot, bounds: old.bounds});
+                continue;
+            }
+            edits.push(old.bounds);
+        }
+        let transform = mat4_from_f32(uniforms,at);
+        let inv = mat4_inverse(transform);
+        write_matrix(row,0,inv);
+        for col in 3 { for i in 3 { row[16+col*4+i] = row[i*4+col]; } }
+        row[36] = binary::f32_of_bits(mesh.nodes as u32);
+        row[37] = binary::f32_of_bits(mesh.count as u32);
+        row[38] = binary::f32_of_bits(mesh.triangles as u32);
+        row[39] = binary::f32_of_bits(0xffffffff);
+        var item = RayItem {index: slot};
+        for i in 3 {
+            var low = uniforms[at+12+i];
+            var high = low;
+            for k in 3 {
+                let v = uniforms[at+4*k+i];
+                low += min(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
+                high += max(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
+            }
+            item.bounds.lo[i] = low;
+            item.bounds.hi[i] = high;
+        }
+        var record = RayObject {mesh: draw.mesh, bounds: item.bounds, transform: [0.0;16], row: row};
+        copy_lanes(record.transform,0,model);
+        if slot < objects.len { objects[slot] = record; }
+        else { objects.push(record); }
+        edits.push(item.bounds);
+        items.push(item);
+    }
+    while objects.len > items.len {
+        let removed = objects.pop();
+        edits.push(removed.bounds);
+    }
+    if items.len == 0 { pool.count = 0; return false; }
+    if edits.len == 0 && pool.count == items.len { return true; }
+    for &item in items {
+        for k in 3 { item.center[k] = (item.bounds.lo[k]+item.bounds.hi[k])*0.5; }
+    }
+    var nodes: f32[>..] = [];
+    nodes.resize(8,0.0);
+    pool.world = ray_node(nodes,0,0,items,0,0,true);
+    pool.count = items.len;
+    pool.node_count = nodes.len/8;
+    var ordered: f32[>..] = [];
+    for item in items { ordered.append(objects[item.index].row[..]); }
+    g_grow_buffer(g,pool.instances,pool.instance_bytes,ordered.len*4,G_BUF_STORAGE);
+    g_grow_buffer(g,pool.tree,pool.tree_bytes,nodes.len*4,G_BUF_STORAGE);
+    ray_upload<Flush>(g,pool.instances,ordered);
+    ray_upload<Flush>(g,pool.tree,nodes);
+    return true;
+}

@@ -328,7 +328,7 @@ fn g_prepare_sprites<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetS
             let mid = packet[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
             let mat = assets.materials[mid];
             if !mat.scene_filter { continue; }
-            g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,
+            g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,0,0,
                 G_BEGIN,1,g.target,0,1,0,0,0,0,0,G_SET_PIPELINE,g.programs[mat.shader_id].sprite,
                 G_SET_GROUP,0,g.sprite_groups[mid],0,G_DRAW,6,1,0,i as u32,G_END]);
         }

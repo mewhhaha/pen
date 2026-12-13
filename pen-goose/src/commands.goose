@@ -704,7 +704,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 session_accept(active.sess);
                 if opts.gpu {
                     mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
-                    pending_history = need_render && (needs_history(render_pkt) || gpu_scene.reflections.planned > 0 ||
+                    pending_history = need_render && (needs_history(render_pkt) || render_pkt[HDR_QUALITY_DDGI] > 0.0 || gpu_scene.reflections.planned > 0 ||
                         (render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
                         (render_pkt[HDR_EXPOSURE_DT] > 0.0 || render_pkt[HDR_EXPOSURE_CUT] > 0.0 ||
                          gpu_scene.post.meter.reset || gpu_scene.post.exposure == 0)));

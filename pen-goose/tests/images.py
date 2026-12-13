@@ -134,6 +134,14 @@ def check_images(tmp, bundle, command, *, gpu=False, compression=False, encoder=
              dict(op="scale", input=1, scale=[0], offset=[1], clamp=True),
              dict(op="join", a=0, b=2)]
     assert render(recipe(graph)) == colors
+    # Keep the source alive across two RGB transforms. A single scratch
+    # array for the three 1024² images exhausted the AOT host's data region.
+    large = [dict(op="source"), dict(op="abs", input=0),
+             dict(op="scale", input=1, scale=[0]*3, offset=[1, 0, 0], clamp=True),
+             dict(op="luma", input=0, weights=[0.3, 0.6, 0.1]),
+             dict(op="scale", input=3, scale=[0], offset=[1], clamp=True),
+             dict(op="join", a=2, b=4)]
+    assert render(recipe(large, width=1024, height=1024)) == [clear, colors[1], colors[1]]
     assert render(recipe(graph[:-1])) == [clear, fill, fill]
     assert render(recipe(graph + [dict(op="abs", input=4)])) == [clear, fill, fill]
     if gpu:

@@ -1157,3 +1157,64 @@ def check_particles(tmp, run):
     make_frames(game, invalid, bad_width, last)
     assert "rejected=2" in run(game, "--frames", "3").stdout
     print("[PASS] seeded spray, flipbooks, additive particles, ribbon strips and invalid packets")
+
+
+def grid_fixture(game):
+    picture = scale_fixture(game)
+    (game / "assets/mesh.wgsl").write_text("""
+        //#include "pen/environment.wgsl"
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p,1.0);
+        }
+        @fragment fn fragment(@builtin(position) pix: vec4f) -> @location(0) vec4f {
+          if sky_light.probe_counts.w != 2.0 { return vec4f(0,0,0,1); }
+          let n = vec3f(0,0,1);
+          let light = ddgi_packed_ambient(vec3f(0.0,0.0,0.75),n,n);
+          if pix.x < 80.0 { return vec4f(probe_data[0].x*0.25,probe_data[3].x*0.125,0,1); }
+          if pix.x < 160.0 { return vec4f(textureLoad(sky_table,vec2i(5,37),0).rgb,1); }
+          return vec4f(light.rgb*0.5,1.0);
+        }
+    """)
+    def lighting(rgb, enabled=True):
+        result = scene_packet(picture, 1)
+        result[74:80] = list(rgb) * 2
+        result[117:125] = [1, 3, 3, 3, .5, -.5, -.5, .25]
+        result[261] = int(enabled)
+        return result
+
+    a = lighting([0.6, 0.02, 0.02])
+    b = lighting([0.02, 0.1, 0.7])
+    b[194] = 1
+    c = lighting([0]*3, False)
+    make_frames(game, a, b, c, startup=a, save_clock=True)
+    return a, b, c
+
+
+def check_indirect(tmp, run):
+    game = tmp / "probes"
+    red, blue, off = grid_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+
+    def sample(name, x):
+        buf = shot_pixels(game / (name + ".png"))
+        start = (120*320+x)*4
+        return tuple(buf[start:start+3])
+
+    # Inspect the published layout, a raw irradiance texel, and the light
+    # actually reaching the material after interpolation and visibility.
+    assert sample("a", 40) == (64, 96, 0)
+    assert sample("a", 120)[0] > 200 and sample("b", 120)[2] > 200
+    assert sample("a", 240)[0] > 50 and sample("a", 240)[2] < 5
+    assert sample("b", 240)[0] < 5 and sample("b", 240)[2] > 65
+    assert all(sample("c", x) == (0, 0, 0) for x in (40, 120, 240))
+
+    # Cross the warmup interval on skipped frames. A wide scene should
+    # automatically select the camera grid and a second distant cascade.
+    wide = red.copy()
+    wide[117:125] = [0]*8
+    wide[268] = 12
+    make_frames(game, red, off, wide, startup=red, save_clock=True)
+    run(game, "--script", "wait=15 shot=wide", "--shots", game)
+    assert sample("wide", 40) in ((127, 191, 0), (128, 191, 0)), sample("wide", 40)
+    assert sample("wide", 120)[0] > 180, sample("wide", 120)
+    print("[PASS] diffuse probe lighting, exposure cuts, disable and automatic near/far grids")

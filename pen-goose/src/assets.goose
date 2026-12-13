@@ -205,6 +205,8 @@ fn material_values(obj: json::Node?, key: const u8[:], dest: f32[:]) {
 // Five surface vectors and four texture/iridescence vectors follow the
 // per-draw parameters and extra values in the mesh shader uniform.
 fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
+    m.raytrace = material_flag(obj,"raytrace",true);
+    material_values(obj,"bounceColor",m.bounce);
     m.shadow = material_flag(obj,"shadow",true);
     m.blend = material_flag(obj,"blend",false);
     m.overlay = material_flag(obj,"overlay",false);

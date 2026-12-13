@@ -700,10 +700,12 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
             if !gpu_begin_pass(d,r) { return false; }
         } else if op == G_COPY {
             let src = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
-            let dst = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
+            var dst = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
             var size = WGPUExtent3D { depthOrArrayLayers: 1 };
             size.width = next_word(r);
             size.height = next_word(r);
+            dst.origin.x = next_word(r);
+            dst.origin.y = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
         } else if op == G_SUBMIT {
             return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);

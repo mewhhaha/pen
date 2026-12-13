@@ -21,6 +21,7 @@ struct ImageStep {
     channels: i64 = 3,
     last_use: i64 = 0,
     start: i64 = 0,
+    bank: i64 = 0,
 }
 
 fn image_numbers(node: json::Node?, count: i64, data: f64[:]) -> bool {
@@ -88,21 +89,21 @@ fn image_step(n: json::Node?, prev: const ImageStep[:], s: ImageStep&) -> bool {
     return false;
 }
 
-fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]&) -> i64 {
+fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]&, sizes: i64[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root,_ = json::parse(raw,doc,decoded);
-    if !root { return 0; }
-    match root.val { Obj o => { if o.count != 1 { return 0; } }, _ => { return 0; }, }
+    if !root { return false; }
+    match root.val { Obj o => { if o.count != 1 { return false; } }, _ => { return false; }, }
     let nodes = json::member(root,"nodes");
-    if !nodes { return 0; }
-    match nodes.val { Arr a => { if a.count < 1 || a.count > 32 { return 0; } }, _ => { return 0; }, }
+    if !nodes { return false; }
+    match nodes.val { Arr a => { if a.count < 1 || a.count > 32 { return false; } }, _ => { return false; }, }
     var node .= nodes.first;
     var work: i64 = 0;
     while node {
         let i = steps.len;
         var s = ImageStep {last_use: i};
-        if !image_step(node,steps,s) { return 0; }
+        if !image_step(node,steps,s) { return false; }
         if s.a >= 0 { steps[s.a].last_use = i; }
         if s.b >= 0 { steps[s.b].last_use = i; }
         match s.op {
@@ -112,26 +113,35 @@ fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]
         steps.push(s);
         node .= node.next;
     }
-    if work > 400000000 || steps[steps.len-1].channels != channels { return 0; }
+    if work > 400000000 || steps[steps.len-1].channels != channels { return false; }
 
-    // All images have the same area. Reserve a contiguous run of channels
-    // for a result, reusing ranges as soon as every consumer has run.
-    var high: i64 = 0;
+    // Each growable array has a separate memory limit in Direct Wasm.
+    // Reuse dead channels and choose the bank with the lowest resulting
+    // peak. A 1024² RGB operation can otherwise exhaust one region simply
+    // by keeping two previous images alive while producing the next.
     for i in steps.len {
-        var offset: i64 = 0;
         let size = area*steps[i].channels;
-        var j: i64 = 0;
-        while j < i {
-            let prev = steps[j];
-            if prev.last_use >= i && prev.start < offset+size && offset < prev.start+prev.channels*area {
-                offset = prev.start+prev.channels*area;
-                j = 0;
-            } else { j += 1; }
+        var best: i64 = 0;
+        for bank in sizes.len {
+            var offset: i64 = 0;
+            var j: i64 = 0;
+            while j < i {
+                let prev = steps[j];
+                if prev.bank == bank && prev.last_use >= i && prev.start < offset+size && offset < prev.start+prev.channels*area {
+                    offset = prev.start+prev.channels*area;
+                    j = 0;
+                } else { j += 1; }
+            }
+            if bank == 0 || offset+size < best {
+                steps[i].bank = bank;
+                steps[i].start = offset;
+                best = offset+size;
+            }
         }
-        steps[i].start = offset;
-        high = max(high,offset+size);
+        let bank = steps[i].bank;
+        sizes[bank] = max(sizes[bank],best);
     }
-    return high;
+    return true;
 }
 
 fn image_blur(w: i64, h: i64, sigma: f64, input: const f64[:], out: f64[:]) {
@@ -320,29 +330,36 @@ fn generate_texture(body: const u8[:], w: i64, h: i64, kind: u8, channels: i64, 
     if size > 65536 || size+4 >= body.len { return false; }
     let area = w*h;
     var graph: ImageStep[>..] = [];
-    let length = image_graph(body[4..4+size],area,channels,graph);
-    if length <= 0 { return false; }
-    var work: f64[>..] = [];
-    work.resize(length,0.0);
+    var sizes: i64[4] = [0;4];
+    if !image_graph(body[4..4+size],area,channels,graph,sizes) { return false; }
+    var first: f64[>..] = [];
+    var second: f64[>..] = [];
+    var third: f64[>..] = [];
+    var fourth: f64[>..] = [];
+    first.resize(max(sizes[0],area*channels),0.0);
+    second.resize(sizes[1],0.0);
+    third.resize(sizes[2],0.0);
+    fourth.resize(sizes[3],0.0);
+    var work = [first[..],second[..],third[..],fourth[..]];
     {
         var input: u8[>..] = [];
         let iw,ih,ok = jpeg_decode(body[4+size..],input,4096*4096,false);
         if !ok { return false; }
-        resize_rgb(input,iw,ih,w,h,work[..area*3]);
+        resize_rgb(input,iw,ih,w,h,work[0][..area*3]);
     }
     for i in 1..graph.len {
         let s = graph[i];
         let a = graph[s.a];
         let b = if s.b >= 0 { graph[s.b] } else { ImageStep {channels: 0} };
-        if !image_apply(s,w,h,work[a.start..a.start+area*a.channels],work[b.start..b.start+area*b.channels],
-                        work[s.start..s.start+area*s.channels]) { return false; }
+        if !image_apply(s,w,h,work[a.bank][a.start..a.start+area*a.channels],work[b.bank][b.start..b.start+area*b.channels],
+                        work[s.bank][s.start..s.start+area*s.channels]) { return false; }
     }
     let last = graph[graph.len-1];
     // Output and every temporary are dead after level zero is converted.
     // Reuse the arena (at least three channels for RGB) for the pyramid.
-    if last.start != 0 {
-        for i in area*channels { work[i] = work[last.start+i]; }
+    if last.bank != 0 || last.start != 0 {
+        for i in area*channels { work[0][i] = work[last.bank][last.start+i]; }
     }
-    recipe_mips(w,h,kind,channels,work,pixels);
+    recipe_mips(w,h,kind,channels,work[0],pixels);
     return true;
 }

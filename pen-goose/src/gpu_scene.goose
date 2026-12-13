@@ -20,6 +20,8 @@ import gpu_effects;
 import gpu_environment;
 import gpu_reflections;
 import gpu_particles;
+import ray_scene;
+import gpu_ddgi;
 import gpu_volume;
 import gpu_atlas;
 import gpu_insets;
@@ -72,6 +74,9 @@ root struct GpuScene {
     lights_layout: u32 = 0,
     joints_layout: u32 = 0,
     scene_group: u32 = 0,
+    indirect: IndirectLight = IndirectLight {},
+    rays: RayPool = RayPool {},
+    objects: RayObject[>..] = [],
     particles: ParticlePass = ParticlePass {},
     reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
@@ -385,6 +390,9 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 // picture requested after many small patches to different rows.
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
     s.elapsed += dt;
+    if p[HDR_QUALITY_DDGI] == 0.0 {
+        for &grid in s.indirect.grids { grid.rays = 0; }
+    }
     s.post.effects.frame += 1;
     // Keep capture requests and revisions even on frames without a readback.
     // Once all chosen cubes are current they require no work on skipped frames.
@@ -482,6 +490,9 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.outdoors = OutdoorScene {};
     s.area = AreaLights {};
     s.oit = OitTargets {};
+    s.indirect = IndirectLight {};
+    s.rays = RayPool {};
+    s.objects.clear();
     s.particles = ParticlePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
@@ -513,6 +524,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
 
 fn mesh_forget(s: GpuScene&) {
     temporal_cut(s.temporal);
+    for &grid in s.indirect.grids { grid.rays = 0; }
     s.reflections.memory = ProbeMemory {};
     s.reflections.planned = 0;
     s.elapsed = 0.0;
@@ -1071,6 +1083,11 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
+        var live_probes = false;
+        var edits: RayBox[>..] = [];
+        if p[HDR_QUALITY_DDGI] > 0.0 && !g.loading_assets {
+            live_probes = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],s.uniforms);
+        }
         var trails: TrailDraw[>..] = [];
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         if trails.len > 0 {
@@ -1089,6 +1106,11 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         var sky: f32[112] = [0.0;112];
         sky_uniform(sky,p);
         environment_light(g,s.environment,s.probe_values,sky,p);
+        if live_probes {
+            indirect_update(g,s.indirect,s.environment,s.rays,edits,original,lay,sky);
+        } else {
+            for &grid in s.indirect.grids { grid.rays = 0; }
+        }
         shadow_passes(g,s,p,lay);
         mesh_reflections(g,s,p,scene,sky);
         screen_light(sky,s.temporal,p,s.post.effects.frame);

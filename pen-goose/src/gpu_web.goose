@@ -39,7 +39,7 @@ extern fn w_submit() = "wgpu_submit";
 extern fn w_encoder() = "wgpu_encoder";
 extern fn w_write(id: u32, offset: u32, bytes: const u8[:]) = "wgpu_write";
 extern fn w_texels(id: u32, mip: u32, x: u32, y: u32, z: u32, w: u32, h: u32, stride: u32, bytes: const u8[:]) = "wgpu_texels";
-extern fn w_copy(from: u32, to: u32, w: u32, h: u32) = "wgpu_copy";
+extern fn w_copy(from: u32, to: u32, w: u32, h: u32, x: u32, y: u32) = "wgpu_copy";
 extern fn w_render_pass() = "wgpu_render_pass";
 extern fn w_compute_pass() = "wgpu_compute_pass";
 extern fn w_end() = "wgpu_end";
@@ -456,7 +456,7 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -
             let data = next_blob(r);
             if data.len > 0 { w_texels(id,mip,x,y,z,w,h,stride,data); }
         } else if op == G_COPY {
-            w_copy(next_word(r),next_word(r),next_word(r),next_word(r));
+            w_copy(next_word(r),next_word(r),next_word(r),next_word(r),next_word(r),next_word(r));
         } else if op == G_DISPATCH {
             w_compute_pass();
             w_set_pipeline(next_word(r));

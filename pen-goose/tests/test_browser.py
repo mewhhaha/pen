@@ -11,7 +11,7 @@ import tempfile
 import wave
 
 from audio import audio_blocks, bus_frames, check_opus_streams
-from mesh import particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
+from mesh import grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -20,7 +20,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "animation") else []
+    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "animation") else []
     subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
     with tarfile.open(site / "game.tar") as archive:
         saved = archive.extractfile("game/assets/saved.json")
@@ -105,6 +105,9 @@ if __name__ == "__main__":
             brushes = tmp / "brushes"
             solid_fixture(brushes, samples=4)
             compare(tmp, brushes, "solids", "wait=2")
+            probes = tmp / "probes"
+            grid_fixture(probes)
+            compare(tmp, probes, "indirect", "wait=2")
             spray = tmp / "spray"
             particle_fixture(spray, samples=4)
             compare(tmp, spray, "particles", "wait=2")

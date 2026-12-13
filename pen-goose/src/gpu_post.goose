@@ -179,7 +179,7 @@ fn post_filtered(g: GpuFrame&, post: GpuPost&, p: const f32[:]) {
     g_words(g,[G_UPLOAD,post.filtered,0,64]);
     g_floats(g,[dx,dy,p[HDR_BLUR],0.0,dx,dy,0.0,1.0,p[HDR_ABERRATION]*dx/dy,p[HDR_ABERRATION+1],
                 g.width as f32,g.height as f32,0.0,0.0,0.0,0.0]);
-    g_words(g,[G_COPY,g.target,post.filtered_source,g.width,g.height,
+    g_words(g,[G_COPY,g.target,post.filtered_source,g.width,g.height,0,0,
                G_BEGIN,1,g.target,0,2,0,0,0,0,0,G_SET_PIPELINE,post.pipeline,
                G_SET_GROUP,0,post.filtered_group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
 }

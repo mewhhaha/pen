@@ -261,5 +261,5 @@ fn temporal_finish(g: GpuFrame&, t: TemporalView&, p: const f32[:], samples: u32
         input = lens_draw(g,t.motion,samples,input,t.depth,velocity,data);
     }
     // The metering and bloom groups use the same scene handle across frames.
-    if input != resolved { g_words(g,[G_COPY,input,resolved,g.post_w,g.post_h]); }
+    if input != resolved { g_words(g,[G_COPY,input,resolved,g.post_w,g.post_h,0,0]); }
 }

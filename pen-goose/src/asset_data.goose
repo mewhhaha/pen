@@ -51,6 +51,8 @@ struct MaterialRec {
     tile_sources: i64[24] = [-1;24],
     field_source: i64 = -1,
     shadow: bool = true,
+    raytrace: bool = true,
+    bounce: f32[3] = [-1.0;3],
     blend: bool = false,
     overlay: bool = false,
     marks: u32 = 0,

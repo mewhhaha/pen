@@ -315,6 +315,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
 // The resource representation stays in the reactor for method calls.
 root struct Compiler {
     enabled: bool = false,
+    watch: bool = false,
     children: bool[>..] = [],
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
@@ -614,21 +615,124 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     path_join(compiler.root_dir,".pen/cache",compiler.cache);
     if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
     if tests_request.enabled { return project_tests(vm,m,settings); }
+    var path: u8[>..] = [];
+    if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
     let handle = open_compiler(vm,m,settings);
     if handle < 0 { return false; }
+    if compiler.watch {
+        let ok = watch_project(vm,m,handle as u64,path);
+        return close_compiler(vm,m,handle as u64) && ok;
+    }
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
     let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics);
     if !close_compiler(vm,m,handle as u64) || !built { return false; }
     if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
+    return publish_module(path,wasm);
+}
+
+fn publish_module(path: const u8[:], wasm: const u8[:]) -> bool {
     var game = WasmModule {};
     if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)); }
     if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"); }
-    var path: u8[>..] = [];
-    if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
     if !ensure_directory(path_dir(path)) || !write_file_atomic(path,wasm) { return plugin_error(str("cannot publish ", path)); }
     write_stderr(str("compiled ",path," (",wasm.len," bytes)\n"));
     return true;
+}
+
+const WATCHED_SESSION: const u8[:] = "pen:plugin/compiler@0.4.0#[method]session.watched";
+
+root struct WatchPaths {
+    paths: u8[>..] = [],
+    roots: StrSpan[>..] = [],
+}
+
+fn watch_path(watch: WatchPaths&, path: const u8[:]) -> bool {
+    if path.len == 0 || path[0] != '/' || path.len > 4096 || contains(path,0) { return false; }
+    var full: u8[>..] = [];
+    if !readable_path(path,full) {
+        // A generator may refer to a source that has yet to be created.
+        // Resolve its parent and keep the missing file in the watch set.
+        let parent = path_dir(path);
+        if full.len > 0 || parent.len+1 >= path.len ||
+           !safe_relative(path[parent.len+1..]) || !readable_path(parent,full) { return false; }
+        full.append(path[parent.len..]);
+    }
+    for span in watch.roots {
+        if within_root(full,watch.paths[span.start..span.start+span.len]) { return true; }
+    }
+    if watch.roots.len >= MAX_PLUGIN_FILES { return false; }
+    watch.roots.push(StrSpan { watch.paths.len,full.len });
+    watch.paths.append(full);
+    return true;
+}
+
+fn watch_inputs(vm: WasmVm&, m: const WasmModule&, handle: u64, watch: WatchPaths&) -> bool {
+    begin_compiler_call(vm);
+    let args: u64[1] = [handle];
+    let result = plugin_call(vm,m,WATCHED_SESSION,args,1);
+    if result < 0 { return false; }
+    let table,n,valid = plugin_list(vm.mem,result,8);
+    if !valid || n > MAX_PLUGIN_FILES { return plugin_error("invalid watched list"); }
+    for i in n {
+        let path,ok = plugin_text(vm.mem,table+i*8);
+        if !ok || !watch_path(watch,path) { return plugin_error(str("invalid watched path ",path)); }
+    }
+    if !plugin_post(vm,m,WATCHED_SESSION,result) { return false; }
+    return watch.roots.len > 0 || watch_path(watch,compiler.root_dir);
+}
+
+// The bundled host has no file timestamps. Ask the launcher's Linux adapter
+// for a digest of file names and metadata without loading entire asset trees.
+fn watch_snapshot(watch: const WatchPaths&, output: const u8[:], digest: u8[>..]&) -> bool {
+    child_request("snapshot",1,compiler.timeout*1000);
+    pipe_field(output);
+    pipe_field(str(watch.roots.len));
+    for span in watch.roots { pipe_field(watch.paths[span.start..span.start+span.len]); }
+    flush_stdout();
+    digest.clear();
+    return child_payload(digest,64);
+}
+
+fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[:]) -> bool {
+    var marker: u8[>..] = [];
+    if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("watch requires the pen launcher"); }
+    var watch = WatchPaths {};
+    var last: u8[>..] = [];
+    var current: u8[>..] = [];
+    var wasm: u8[>..] = [];
+    var diagnostics: u8[>..] = [];
+    while true {
+        wasm.clear();
+        diagnostics.clear();
+        let previous_count = watch.roots.len;
+        if !build_module(vm,m,handle,4,0,wasm,diagnostics) || !watch_inputs(vm,m,handle,watch) { return false; }
+        if diagnostics.len > 0 {
+            write_stderr(diagnostics);
+            write_stderr("build rejected, keeping previous game\n");
+        } else if !publish_module(path,wasm) { return false; }
+        if !watch_snapshot(watch,path,current) { return false; }
+        if current[0] == '!' { return true; }
+        // Keep edits made while the compiler was busy. A new watch root
+        // changes the digest by itself, so take a fresh baseline then.
+        var changed = watch.roots.len == previous_count && last[..] != current[..];
+        last.clear();
+        last.append(current);
+        write_stderr("watching for changes\n");
+        // Wait for one quiet interval after a change before rebuilding.
+        while true {
+            sleep_ms(200);
+            if !watch_snapshot(watch,path,current) { return false; }
+            if current[0] == '!' { return true; }
+            if last[..] == current[..] {
+                if changed { break; }
+            } else {
+                last.clear();
+                last.append(current);
+                changed = true;
+            }
+        }
+    }
 }
 
 fn begin_compiler_call(vm: WasmVm&) {

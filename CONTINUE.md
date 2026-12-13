@@ -512,3 +512,11 @@ The respective module digests were
 `29325c4dfa017b9d20dfcb3f78023eb21aa0de60748d7d29cddb44a8b64be87f`
 and `093d015e79a502d78f2e9d889e5bb99a95b5b822addd449af8b0aecbfd5cfff4`.
 This tests separate compiler invocations. Watch mode remains open.
+
+Compiler watch. CLI
+`64f34eb769d82d388e9b3db3e79dfc151679a54f24d0d0a5d682dca2f4f078bb`
+passed the compiler checks including rejection and recovery. With the same
+plugin and compiler, `compile --watch --project DIR` opened a single
+session. The WGSL example returned 10, 37 and 42 across edits. A separate
+slow compiler fixture caught a second edit during the first rebuild.
+Watch uses metadata polling. It does not reload running players.

@@ -2,9 +2,11 @@
 import json
 import os
 from pathlib import Path
+import signal
 import struct
 import subprocess
 import tarfile
+import time
 
 
 def check_plugins(pen, tmp):
@@ -215,6 +217,42 @@ def check_compiler(pen, tmp, game):
     del config["compiler"]["settings"]
     manifest.write_text(json.dumps(config))
     print("[PASS] simultaneous plugin children, binary short reads and independent shutdown")
+
+    # Keep one compiler session across rejection and recovery. No explicit
+    # compiler command runs between edits. Wait for the watch baseline first.
+    log = Path(tmp) / "watch.log"
+    def wait_for_build(count):
+        deadline = time.monotonic() + 15
+        while watcher.poll() is None and time.monotonic() < deadline:
+            if log.read_text().count("watching for changes") >= count:
+                return
+            time.sleep(0.05)
+        raise AssertionError(log.read_text())
+
+    with log.open("wb") as stream:
+        watcher = subprocess.Popen([pen, "compile", "--watch", "--project", project],
+                                   stderr=stream, start_new_session=True)
+        try:
+            wait_for_build(1)
+            source.write_bytes(b"?")
+            wait_for_build(2)
+            assert "build rejected" in log.read_text() and output.read_bytes() == expected
+            changed = expected + b"\0\x05\x04edit"
+            source.write_bytes(changed)
+            wait_for_build(3)
+            assert output.read_bytes() == changed
+        finally:
+            watcher.terminate()
+            try:
+                status = watcher.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(watcher.pid, signal.SIGKILL)
+                watcher.wait()
+                raise
+            assert status == 0, log.read_text()
+    source.write_bytes(expected)
+    invoke()
+    print("[PASS] incremental compile, rejected edit, recovery and watcher shutdown")
 
     modes = [()]
     if Path(pen).resolve().with_name("test-aot").is_file():

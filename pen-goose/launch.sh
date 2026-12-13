@@ -23,7 +23,8 @@ run_cli() {
   # Keep each granted process on its own pipes. A plugin can leave its main
   # compiler open while another builds a generator. No shell command strings.
   local work id op ms limit cwd count value i fd size status n worker end
-  local -a readers=() writers=() workers=() argv=()
+  local -a readers=() writers=() workers=() argv=() roots=() exclude=()
+  local output digest
   local timed_out=999999999
   work="$(mktemp -d /var/tmp/pen-children-XXXXXXXX)"
   close_input() {
@@ -53,6 +54,11 @@ run_cli() {
   trap cleanup_children EXIT
   coproc HOST { PEN_LAUNCH_PIPE=1 exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
+  if [[ ${1:-} == compile ]]; then
+    for arg in "$@"; do
+      if [[ $arg == --watch ]]; then trap 'touch "$work/stop"' INT TERM; fi
+    done
+  fi
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   field() { IFS= read -r -d '' "$1" <&3; }
   reply() { printf '%09d' "$1" >&4; }
@@ -66,6 +72,31 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      snapshot)
+        field output && field count || exit 1
+        [[ $count =~ ^[0-9]+$ ]] || exit 1
+        roots=()
+        for ((i=0;i<count;i++)); do
+          field value
+          [[ $value == /* ]] || exit 1
+          if [[ -e $value ]]; then roots+=("$value"); fi
+        done
+        if [[ -e $work/stop ]]; then
+          printf '!%063d' 0 >&4
+          continue
+        fi
+        exclude=()
+        if [[ -e $output ]]; then exclude=('!' -samefile "$output"); fi
+        # Directory times include changes to the compiler's own output.
+        # Compare entries and file metadata, ignoring generated directories.
+        digest=$(
+          if ((${#roots[@]})); then
+            LC_ALL=C find "${roots[@]}" \
+              \( -name .pen -o -name .git \) -prune -o \
+              -type f "${exclude[@]}" -printf '%p\0%i %s %T@ %C@\0' 2>/dev/null || true
+          fi | sha256sum
+        )
+        printf '%s' "${digest:0:64}" >&4 ;;
       spawn)
         field cwd && field count || exit 1
         [[ $cwd == /* && $count =~ ^[0-9]+$ ]] || exit 1
@@ -127,7 +158,7 @@ run_cli() {
     esac
   done
   cleanup_children
-  trap - EXIT
+  trap - EXIT INT TERM
   # After closing the compiler, the host may run a game or package it.
   cat <&3
   exec 3<&- 4>&-

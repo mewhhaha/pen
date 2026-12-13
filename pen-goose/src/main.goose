@@ -41,6 +41,7 @@ fn print_usage() {
     print("  build --web --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
+    print("    --watch                     Rebuild on changes to plugin-reported paths");
     print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
@@ -144,6 +145,7 @@ fn cli_main() -> i64 {
         }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
+        if cmd[..] == "compile" && cur[..] == "--watch" { compiler.watch = true; i += 1; continue; }
         if str_eq(cur, "--check") {
             check_flag = true;
             i += 1;

@@ -13,7 +13,7 @@
   (import "pen:plugin/process@0.4.0" "[method]child.wait" (func $wait (param i32 i32 i32 i32)))
   (import "pen:plugin/process@0.4.0" "[resource-drop]child" (func $drop (param i32)))
   (memory (export "memory") 128)
-  (global $next (mut i32) (i32.const 2048))
+  (global $next (mut i32) (i32.const 8192))
   (global $path (mut i32) (i32.const 0))
   (global $len (mut i32) (i32.const 0))
   (global $released (mut i32) (i32.const 0))
@@ -73,7 +73,8 @@
       i32.const 255 call $check_echo
       i32.const 0 call $check_echo
     end
-    local.get 2 global.set $path local.get 3 global.set $len
+    i32.const 4096 local.get 2 local.get 3 memory.copy
+    i32.const 4096 global.set $path local.get 3 global.set $len
     i32.const 4 i32.const 17 i32.store i32.const 0)
   (func (export "cabi_post_pen:plugin/compiler@0.4.0#[static]session.open") (param i32))
   (func (export "pen:plugin/compiler@0.4.0#[method]session.build")
@@ -89,6 +90,15 @@
     end
     global.get $path global.get $len i32.const 128 call $read
     i32.const 128 i32.load8_u if i32.const 128 return end
+    ;; A one-byte source asks for a rejected build, recoverable on edit.
+    i32.const 136 i32.load i32.const 1 i32.eq if
+      i32.const 800 i32.const 1 i32.store8 offset=4
+      i32.const 808 i32.const 832 i32.store
+      i32.const 812 i32.const 1 i32.store
+      i32.const 864 i32.const 496 i32.store
+      i32.const 868 i32.const 7 i32.store
+      i32.const 800 return
+    end
     ;; An absolute path in the source imports the first file by sorted name.
     i32.const 132 i32.load local.set $dir
     i32.const 136 i32.load local.set $size
@@ -121,8 +131,17 @@
     i32.const 40 i32.const 132 i64.load i64.store
     i32.const 32)
   (func (export "cabi_post_pen:plugin/compiler@0.4.0#[method]session.build") (param i32)
-    i32.const 2048 i32.const 0 global.get $next i32.const 2048 i32.sub memory.fill
+    i32.const 8192 i32.const 0 global.get $next i32.const 8192 i32.sub memory.fill
+    i32.const 8192 global.set $next
     i32.const 1 global.set $released)
+  (func (export "pen:plugin/compiler@0.4.0#[method]session.watched") (param i32) (result i32)
+    i32.const 928 i32.const 944 i32.store
+    i32.const 932 i32.const 1 i32.store
+    i32.const 944 global.get $path i32.store
+    i32.const 948 global.get $len i32.store
+    i32.const 928)
+  (func (export "cabi_post_pen:plugin/compiler@0.4.0#[method]session.watched") (param i32)
+    i32.const 928 i32.const 0 i32.const 24 memory.fill)
   (func (export "pen:plugin/compiler@0.4.0#[method]session.close") (param i32) (result i32)
     global.get $released i32.eqz if unreachable end
     i32.const 64)

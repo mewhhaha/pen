@@ -603,7 +603,7 @@ need the Goose worker and callback library, with no compiler or plugin.
 Mean RGB errors versus Rust were 0.302/255 for Wchair and 0.253/255 for
 Gdev gameplay. The two opening screens still matched exactly.
 
-Benchmarks and captures. The [Linux candidates](pen-goose/QUALIFICATION.md)
+Benchmarks and captures. The Linux players at `8bdfea7`
 passed 46 standalone checks. Both the interpreter and compiled worker
 matched Rust Pen's 120 Gdev and 10 Wchair packet pairs, schema, extension
 logs where present and final snapshots. Rust and Goose each read the
@@ -618,3 +618,14 @@ and the Rust reference above, before documentation and CLI cleanup
 a6e922fa9621ec127bda49c854ce5b4eb1dea132834ada275b30e2c0abf7562e  before
 a2cb04a1755f1dc337123b75285243567345f19246bb6b907fbc5fc2d7f1c9ff  after
 ```
+
+Live reload. The [Linux candidates](pen-goose/QUALIFICATION.md) passed 48
+standalone checks including interpreted and compiled guest replacement.
+In Xvfb a rejected WGSL edit preserved the previous picture until correction.
+The film grain clock follows the initial validation frame and rewind moments.
+An earlier CLI (`3a78e17678e773709ee1432482e4da9026dede386f888caf37c7f5c185be7de4`)
+ran a 720-frame Wchair development session with plugin `3e7dc1f0` and compiler
+`77099d356d69826cd6ebe0984b87524d19cc1e240b3d30655e53b88077681528`.
+One rejected edit and a successful replacement at frame 133 left 587 recorded
+frames. The current CLI replayed these with the compiled guest `4bf3d562`
+and WebGPU. The final hash `340ae0c89f1067b9` and 320×240 PNG matched live.

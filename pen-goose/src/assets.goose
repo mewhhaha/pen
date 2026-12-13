@@ -534,6 +534,12 @@ fn resolve_game_paths(
     if file_exists(dir) && ends_with(dir, ".wasm") {
         wasm_out.append(dir);
         let parent = path_dir(dir);
+        if ends_with(parent,"/.pen/runtime") || parent == ".pen/runtime" {
+            let base = path_dir(path_dir(parent));
+            path_join(base,"src/assets",assets_out);
+            path_join(base,"src/main.scene",scene_out);
+            return true;
+        }
         path_join(parent, "assets", assets_out);
         if !is_dir(assets_out) {
             path_join(parent, "src/assets", assets_out);

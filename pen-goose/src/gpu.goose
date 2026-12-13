@@ -26,6 +26,8 @@ struct GpuProgram {
 root struct GpuFrame {
     bytes: u8[>..] = [],
     next_id: u32 = 1,
+    discard_before: u32 = 0,
+    trial: bool = false,
     width: u32 = 0,
     height: u32 = 0,
     target: u32 = 0,
@@ -247,10 +249,12 @@ fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:],
 fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
     g_words(g,[G_READ,g.target,g.width,g.height]);
     send_word(WINDOW_GPU);
-    send_word(g.bytes.len as u32);
+    send_word((g.bytes.len as u32) | (if g.trial { G_TRIAL } else { 0 }));
     write_stdout(g.bytes);
     flush_stdout();
     var header: u8[>..] = [];
-    if !read_exact(header,4) || binary::u32le(header,0) as i64 != width*height*4 { return false; }
+    if !read_exact(header,4) { return false; }
+    if g.trial { return binary::u32le(header,0) == 1; }
+    if binary::u32le(header,0) as i64 != width*height*4 { return false; }
     return read_exact(pixels,width*height*4);
 }

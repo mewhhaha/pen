@@ -145,7 +145,14 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if sess.aot_slot > 0 {
         if !aot_open(sess,m,sess.reset_func,sess.finish_func,sess.raw_resp,sess.err) { return false; }
     } else if !open_interpreter(sess,m,vm) { return false; }
-    return accept_handshake(sess);
+    if accept_handshake(sess) { return true; }
+    if sess.aot_slot > 0 {
+        // A worker that reached the first exchange is waiting for a
+        // command, even when the handshake itself is malformed.
+        var stop: f32[2] = [0.0,0.0];
+        let _ = aot_exchange(sess,stop,sess.raw_resp,true,sess.err);
+    }
+    return false;
 }
 
 fn accept_handshake(sess: PenSession&) -> bool {

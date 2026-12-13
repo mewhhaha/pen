@@ -10,6 +10,7 @@ import time
 import wave
 
 from services import make_guest, recorded_events
+from dev import check_dev_shaders
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE, PEN_GOOSE_DIR
 
 PLAYER = Path(PEN_GOOSE_DIR) / "out/player-bin"
@@ -161,6 +162,8 @@ def check_device(tmp, gpu=False):
             if dev.poll() is None:
                 dev.kill()
     print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay", *flags, *aot)
+    if gpu:
+        check_dev_shaders(PEN_GOOSE, tmp, game)
 
 
 if __name__ == "__main__":

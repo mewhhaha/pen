@@ -698,14 +698,40 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&) -> bool {
     return false;
 }
 
+// Scratch registrations isolate failed shader and resource changes from
+// the active picture. Reuse the same adapter, callbacks and readback buffer.
+fn gpu_trial(d: GpuDevice&, input: const u8[:], output: u8[>..]&) -> bool {
+    var saved: DeviceResource[>..] = [];
+    saved.append(d.objects);
+    d.objects.clear();
+    d.objects.push(DeviceResource {});
+    let ok = gpu_execute(d,input,output);
+    if d.pass != 0 {
+        wgpuRenderPassEncoderEnd(d.pass);
+        wgpuRenderPassEncoderRelease(d.pass);
+        d.pass = 0;
+    }
+    if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); d.encoder = 0; }
+    for obj in d.objects { release_resource(obj); }
+    d.objects.clear();
+    d.objects.append(saved);
+    d.error = 0;
+    return ok;
+}
+
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
-    let n = binary::u32le(input,0);
+    let size = binary::u32le(input,0);
+    let n = size & 0x7fffffff;
     if n > 1073741824 || !read_exact(input,n as i64) { return false; }
     if d.device == 0 && !gpu_device_open(d) {
         write_stderr("cannot open a Vulkan WebGPU adapter\n");
         send_word(0);
         return false;
+    }
+    if (size & G_TRIAL) != 0 {
+        send_word(if gpu_trial(d,input,output) { 1 } else { 0 });
+        return true;
     }
     if !gpu_execute(d,input,output) {
         write_stderr("WebGPU command failed\n");

@@ -112,6 +112,7 @@ struct Playback {
 }
 
 root struct Mixer {
+    revision: i64 = 0,
     web: bool = false,
     clips: SoundClip[>..] = [],
     samples: f32[>..] = [],
@@ -242,6 +243,12 @@ fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], out: f64
 }
 
 fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
+    if m.revision != cat.revision {
+        m.revision = cat.revision;
+        m.clips.clear();
+        m.samples.clear();
+        m.playing.clear();
+    }
     if m.clips.len == 0 { m.clips.resize(cat.sounds.len,SoundClip {}); }
     for &v in m.playing { v.seen = false; }
     for i in lay.voices_count { schedule_clip(m,assets,cat,p[lay.voices_start+i*VOICE_FLOATS..],true); }

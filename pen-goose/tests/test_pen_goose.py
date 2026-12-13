@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 from images import check_images
 from aot import check_game_aot
+from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
 from services import check_services
@@ -521,6 +522,7 @@ def main():
         check_game_aot(PEN_GOOSE, bundle_dir, tmp)
         check_plugins(PEN_GOOSE, tmp)
         check_compiler(PEN_GOOSE, tmp, game_wasm)
+        check_dev(PEN_GOOSE, tmp)
         check_player(tmp, bundle_dir)
 
         # 13. Host services & kernel metadata inspection

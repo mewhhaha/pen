@@ -152,6 +152,7 @@ struct StrSpan {
 }
 
 root struct Catalog {
+    revision: i64 = 0,
     text: u8[>..] = [],
     meshes: StrSpan[>..] = [],
     materials: StrSpan[>..] = [],

@@ -697,6 +697,20 @@ fn watch_snapshot(watch: const WatchPaths&, output: const u8[:], digest: u8[>..]
 fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[:]) -> bool {
     var marker: u8[>..] = [];
     if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("watch requires the pen launcher"); }
+    var dev: u8[>..] = [];
+    let live = env("PEN_DEV_WORK",dev) && dev.len > 0;
+    var art = WatchPaths {};
+    var art_previous: u8[>..] = [];
+    var art_current: u8[>..] = [];
+    var art_changed = false;
+    var art_revision: i64 = 0;
+    var build_revision: i64 = 0;
+    if live && (!watch_path(art,str(compiler.root_dir,"/src/assets")) ||
+                !watch_path(art,str(compiler.root_dir,"/src/locales")) ||
+                !watch_path(art,str(compiler.root_dir,"/src/text.json")) ||
+                !watch_snapshot(art,path,art_previous)) {
+        return plugin_error("cannot watch assets");
+    }
     var watch = WatchPaths {};
     var last: u8[>..] = [];
     var current: u8[>..] = [];
@@ -710,7 +724,12 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
         if diagnostics.len > 0 {
             write_stderr(diagnostics);
             write_stderr("build rejected, keeping previous game\n");
-        } else if !publish_module(path,wasm) { return false; }
+        } else if !publish_module(path,wasm) {
+            write_stderr("build rejected, keeping previous game\n");
+        } else if live {
+            build_revision += 1;
+            if !write_file_atomic(str(dev,"/build"),str(build_revision)) { return plugin_error("cannot notify player"); }
+        }
         if !watch_snapshot(watch,path,current) { return false; }
         if current[0] == '!' { return true; }
         // Keep edits made while the compiler was busy. A new watch root
@@ -724,6 +743,21 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
             sleep_ms(200);
             if !watch_snapshot(watch,path,current) { return false; }
             if current[0] == '!' { return true; }
+            if live {
+                if !watch_snapshot(art,path,art_current) { return false; }
+                if art_current[0] == '!' { return true; }
+                if art_previous[..] != art_current[..] {
+                    art_previous.clear();
+                    art_previous.append(art_current);
+                    art_changed = true;
+                } else if art_changed {
+                    art_changed = false;
+                    art_revision += 1;
+                    if !write_file_atomic(str(dev,"/assets"),str(art_revision)) {
+                        return plugin_error("cannot notify player about assets");
+                    }
+                }
+            }
             if last[..] == current[..] {
                 if changed { break; }
             } else {

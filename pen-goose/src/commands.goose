@@ -32,6 +32,7 @@ import kernels;
 import aot_client;
 import bench;
 import extensions;
+import reload;
 
 const MOMENT_INTERVAL: i64 = 30;
 
@@ -54,6 +55,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 
 root struct RunOpts {
     checkout: bool = false,
+    dev_dir: u8[>..] = [],
     aot: bool = false,
     game_dir: u8[>..] = [],
     data_dir: u8[>..] = [],
@@ -192,27 +194,44 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
 // The window adapter supplies input before the tick and receives the
 // published picture after it. Both players share the session and services.
 fn run_game<Display>(opts: const RunOpts&) -> i64 {
-    var wasm_bytes: u8[>..] = [];
+    let developing = opts.dev_dir.len > 0;
+    var dev = Development {};
+    if developing {
+        if opts.replay_file.len > 0 { write_stderr("error: cannot reload during replay\n"); return 2; }
+        let _,_ = dev_poll(dev,opts.dev_dir);
+    }
+    var module_a = WasmModule {};
+    var module_b = WasmModule {};
+    var vm_a = WasmVm {};
+    var vm_b = WasmVm {};
+    var session_a = PenSession {};
+    var session_b = PenSession {};
+    if opts.aot { session_a.aot_slot = 1; session_b.aot_slot = 2; }
+    var bytes_a: u8[>..] = [];
+    var bytes_b: u8[>..] = [];
+    var cat_a = Catalog {};
+    var cat_b = Catalog {};
+    var scene_a = RetainedScene {};
+    var scene_b = RetainedScene {};
+    var slot_a = LiveGame { session_a,module_a,vm_a,bytes_a,cat_a,scene_a };
+    var slot_b = LiveGame { session_b,module_b,vm_b,bytes_b,cat_b,scene_b };
+    var active: LiveGame& = slot_a;
+    var spare: LiveGame& = slot_b;
     var assets_dir: u8[>..] = [];
     var scene_path: u8[>..] = [];
-    var cat = Catalog {};
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
+    if !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts.checkout || developing) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
 
     var asset_store = AssetStore {};
-    load_assets(assets_dir, cat, asset_store);
+    load_assets(assets_dir, active.cat, asset_store);
 
-    var game_mod = WasmModule {};
-    var game_vm = WasmVm {};
-    var sess = PenSession {};
-    if opts.aot { sess.aot_slot = 1; }
-    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+    if !session_start(active.sess, active.code, active.vm, active.bytes) {
+        write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
         return 1;
     }
 
@@ -244,21 +263,21 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var empty_f32: f32[>..] = [];
     var initial: f32[>..] = [];
     var response: f32[>..] = [];
-    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, sess.schema, initial);
+    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, active.sess.schema, initial);
     if opts.replay_file.len == 0 {
         let op = if resumed { OP_RESTORE } else { OP_CREATE };
-        if !session_request(sess, game_mod, game_vm, op, initial, response) {
-            write_stderr("error: could not initialize game: "); write_stderr(sess.err); write_stderr("\n");
+        if !session_request(active.sess, active.code, active.vm, op, initial, response) {
+            write_stderr("error: could not initialize game: "); write_stderr(active.sess.err); write_stderr("\n");
             return 1;
         }
-        session_accept(sess);
-        if !resumed && sess.has_scenes {
+        session_accept(active.sess);
+        if !resumed && active.sess.has_scenes {
             let path = if file_exists(edited) { edited[..] } else { scene_path[..] };
-            if read_saved(path, sess.schema, initial) {
-                if !session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, initial, response) {
+            if read_saved(path, active.sess.schema, initial) {
+                if !session_request(active.sess, active.code, active.vm, OP_LOAD_SCENE, initial, response) {
                     write_stderr("error: startup scene refused\n"); return 1;
                 }
-                session_accept(sess);
+                session_accept(active.sess);
             }
         }
     }
@@ -276,15 +295,15 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             write_stderr("error: "); write_stderr(err); write_stderr("\n");
             return 1;
         }
-        if history.schema != sess.schema {
+        if history.schema != active.sess.schema {
             write_stderr("error: recording schema mismatch\n");
             return 1;
         }
-        if !session_request(sess, game_mod, game_vm, OP_RESTORE, history.start_state, response) {
+        if !session_request(active.sess, active.code, active.vm, OP_RESTORE, history.start_state, response) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
-        session_accept(sess);
+        session_accept(active.sess);
         replay_mode = true;
     }
 
@@ -296,7 +315,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         history.frames.len
     } else if opts.frames >= 0 {
         opts.frames
-    } else if !opts.headless {
+    } else if !opts.headless || developing {
         2147483647
     } else if has_script {
         1000000
@@ -308,9 +327,13 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     // surviving branch, including any saves loaded between input ticks.
     let recording_active = opts.record_file.len > 0;
     var tl = Timeline {};
-    var retained = RetainedScene {};
     var gpu_scene = GpuScene {};
-    if opts.gpu { gpu_scene.fields.resize(cat.materials.len,FieldImage {}); }
+    if opts.gpu {
+        gpu_scene.fields.resize(active.cat.materials.len,FieldImage {});
+        // The initial snapshot follows an accepted validation frame. Its
+        // simulation has already run, but it advanced the display clock.
+        if replay_mode { gpu_scene.post.effects.frame = 1; }
+    }
     var startup_loading = false;
     if !replay_mode {
         // GameRuntime::new validates a zero-time startup frame before
@@ -320,35 +343,35 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         var input: f32[>..] = [];
         var output: f32[>..] = [];
         if !encode_input_frame(0.0, opts.width, opts.height, starting, empty_f32, input) ||
-           !session_request(sess, game_mod, game_vm, OP_FRAME, input, output) {
-            write_stderr("error: startup frame failed: "); write_stderr(sess.err); write_stderr("\n");
+           !session_request(active.sess, active.code, active.vm, OP_FRAME, input, output) {
+            write_stderr("error: startup frame failed: "); write_stderr(active.sess.err); write_stderr("\n");
             return 1;
         }
-        let first = validate_scene(retained,output, sess.schema, cat, err);
+        let first = validate_scene(active.scene,output, active.sess.schema, active.cat, err);
         if !first.valid {
             write_stderr("error: invalid startup frame: "); write_stderr(err); write_stderr("\n");
             return 1;
         }
-        session_accept(sess);
+        session_accept(active.sess);
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         startup_loading = output[HDR_LOADING] != 0.0;
-        history.schema = sess.schema;
-        if sess.has_scenes {
+        history.schema = active.sess.schema;
+        if active.sess.has_scenes {
             var scene: f32[>..] = [];
-            if !session_request(sess, game_mod, game_vm, OP_SCENE, empty_f32, scene) {
+            if !session_request(active.sess, active.code, active.vm, OP_SCENE, empty_f32, scene) {
                 write_stderr("error: could not read initial scene\n"); return 1;
             }
-            session_accept(sess);
+            session_accept(active.sess);
             rec_put_u32(history.scene_header, 1);
             rec_put_u32(history.scene_header, 1);
             rec_put_lanes(history.scene_header, scene);
         }
-        if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, history.start_state) {
+        if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, history.start_state) {
             write_stderr("error: could not snapshot initial game state\n");
             return 1;
         }
-        session_accept(sess);
-        timeline_push_moment(tl, 0, history.start_state);
+        session_accept(active.sess);
+        timeline_push_moment(tl, 0, history.start_state,1,0.0);
     }
 
     var fb = Framebuffer {};
@@ -367,7 +390,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};
-    kernel_init(kh, game_mod);
+    kernel_init(kh, active.code);
 
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];
@@ -386,18 +409,64 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         if has_script && !replay_mode && opts.frames < 0 && script_done(sc) {
             break;
         }
+        var reloaded = false;
+        var refreshed = false;
+        if developing {
+            if opts.headless { dev_pace(dev); }
+            let program,art = dev_poll(dev,opts.dev_dir);
+            if dev.stopped { break; }
+            if program {
+                var layout = empty_layout();
+                if replace_program(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,opts.gpu) {
+                    let old: LiveGame& = active;
+                    active .= spare;
+                    spare .= old;
+                    let previous: f32[>..]& = last_pkt;
+                    last_pkt .= render_pkt;
+                    render_pkt .= previous;
+                    last_lay = layout;
+                    startup_loading = last_pkt[HDR_LOADING] != 0.0;
+                    services_forget(svcs);
+                    kernel_fence(kh);
+                    kernel_init(kh,active.code);
+                    reloaded = true;
+                    write_stderr(str("game reloaded at frame ",frames_run,", state preserved\n"));
+                }
+            }
+            if art && !reloaded {
+                var why: u8[>..] = [];
+                if replace_assets(active,spare.cat,assets_dir,opts.width,opts.height,last_pkt,last_lay,opts.gpu,why) {
+                    refreshed = true;
+                    write_stderr(str("assets reloaded at frame ",frames_run,"\n"));
+                } else { write_stderr(str("asset reload rejected: ",why,"\n")); }
+            }
+            if reloaded || refreshed {
+                load_assets(assets_dir,active.cat,asset_store);
+                services_reload_text(svcs,assets_dir);
+                if opts.gpu {
+                    let elapsed = gpu_scene.elapsed;
+                    let display_frame = gpu_scene.post.effects.frame;
+                    mesh_reset(graphics,gpu_scene,active.cat.materials.len);
+                    if last_lay.valid { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                    if refreshed {
+                        gpu_scene.elapsed = elapsed;
+                        gpu_scene.post.effects.frame = display_frame;
+                    }
+                }
+            }
+        }
         events.clear();
-        if !opts.headless && !Display(false,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
+        if !opts.headless && !Display(false,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir) { break; }
         var cap_strip: i64 = 0;
-        let dt = if frames_run == 0 { 0.0 } else { 1.0 / 60.0 };
+        let dt = if frames_run == 0 || reloaded { 0.0 } else { 1.0 / 60.0 };
 
         if replay_mode {
             let rf = history.frames[fidx];
-            if fidx > 0 && !replay_prepare(sess, game_mod, game_vm, rf) {
+            if fidx > 0 && !replay_prepare(active.sess, active.code, active.vm, rf) {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
-            if rf.restored { retained.started = false; }
+            if rf.restored { active.scene.started = false; }
             input_pkt.clear();
             for i in rf.input_len {
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
@@ -416,40 +485,44 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     if tl.moments[mi].frame_idx < target { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
-                if !restore_game(sess, game_mod, game_vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
+                if !restore_game(active.sess, active.code, active.vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
                     write_stderr("error: could not restore rewind checkpoint\n");
                     return 1;
                 }
                 services_forget(svcs);
                 kernel_fence(kh);
-                retained_clear(retained);
-                if opts.gpu { mesh_forget(gpu_scene); }
+                retained_clear(active.scene);
+                if opts.gpu {
+                    mesh_forget(gpu_scene);
+                    gpu_scene.elapsed = mom.elapsed;
+                    gpu_scene.post.effects.frame = mom.display_frame;
+                }
                 last_lay = empty_layout();
                 last_pkt.clear();
                 if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
                 for idx in mom.frame_idx..target {
                     let rf = history.frames[idx];
-                    if idx > mom.frame_idx && !replay_prepare(sess, game_mod, game_vm, rf) {
+                    if idx > mom.frame_idx && !replay_prepare(active.sess, active.code, active.vm, rf) {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
-                    if rf.restored { retained.started = false; }
+                    if rf.restored { active.scene.started = false; }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
-                    if !session_request(sess, game_mod, game_vm, OP_FRAME, inp, render_pkt) {
+                    if !session_request(active.sess, active.code, active.vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
                         return 1;
                     }
                     var rverr: u8[>..] = [];
-                    let rlay = validate_scene(retained,render_pkt, sess.schema, cat, rverr);
+                    let rlay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, rverr);
                     if rlay.valid {
-                        session_accept(sess);
+                        session_accept(active.sess);
                         if opts.gpu { mesh_updates(gpu_scene,render_pkt,rlay,inp[0]); }
                         let previous: f32[>..]& = last_pkt;
                         last_pkt .= render_pkt;
                         render_pkt .= previous;
                         last_lay = rlay;
                     }
-                    if !replay_loads(retained,sess, game_mod, game_vm, history, idx) {
+                    if !replay_loads(active.scene,active.sess, active.code, active.vm, history, idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
@@ -461,13 +534,13 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
             if sc.has_save || sc.has_report {
                 var state: f32[>..] = [];
-                if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, state) {
+                if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, state) {
                     write_stderr("error: save snapshot failed\n");
                     return 1;
                 }
-                session_accept(sess);
+                session_accept(active.sess);
                 var bytes: u8[>..] = [];
-                encode_save_file(sess.schema, state, bytes);
+                encode_save_file(active.sess.schema, state, bytes);
                 if sc.has_report {
                     var path: u8[>..] = [];
                     if sc.report_path.len > 0 {
@@ -476,7 +549,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         path.append(data_dir);
                         format(path, "/reports/report-", time_ns(), ".penbug");
                     }
-                    if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, hash_published_frame(last_pkt,last_lay,retained)) {
+                    if !write_report(path, active.bytes, history, tl, bytes, rejected_frames, hash_published_frame(last_pkt,last_lay,active.scene)) {
                         write_stderr("error: could not write bug report\n"); return 1;
                     }
                     write_stderr(str("bug report written to ", path,"\n"));
@@ -488,19 +561,19 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 if !read_file(sc.load_path, bytes) { write_stderr("error: cannot read save\n"); return 1; }
                 var state: f32[>..] = [];
                 let schema, ok = decode_save_file(bytes, state, err);
-                if !ok || schema != sess.schema || !restore_game(sess, game_mod, game_vm, state) {
+                if !ok || schema != active.sess.schema || !restore_game(active.sess, active.code, active.vm, state) {
                     write_stderr("error: invalid or incompatible save\n");
                     return 1;
                 }
                 services_forget(svcs);
                 kernel_fence(kh);
-                retained.started = false;
+                active.scene.started = false;
                 rec_push_save(history, state);
                 let at = history.frames.len;
                 if tl.moments[tl.moments.len - 1].frame_idx == at {
                     timeline_truncate(tl, tl.moments.len - 1);
                 }
-                timeline_push_moment(tl, at, state);
+                timeline_push_moment(tl,at,state,gpu_scene.post.effects.frame,gpu_scene.elapsed);
             }
 
             if !sc.paused || sc.advancing {
@@ -508,8 +581,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 // loads before script input. Only loading overlays request Ready.
                 var queued: EventRecord[>..] = [];
                 services_take_answers(svcs, queued);
-                if frames_run == 0 {
-                    let loaded = cat.meshes.len + cat.materials.len + asset_store.dependencies.len;
+                if frames_run == 0 || reloaded || refreshed {
+                    let loaded = active.cat.meshes.len + active.cat.materials.len + asset_store.dependencies.len;
                     for _ in loaded { queued.push(ev_make(EV_ASSET_CHANGED, 0.0, 0.0, 0.0, 0.0)); }
                     if startup_loading { queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0)); }
                 }
@@ -534,22 +607,22 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         }
 
         if !sc.paused || sc.advancing {
-            if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
-                write_stderr("error: frame "); write_stderr(sess.err); write_stderr("\n");
+            if !session_request(active.sess, active.code, active.vm, OP_FRAME, input_pkt, render_pkt) {
+                write_stderr("error: frame "); write_stderr(active.sess.err); write_stderr("\n");
                 return 1;
             }
             var verr: u8[>..] = [];
-            let lay = validate_scene(retained,render_pkt, sess.schema, cat, verr);
+            let lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
             if lay.valid {
-                session_accept(sess);
+                session_accept(active.sess);
                 if opts.gpu { mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]); }
                 if !replay_mode {
-                    services_answer_frame(svcs, render_pkt, lay, cat);
+                    services_answer_frame(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
-                    kernel_submit(kh, game_mod, k_vm, render_pkt, lay);
+                    kernel_submit(kh, active.code, k_vm, render_pkt, lay);
                 }
-                services_rendered(svcs, render_pkt, lay, cat, dt);
+                services_rendered(svcs, render_pkt, lay, active.cat, dt);
                 // Keep the published packet intact until another frame is
                 // accepted. Only a report or the final summary needs its hash.
                 let previous: f32[>..]& = last_pkt;
@@ -568,14 +641,14 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
             frames_run += 1;
             if replay_mode {
-                if !replay_loads(retained,sess, game_mod, game_vm, history, fidx) {
+                if !replay_loads(active.scene,active.sess, active.code, active.vm, history, fidx) {
                     write_stderr("error: could not apply recorded load\n");
                     return 1;
                 }
             } else {
                 rec_push_frame(history, input_pkt);
                 if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) {
-                    let ok, loaded = player_requests(retained, sess, game_mod, game_vm, history, lay,
+                    let ok, loaded = player_requests(active.scene, active.sess, active.code, active.vm, history, lay,
                                                       quicksave, edited, scene_path);
                     if !ok { return 1; }
                     if loaded {
@@ -589,20 +662,20 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     rec_truncate(history,0);
                 } else if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
                     var msnap: f32[>..] = [];
-                    if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {
+                    if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, msnap) {
                         write_stderr("error: checkpoint failed\n");
                         return 1;
                     }
-                    session_accept(sess);
-                    timeline_push_moment(tl, history.frames.len, msnap);
+                    session_accept(active.sess);
+                    timeline_push_moment(tl,history.frames.len,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
                 }
             }
         }
 
-        if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
-            prepare_frame_assets(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
-            if !Display(true,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
+        if !opts.headless && last_lay.valid && active.sess.published && (!sc.paused || sc.advancing) {
+            prepare_frame_assets(assets_dir,active.cat,asset_store,last_pkt,last_lay,active.scene);
+            if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
+            if !Display(true,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir) { break; }
         }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
@@ -618,8 +691,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             if fb.width != opts.width || fb.height != opts.height {
                 fb_init(fb, opts.width, opts.height);
             }
-            prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
+            prepare_frame_assets(assets_dir, active.cat, asset_store, last_pkt, last_lay, active.scene);
+            if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
@@ -638,8 +711,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         if fb.width != opts.width || fb.height != opts.height {
             fb_init(fb, opts.width, opts.height);
         }
-        prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-        if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
+        prepare_frame_assets(assets_dir, active.cat, asset_store, last_pkt, last_lay, active.scene);
+        if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;
         }
@@ -654,15 +727,15 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         }
     }
 
-    if !session_stop(sess, game_mod, game_vm) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+    if !session_stop(active.sess, active.code, active.vm) {
+        write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
         return 1;
     }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];
-    append_hex_u64(hhex, hash_published_frame(last_pkt,last_lay,retained));
-    let summary = str("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
+    append_hex_u64(hhex, hash_published_frame(last_pkt,last_lay,active.scene));
+    let summary = str("frames=", frames_run, " schema=", active.sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
     if opts.headless && opts.gpu {

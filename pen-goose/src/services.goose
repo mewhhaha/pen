@@ -228,6 +228,20 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     svcs.pad_buttons.resize(MAX_GAMEPADS * GAMEPAD_BUTTON_COUNT, 0.0);
     svcs.pad_axes.resize(MAX_GAMEPADS * GAMEPAD_AXIS_COUNT, 0.0);
 
+    services_reload_text(svcs,assets_dir);
+}
+
+fn services_reload_text(svcs: HostServices&, assets_dir: const u8[:]) {
+    svcs.active_locale.clear();
+    svcs.normalized_locale.clear();
+    svcs.loc_pool.clear();
+    svcs.loc_entries.clear();
+    svcs.has_captions = false;
+    svcs.cap_defs.clear();
+    svcs.cap_pool.clear();
+    svcs.cap_showing.clear();
+    svcs.cap_voice_ids.clear();
+    svcs.cap_voice_clips.clear();
     // Load optional string tables beside assets_dir (<parent>/text.json + locales/<tag>.json)
     let parent = path_dir(assets_dir);
     if parent.len > 0 {

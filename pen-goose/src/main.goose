@@ -22,6 +22,8 @@ fn print_usage() {
     print("Usage: pen [COMMAND] [OPTIONS]");
     print("");
     print("Commands:");
+    print("  dev [--project DIR]           Watch the checkout and reload the running game");
+    print("    --headless                  Run without a window, paced at 60 ticks per second");
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
     print("    --clipboard                 Allow desktop copy and paste, including recorded input");

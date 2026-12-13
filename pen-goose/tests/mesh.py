@@ -301,7 +301,13 @@ def check_post(tmp, run):
     i = (120*320+160)*4
     assert all(abs(v-e) < 3 for v, e in zip(a[i:i+3], (191, 128, 64)))
     assert b != a and b != c
-    print("[PASS] per-surface color shifts, FXAA, bloom, sharpening, grain, flare and depth outlines")
+    # The validation frame advances the film-grain seed even though it
+    # precedes the recording. Also replay from the frame 30 checkpoint.
+    for script in ("wait=6", "wait=43 rewind=8 resume wait=4"):
+        run(game, "--script", script, "--record-input", game / "fx.penrec", "--shot", game / "live.png")
+        run(game, "--replay", game / "fx.penrec", "--shot", game / "playback.png")
+        assert shot_pixels(game / "live.png") == shot_pixels(game / "playback.png"), script
+    print("[PASS] per-surface color shifts, FXAA, bloom, sharpening, grain, flare, outlines and replay")
 
 
 def check_lighting_layers(tmp, run):

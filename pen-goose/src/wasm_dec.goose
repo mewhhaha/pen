@@ -211,6 +211,44 @@ root struct WasmModule {
     custom_names: StrSpan[>..] = [],
 }
 
+// A reload reuses the inactive slot, including after a partial decode.
+fn clear_module(m: WasmModule&) {
+    m.ok = false;
+    m.err.clear();
+    m.text.clear();
+    m.type_pool.clear();
+    m.types.clear();
+    m.imports.clear();
+    m.funcs.clear();
+    m.num_import_funcs = 0;
+    m.tables.clear();
+    m.has_mem = false;
+    m.mem_min = 0;
+    m.mem_max = 65536;
+    m.mem_has_max = false;
+    m.globals.clear();
+    m.exports.clear();
+    m.has_start = false;
+    m.start_func = 0;
+    m.data_bytes.clear();
+    m.data_segs.clear();
+    m.elem_vals.clear();
+    m.elem_segs.clear();
+    m.code.clear();
+    m.abi_kind = ABI_NONE;
+    m.abi_version = 0;
+    m.has_invocation_finish = false;
+    m.signatures.clear();
+    m.has_tests = false;
+    m.tests.clear();
+    m.traps.clear();
+    m.kernels.clear();
+    m.processes.clear();
+    m.kernel_word_tags.clear();
+    m.transport_budget = 2097152;
+    m.custom_names.clear();
+}
+
 fn mod_str(m: const WasmModule&, sp: StrSpan) -> const u8[:] {
     return m.text[sp.start..sp.start + sp.len];
 }
@@ -1345,8 +1383,7 @@ fn check_lifecycle(m: WasmModule&) -> bool {
 }
 
 fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
-    m.ok = false;
-    m.err.clear();
+    clear_module(m);
     if src.len < 8 || src[0] != 0x00 || src[1] != 0x61 || src[2] != 0x73 || src[3] != 0x6d {
         mod_fail(m, "not a Wasm module (bad magic)");
         return false;

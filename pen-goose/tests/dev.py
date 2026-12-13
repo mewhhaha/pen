@@ -1,0 +1,173 @@
+"""Edit a game under a live compiler without using the desktop."""
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import time
+
+from services import packet
+
+
+def counter(version=1, schema=1, refuse=False, bad_frame=False, finish=False):
+    """The state counts all frame calls, including accepted validation frames."""
+    header = [4670534, schema] + [0] * 264
+    header[19] = int(finish)
+    if bad_frame:
+        header[3] = 17
+    frame = [2, *header, 5260632, 1, 123, 2, version, 0]
+    source = f"""(module
+      (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
+      (memory (export "memory") 2)
+      (func (export "pen:allocate") (param i32) (result i32) i32.const 32768)
+      (data (i32.const 4) "{packet([4670544, 2, schema, 0])}")
+      (data (i32.const 32) "{packet([1])}")
+      (data (i32.const 64) "{packet([3, 0])}")
+      (data (i32.const 80) "{packet([-1] if refuse else [4])}")
+      (data (i32.const 128) "{packet(frame)}")
+      (func (export "pen:main")
+        (local $reply i32) (local $op f32) (local $count f32) (local $request i32)
+        (local.set $reply (i32.const 4))
+        (loop $next
+          (local.set $request (call $exchange (local.get $reply)))
+          (local.set $op (f32.load offset=8 (local.get $request)))
+          (if (f32.eq (local.get $op) (f32.const 0)) (then return))
+          (local.set $reply (i32.const 32))
+          (if (f32.eq (local.get $op) (f32.const 2)) (then
+            (local.set $count (f32.add (local.get $count) (f32.const 1)))
+            (f32.store (i32.const {128 + 4*len(frame)}) (local.get $count))
+            (local.set $reply (i32.const 128))))
+          (if (f32.eq (local.get $op) (f32.const 3)) (then
+            (f32.store (i32.const 72) (local.get $count))
+            (local.set $reply (i32.const 64))))
+          (if (f32.eq (local.get $op) (f32.const 4)) (then
+            (local.set $count (f32.load offset=12 (local.get $request)))
+            (local.set $reply (i32.const 80))))
+          br $next)))"""
+    return subprocess.run(["wat2wasm", "-", "-o", "-"], input=source.encode(), check=True,
+                          stdout=subprocess.PIPE).stdout
+
+
+def check_dev(pen, tmp, window=False, gpu=False):
+    project = Path(tmp) / "edited game"
+    subprocess.run([pen, "new", project, "--plugin", "sample", "--entry", "src/input.bin"], check=True)
+    subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", project / "sample.wasm"],
+                   check=True)
+    manifest = project / "pen.json"
+    config = json.loads(manifest.read_text())
+    config["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    manifest.write_text(json.dumps(config))
+    source = project / "src/input.bin"
+    (project / "game.wasm").write_bytes(b"obsolete")
+    log = Path(tmp) / "dev.log"
+    rec = Path(tmp) / "dev.penrec"
+    modes = [[]]
+    if Path(pen).with_name("pen-guest").exists():
+        modes.append(["--aot"])
+    for mode in modes:
+        source.write_bytes(counter())
+        args = [pen, "dev", "--project", project, "--size", "128x96", "--record-input", rec, *mode]
+        if not window:
+            args.append("--headless")
+        if gpu:
+            args.append("--gpu")
+
+        def wait_for(needle, count=1):
+            deadline = time.monotonic() + 15
+            while session.poll() is None and time.monotonic() < deadline:
+                if log.read_text().count(needle) >= count:
+                    return
+                time.sleep(0.04)
+            raise AssertionError(log.read_text())
+
+        with log.open("wb") as stream:
+            session = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=stream, start_new_session=True)
+            try:
+                wait_for("watching for changes")
+                source.write_bytes(b"?")
+                wait_for("build rejected")
+                source.write_bytes(counter(schema=2))
+                wait_for("state schema changed")
+                source.write_bytes(counter(refuse=True))
+                wait_for("game refused")
+                source.write_bytes(counter(bad_frame=True))
+                wait_for("reload rejected", 3)
+                source.write_bytes(counter(version=2))
+                wait_for("game reloaded at frame")
+                source.write_bytes(counter(version=3, finish=True))
+                stdout, _ = session.communicate(timeout=15)
+                assert session.returncode == 0, log.read_text()
+            finally:
+                if session.poll() is None:
+                    os.killpg(session.pid, signal.SIGKILL)
+                    session.wait()
+        report = log.read_text()
+        activated = list(map(int, re.findall(r"game reloaded at frame (\d+)", report)))
+        assert len(activated) == 2 and activated[1] > activated[0] > 0, report
+        # The old guest advanced exactly once per real frame, plus startup
+        # and two accepted validation frames. No rejected candidate leaked.
+        assert struct.unpack_from("<If", rec.read_bytes(), 16) == (1, activated[1]+3), report
+        replay = subprocess.run([pen, "run", project / ".pen/runtime/game.wasm", "--replay", rec],
+                                text=True, capture_output=True, timeout=15)
+        assert replay.returncode == 0, replay
+        summary = report if window else stdout.decode()
+        assert replay.stdout.split("fnv1a=")[1].split()[0] in summary, (summary, replay)
+        print("[PASS] live reload, failed builds and restores, two replacements and replay", *mode)
+
+
+def check_dev_shaders(pen, tmp, bundle):
+    """Run only on the isolated X server created by test_desktop.py."""
+    from PIL import ImageGrab
+    from images import VERTEX
+    import shutil
+
+    project = Path(tmp) / "shader checkout"
+    subprocess.run([pen, "new", project, "--plugin", "sample", "--entry", "src/input.bin"], check=True)
+    subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", project / "sample.wasm"],
+                   check=True)
+    manifest = project / "pen.json"
+    config = json.loads(manifest.read_text())
+    config["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    manifest.write_text(json.dumps(config))
+    shutil.copyfile(Path(bundle) / "game.wasm", project / "src/input.bin")
+    assets = project / "src/assets"
+    shutil.copytree(Path(bundle) / "assets", assets, dirs_exist_ok=True)
+    shader = assets / "fill.wgsl"
+    def color(value):
+        shader.write_text(VERTEX + "\n@fragment fn fragment(c: Corner) -> @location(0) vec4f { return vec4f("
+                          + value + ",1.0); }\n")
+    color("0.6,0.4,0.8")
+    log = Path(tmp) / "shaders.log"
+    def verify(rgb, marker):
+        deadline = time.monotonic() + 15
+        while session.poll() is None and time.monotonic() < deadline:
+            if marker in log.read_text():
+                screen = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+                if any(pixel == rgb and count > 100 for count, pixel in screen.getcolors(1 << 20)):
+                    return
+            time.sleep(0.05)
+        raise AssertionError((rgb, marker, log.read_text()))
+
+    args = [pen, "dev", "--project", project, "--gpu", "--size", "320x240"]
+    if Path(pen).with_name("pen-guest").exists():
+        args.append("--aot")
+    with log.open("wb") as stream:
+        session = subprocess.Popen(args, stderr=stream, start_new_session=True)
+        try:
+            verify((153, 102, 204), "watching for changes")
+            shader.write_text("@vertex fn vertex( {")
+            verify((153, 102, 204), "asset reload rejected")
+            color("0.2,0.8,0.4")
+            verify((51, 204, 102), "assets reloaded")
+            assert "game reloaded" not in log.read_text(), log.read_text()
+        finally:
+            session.terminate()
+            try:
+                session.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(session.pid, signal.SIGKILL)
+                session.wait()
+                raise
+    print("[PASS] live WGSL failure retains X11 pixels, next valid asset refreshes without restarting")

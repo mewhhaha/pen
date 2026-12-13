@@ -233,6 +233,8 @@ struct MomentEntry {
     frame_idx: i64,
     state_start: i64,
     state_len: i64,
+    display_frame: u32,
+    elapsed: f32,
 }
 
 root struct Timeline {
@@ -240,10 +242,11 @@ root struct Timeline {
     moments: MomentEntry[>..] = [],
 }
 
-fn timeline_push_moment(tl: Timeline&, frame_idx: i64, state: const f32[:]) {
+fn timeline_push_moment(tl: Timeline&, frame_idx: i64, state: const f32[:], display_frame: u32, elapsed: f32) {
     let st = tl.states_pool.len;
-    for v in state { tl.states_pool.push(v); }
-    tl.moments.push(MomentEntry { frame_idx: frame_idx, state_start: st, state_len: state.len });
+    tl.states_pool.append(state);
+    tl.moments.push(MomentEntry { frame_idx: frame_idx, state_start: st, state_len: state.len,
+                                  display_frame: display_frame, elapsed: elapsed });
 }
 
 fn timeline_truncate(tl: Timeline&, count: i64) {

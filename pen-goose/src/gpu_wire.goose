@@ -3,6 +3,9 @@
 // Values for formats, usage masks and primitive state follow webgpu.h 29.
 // Every scalar is a little-endian 32-bit word. Byte strings have a length
 // word and no implicit alignment.
+// Set in the size word when checking a replacement frame. The device
+// uses temporary registrations and returns a verdict instead of pixels.
+const G_TRIAL: u32 = 0x80000000;
 const G_BUFFER: u32 = 1;
 const G_TEXTURE: u32 = 2;
 const G_SAMPLER: u32 = 3;

@@ -349,6 +349,43 @@ fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32
     }
 }
 
+// Drop device registrations on the next submission. There may be several
+// reloads before a headless capture actually asks for a picture.
+fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
+    if g.next_id > g.discard_before { g.discard_before = g.next_id; }
+    g.next_id = 1;
+    g.target = 0;
+    g.previous = 0;
+    g.sprites = 0;
+    g.sprite_layout = 0;
+    g.sprite_groups.clear();
+    g.programs.clear();
+    g.images.clear();
+    s.scene_layout = 0;
+    s.scene_group = 0;
+    s.opaque = OpaqueScene {};
+    s.sun = DepthMaps {};
+    s.local = DepthMaps {};
+    s.contact = DepthMaps {};
+    s.environment = GpuEnvironment {};
+    s.samples = 0;
+    s.draws_buffer = 0;
+    s.draws_capacity = 0;
+    s.skin_buffer = 0;
+    s.skin_groups.clear();
+    s.meshes.clear();
+    s.materials.clear();
+    s.fields.clear();
+    s.fields.resize(materials,FieldImage {});
+    s.pipelines.clear();
+    s.packer = AtlasPacker {};
+    s.atlases.clear();
+    s.inset_renderer = InsetRenderer {};
+    s.insets.clear();
+    s.post = GpuPost {};
+    mesh_forget(s);
+}
+
 fn mesh_forget(s: GpuScene&) {
     s.elapsed = 0.0;
     s.post.effects.frame = 0;
@@ -814,6 +851,10 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                width: i64, height: i64, pixels: u8[>..]&) -> bool {
     g.bytes.clear();
+    while g.discard_before > 1 {
+        g.discard_before -= 1;
+        g_words(g,[G_DROP,g.discard_before]);
+    }
     if g.target == 0 { g_init(g,width,height,assets); }
     s.inset_order.clear();
     var filters = false;

@@ -20,6 +20,11 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
+    if cur == "--dev-session" {
+        if i+1 >= argc { write_stderr("error: missing development session directory\n"); return -1; }
+        arg(i+1,opts.dev_dir);
+        return 2;
+    }
     if str_eq(cur, "--data") {
         if i + 1 >= argc { write_stderr("error: missing value for --data\n"); return -1; }
         opts.data_dir.clear();

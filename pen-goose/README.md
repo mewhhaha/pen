@@ -62,11 +62,24 @@ For native compilers, Goose resolves each named `plugins.NAME.run` grant. A plug
 
 A plugin can use `pen:plugin/guest@0.4.0#run-u32-packet` to run a Stage-0 generator. The plugin supplies a Squid ABI 8 module with no imports and an export taking and returning an array of U32. The Goose VM runs it in a fresh instance under the plugin deadline, with a 256 MiB memory limit and at most 33,554,432 words per packet. The host copies the output and returns trap locations when available. The language plugin owns the mapping from assets to generated source. The host decodes the generator again on each call.
 
-Use `pen compile --watch --project DIR` to keep the compiler session open and rebuild the Wasm module after edits. The plugin reports dependencies through `session.watched`. The Linux launcher uses GNU find and sha256sum to check file metadata every 200 ms, excluding `.git`, `.pen` and the output file. One quiet interval triggers the next build. Rejected edits leave the previous module in place. Stop with Ctrl+C. Restart after manifest changes or a compiler crash. A running player keeps its current module.
+Use `pen compile --watch --project DIR` to keep the compiler session open and rebuild the Wasm module after edits. The plugin reports dependencies through `session.watched`. The Linux launcher uses GNU find and sha256sum to check file metadata every 200 ms, excluding `.git`, `.pen` and the output file. One quiet interval triggers the next build. Rejected edits leave the previous module in place. Stop with Ctrl+C. Restart after manifest changes or a compiler crash.
 
 The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. Generated outputs are checked as relative paths. Keep the output tree free of symlinks.
 
 This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The codegen plugin can log and call a generator but cannot read files or launch processes. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
+
+### Live development on Linux
+
+```sh
+pen-goose/out/pen dev --project "$CHECKOUT" --headless --frames 300
+pen-goose/out/pen dev --project "$CHECKOUT" --gpu --aot
+```
+
+`dev` starts the watcher and waits for the current checkout to build before starting the player. It uses the SDL2 desktop by default. Headless development runs at up to 60 ticks per second. The optional GPU and native guest flags require the corresponding build options.
+
+A replacement starts in a separate guest instance. Pen checks the state schema, restores a snapshot and validates a zero-time frame before swapping instances. GPU builds check the new picture with temporary WebGPU resources. A compiler error, incompatible schema, refused restore, invalid frame or failed picture keeps the previous game running. Asset changes refresh the catalog, renderer, sound clips and translations independently. The player runs the guest on its own thread of execution while the language plugin compiles. Loading and validating a candidate can pause display briefly.
+
+A successful build switch starts a new recording and rewind history at the restored state so that every recorded frame belongs to the same executable. Use `run --replay` for playback. Stop development with Ctrl+C.
 
 ### Guest tests
 
@@ -191,6 +204,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 
 | Module | Responsibility |
 | --- | --- |
+| `reload.goose` | Development session, candidate state transfer and asset validation |
 | `main.goose` | CLI parser and command dispatcher (`--game`, `compile`, `build`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
 | `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
 | `browser.goose`, `web.vert`, `web.frag` | Browser input, audio output and WebGL presentation |

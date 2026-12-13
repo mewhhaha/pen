@@ -4,8 +4,22 @@ import std;
 import packets;
 import gpu_wire;
 import gpu;
+import gpu_bloom;
+import gpu_effects;
 
 struct GpuPost {
+    bloom: GpuBloom = GpuBloom {},
+    effects: GpuEffects = GpuEffects {},
+    layout: u32 = 0,
+    table_layout: u32 = 0,
+    marks: u32 = 0,
+    tone_pipeline: u32 = 0,
+    tone_group: u32 = 0,
+    toned_group: u32 = 0,
+    toned: u32 = 0,
+    filtered: u32 = 0,
+    filtered_group: u32 = 0,
+    filtered_source: u32 = 0,
     present: u32 = 0,
     grade: u32 = 0,
     exposure: u32 = 0,
@@ -14,8 +28,7 @@ struct GpuPost {
     pipeline: u32 = 0,
 }
 
-fn display_shader(code: u8[>..]&) {
-    let source = embed_file("../../crates/pen-render/src/shaders/present.wgsl");
+fn display_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
     var pos: i64 = 0;
     while pos < source.len {
         let start = find(source[pos..],"${");
@@ -25,8 +38,11 @@ fn display_shader(code: u8[>..]&) {
         let end = find(source[pos..],"}");
         if end < 0 { abort("unterminated display shader replacement"); }
         let key = source[pos..pos+end];
-        if key == "marks_texture" { code.append("texture_2d<u32>"); }
-        else if key == "marks_samples" { code.append("1"); }
+        if key == "marks_texture" {
+            if samples == 4 { code.append("texture_multisampled_2d<u32>"); }
+            else { code.append("texture_2d<u32>"); }
+        }
+        else if key == "marks_samples" { code.append(str(samples)); }
         else if key == "fullscreen" { code.append(embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl")); }
         else if key == "transfer" { code.append(embed_file("../../crates/pen-render/src/shaders/transfer.wgsl")); }
         else if key == "grade" { code.append(embed_file("../../crates/pen-render/src/shaders/grade.wgsl")); }
@@ -40,17 +56,20 @@ fn display_shader(code: u8[>..]&) {
     }
 }
 
-fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32) {
+fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u32, samples: u32) {
     var code: u8[>..] = [];
-    display_shader(code);
+    display_shader(embed_file("../../crates/pen-render/src/shaders/present.wgsl"),samples,code);
     let fs = g_shader(g,code);
     let layout = g_id(g);
     let tables = g_id(g);
+    post.layout = layout;
+    post.table_layout = tables;
+    let ms: u32 = if samples > 1 { 1 } else { 0 };
     g_words(g,[G_LAYOUT,layout,7,
                0,G_FS,G_BIND_UNIFORM,0,0,
                1,G_FS,G_BIND_IMAGE,G_D2,0,
                2,G_FS,G_BIND_SAMPLER,0,0,
-               3,G_FS,G_BIND_UINT,G_D2,0,
+               3,G_FS,G_BIND_UINT,G_D2,ms,
                4,G_FS,G_BIND_IMAGE,G_D2,0,
                5,G_FS,G_BIND_UNIFORM,0,0,
                6,G_FS,G_BIND_STORAGE,0,0,
@@ -58,8 +77,10 @@ fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32) {
     post.present = g_buffer(g,64,G_BUF_UNIFORM);
     post.grade = g_buffer(g,112,G_BUF_UNIFORM);
     post.exposure = g_buffer(g,16,G_BUF_STORAGE);
-    let marks = g_texture(g,1,1,G_R8UINT,G_TEX_SAMPLE);
-    post.group = g_bind_group(g,layout,[post.present,source,g.linear,marks,blank,post.grade,post.exposure]);
+    bloom_init(g,post.bloom,source,post.exposure);
+    post.marks = g_id(g);
+    g_words(g,[G_VIEW,post.marks,depth,G_STENCIL,G_D2,2,0,1,0,1]);
+    post.group = g_bind_group(g,layout,[post.present,source,g.linear,post.marks,post.bloom.images[0],post.grade,post.exposure]);
     post.tables = g_bind_group(g,tables,[blank,blank]);
     post.pipeline = g_id(g);
     g_words(g,[G_PIPELINE,post.pipeline,fs]);
@@ -67,6 +88,31 @@ fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32) {
     g_words(g,[fs]);
     g_blob(g,"fragment");
     g_words(g,[2,layout,tables,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_REPLACE,15]);
+}
+
+// Grade the unfiltered scene before running FXAA over it.
+fn display_tone(g: GpuFrame&, post: GpuPost&, source: u32) {
+    if post.tone_pipeline == 0 {
+        var code: u8[>..] = [];
+        display_shader(embed_file("../../crates/pen-render/src/shaders/tonemap.wgsl"),1,code);
+        let fs = g_shader(g,code);
+        let layout = g_id(g);
+        g_words(g,[G_LAYOUT,layout,6,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
+                   2,G_FS,G_BIND_SAMPLER,0,0,3,G_FS,G_BIND_IMAGE,G_D2,0,4,G_FS,G_BIND_UNIFORM,0,0,
+                   5,G_FS,G_BIND_STORAGE,0,0]);
+        post.toned = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);
+        post.tone_group = g_bind_group(g,layout,[post.present,source,g.linear,post.bloom.images[0],post.grade,post.exposure]);
+        post.toned_group = g_bind_group(g,post.layout,[
+            post.present,post.toned,g.linear,post.marks,post.bloom.images[0],post.grade,post.exposure]);
+        post.tone_pipeline = g_id(g);
+        g_words(g,[G_PIPELINE,post.tone_pipeline,fs]);
+        g_blob(g,"vertex");
+        g_words(g,[fs]);
+        g_blob(g,"fragment");
+        g_words(g,[2,layout,post.table_layout,0,4,G_CULL_NONE,1,1,0,1,G_RGBA16F,G_REPLACE,15]);
+    }
+    g_words(g,[G_BEGIN,1,post.toned,0,2,0,0,0,0,0,G_SET_PIPELINE,post.tone_pipeline,
+               G_SET_GROUP,0,post.tone_group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
 }
 
 fn grade_active(p: const f32[:]) -> f32 {
@@ -80,13 +126,17 @@ fn grade_active(p: const f32[:]) -> f32 {
     return 0.0;
 }
 
-fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, p: const f32[:]) {
-    if post.pipeline == 0 { display_init(g,post,source,blank); }
+fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u32,
+                samples: u32, filters: bool, p: const f32[:]) {
+    if post.pipeline == 0 { display_init(g,post,source,blank,depth,samples); }
     let dx: f32 = 1.0/(g.width as f32);
     let dy: f32 = 1.0/(g.height as f32);
+    var share: f32 = 0.0;
+    if p[HDR_QUALITY_BLOOM] > 0.0 { share = 0.05/(post.bloom.levels as f32); }
+    let effects: f32 = if p[HDR_QUALITY_EFFECTS] > 0.0 && !filters { 1.0 } else { 0.0 };
     g_words(g,[G_UPLOAD,post.present,0,64]);
-    g_floats(g,[dx,dy,p[HDR_BLUR],0.0,dx,dy,p[HDR_QUALITY_FXAA],0.0,
-                p[HDR_ABERRATION],p[HDR_ABERRATION+1],0.0,0.0,0.0,1.0,0.0,0.0]);
+    g_floats(g,[dx,dy,p[HDR_BLUR]*effects,0.0,dx,dy,p[HDR_QUALITY_FXAA],p[HDR_QUALITY_FXAA],
+                p[HDR_ABERRATION]*dx/dy*effects,p[HDR_ABERRATION+1]*effects,g.width as f32,g.height as f32,share,0.95,0.0,0.0]);
     g_words(g,[G_UPLOAD,post.grade,0,112]);
     g_floats(g,p[HDR_GRADE_TEMPERATURE..HDR_GRADE_VIBRANCE+1]);
     g_floats(g,[p[HDR_GRADE_LUT_WEIGHT]]);
@@ -98,6 +148,33 @@ fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, p: const 
     g_floats(g,[0.0,0.0,0.0,grade_active(p),p[HDR_GRADE_VIGNETTE],p[HDR_GRADE_VIGNETTE_RADIUS],p[HDR_GRADE_TONEMAP],1.0]);
     g_words(g,[G_UPLOAD,post.exposure,0,16]);
     g_floats(g,[p[HDR_EXPOSURE_COMPENSATION],0.0,0.0,0.0]);
+    if share > 0.0 { bloom_pass(g,post.bloom); }
+    var group = post.group;
+    if p[HDR_QUALITY_FXAA] > 0.0 {
+        display_tone(g,post,source);
+        group = post.toned_group;
+    }
     g_words(g,[G_BEGIN,1,g.target,0,2,0,0,0,0,0,G_SET_PIPELINE,post.pipeline,
-               G_SET_GROUP,0,post.group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
+               G_SET_GROUP,0,group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
+}
+
+
+// Blur and stencil-masked channel shifts apply once, after scene filters.
+fn post_filtered(g: GpuFrame&, post: GpuPost&, p: const f32[:]) {
+    if p[HDR_QUALITY_EFFECTS] <= 0.0 ||
+       (p[HDR_BLUR] == 0.0 && p[HDR_ABERRATION] == 0.0 && p[HDR_ABERRATION+1] == 0.0) { return; }
+    if post.filtered == 0 {
+        post.filtered = g_buffer(g,64,G_BUF_UNIFORM);
+        post.filtered_source = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_UPLOAD|G_TEX_SAMPLE);
+        post.filtered_group = g_bind_group(g,post.layout,[
+            post.filtered,post.filtered_source,g.linear,post.marks,post.bloom.images[0],post.grade,post.exposure]);
+    }
+    let dx: f32 = 1.0/(g.width as f32);
+    let dy: f32 = 1.0/(g.height as f32);
+    g_words(g,[G_UPLOAD,post.filtered,0,64]);
+    g_floats(g,[dx,dy,p[HDR_BLUR],0.0,dx,dy,0.0,1.0,p[HDR_ABERRATION]*dx/dy,p[HDR_ABERRATION+1],
+                g.width as f32,g.height as f32,0.0,0.0,0.0,0.0]);
+    g_words(g,[G_COPY,g.target,post.filtered_source,g.width,g.height,
+               G_BEGIN,1,g.target,0,2,0,0,0,0,0,G_SET_PIPELINE,post.pipeline,
+               G_SET_GROUP,0,post.filtered_group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
 }

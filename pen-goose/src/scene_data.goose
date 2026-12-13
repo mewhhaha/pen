@@ -89,6 +89,9 @@ fn sky_uniform(out: f32[:], packet: const f32[:]) {
     var has_sky = false;
     for v in out[0..39] { if v != 0.0 { has_sky = true; break; } }
     if !has_sky { flat_ambient(out,packet[HDR_AMBIENT..HDR_AMBIENT+3]); }
+    else { out[39] = 1.0; }
+    out[40] = 5.0;
+    out[41] = 5.0;
     out[60] = packet[HDR_PROJECTION+10];
     out[61] = packet[HDR_PROJECTION+14];
     let view = mat4_from_f32(packet,HDR_VIEW);

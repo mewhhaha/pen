@@ -159,6 +159,12 @@ extract_shader() {
 }
 extract_shader TONEMAP_SUITE_WGSL tonemap tonemap-suite
 extract_shader PACK_WGSL surface_atlas pack-tile
+awk '
+  /^const SCENE: .*"struct Scene / { emit=1; sub(/^[^"]*"/, "") }
+  emit && /^";$/ { found=1; exit }
+  emit {print}
+  END {if (!found) exit 1}
+' "$repo_root/crates/pen-render/src/volume.rs" > "$here/out/volume-scene.wgsl"
 
 if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then

@@ -567,9 +567,19 @@ Wchair `4bf3d562` fell from 90.86 mean RGB error to 1.08. Gdev `04ccbc1d`
 with `--gdev` measured 2.79 after 105 frames. All four input recordings
 were byte-identical across hosts.
 
-WebGPU scene passes. The [Linux candidates](pen-goose/QUALIFICATION.md)
+WebGPU scene passes. The Linux players at `d9e37ab`
 add sun and local shadow maps, insets, analytic fog, sky, occlusion and
 translucency. The same 640×480 comparisons measured 0.463 for Wchair and
 0.666 for Gdev gameplay. Tests read back depth across two cascades and
 a spotlight, and verify mipmapped scene color and nearest depth at 1×
-and 4× MSAA. Volumetric fog, probes and further post-processing remain open.
+and 4× MSAA.
+
+Lighting and post-processing. The [Linux candidates](pen-goose/QUALIFICATION.md)
+also pass the two-tier volume, resident probe, sky cube, transparency,
+occluded overlay and display effect tests. The same 40 checks, 150 packet
+pairs with final snapshots, Xvfb replays and Chromium tests passed. At
+640×480 the two opening screens still match exactly. Mean absolute RGB
+error was 0.312/255 for Wchair and 0.253/255 for Gdev gameplay. Respectively
+6,205 and 2,086 pixels still differed by more than five levels in one channel.
+These measurements use the NVIDIA Vulkan adapter and the same guest and Rust
+reference identities above.

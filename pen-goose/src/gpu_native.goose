@@ -51,6 +51,8 @@ extern "libwgpu_native.so" {
     fn wgpuCommandEncoderBeginRenderPass(enc: u64, desc: const WGPURenderPassDescriptor&) -> u64;
     fn wgpuCommandEncoderCopyTextureToBuffer(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyBufferInfo&, size: const WGPUExtent3D&);
     fn wgpuCommandEncoderCopyTextureToTexture(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyTextureInfo&, size: const WGPUExtent3D&);
+    fn wgpuRenderPassEncoderSetBlendConstant(pass: u64, color: const WGPUColor&);
+    fn wgpuRenderPassEncoderSetStencilReference(pass: u64, reference: u32);
     fn wgpuRenderPassEncoderSetPipeline(pass: u64, pipeline: u64);
     fn wgpuRenderPassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
     fn wgpuRenderPassEncoderSetVertexBuffer(pass: u64, idx: u32, buffer: u64, offset: u64, size: u64);
@@ -361,7 +363,11 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
     var alpha = comp;
     if mode == G_ALPHA || mode == G_TRANSLUCENT { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
     if mode == G_OPAQUE { comp.dstFactor = WGPUBlendFactor_Zero; }
-    if mode == G_OPAQUE || mode == G_TRANSLUCENT {
+    if mode == G_CONSTANT {
+        comp.srcFactor = WGPUBlendFactor_Constant;
+        comp.dstFactor = WGPUBlendFactor_OneMinusConstant;
+    }
+    if mode == G_OPAQUE || mode == G_TRANSLUCENT || mode == G_CONSTANT {
         alpha.srcFactor = WGPUBlendFactor_Zero;
         alpha.dstFactor = if mode == G_OPAQUE { WGPUBlendFactor_Zero } else { WGPUBlendFactor_One };
     }
@@ -411,6 +417,13 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
         depth.depthBias = next_word(r) as! i32;
         depth.depthBiasSlopeScale = next_float(r);
         depth.depthBiasClamp = next_float(r);
+        if depth.format == G_DEPTH_STENCIL {
+            depth.stencilFront = WGPUStencilFaceState {
+                compare: WGPUCompareFunction_Always,
+                failOp: WGPUStencilOperation_Keep, depthFailOp: WGPUStencilOperation_Keep,
+                passOp: WGPUStencilOperation_Replace };
+            depth.stencilBack = depth.stencilFront;
+        }
         desc.depthStencil = gpu_address(depth);
     }
     let colors = next_count(r,8);
@@ -541,6 +554,15 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
         wgpuRenderPassEncoderEnd(d.pass);
         wgpuRenderPassEncoderRelease(d.pass);
         d.pass = 0;
+    } else if op == G_BLEND_COLOR {
+        var color = WGPUColor {};
+        color.r = next_float(r);
+        color.g = next_float(r);
+        color.b = next_float(r);
+        color.a = next_float(r);
+        wgpuRenderPassEncoderSetBlendConstant(d.pass,color);
+    } else if op == G_STENCIL_REFERENCE {
+        wgpuRenderPassEncoderSetStencilReference(d.pass,next_word(r));
     } else if op == G_SET_PIPELINE {
         wgpuRenderPassEncoderSetPipeline(d.pass,gpu_handle(d,next_word(r),G_PIPELINE));
     } else if op == G_SET_GROUP {

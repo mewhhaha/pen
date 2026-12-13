@@ -245,3 +245,134 @@ def check_transmission(tmp, run):
                 rgb = tuple(data[i:i+3])
                 assert all(abs(a-b) <= 1 for a, b in zip(rgb, expected)), (name, samples, x, rgb, expected)
     print("[PASS] translucent materials sample nearest depth and opaque color mips at 1× and 4× MSAA")
+
+
+def check_post(tmp, run):
+    game = tmp / "post"
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["plain.json", "marked.json"], "sounds": [],
+    }))
+    (assets / "plain.json").write_text('{"shader":"mesh.wgsl"}')
+    (assets / "marked.json").write_text('{"shader":"mesh.wgsl", "aberration":true}')
+    (assets / "mesh.wgsl").write_text("""
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p.x * 0.5, p.y, p.z, 1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f {
+          return vec4f(0.75, 0.5, 0.25, 1.0);
+        }
+    """)
+    header = frame(False)[:266]
+    header[8], header[235] = 0, 0
+    header[157:159] = [0, 0]
+    header[65], header[73] = 0.05, 1
+    draw = [0, 0, *IDENTITY, *([0]*6)]
+    for samples in (1, 4):
+        header[67] = samples
+        first = [*header, *draw]
+        second = first.copy()
+        second[267] = 1
+        make_frames(game, first, second)
+        run(game, "--script", "shot=a shot=b", "--shots", str(game))
+        for shot, left, right in [("a", (0, 0, 0), (0, 0, 0)), ("b", (0, 0, 64), (191, 0, 0))]:
+            data = shot_pixels(game / f"{shot}.png")
+            for x, expected in [(60, (0, 0, 0)), (74, left), (160, (191, 128, 64)), (246, right)]:
+                i = (120*320+x)*4
+                rgb = tuple(data[i:i+3])
+                assert all(abs(a-b) <= 1 for a, b in zip(rgb, expected)), (samples, shot, x, rgb, expected)
+    # A stable interior, a blurred halo and time-varying film grain.
+    header[65], header[68], header[152] = 0, 1, 1
+    first = [*header, *draw]
+    second = first.copy()
+    second[253:257] = [0.2, 0.3, 0.1, 0.5]
+    make_frames(game, first, second)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+    assert a[(120*320+76)*4] > 4
+    i = (120*320+160)*4
+    assert all(abs(v-e) < 3 for v, e in zip(a[i:i+3], (191, 128, 64)))
+    assert b != a and b != c
+    print("[PASS] per-surface color shifts, FXAA, bloom, sharpening, grain, flare and depth outlines")
+
+
+def check_lighting_layers(tmp, run):
+    game = tmp / "layers"
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["solid.json", "glass.json", "overlay.json"], "sounds": [],
+    }))
+    for name in ("solid", "glass", "overlay"):
+        (assets / f"{name}.json").write_text(json.dumps({
+            "shader": "mesh.wgsl", "blend": name == "glass", "overlay": name == "overlay",
+        }))
+    (assets / "mesh.wgsl").write_text("""
+        @group(0) @binding(4) var sky: texture_cube<f32>;
+        @group(0) @binding(6) var sky_sampler: sampler;
+        @group(0) @binding(5) var lut: texture_2d<f32>;
+        @group(0) @binding(7) var<uniform> light: array<vec4f,28>;
+        @group(0) @binding(8) var<storage, read> probes: array<vec4f>;
+        @group(1) @binding(0) var<uniform> draw: array<vec4f,11>;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return mat4x4f(draw[0], draw[1], draw[2], draw[3]) * vec4f(p, 1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f {
+          if (draw[10].w < 0.0) {
+            let green = textureLoad(lut,vec2i(31,0),0).r;
+            let sky_color = textureSampleLevel(sky, sky_sampler, vec3f(1,0,0), 5.0).b;
+            return vec4f(probes[0].x * light[12].w, green * 0.5, sky_color, 1.0);
+          }
+          return draw[10];
+        }
+    """)
+    header = frame(False)[:266]
+    header[8], header[235] = 0, 0
+    header[157:159] = [0, 0]
+    header[30] = -1
+
+    def draw(material, z, color):
+        model = IDENTITY.copy()
+        model[14] = z
+        return [0, material, *model, 4, *color, 0]
+
+    def render(first, second):
+        make_frames(game, first, second)
+        result = run(game, "--script", "shot=a shot=b", "--shots", str(game))
+        assert "rejected=0" in result.stdout, result
+        i = (120*320+160)*4
+        return [tuple(shot_pixels(game / f"{name}.png")[i:i+3]) for name in "ab"]
+
+    header[3] = 2
+    near = draw(1, -0.2, [1, 0, 0, 0.5])
+    far = draw(1, 0.2, [0, 0, 1, 0.5])
+    for rgb in render(header+near+far, header+far+near):
+        assert all(abs(v-e) <= 1 for v, e in zip(rgb, [128, 0, 64])), rgb
+    solid = draw(0, 0, [0, 0.5, 0, 1])
+    hidden = draw(2, 0.2, [0, 0, 1, 1])
+    visible = draw(2, -0.2, [0, 0, 1, 1])
+    a, b = render(header+solid+hidden, header+visible+solid)
+    assert all(abs(v-e) <= 1 for v, e in zip(a, [0, 89, 76])) and b[:2] == (0, 0) and abs(b[2]-242) <= 1, (a, b)
+
+    header[3] = 1
+    header[74:83] = [0, 0, 0.25]*3
+    header[87] = 1
+    header[117:122] = [7, 1, 1, 1, 5]
+    probe = draw(0, 0, [0, 0, 0, -1])
+    first = header+probe+[0.375]+[0]*26+[1]
+    first[170] = 1
+    for rgb in render(first, header+probe):
+        assert all(abs(v-e) <= 1 for v, e in zip(rgb, [96, 128, 64])), rgb
+    # Perspective grid, local emitting medium, then a different grid
+    # resolution and a second color with no history crossing the change.
+    header[36:52] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1.01, -1, 0, 0, -0.101, 0]
+    header[127], header[220], header[229], header[233:235] = 2, 2, 1, [1, 1]
+    fog = [0, 0, 0, -0.5, 5, 5, 5, 1, 0, 0, 0, 2, 0, 0, 0]
+    first = header+solid+fog
+    header[233], fog[11:14] = 2, [0, 0, 2]
+    a, b = render(first, header+solid+fog)
+    assert a[0] > 45 and b[2] > 45 and a[2] == b[0] == 0 and a[1] < 125, (a, b)
+    print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")

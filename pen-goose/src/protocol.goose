@@ -274,6 +274,9 @@ struct PacketLayout {
     emitters_count: i64,
     lights_start: i64,
     lights_count: i64,
+    probes_start: i64,
+    reflections_start: i64,
+    fog_start: i64,
     instances_start: i64,
     instances_count: i64,
     instance_removals_start: i64,
@@ -318,7 +321,7 @@ fn empty_layout() -> PacketLayout {
         buses_start: 0, buses_count: 0,
         voices_start: 0, voices_count: 0,
         emitters_start: 0, emitters_count: 0,
-        lights_start: 0, lights_count: 0,
+        lights_start: 0, lights_count: 0, probes_start: 0, reflections_start: 0, fog_start: 0,
         instances_start: 0, instances_count: 0,
         instance_removals_start: 0, instance_removals_count: 0,
         bones_start: 0, bones_count: 0,
@@ -331,6 +334,43 @@ fn empty_layout() -> PacketLayout {
         redo_requested: false, exit_requested: false,
         retained_enabled: false, retained_reset: false, retained_after: 0,
     };
+}
+
+fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, end: i64) -> bool {
+    for v in p[HDR_SKY_ZENITH..HDR_SHADOW_VIEW] { if !is_finite_f32(v) { return false; } }
+    for v in p[HDR_FOG_EDGE..HDR_QUALITY_VOLUMETRICS] { if !is_finite_f32(v) { return false; } }
+    for v in p[probes..end] { if !is_finite_f32(v) { return false; } }
+    var total: i64 = 1;
+    for i in 3 {
+        let n,ok = check_count(p,HDR_PROBE_VOLUME_NX+i,MAX_PROBES);
+        if !ok { return false; }
+        total *= n;
+    }
+    if total > 0 && p[HDR_PROBE_VOLUME_SPACING] <= 0.0 { return false; }
+    if reflections != probes && total*PROBE_FLOATS != reflections-probes { return false; }
+    var at = reflections;
+    while at < fog {
+        for v in p[at+LANE_REFLECTION_PROBE_EXTENT..at+LANE_REFLECTION_PROBE_BLEND+1] {
+            if v < 0.0 { return false; }
+        }
+        if p[at+LANE_REFLECTION_PROBE_FAR] <= 0.0 { return false; }
+        at += REFLECTION_PROBE_FLOATS;
+    }
+    if p[HDR_FOG_RADIUS] < 0.0 || p[HDR_FOG_DENSITY] < 0.0 || p[HDR_FOG_EDGE] < 0.0 ||
+       p[HDR_FOG_DISTANCE] < 0.0 || p[HDR_FOG_SUN] < 0.0 || p[HDR_FOG_AMBIENT] < 0.0 ||
+       p[HDR_FOG_SKY] < 0.0 || p[HDR_FOG_SKY] > 1.0 || p[HDR_FOG_NOISE] < 0.0 ||
+       p[HDR_FOG_NOISE] > 1.0 || p[HDR_FOG_ANISOTROPY] < -1.0 || p[HDR_FOG_ANISOTROPY] > 1.0 { return false; }
+    if (p[HDR_FOG_DENSITY] > 0.0 || fog < end) &&
+       (p[HDR_FOG_HEIGHT] <= 0.0 || (p[HDR_FOG_NOISE] > 0.0 && p[HDR_FOG_NOISE_SCALE] <= 0.0)) { return false; }
+    for v in p[HDR_FOG_ALBEDO..HDR_FOG_ALBEDO+3] { if v < 0.0 { return false; } }
+    while at < end {
+        let _,ok = check_count(p,at+LANE_FOG_VOLUME_SHAPE,1);
+        if !ok || p[at+LANE_FOG_VOLUME_FALLOFF] > 1.0 { return false; }
+        for v in p[at+LANE_FOG_VOLUME_EXTENT..at+LANE_FOG_VOLUME_DENSITY] { if v <= 0.0 { return false; } }
+        for v in p[at+LANE_FOG_VOLUME_DENSITY..at+FOG_VOLUME_FLOATS] { if v < 0.0 { return false; } }
+        at += FOG_VOLUME_FLOATS;
+    }
+    return true;
 }
 
 fn valid_lighting(p: const f32[:], first: i64, lights: i64, cascades: i64) -> bool {
@@ -488,6 +528,10 @@ fn validate_render_packet(
         return lay;
     }
 
+    if !valid_environment(packet,probes_start,refl_probes_start,fog_vol_start,listener_start) {
+        err_out.append("game returned invalid sky, probes or fog");
+        return lay;
+    }
     if !valid_lighting(packet,lights_start,lights_count,cascades_count) {
         err_out.append("game returned invalid lights or shadow maps");
         return lay;
@@ -713,6 +757,9 @@ fn validate_render_packet(
     lay.emitters_count = emitters_count;
     lay.lights_start = lights_start;
     lay.lights_count = lights_count;
+    lay.probes_start = probes_start;
+    lay.reflections_start = refl_probes_start;
+    lay.fog_start = fog_vol_start;
     lay.instances_start = instances_start;
     lay.instances_count = instances_count;
     lay.instance_removals_start = inst_rem_start;

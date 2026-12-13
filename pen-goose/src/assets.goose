@@ -93,6 +93,8 @@ struct MaterialRec {
     field_source: i64 = -1,
     shadow: bool = true,
     blend: bool = false,
+    overlay: bool = false,
+    marks: u32 = 0,
     indexed: bool = false,
     scene_filter: bool = false,
     cutoff: f32 = 0.0,
@@ -386,6 +388,10 @@ fn material_values(obj: json::Node?, key: const u8[:], dest: f32[:]) {
 fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
     m.shadow = material_flag(obj,"shadow",true);
     m.blend = material_flag(obj,"blend",false);
+    m.overlay = material_flag(obj,"overlay",false);
+    if material_flag(obj,"aberration",false) { m.marks |= 1; }
+    if material_flag(obj,"decals",false) { m.marks |= 2; }
+    if material_flag(obj,"subsurface",false) { m.marks |= 4; }
     m.scene_filter = material_flag(obj,"scene_filter",false);
     m.indexed = material_flag(obj,"indexed",false);
     m.cutoff = material_num(obj,"alphaCutoff",0.0);

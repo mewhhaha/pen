@@ -5,9 +5,12 @@ import packets;
 import scene_data;
 import gpu;
 import gpu_wire;
+import gpu_volume;
+import protocol;
 
 struct OpaqueScene {
     scene_group: u32 = 0,
+    volume: GpuVolume = GpuVolume {},
     depth_view: u32 = 0,
     depth_pipeline: u32 = 0,
     depth_group: u32 = 0,
@@ -73,7 +76,7 @@ fn g_fullscreen(g: GpuFrame&, target: u32, pipeline: u32, group: u32) {
 
 fn atmosphere_enabled(p: const f32[:]) -> bool {
     return p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
-           p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0;
+           p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0 || fog_level(p) != 0;
 }
 
 fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
@@ -184,6 +187,31 @@ fn fog_uniform(data: f32[:], p: const f32[:], a: const f32[:]) {
     copy_lanes(data,124,a[52..56]);
 }
 
+fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const PacketLayout&,
+                  scene_layout: u32, light_layout: u32, source: u32, blank: u32,
+                  translucent: bool) -> bool {
+    let level = fog_level(p);
+    var rebound = false;
+    var a: f32[56] = [0.0;56];
+    atmosphere_uniform(a,p,g.width,g.height);
+    var fog: f32[128] = [0.0;128];
+    fog_uniform(fog,p,a);
+    if !translucent { fog[88] = 0.0; }
+    if level > 0 {
+        if o.volume.inject == 0 { volume_init(g,o.volume,scene_layout,light_layout); }
+        if level != o.volume.level {
+            volume_grid(g,o.volume,level,o.fog,o.atmosphere);
+            g_bind(g,o.atmosphere_group,o.atmosphere_layout,[
+                o.atmosphere,source,o.depth_view,o.ao,g.linear,o.fog,o.volume.integrated,blank,blank,blank]);
+            rebound = true;
+        }
+        volume_uniform(g,o.volume,fog,a,p,lay);
+    } else { o.volume.remembered = false; }
+    g_upload(g,o.atmosphere,0,bytes_of(a[..]));
+    g_upload(g,o.fog,0,bytes_of(fog[..]));
+    return rebound;
+}
+
 fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
     var data: f32[40] = [0.0;40];
     let proj = mat4_from_f32(p,HDR_PROJECTION);
@@ -199,14 +227,8 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
 
 fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
                   translucent: bool, p: const f32[:]) {
-    var a: f32[56] = [0.0;56];
-    atmosphere_uniform(a,p,g.width,g.height);
-    var fog: f32[128] = [0.0;128];
-    fog_uniform(fog,p,a);
-    g_upload(g,o.fog,0,bytes_of(fog[..]));
     if atmosphere_enabled(p) {
-        if a[47] > 0.0 { opaque_occlusion(g,o,p); }
-        g_upload(g,o.atmosphere,0,bytes_of(a[..]));
+        if p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
         g_fullscreen(g,o.colors[0],o.atmosphere_pipeline,o.atmosphere_group);
         if !translucent {
             g_words(g,[G_COPY,o.color,source,g.width,g.height]);

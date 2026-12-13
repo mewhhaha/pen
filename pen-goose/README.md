@@ -64,6 +64,12 @@ To compare built games, pass one or both checkout paths. The test copies each gu
 python3 pen-goose/tests/compare_games.py --rust-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
 ```
 
+## Bug reports and paused stepping
+
+A script can use `pause step=3 report=trace.penbug resume` to capture a precise boundary. A bare `report` uses the reports directory under `--data DIR` or the platform data directory. Each ustar file contains a session summary, renderer diagnostics, a quicksave and input since the checkpoint at or before the last 30 seconds. The headless host records its own diagnostics and leaves report retention to the caller.
+
+Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen run GAME --replay trace.penbug` to play its recording directly.
+
 ## Live services
 
 `run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.

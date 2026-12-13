@@ -36,6 +36,8 @@ const STEP_COMMIT: i64 = 25;
 const STEP_PAD: i64 = 26;
 const STEP_TOUCH: i64 = 27;
 const STEP_LIFT: i64 = 28;
+const STEP_REPORT: i64 = 29;
+const STEP_ADVANCE: i64 = 30;
 const DRAG_FRAMES: i64 = 8;
 
 struct ScriptStep {
@@ -64,11 +66,14 @@ root struct ScriptRunner {
     gamepad: ScriptPad = ScriptPad {},
     touches: TouchState = TouchState {},
     paused: bool = false,
+    advancing: bool = false,
     quit_hit: bool = false,
     // Per-frame side actions produced by script_tick
     shot_name: u8[>..] = [],
     has_shot: bool = false,
     save_path: u8[>..] = [],
+    has_report: bool = false,
+    report_path: u8[>..] = [],
     has_save: bool = false,
     load_path: u8[>..] = [],
     has_load: bool = false,
@@ -182,6 +187,22 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
         return true;
     }
 
+    if tok == "step" || (tok.len >= 5 && tok[0..5] == "step=") {
+        var count: i64 = 1;
+        if tok.len > 5 {
+            let n, ok = parse_i64_simple(tok[5..]);
+            if !ok || n < 0 || n > 4294967295 { err_out.append("invalid step count"); return false; }
+            count = n;
+        }
+        sc.steps.push(ScriptStep { kind: STEP_ADVANCE, text_span: StrSpan { start: 0, len: 0 },
+            a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: count });
+        return true;
+    }
+    if tok == "report" || (tok.len >= 7 && tok[0..7] == "report=") {
+        let sp = sc_push_str(sc, tok[if tok.len == 6 { 6 } else { 7 }..]);
+        sc.steps.push(ScriptStep { kind: STEP_REPORT, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        return true;
+    }
     var eq: i64 = -1;
     for i in tok.len {
         if tok[i] == '=' { eq = i; break; }
@@ -434,6 +455,9 @@ fn script_done(sc: const ScriptRunner&) -> bool {
 fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.has_shot = false;
     sc.shot_name.clear();
+    sc.advancing = false;
+    sc.has_report = false;
+    sc.report_path.clear();
     sc.has_save = false;
     sc.save_path.clear();
     sc.has_load = false;
@@ -462,7 +486,11 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         sc.pos += 1;
         return;
     }
-    if step.kind == STEP_WAIT {
+    if step.kind == STEP_WAIT || step.kind == STEP_ADVANCE {
+        if step.kind == STEP_ADVANCE {
+            sc.paused = true;
+            sc.advancing = step.count > 0;
+        }
         if step.count <= 0 {
             sc.pos += 1;
             sc.sub_frame = 0;
@@ -585,6 +613,12 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     if step.kind == STEP_SHOT {
         sc.has_shot = true;
         sc.shot_name.append(sc_str(sc, step.text_span));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_REPORT {
+        sc.has_report = true;
+        sc.report_path.append(sc_str(sc, step.text_span));
         sc.pos += 1;
         return;
     }

@@ -15,6 +15,7 @@ import guest;
 import assets;
 import script;
 import recording;
+import bugreport;
 import png;
 import render;
 import gltf;
@@ -67,6 +68,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 
 root struct RunOpts {
     game_dir: u8[>..] = [],
+    data_dir: u8[>..] = [],
     mod_path: u8[>..] = [],
     script_text: u8[>..] = [],
     script_file: u8[>..] = [],
@@ -256,7 +258,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
             return 1;
         }
-        if !rec_decode(rraw, history, err) {
+        if !read_replay(rraw, history, err) {
             write_stderr("error: "); write_stderr(err); write_stderr("\n");
             return 1;
         }
@@ -401,7 +403,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 sc.paused = true;
             }
 
-            if sc.has_save {
+            if sc.has_save || sc.has_report {
                 var state: f32[>..] = [];
                 if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, state) {
                     write_stderr("error: save snapshot failed\n");
@@ -410,7 +412,26 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 session_accept(sess);
                 var bytes: u8[>..] = [];
                 encode_save_file(sess.schema, state, bytes);
-                if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
+                if sc.has_report {
+                    var path: u8[>..] = [];
+                    if sc.report_path.len > 0 {
+                        path.append(sc.report_path);
+                    } else {
+                        if opts.data_dir.len > 0 { path.append(opts.data_dir); }
+                        else {
+                            if !env("XDG_DATA_HOME", path) || path.len == 0 {
+                                if !env("HOME", path) { path.append("."); }
+                                path.append("/.local/share");
+                            }
+                            path.append("/pen");
+                        }
+                        format(path, "/reports/report-", time_ns(), ".penbug");
+                    }
+                    if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, last_hash) {
+                        write_stderr("error: could not write bug report\n"); return 1;
+                    }
+                    print("bug report written to ", path);
+                } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
             }
 
             if sc.has_load {
@@ -432,7 +453,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 timeline_push_moment(tl, at, state);
             }
 
-            if !sc.paused {
+            if !sc.paused || sc.advancing {
                 // Map live actions & deliver queued canonical service answers
                 actions_map_events(svcs, events);
                 services_take_answers(svcs, events);
@@ -459,7 +480,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             }
         }
 
-        if !sc.paused {
+        if !sc.paused || sc.advancing {
             if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
                 write_stderr("error: frame "); write_stderr(sess.err); write_stderr("\n");
                 return 1;
@@ -943,7 +964,7 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
     }
     var rec = RecordingData {};
     var err: u8[>..] = [];
-    if !rec_decode(rraw, rec, err) {
+    if !read_replay(rraw, rec, err) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }

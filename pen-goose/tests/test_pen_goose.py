@@ -9,6 +9,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import tarfile
+from pathlib import Path
 from services import check_services
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -352,6 +354,30 @@ def main():
         rtg = run([PEN_GOOSE, "test-guest", twasm])
         assert "2 passed, 0 failed" in rtg.stdout
         print("[PASS] test-guest (squid:tests Check + Trap)")
+
+        # A report captures state before its tick, including steps while paused.
+        report = Path(tmp) / "reports" / "test.penbug"
+        saved = Path(tmp) / "before.save"
+        run([PEN_GOOSE, "run", bundle_dir, "--script",
+             f"wait=5 pause step=3 wait=4 step save={saved} report={report}"])
+        unpacked = Path(tmp) / "unpacked"
+        result = run([PEN_GOOSE, "report", str(report), "--out", str(unpacked)])
+        assert "its recording: 9 frames" in result.stdout
+        assert (unpacked / "state.bin").read_bytes() == saved.read_bytes()
+        with tarfile.open(report, "r:") as archive:
+            assert archive.getnames() == ["report.txt", "log.txt", "recording.penrec", "state.bin"]
+            assert archive.extractfile("recording.penrec").read() == (unpacked / "recording.penrec").read_bytes()
+        replay = run([PEN_GOOSE, "run", bundle_dir, "--replay", str(report)])
+        assert "frames=9 " in replay.stdout
+        assert next(x for x in replay.stdout.split() if x.startswith("fnv1a=")) in (unpacked / "log.txt").read_text()
+        if find_rust_pen():
+            assert "9 frames" in run([find_rust_pen(), "report", str(report)]).stdout
+        damaged = bytearray(report.read_bytes())
+        damaged[124] ^= 1
+        report.write_bytes(damaged)
+        assert run([PEN_GOOSE, "report", str(report)], check=False).returncode
+        assert run([PEN_GOOSE, "run", bundle_dir, "--replay", str(report)], check=False).returncode
+        print("[PASS] paused stepping, ustar report, snapshot extraction and embedded replay")
 
         # 12. Packets + optional bit-exact parity against Rust pen (including native.snapshot)
         gp_dir = os.path.join(tmp, "packets-goose")

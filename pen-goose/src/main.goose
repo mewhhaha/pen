@@ -8,6 +8,7 @@ import assets;
 import gltf;
 import codegen;
 import commands;
+import bugreport;
 
 const PEN_GOOSE_VERSION: const u8[:] = "pen-goose 0.1.8 (Goose + wtime-aot)";
 
@@ -19,6 +20,7 @@ fn print_usage() {
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
     print("  bench [OPTIONS]               Benchmark guest frame time without rendering");
     print("  packets DIR [OPTIONS]         Dump per-frame input/output .f32 packets and hashes");
+    print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");
     print("  inspect FILE                  Inspect .wasm, .penrec, GDEVSAVE, or .f32 packet");
     print("  test-guest FILE [FILE...]     Run squid:tests entries inside guest Wasm module(s)");
     print("  test-squid FILE [FILE...]     Alias for test-guest");
@@ -37,6 +39,7 @@ fn print_usage() {
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
+    print("  --data DIR                    Directory for reports created by the report step");
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --shot FILE.png               Capture final frame PNG to FILE.png");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
@@ -95,7 +98,7 @@ fn cli_main() -> i64 {
         return 0;
     }
     if str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
-       str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
+       str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
         cmd.append(cur);
@@ -140,6 +143,13 @@ fn cli_main() -> i64 {
             if i + 1 >= argc { write_stderr("error: missing value for --game/--project\n"); return 2; }
             opts.game_dir.clear();
             arg(i + 1, opts.game_dir);
+            i += 2;
+            continue;
+        }
+        if str_eq(cur, "--data") {
+            if i + 1 >= argc { write_stderr("error: missing value for --data\n"); return 2; }
+            opts.data_dir.clear();
+            arg(i + 1, opts.data_dir);
             i += 2;
             continue;
         }
@@ -275,6 +285,11 @@ fn cli_main() -> i64 {
             opts.packets_dir.append(out_path);
         }
         return cmd_packets(opts);
+    }
+    if str_eq(cmd, "report") {
+        if pos_args.len != 1 { write_stderr("error: report requires FILE\n"); return 2; }
+        let sp = pos_args[0];
+        return cmd_report(pos_pool[sp.start..sp.start+sp.len], out_path);
     }
     if str_eq(cmd, "inspect") {
         if pos_args.len == 0 { write_stderr("error: inspect requires FILE\n"); return 2; }

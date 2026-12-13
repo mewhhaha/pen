@@ -5,6 +5,7 @@ import json;
 import math_ext;
 import protocol;
 import assets;
+import noise;
 
 // =========================================================================
 // Helper: ASCII / case / string utilities
@@ -820,6 +821,9 @@ fn services_answer_one(
     if req.service == SERVICE_STEAM || req.service == SERVICE_CLIPBOARD ||
        req.service == SERVICE_URL || req.service == SERVICE_REPORTS {
         status = SVC_STATUS_UNAVAILABLE;
+    } else if req.service == SERVICE_NOISE {
+        status = noise_answer(req, vals, ans_vals);
+        val = ans_vals.len as f32;
     } else if req.service == SERVICE_PLATFORM {
         if req.operation == PLATFORM_OP_OS {
             status = SVC_STATUS_OK;

@@ -34,6 +34,7 @@ It produces:
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
 | `services.goose` | Live platform queries, action bindings and capture, session preferences, locale tables, captions and recorded answers |
+| `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
 | `protocol.goose` | Exact `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
 | `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |

@@ -121,3 +121,25 @@ def check_services(pen, tmp):
     run, frames = simulate(pen, game, [requests[0], (2, 16, 0, zeros, [])])
     assert "rejected=2" in run.stdout and not frames[1], (run.stdout, frames)
     print("[PASS] invalid service section rejected before dispatch")
+
+    # The Rust and browser hosts share this exact digest in
+    # crates/pen-runtime/src/simulation/conformance.rs.
+    noise = [
+        (1, 9, 0, [17, 17, 2024, 5], [0.08, 2.5, 2, 0.5, 0, -8, -8, 1]),
+        (2, 9, 1, [0, 0, 99, 7],
+         [0.03, 10, 2.1, 0.45, 1, 0, 0, -3.25, 7.5, 12345.678, -98765.4, 0.5, 0.25, -1000, 1000]),
+    ]
+    _, frames = simulate(pen, game, noise)
+    words = bytearray()
+    for kind, a, b, c, d in frames[1]:
+        if kind == 13:
+            words.extend(struct.pack("<IIIfI", 0, int(b), int(a), c, int(d)))
+        elif kind == 14:
+            words.extend(struct.pack("<IIfff", 1, int(a), b, c, d))
+    digest = fnv(words)
+    assert digest == 0x25b29823ddf7d625, (hex(digest), frames[1][:4])
+    _, frames = simulate(pen, game, [(3, 9, 0, [200, 200, 5, 1], noise[0][4]),
+                                    (4, 9, 1, [0, 0, 5, 1], noise[1][4][:-1]),
+                                    (5, 9, 3, zeros, [])])
+    assert frames[1] == [(13, 2, 3, 0, 0), (13, 2, 4, 0, 0), (13, 3, 5, 0, 0)]
+    print(f"[PASS] noise service matches native/browser digest {digest:#018x}")

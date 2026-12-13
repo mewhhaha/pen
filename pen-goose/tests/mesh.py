@@ -1218,3 +1218,68 @@ def check_indirect(tmp, run):
     assert sample("wide", 40) in ((127, 191, 0), (128, 191, 0)), sample("wide", 40)
     assert sample("wide", 120)[0] > 180, sample("wide", 120)
     print("[PASS] diffuse probe lighting, exposure cuts, disable and automatic near/far grids")
+
+
+def ray_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text("""
+        @group(1) @binding(0) var<uniform> model: mat4x4f;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return model * vec4f(p,1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f {
+          return vec4f(0.35,0.35,0.35,1.0);
+        }
+    """)
+    mesh = json.loads((assets / "quad.mesh.json").read_text())
+    mesh["normals"] = [0, 0, -1]*4
+    (assets / "quad.mesh.json").write_text(json.dumps(mesh))
+    a = scene_packet(picture, samples)
+    a[3] = 2
+    a[59:65] = [-1, 0, 1, 1, 1, 1]
+    a[74:80] = [0.06, 0.1, 0.8]*2
+    block = IDENTITY.copy()
+    block[0], block[5], block[12], block[14] = 0.2, 0.55, 0.35, -0.3
+    a += [0, 0, *block, *([0]*6)]
+    b = a.copy()
+    b[260] = 1
+    c = a.copy()
+    c[260] = 2
+    make_frames(game, a, b, c, startup=b, save_clock=True)
+    return a, b, c
+
+
+def check_rays(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"traced-{samples}"
+        plain, shadows, bounce = ray_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game)
+        a, b, c, d = [shot_pixels(game / (name+".png")) for name in "abcd"]
+
+        # An offset occluder casts its shadow onto the centre of the quad.
+        # Tier two adds the blue sky bounce. The filter accumulates across
+        # intervening ticks even when no images are requested.
+        center = (120*320+160)*4
+        assert a[center] == 89 and b[center] == 22
+        assert b[center+2] == b[center] and c[center+2] > c[center]
+        assert c != d and d[center+2] > d[center]
+        assert b[(120*320+40)*4] == 89
+
+        # A rewind must reconstruct exactly the same history and sample
+        # sequence as an uninterrupted 14-frame run.
+        run(game, "--script", "wait=16 rewind=8 resume wait=5", "--shot", game / "back.png",
+            "--record-input", game / "trace.penrec")
+        run(game, "--replay", game / "trace.penrec", "--shot", game / "again.png")
+        assert shot_pixels(game / "back.png") == d == shot_pixels(game / "again.png")
+
+        # Switching to DDGI exercises secondary hits reading packed probe
+        # lighting. The ambient visibility pass also comes from the tracer.
+        combined = bounce.copy()
+        combined[71] = combined[261] = 1
+        make_frames(game, bounce, combined, plain, startup=bounce, save_clock=True)
+        run(game, "--script", "shot=one shot=both shot=off", "--shots", game)
+        both = shot_pixels(game / "both.png")
+        assert both != shot_pixels(game / "one.png") and both[center] < 30
+        assert shot_pixels(game / "off.png") == a
+    print("[PASS] ray-traced shadows, ambient visibility and sky bounce, probe switch, rewind and replay")

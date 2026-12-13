@@ -235,12 +235,13 @@ fn fog_uniform(data: f32[:], p: const f32[:], a: const f32[:]) {
 
 fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const PacketLayout&,
                   scene_layout: u32, light_layout: u32, source: u32, blank: u32,
-                  translucent: bool) -> bool {
+                  translucent: bool, traced: bool) -> bool {
     if p[HDR_QUALITY_SSGI] > 0.0 { prepare_bounce(g,o,p,source); }
     let level = fog_level(p);
     var rebound = false;
     var a: f32[56] = [0.0;56];
     atmosphere_uniform(a,p,g.scene_w,g.scene_h);
+    if traced { a[47] = 0.0; }
     var fog: f32[128] = [0.0;128];
     fog_uniform(fog,p,a);
     if !translucent { fog[88] = 0.0; }
@@ -286,12 +287,12 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
 }
 
 fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
-                  translucent: bool, p: const f32[:]) {
+                  translucent: bool, p: const f32[:], traced: bool) {
     if opaque_enabled(p) {
         let bounce = p[HDR_QUALITY_SSGI] > 0.0;
         if atmosphere_enabled(p) {
             if p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 && p[HDR_CLOUDS_COVER] > 0.001 { cloud_march(g,o.sky); }
-            if p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
+            if !traced && p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
             g_fullscreen(g,if bounce { o.misted } else { o.colors[0] },o.atmosphere_pipeline,o.atmosphere_group);
         }
         if bounce { g_fullscreen(g,o.colors[0],o.bounce_pipeline,o.bounce_group); }
@@ -305,7 +306,11 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
                    G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
     } else {
         g_words(g,[G_COPY,source,o.color,g.scene_w,g.scene_h,0,0]);
+        if traced && resolve != 0 {
+            g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,o.backdrop_pipeline,
+                       G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
+        }
     }
-    g_fullscreen(g,o.nearest,o.depth_pipeline,o.depth_group);
+    if !traced { g_fullscreen(g,o.nearest,o.depth_pipeline,o.depth_group); }
     for i in 1..o.levels { g_fullscreen(g,o.colors[i],o.mip_pipeline,o.groups[i]); }
 }

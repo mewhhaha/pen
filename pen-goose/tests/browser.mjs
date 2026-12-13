@@ -41,7 +41,7 @@ try {
         return begin.apply(this, args);
       };
     }
-    if (['webgpu', 'animation', 'particles', 'indirect'].includes(mode)) {
+    if (['webgpu', 'animation', 'particles', 'indirect', 'rays'].includes(mode)) {
       const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
       GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
         window.dispatches++;
@@ -64,7 +64,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -76,7 +76,7 @@ try {
   if (mode === 'temporal') assert.ok(await page.evaluate(() => window.layers >= 2), 'missing temporal history');
   if (mode === 'weighted') assert.ok(await page.evaluate(() => window.layers > 0), 'no weighted pass');
   if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');
-  if (['webgpu', 'animation', 'particles', 'indirect'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
+  if (['webgpu', 'animation', 'particles', 'indirect', 'rays'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);
@@ -94,7 +94,7 @@ try {
   }
   // SwiftShader and Vulkan round interpolated UVs differently at half levels.
   const tolerance = ['solids', 'indirect'].includes(mode) ? 1 : 0;
-  const difference = await page.evaluate(async ([reference, tolerance, particles]) => {
+  const difference = await page.evaluate(async ([reference, tolerance, measure]) => {
     async function pixels(src) {
       const img = new Image();
       img.src = src;
@@ -106,9 +106,8 @@ try {
     const a = await pixels(window.frame);
     const b = await pixels(reference);
     if (a.length !== b.length) throw Error('different framebuffer dimensions');
-    if (particles) {
-      // A subpixel change in a trail edge can change coverage by one of
-      // four samples. Bound the total error as well as each channel.
+    if (measure) {
+      // Bound the total error as well as individual channels.
       let peak = 0, sum = 0;
       for (let i = 0; i < a.length; i++) {
         if (i % 4 === 3) continue;
@@ -119,8 +118,12 @@ try {
       return {peak, mean: sum / (a.length * 0.75)};
     }
     return a.findIndex((v,i) => i % 4 !== 3 && Math.abs(v - b[i]) > tolerance);
-  }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance, mode === 'particles']);
-  if (mode === 'particles') {
+  }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance, ['particles', 'rays'].includes(mode)]);
+  if (mode === 'rays') {
+    // GPU arithmetic changes the random directions sampled at a shadow edge.
+    assert.ok(difference.peak <= 18 && difference.mean < 0.06, JSON.stringify(difference));
+    console.log('[PASS] browser ray shadows vs native Goose RGB', difference);
+  } else if (mode === 'particles') {
     assert.ok(difference.peak <= 64 && difference.mean < 0.08, JSON.stringify(difference));
     console.log('[PASS] browser particles vs native Goose RGB', difference);
   } else {

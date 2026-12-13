@@ -409,7 +409,9 @@ fn grid_update(g: GpuFrame&, d: const IndirectLight&, grid: ProbeGrid&, pool: co
     let h: u32 = if work == 0 { rows } else { 1 };
     g_upload(g,grid.uniform,0,bytes_of(data[..]));
     let visibility = cursor+(probes as i64)*100;
-    g_words(g,[G_UPLOAD,grid.pack,0,32,index as u32,cascades as u32,cursor as u32,visibility as u32,0x3f800000,0,0,0]);
+    let trace = p[HDR_QUALITY_RAY_TRACING] > 0.0;
+    let entries = if trace { probes*162 } else { probes };
+    g_words(g,[G_UPLOAD,grid.pack,0,32,index as u32,cascades as u32,cursor as u32,visibility as u32,0x3f800000,if trace { 0x3f800000 } else { 0 },0,0]);
     g_bind(g,grid.trace,d.trace_layout,[grid.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
                                         grid.light,grid.distance,g.linear,grid.hits,d.lights,grid.offsets]);
     let y = 32+(index as u32)*112;
@@ -419,7 +421,7 @@ fn grid_update(g: GpuFrame&, d: const IndirectLight&, grid: ProbeGrid&, pool: co
                G_DISPATCH,d.border_light,1,grid.border_light,(columns*10+7)/8,(rows*10+7)/8,1,
                G_DISPATCH,d.border_distance,1,grid.border_distance,(columns*18+7)/8,(rows*18+7)/8,1,
                G_DISPATCH,d.relocate,1,grid.relocate,x,h,1,
-               G_DISPATCH,d.publish,1,grid.publish,(probes+63)/64,1,1,
+               G_DISPATCH,d.publish,1,grid.publish,(entries+63)/64,1,1,
                G_COPY,grid.light,table,columns*10,rows*10,0,y,
                G_COPY,grid.distance,table,columns*18,rows*18,0,y+40]);
     grid.frame += 1;

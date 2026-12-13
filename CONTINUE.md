@@ -957,3 +957,13 @@ Chromium and Vulkan agreed within one level on frame two. Splitting
 the GTEX scratch arrays restored Gdev loading. The two 1024² recipes
 matched Rust over all 8,388,606 decoded bytes. Next compare traced
 shadows and reflections on Showcase and Citadel.
+
+Ray lighting tiers 1 and 2. CLI
+`56625718df23ac4cc20cec0a02fbe52be43cb2538163e22c3ff3d1b82677ef41`.
+Fixed packet, 26 frames. Mean absolute RGB errors fell from 1.134 to
+0.250 on Showcase and 1.715 to 0.292 on Citadel. Six native 1× and 4×
+captures matched Rust exactly after matching the observed warmup draw
+count. Browser shadows averaged 0.0043 levels of error vs Vulkan. The
+session suite passed with extra time for the external plugin codegen.
+Both guest modes matched Rust's 130 packet pairs and both snapshots.
+Replay and rewind restored lighting exactly in the test fixture.

@@ -237,18 +237,42 @@ fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, 
     return true;
 }
 
-fn ray_shade(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, params: const f32[:]) -> bool {
-    var pbr = false;
-    var builtin = false;
-    if mat.shader_id >= 0 {
-        let sp = assets.dependencies[mat.shader_id];
-        let path = assets.dependency_names[sp.start..sp.start+sp.len];
-        var start: i64 = 0;
-        for c,i in path { if c == 47 { start = i+1; } }
-        let name = path[start..];
-        pbr = name == "pbr.wgsl" || name == "lit.wgsl" || name == "standard.wgsl";
-        builtin = pbr || name == "scene.wgsl" || name == "flat.wgsl";
+fn ray_material_shader(assets: const AssetStore&, mat: const MaterialRec&) -> const u8[:] {
+    if mat.shader_id < 0 { return ""; }
+    let sp = assets.dependencies[mat.shader_id];
+    let path = assets.dependency_names[sp.start..sp.start+sp.len];
+    var start: i64 = 0;
+    for c,i in path { if c == 47 { start = i+1; } }
+    return path[start..];
+}
+
+fn ray_pbr(name: const u8[:]) -> bool {
+    return name == "pbr.wgsl" || name == "lit.wgsl" || name == "standard.wgsl";
+}
+
+fn ray_surface(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, params: const f32[:]) {
+    let pbr = mat.lit && ray_pbr(ray_material_shader(assets,mat));
+    let rgb = [mat.r as! f32,mat.g as! f32,mat.b as! f32];
+    for k in 3 {
+        let channel = if mat.bounce[0] >= 0.0 { mat.bounce[k] } else { rgb[k] };
+        out[k] = min(10.0,max(0.0,channel));
     }
+    out[3] = if mat.lit { 0.0 } else { -1.0 };
+    out[4] = if mat.lit { 0.85 } else { 0.99 };
+    if pbr {
+        out[3] = min(1.0,max(0.0,params[0]));
+        let base = if params[1] > 0.0 { params[1] } else { mat.parameters[1] };
+        out[4] = if base > 0.0 { min(1.0,max(0.04,base)) } else { 0.5 };
+        out[6] = 1.0;
+    }
+    out[5] = if mat.lit && mat.surface[0] > 0.0 { min(0.35,max(0.04,mat.surface[1])) } else { 1.0 };
+    out[4] = min(out[4],out[5]);
+}
+
+fn ray_shade(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, params: const f32[:]) -> bool {
+    let name = ray_material_shader(assets,mat);
+    let pbr = ray_pbr(name);
+    let builtin = pbr || name == "scene.wgsl" || name == "flat.wgsl";
     let emissive = mat.surface[19] > 1.0 || (!mat.lit && builtin);
     if !mat.raytrace || (!mat.shadow && !emissive) { return false; }
     let rgb = [mat.r as! f32,mat.g as! f32,mat.b as! f32];

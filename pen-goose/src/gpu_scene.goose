@@ -34,6 +34,7 @@ import gpu_oit;
 import gpu_temporal;
 import gpu_draw;
 import gpu_velocity;
+import gpu_ray;
 import gpu_skin;
 import gpu_morph;
 import scene_lights;
@@ -126,6 +127,7 @@ root struct GpuScene {
     morphs: MorphPass = MorphPass {},
     skin: PaletteFrames = PaletteFrames {},
     next_source: i64 = 0,
+    tracing: RayLighting = RayLighting {},
     velocity: VelocityPass = VelocityPass {},
     palettes: SkinSlot[>..] = [],
     meshes: MeshBuffers[>..] = [],
@@ -231,6 +233,7 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
         }
     }
     s.temporal = keep;
+    s.tracing = RayLighting {};
     s.velocity = VelocityPass {};
     for &slot in s.palettes { slot.motion = 0; }
     s.post = GpuPost { exposure: exposure };
@@ -390,6 +393,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 // picture requested after many small patches to different rows.
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
     s.elapsed += dt;
+    if p[HDR_QUALITY_RAY_TRACING] == 0.0 { s.tracing.remembered = false; }
     if p[HDR_QUALITY_DDGI] == 0.0 {
         for &grid in s.indirect.grids { grid.rays = 0; }
     }
@@ -506,6 +510,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.draws_capacity = 0;
     s.morphs = MorphPass {};
     s.skin = PaletteFrames {};
+    s.tracing = RayLighting {};
     s.velocity = VelocityPass {};
     s.palettes.clear();
     s.meshes.clear();
@@ -522,9 +527,15 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     mesh_forget(s);
 }
 
-fn mesh_forget(s: GpuScene&) {
+fn mesh_cut(s: GpuScene&) {
+    s.post.meter.reset = true;
     temporal_cut(s.temporal);
+    s.tracing.remembered = false;
     for &grid in s.indirect.grids { grid.rays = 0; }
+}
+
+fn mesh_forget(s: GpuScene&) {
+    mesh_cut(s);
     s.reflections.memory = ProbeMemory {};
     s.reflections.planned = 0;
     s.elapsed = 0.0;
@@ -931,13 +942,13 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         screen = s.contact.array;
     } else { s.temporal.contacts = 0; }
     g.sized = true;
-    if (s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
+    if (s.tracing.active || s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
         lay.decals_count > 0 || lay.pbr_decals_count > 0) && s.opaque.color == 0 {
         opaque_init(g,s.opaque,s.depth,s.samples,s.color,s.empty_volume,s.clear);
         changed = true;
     }
     if s.opaque.color != 0 {
-        if opaque_prepare(g,s.opaque,p,lay,s.scene_layout,s.lights_layout,s.color,s.clear,s.translucent) { changed = true; }
+        if opaque_prepare(g,s.opaque,p,lay,s.scene_layout,s.lights_layout,s.color,s.clear,s.translucent,s.tracing.active) { changed = true; }
     }
     g.sized = false;
     if changed {
@@ -955,7 +966,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     }
 }
 
-fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const DecalBatch[:], trails: const TrailDraw[:]) {
+fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&, decals: const DecalBatch[:], trails: const TrailDraw[:]) {
     let color = if s.samples > 1 { s.multisample } else { s.color };
     let resolve: u32 = if s.samples > 1 { s.color } else { 0 };
     g_words(g,[G_BEGIN,1,color,resolve,2]);
@@ -971,8 +982,13 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
             outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
             decal_pass(g,decals,color,resolve,s.depth);
+            if s.tracing.active {
+                g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
+                ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
+                          s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color,s.samples);
+            }
             if s.translucent || opaque_enabled(p) {
-                opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p);
+                opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p,s.tracing.active);
             }
             if !s.translucent { return; }
             if !s.oit.active { continue; }
@@ -1085,9 +1101,13 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
         var live_probes = false;
         var edits: RayBox[>..] = [];
-        if p[HDR_QUALITY_DDGI] > 0.0 && !g.loading_assets {
-            live_probes = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],s.uniforms);
+        s.tracing.active = false;
+        if (p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0) && !g.loading_assets {
+            let ready = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],s.uniforms);
+            live_probes = ready && p[HDR_QUALITY_DDGI] > 0.0;
+            s.tracing.active = ready && p[HDR_QUALITY_RAY_TRACING] > 0.0;
         }
+        if !s.tracing.active { s.tracing.remembered = false; }
         var trails: TrailDraw[>..] = [];
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         if trails.len > 0 {
@@ -1113,7 +1133,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         }
         shadow_passes(g,s,p,lay);
         mesh_reflections(g,s,p,scene,sky);
-        screen_light(sky,s.temporal,p,s.post.effects.frame);
+        if !s.tracing.active || p[HDR_QUALITY_RAY_TRACING] < 2.0 {
+            screen_light(sky,s.temporal,p,s.post.effects.frame);
+        }
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
         g.sized = true;
@@ -1126,14 +1148,14 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
             let mist = if s.opaque.volume.level > 0 { s.opaque.volume.integrated } else { s.empty_volume };
             particle_bind(g,s.particles,trails,s.opaque.nearest,mist,s.opaque.fog);
         }
-        mesh_pass(g,s,p,batches,trails);
+        if s.tracing.active || needs_history(p) {
+            velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
+                          s.meshes,s.uniforms,s.palettes,assets,s.tracing.active);
+        }
+        mesh_pass(g,s,p,lay,batches,trails);
         if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
             let opaque: u32 = if s.translucent { s.opaque.color } else { 0 };
-            if needs_history(p) {
-                velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
-                              s.meshes,s.uniforms,s.palettes);
-            }
             temporal_finish(g,s.temporal,p,s.samples,s.color,s.depth,s.temporal.motion_map,opaque,s.post.exposure,s.resolved);
         }
         s.temporal.previous = s.temporal.current;

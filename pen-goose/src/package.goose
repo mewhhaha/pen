@@ -57,12 +57,12 @@ fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
     return true;
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool) -> bool {
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, checkout: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
     var err: u8[>..] = [];
-    if !resolve_game_paths(dir,wasm,assets_dir,scene,err) { return package_error(err); }
+    if !resolve_game_paths(dir,wasm,assets_dir,scene,err,checkout) { return package_error(err); }
     var catalog = Catalog {};
     if !read_catalog_file(str(assets_dir,"/catalog.json"),catalog,err) { return package_error(err); }
     var exe: u8[>..] = [];
@@ -80,7 +80,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool)
 
     let base = path_dir(assets_dir);
     let meta = str(dir,"/game.json");
-    if file_exists(meta) {
+    if !checkout && file_exists(meta) {
         if !package_file(out,meta,"game/game.json",false) { return false; }
     } else {
         var manifest: u8[>..] = [];

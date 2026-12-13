@@ -9,10 +9,10 @@ pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   case "${1:-}" in
     compile) ;;
-    test-guest|test-squid)
+    test-guest|test-squid|run|build|bench|packets|test|diverge|-*)
       project=0
       for arg in "$@"; do
-        if [[ $arg == --project || $arg == --game ]]; then project=1; fi
+        if [[ $arg == --project || ( $arg == --game && ( $1 == test-guest || $1 == test-squid ) ) ]]; then project=1; fi
       done
       if [[ $project == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
     *) exec "${pen[@]}" "$@" ;;
@@ -24,7 +24,7 @@ run_cli() {
   pid=$HOST_PID
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   field() { IFS= read -r -d '' "$1" <&3; }
-  if field cwd && field seconds && field count; then
+  if field cwd && [[ -n $cwd ]] && field seconds && field count; then
     [[ $cwd == /* && $seconds =~ ^[0-9]+$ && $count =~ ^[0-9]+$ ]] || exit 1
     argv=()
     for ((i=0;i<count;i++)); do field value; argv+=("$value"); done
@@ -75,6 +75,8 @@ run_cli() {
     echo begin >&6
     exec 5>&- 6>&-
   fi
+  # After closing the compiler, the host may run a game or package it.
+  cat <&3
   exec 3<&- 4>&-
   wait "$pid"
 }

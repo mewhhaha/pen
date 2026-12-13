@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import tarfile
 
 
 def check_plugins(pen, tmp):
@@ -100,9 +101,34 @@ def check_compiler(pen, tmp, game):
     invoke(failure="custom.wasm")
     plugin.rename(project / "custom.wasm")
     invoke()
+    # Explicit project commands must use the new module, even with an old
+    # published bundle in the same directory. Exercise ordinary stdout after
+    # a compiler that never starts a process.
+    output.unlink()
+    stale = project / "game.wasm"
+    stale.write_bytes(b"stale")
+    launch = [pen, "run", "--project", project, "--frames", "1", "--data", project / "data"]
+    result = subprocess.run(launch, text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0 and result.stdout.startswith("frames=1 "), result
+    assert output.read_bytes() == expected
+    output.unlink()
+    package = project / "fresh.tar"
+    subprocess.run([pen, "build", "--project", project, "--out", package],
+                   check=True, timeout=15)
+    with tarfile.open(package) as archive:
+        assert archive.extractfile("game/game.wasm").read() == expected
+    assert stale.read_bytes() == b"stale"
+    stale.unlink()
+
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")
-    assert output.read_bytes() == expected
+    result = subprocess.run(launch, text=True, capture_output=True, timeout=15)
+    assert result.returncode != 0 and "missing Pen guest ABI" in result.stderr, result
+    assert not result.stdout and output.read_bytes() == expected
+    launch[2] = "--game"
+    result = subprocess.run(launch, text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0 and result.stdout.startswith("frames=1 "), result
+    print("[PASS] project compilation before launch and packaging, stale bundle and failed builds")
 
     modes = [()]
     if Path(pen).resolve().with_name("test-aot").is_file():

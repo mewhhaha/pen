@@ -471,7 +471,11 @@ candidate (`f25a42ae`) the filtered debris run took 3.12 s including build,
 against 1.59 s in Rust and an interpreter timeout after 155 s. A full
 Gdev run on that candidate hit the default cumulative output budget at
 module 76. The new launcher uses 4 GiB for staging and times plugin calls
-individually.
+individually. The full AOT rerun passed all 1,461 Gdev cases in 229
+modules. Names and counts, including seven compiler rejection reasons,
+matched Rust Pen `35a95eee` across two runs (122 modules plus 107 after
+an outer timeout). Wchair also matched by name. The compiler session IDs
+started with `eb95f4fa` for Gdev and `31e3ec4d` for Wchair.
 
 Locale checkpoint. CLI
 `6d149340f1695957752b500cb967f91bc394b5094129ba096f90c7d722c45761`
@@ -483,3 +487,10 @@ the bidi algorithm. AOT player
 passed Xvfb pixel and replay checks. Browser
 `faac1d229ff1a7a533607fede2502143490da9c27da4ba87f53805ebe52cdff1`
 passed keyboard, audio and a regional translation lookup in Chromium.
+
+Checkout commands. CLI
+`7f38325565bb99394c0c3683e2990d0317fe5b7f471861911916d647c2cc1b2c`
+passed 35 checks including stale bundles and failed builds. The same
+150 frame pairs and final snapshots matched Rust. Player `59f378e2` and
+web module `0f6eaf73` passed Xvfb and Chromium. Use `run --project DIR`
+to compile before play or `run --game DIR` for an existing build.

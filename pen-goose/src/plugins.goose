@@ -336,6 +336,21 @@ fn close_input() {
     }
 }
 
+// Release the launcher's binary pipe before writing normal command output.
+// An in-VM plugin never sent a child request, so send an empty directory.
+fn finish_compilation() {
+    compiler.enabled = false;
+    if compiler.spawned {
+        close_input();
+    } else {
+        var marker: u8[>..] = [];
+        if env("PEN_LAUNCH_PIPE",marker) && marker[..] == "1" {
+            pipe_field("");
+            flush_stdout();
+        }
+    }
+}
+
 fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
     if compiler.spawned { return plugin_error("only one child process per invocation is supported"); }
     var marker: u8[>..] = [];

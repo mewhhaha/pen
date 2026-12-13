@@ -69,6 +69,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 // =========================================================================
 
 root struct RunOpts {
+    checkout: bool = false,
     game_dir: u8[>..] = [],
     data_dir: u8[>..] = [],
     mod_path: u8[>..] = [],
@@ -95,9 +96,10 @@ fn load_game_and_catalog(
     scene_path: u8[>..]&,
     cat: Catalog&,
     err: u8[>..]&,
+    checkout: bool,
 ) -> bool {
     var wasm_path: u8[>..] = [];
-    if !resolve_game_paths(dir, wasm_path, assets_dir, scene_path, err) {
+    if !resolve_game_paths(dir, wasm_path, assets_dir, scene_path, err, checkout) {
         return false;
     }
     if !read_file(wasm_path, wasm_bytes) {
@@ -196,7 +198,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -665,10 +667,6 @@ fn packet_write_error(path: const u8[:]) -> i64 {
 }
 
 fn cmd_packets(opts: const RunOpts&) -> i64 {
-    if opts.packets_dir.len == 0 {
-        write_stderr("error: packets requires an output DIR\n");
-        return 2;
-    }
     var sc = ScriptRunner {};
     if !read_script(opts, sc) { return 1; }
     var wasm_bytes: u8[>..] = [];
@@ -678,7 +676,7 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -843,7 +841,7 @@ fn cmd_bench(opts: const RunOpts&) -> i64 {
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -1022,10 +1020,6 @@ fn cmd_inspect(path: const u8[:]) -> i64 {
 // =========================================================================
 
 fn cmd_diverge(opts: const RunOpts&) -> i64 {
-    if opts.replay_file.len == 0 {
-        write_stderr("error: diverge requires RECORDING path\n");
-        return 2;
-    }
     var rraw: u8[>..] = [];
     if !read_file(opts.replay_file, rraw) {
         write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
@@ -1043,7 +1037,7 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
     var scene_path: u8[>..] = [];
     var cat = Catalog {};
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_a, assets_dir, scene_path, cat, err) {
+    if !load_game_and_catalog(target_dir, wasm_a, assets_dir, scene_path, cat, err, opts.checkout) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -1206,6 +1200,7 @@ fn cmd_test_visual(opts: const RunOpts&, scenarios_path: const u8[:], update_gol
                 if nok && sok {
                     var sub = RunOpts {};
                     sub.game_dir.append(opts.game_dir);
+                    sub.checkout = opts.checkout;
                     sub.mod_path.append(opts.mod_path);
                     sub.width = opts.width;
                     sub.height = opts.height;

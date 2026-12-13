@@ -48,9 +48,11 @@ Use a plugin built for your language and library versions. For an existing check
 
 ```sh
 pen-goose/out/pen codegen --project "$GAME" --check
-pen-goose/out/pen compile --project "$GAME"
-pen-goose/out/pen run "$GAME" --frames 10
+pen-goose/out/pen run --project "$GAME" --frames 10
+pen-goose/out/pen build --project "$GAME" --out game.tar
 ```
+
+With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
 `compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.
 

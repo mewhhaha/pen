@@ -45,7 +45,9 @@ fn print_usage() {
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
     print("Common options:");
-    print("  --game DIR | --project DIR    Game bundle (game.wasm + assets/) or checkout directory");
+    print("  --game DIR                    Use an existing bundle or checkout build");
+    print("  --project DIR                 Build with the checkout plugin before run, build,");
+    print("                                packets, bench, test or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
@@ -64,6 +66,14 @@ fn print_usage() {
     print("  --update                      Update golden PNGs in visual test");
     print("  --version, -V                 Print version");
     print("  --help, -h                    Print this help");
+}
+
+// Run once per command, even for a suite with many visual scenarios.
+fn prepare_game(opts: const RunOpts&) -> bool {
+    if !opts.checkout { return true; }
+    let built = run_plugin(opts.game_dir,"","",false,true);
+    finish_compilation();
+    return built;
 }
 
 fn cli_main() -> i64 {
@@ -147,8 +157,10 @@ fn cli_main() -> i64 {
         // Options taking a value
         if str_eq(cur, "--game") || str_eq(cur, "--project") {
             if i + 1 >= argc { write_stderr("error: missing value for --game/--project\n"); return 2; }
-            opts.game_dir.clear();
+            if opts.game_dir.len > 0 { write_stderr("error: select one --game or --project\n"); return 2; }
+            opts.checkout = cur[..] == "--project";
             arg(i + 1, opts.game_dir);
+            if opts.game_dir.len == 0 { write_stderr("error: empty game directory\n"); return 2; }
             i += 2;
             continue;
         }
@@ -229,10 +241,12 @@ fn cli_main() -> i64 {
             let p0 = pos_args[0];
             opts.game_dir.append(pos_pool[p0.start..p0.start + p0.len]);
         }
+        if !prepare_game(opts) { return 1; }
         return cmd_run(opts);
     }
     if str_eq(cmd, "bench") {
         if !size_set { opts.width = 1280; opts.height = 720; }
+        if !prepare_game(opts) { return 1; }
         return cmd_bench(opts);
     }
     if str_eq(cmd, "packets") {
@@ -243,6 +257,8 @@ fn cli_main() -> i64 {
         } else if out_path.len > 0 {
             opts.packets_dir.append(out_path);
         }
+        if opts.packets_dir.len == 0 { write_stderr("error: packets requires DIR\n"); return 2; }
+        if !prepare_game(opts) { return 1; }
         return cmd_packets(opts);
     }
     if str_eq(cmd, "report") {
@@ -289,6 +305,7 @@ fn cli_main() -> i64 {
             let base = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
             path_join(base, "tests/visual/scenarios.json", spath);
         }
+        if !prepare_game(opts) { return 1; }
         return cmd_test_visual(opts, spath, update_flag);
     }
     if str_eq(cmd, "diverge") {
@@ -296,6 +313,8 @@ fn cli_main() -> i64 {
             let p0 = pos_args[0];
             opts.replay_file.append(pos_pool[p0.start..p0.start + p0.len]);
         }
+        if opts.replay_file.len == 0 { write_stderr("error: diverge requires RECORDING path\n"); return 2; }
+        if !prepare_game(opts) { return 1; }
         return cmd_diverge(opts);
     }
     if str_eq(cmd, "new") {
@@ -325,10 +344,11 @@ fn cli_main() -> i64 {
     }
     if str_eq(cmd, "build") {
         if opts.game_dir.len == 0 || out_path.len == 0 {
-            write_stderr("error: build requires --game DIR --out GAME.tar\n"); return 2;
+            write_stderr("error: build requires --game DIR or --project DIR and --out PATH\n"); return 2;
         }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
-        return if package_game(opts.game_dir,out_path,web,desktop) { 0 } else { 1 };
+        if !prepare_game(opts) { return 1; }
+        return if package_game(opts.game_dir,out_path,web,desktop,opts.checkout) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

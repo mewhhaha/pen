@@ -322,6 +322,7 @@ fn resolve_game_paths(
     assets_out: u8[>..]&,
     scene_out: u8[>..]&,
     err_out: u8[>..]&,
+    checkout: bool,
 ) -> bool {
     wasm_out.clear();
     assets_out.clear();
@@ -330,7 +331,7 @@ fn resolve_game_paths(
     var cand: u8[>..] = [];
     // Prebuilt bundle layout: DIR/game.wasm + DIR/assets/catalog.json
     path_join(dir, "game.wasm", cand);
-    if file_exists(cand) {
+    if !checkout && file_exists(cand) {
         wasm_out.append(cand);
         path_join(dir, "assets", assets_out);
         if !is_dir(assets_out) {

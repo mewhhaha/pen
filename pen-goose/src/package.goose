@@ -67,9 +67,7 @@ fn package_aot(out: u8[>..]&, host: const u8[:], wasm: const u8[:]) -> bool {
     var bytes: u8[>..] = [];
     if !read_file(wasm,bytes) { return package_error("cannot read game.wasm"); }
     if !decode_wasm_module(bytes,module_data) { return package_error(module_data.err); }
-    if !aot_stage(session,bytes,module_data,session.err) { return package_error(session.err); }
-    if !write_file(session.aot_pipe,"build 0\n") ||
-       !aot_reply(session,session.raw_resp,true,session.err) { return package_error("guest compilation failed"); }
+    if !aot_compile(session,bytes,module_data) { return package_error(session.err); }
     var digest: u8[>..] = [];
     let sha = sha256_bytes(bytes);
     append_sha256_hex(digest,sha);

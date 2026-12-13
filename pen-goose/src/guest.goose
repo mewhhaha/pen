@@ -27,12 +27,14 @@ fn guest_read_f32_array(vm: const WasmVm&, ptr_u: u64, out: f32[>..]&, err: u8[>
         err.append("invalid_abi: guest array body out of bounds");
         return false;
     }
-    var off = addr + 4;
-    for _ in count {
-        let bits = mem_r32(vm.mem, off);
-        out.push(binary::f32_of_bits(bits));
-        off += 4;
-    }
+    // Goose array images use a byte count. Preserve all lane bits, including
+    // negative zero, and take an owned copy before the guest resumes.
+    var image: u8[>..] = [];
+    format_uleb(image,count*4);
+    image.append(vm.mem[addr+4..byte_end]);
+    let lanes,valid = from_bytes<f32[]>(image);
+    if !valid { err.append("invalid guest array"); return false; }
+    out.append(lanes);
     return true;
 }
 
@@ -61,11 +63,7 @@ fn guest_write_f32_array(
         return 0, false;
     }
     mem_w32(vm.mem, addr, n as! u32);
-    var off = addr + 4;
-    for v in vals {
-        mem_w32(vm.mem, off, binary::bits_of_f32(v));
-        off += 4;
-    }
+    copy_from(vm.mem[addr+4..addr+4+n*4],bytes_of(vals));
     return ptr_u, true;
 }
 
@@ -236,9 +234,7 @@ fn session_request(
     sess.req_buf.clear();
     sess.req_buf.push(if sess.published { 1.0 } else { 0.0 });
     sess.req_buf.push(op as f32);
-    for v in payload {
-        sess.req_buf.push(v);
-    }
+    sess.req_buf.append(payload);
     sess.published = false;
 
     if !session_exchange(sess, m, vm, op) { return false; }
@@ -247,9 +243,7 @@ fn session_request(
         sess.err.append("game refused state or operation");
         return false;
     }
-    for i in 1..sess.raw_resp.len {
-        out_lanes.push(sess.raw_resp[i]);
-    }
+    out_lanes.append(sess.raw_resp[1..]);
     return true;
 }
 

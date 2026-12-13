@@ -232,13 +232,27 @@ python3 pen-goose/tests/test_pen_goose.py
 
 The Linux x86-64 suite checks two 40-frame scripted input digests from Rust Pen, including queued releases, Unicode text, pointer interpolation, gamepad disconnects and multi-touch gestures. When Rust Pen is available, the suite also compares 20 example input and output packets and the final snapshot. Other checks cover service answers, noise, kernel contexts, guest tests, mods, visual scenarios, recording and replay across rewinds and loads, glTF import and generated constants.
 
-To compare built games, pass one or both checkout paths. The test copies each guest and its assets into a temporary bundle, prints the executable and guest hashes, then checks every input and output file and the final snapshot. The tested revisions in [CONTINUE.md](../CONTINUE.md#goose-host-on-pr-5) matched all 120 scripted Gdev frames and 10 Wchair frames.
+To compare built games, pass one or both checkout paths. Add `--aot` to compare the compiled guest worker against Rust Pen. The test copies each guest and its assets into a temporary bundle, prints the executable and guest hashes, then checks every input and output file and the final snapshot. The tested revisions in [CONTINUE.md](../CONTINUE.md#goose-host-on-pr-5) matched all 120 scripted Gdev frames and 10 Wchair frames.
 
 ```sh
 python3 pen-goose/tests/compare_games.py --rust-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
 ```
 
+## Guest benchmarks
+
+Use the same game and script for comparisons. The commands below measure guest execution without rendering. Pass `--aot` for compiled Linux gameplay. Use `--compare` several times to take each metric's lowest baseline.
+
+```sh
+pen-goose/out/pen bench --game "$GAME" --frames 600 --runs 3 --json > base.json
+pen-goose/out/pen bench --game "$GAME" --frames 600 --runs 3 --compare base.json
+```
+
+The JSON matches Rust Pen's format 1. The host loads the module once, starts a new session for each run, excludes 120 warm-up frames from frame timings and measures a snapshot every 30 frames. Each metric retains its best run. A regression must exceed both 0.005 ms and its percentage threshold. Median and mean frame times allow 10%, the 95th percentile and median snapshot allow 20%, and load time allows 25%. `--threshold PERCENT` sets a common limit. Comparison diagnostics go to stderr, leaving JSON on stdout even if the command fails on a regression.
+
 ## Frame hashes and retained scenes
+
+When a game sends extension sections, `packets` also writes `extensions.jsonl`. The host reads `protocol.sections` and `protocol.events` from the game's `pen.json`, in field declaration order. It decodes typed sections into records, emits unknown or mismatched sections as numeric lanes, and omits engine provenance. Use `--script "game=Jump,1.25,1"` for a declared event or `game=12,1.25,1` for a numeric tag. A shorter capture removes previous numbered packet files and the old section log.
+
 
 `packets DIR` writes the exact input and output packets. Each line in `hashes.txt` contains the frame index, input SHA-256, output SHA-256 and the simulation's FNV-1a hash. For an ordinary frame the last value hashes the packet with kernel requests removed and exposure cuts cleared. For a retained frame it hashes the resolved scene in schema order. A reset and a delta with the same result can have different packet bytes and identical simulation hashes. Inspecting a single `.f32` file can only give the packet hash, since the earlier updates are unavailable.
 

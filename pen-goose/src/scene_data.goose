@@ -35,7 +35,7 @@ fn camera_uniform(out: f32[:], packet: const f32[:], lay: const PacketLayout&, v
     write_matrix(out,44,identity);
     let end = 84+20*MAX_CASCADES;
     var at = lay.extras_end+2;
-    for _ in lay.extensions_count {
+    while at < packet.len {
         let n = packet[at+1] as! i64;
         if packet[at] == 65011.0 {
             for i in 4 {

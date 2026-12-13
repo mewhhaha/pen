@@ -129,18 +129,6 @@ fn append_sha256_hex(out: u8[>..]&, d: const Sha256Digest&) {
     }
 }
 
-fn sha256_f32_le(lanes: const f32[:]) -> Sha256Digest {
-    var buf: u8[>..] = [];
-    for v in lanes {
-        let bits = binary::bits_of_f32(v);
-        buf.push((bits & 0xff) as! u8);
-        buf.push(((bits >> 8) & 0xff) as! u8);
-        buf.push(((bits >> 16) & 0xff) as! u8);
-        buf.push(((bits >> 24) & 0xff) as! u8);
-    }
-    return sha256_bytes(buf);
-}
-
 fn append_hex_u64(out: u8[>..]&, v: u64) {
     for i in 16 {
         let shift = ((15 - i) * 4) as! u64;

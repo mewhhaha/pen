@@ -593,7 +593,7 @@ snapshots also matched. At 640×480 the two opening screens still matched
 every pixel. Mean absolute RGB errors were 0.312/255 on Wchair and
 0.253/255 on Gdev gameplay.
 
-Compiled gameplay. The [Linux candidates](pen-goose/QUALIFICATION.md)
+Compiled gameplay. The Linux players at `77758b3`
 passed 45 checks, browser playback and two 90-frame Xvfb replays. The
 WebGPU package ran a precompiled guest and the interpreter reproduced its
 recording, final pixels and frame hash. With `--aot`, all 150 input and
@@ -602,3 +602,19 @@ Rust example, Wchair `4bf3d562` and Gdev `04ccbc1d`. Standalone packages
 need the Goose worker and callback library, with no compiler or plugin.
 Mean RGB errors versus Rust were 0.302/255 for Wchair and 0.253/255 for
 Gdev gameplay. The two opening screens still matched exactly.
+
+Benchmarks and captures. The [Linux candidates](pen-goose/QUALIFICATION.md)
+passed 46 standalone checks. Both the interpreter and compiled worker
+matched Rust Pen's 120 Gdev and 10 Wchair packet pairs, schema, extension
+logs where present and final snapshots. Rust and Goose each read the
+other's benchmark JSON. Three rotating comparisons used 240 frames and
+three runs per command. Median guest time after 120 warm-up frames fell
+from 0.981 to 0.559 ms on Wchair and 0.356 to 0.209 ms on scripted Gdev
+with bulk packet copies. Rust measured 0.482 and 0.181 ms. SHA-256 for
+the before and after timing builds using guests `4bf3d562` and `04ccbc1d`
+and the Rust reference above, before documentation and CLI cleanup
+
+```text
+a6e922fa9621ec127bda49c854ce5b4eb1dea132834ada275b30e2c0abf7562e  before
+a2cb04a1755f1dc337123b75285243567345f19246bb6b907fbc5fc2d7f1c9ff  after
+```

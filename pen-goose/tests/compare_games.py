@@ -20,7 +20,7 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compare(rust, name, checkout, frames, script):
+def compare(rust, name, checkout, frames, script, aot):
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         root = Path(tmp)
         # Both hosts read the same compiled guest, even during a sibling rebuild.
@@ -36,11 +36,15 @@ def compare(rust, name, checkout, frames, script):
         print(f"{name} guest {sha(wasm)}", flush=True)
         for host, output in [(rust, "rust"), (PEN_GOOSE, "goose")]:
             cmd = [host, "packets", root / output, "--game", bundle, "--frames", str(frames)]
+            if aot and output == "goose":
+                cmd.append("--aot")
             if script:
                 cmd.extend(["--script", script])
             subprocess.run(cmd, check=True)
         files = [f"{kind}/{i:05d}.f32" for i in range(frames) for kind in ("input", "output")]
-        for path in files + ["native.snapshot"]:
+        if any((root / host / "extensions.jsonl").exists() for host in ("rust", "goose")):
+            files.append("extensions.jsonl")
+        for path in files + ["schema.txt", "native.snapshot"]:
             a = (root / "rust" / path).read_bytes()
             b = (root / "goose" / path).read_bytes()
             if a != b:
@@ -54,14 +58,15 @@ def main():
     parser.add_argument("--rust-pen", type=Path, default=find_rust_pen())
     parser.add_argument("--gdev", type=Path)
     parser.add_argument("--wchair", type=Path)
+    parser.add_argument("--aot", action="store_true", help="compile the game in the Goose host")
     args = parser.parse_args()
     if not args.rust_pen or not (args.gdev or args.wchair):
         parser.error("provide a Rust pen executable and at least one built game checkout")
     print(f"Rust {sha(args.rust_pen)}, Goose {sha(Path(PEN_GOOSE + '-bin'))}")
     if args.wchair:
-        compare(args.rust_pen, "wchair", args.wchair, 10, "")
+        compare(args.rust_pen, "wchair", args.wchair, 10, "", args.aot)
     if args.gdev:
-        compare(args.rust_pen, "gdev", args.gdev, 120, GDEV_SCRIPT)
+        compare(args.rust_pen, "gdev", args.gdev, 120, GDEV_SCRIPT, args.aot)
 
 
 if __name__ == "__main__":

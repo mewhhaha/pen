@@ -1,5 +1,7 @@
 // Scripted input parser and frame stepper (matching crates/pen/src/script.rs).
 import std;
+import extensions;
+import math_ext;
 import devices;
 import protocol;
 import text_util;
@@ -172,7 +174,7 @@ fn add_key(sc: ScriptRunner&, kind: i64, key: const u8[:]) {
         a: key_code(key), b: 0.0, c: 0.0, d: 0.0, count: 0 });
 }
 
-fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> bool {
+fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[:], err_out: u8[>..]&) -> bool {
     if tok.len == 0 { return true; }
     if str_eq(tok, "quit") {
         sc.steps.push(ScriptStep { kind: STEP_QUIT, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
@@ -408,13 +410,20 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
         return true;
     }
     if str_eq(key, "game") {
-        let tag, okt = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
-        if !okt { err_out.append("invalid game=TAG"); return false; }
-        var ga = 0.0; var gb = 0.0; var gc = 0.0;
-        if parts.len >= 2 { let v, ok = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]); if ok { ga = v; } }
-        if parts.len >= 3 { let v, ok = parse_f64_simple(val[parts[2].start..parts[2].start + parts[2].len]); if ok { gb = v; } }
-        if parts.len >= 4 { let v, ok = parse_f64_simple(val[parts[3].start..parts[3].start + parts[3].len]); if ok { gc = v; } }
-        sc.steps.push(ScriptStep { kind: STEP_GAME, text_span: StrSpan { start: 0, len: 0 }, a: tag, b: ga, c: gb, d: gc, count: 0 });
+        if parts.len > 4 || parts.len == 0 || parts[0].len == 0 {
+            err_out.append("game takes EVENT and up to three values"); return false;
+        }
+        var lanes: f32[3] = [0.0; 3];
+        for i in 1..parts.len {
+            let part = parts[i];
+            let v,ok = parse_f64_simple(val[part.start..part.start+part.len]);
+            if !ok || !is_finite_f32(v as! f32) { err_out.append("game takes finite numbers"); return false; }
+            lanes[i-1] = v as! f32;
+        }
+        let tag = event_tag(decl,val[..parts[0].len],lanes[..parts.len-1],err_out);
+        if tag < 0 { return false; }
+        sc.steps.push(ScriptStep { kind: STEP_GAME, text_span: StrSpan { start: 0, len: 0 },
+            a: tag as f64, b: lanes[0], c: lanes[1], d: lanes[2], count: 0 });
         return true;
     }
 
@@ -424,7 +433,7 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
 }
 
 // Parses a whitespace-separated script string (supporting # comments per line).
-fn script_parse(sc: ScriptRunner&, text: const u8[:], err_out: u8[>..]&) -> bool {
+fn script_parse(sc: ScriptRunner&, decl: const Declarations&, text: const u8[:], err_out: u8[>..]&) -> bool {
     var i: i64 = 0;
     while i < text.len {
         let c = text[i];
@@ -440,7 +449,7 @@ fn script_parse(sc: ScriptRunner&, text: const u8[:], err_out: u8[>..]&) -> bool
         while i < text.len && text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n' {
             i += 1;
         }
-        if !script_add_token(sc, text[st..i], err_out) {
+        if !script_add_token(sc,decl,text[st..i], err_out) {
             return false;
         }
     }

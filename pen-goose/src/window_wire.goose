@@ -20,6 +20,10 @@ const WINDOW_SAMPLES: i64 = 48000 / 60;
 
 fn read_exact(out: u8[>..]&, size: i64) -> bool {
     out.clear();
+    return read_until_size(out,size);
+}
+
+fn read_until_size(out: u8[>..]&, size: i64) -> bool {
     while out.len < size {
         let before = out.len;
         if !read_stdin(out,size-before) || out.len == before { return false; }

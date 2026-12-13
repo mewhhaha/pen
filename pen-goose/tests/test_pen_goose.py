@@ -14,6 +14,7 @@ from pathlib import Path
 from images import check_images
 from aot import check_game_aot
 from retained import check_retained
+from packets import check_packets_and_bench
 from services import check_services
 from plugins import check_plugins, check_compiler
 
@@ -369,10 +370,7 @@ def main():
         assert "2 passed, 0 failed" in rt.stdout
         print("[PASS] golden visual scenario tests (update + verify)")
 
-        # 7. Bench
-        rb = run([PEN_GOOSE, "bench", "--game", bundle_dir, "--frames", "120"])
-        assert "bench frames=120" in rb.stdout and "median=" in rb.stdout
-        print(f"[PASS] bench ({rb.stdout.splitlines()[-1].strip()})")
+        check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)
 
         # 8. New + check
         new_dir = os.path.join(tmp, "new-game")

@@ -14,23 +14,6 @@ import window_wire;
 import binary;
 
 // =========================================================================
-// Helper: ASCII / case / string utilities
-// =========================================================================
-
-fn ascii_lower_byte(b: u8) -> u8 {
-    if b >= 'A' && b <= 'Z' { return b + 32; }
-    return b;
-}
-
-fn str_eq_ci(a: const u8[:], b: const u8[:]) -> bool {
-    if a.len != b.len { return false; }
-    for i in a.len {
-        if ascii_lower_byte(a[i]) != ascii_lower_byte(b[i]) { return false; }
-    }
-    return true;
-}
-
-// =========================================================================
 // Actions & Bindings (`service::INPUT`)
 // =========================================================================
 

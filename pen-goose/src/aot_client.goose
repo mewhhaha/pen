@@ -11,15 +11,6 @@ import wasm_dec;
 import wasm_vm;
 import window_wire;
 
-fn aot_leb(out: u8[>..]&, value: i64) {
-    var n = value;
-    while n >= 128 {
-        out.push((128|(n&127)) as! u8);
-        n = n >> 7;
-    }
-    out.push(n as! u8);
-}
-
 // wtime's active-call allocator looks up wtime:allocate. Export the exact
 // same function under that name in a private input to wtime-aot. Preserve
 // all unrelated sections, including guest ABI and debugging information.
@@ -46,14 +37,14 @@ fn aot_module(wasm: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
             let count = r_uleb(wasm,r);
             if r.bad || r.pos > end || count != m.exports.len as! u64 { return false; }
             var alias: u8[>..] = [];
-            aot_leb(alias,name.len);
+            format_uleb(alias,name.len);
             alias.append(name);
             alias.push(0);
-            aot_leb(alias,allocator);
+            format_uleb(alias,allocator);
             var prefix: u8[>..] = [];
-            aot_leb(prefix,m.exports.len+1);
+            format_uleb(prefix,m.exports.len+1);
             out.append(wasm[..start+1]);
-            aot_leb(out,prefix.len+end-r.pos+alias.len);
+            format_uleb(out,prefix.len+end-r.pos+alias.len);
             out.append(prefix);
             out.append(wasm[r.pos..end]);
             out.append(alias);
@@ -123,11 +114,31 @@ fn aot_reply(c: PenSession&, response: f32[>..]&, stop: bool, err: u8[>..]&) -> 
     if size == AOT_FAILED { err.append("guest worker failed"); return false; }
     let n = size as i64;
     if stop && n == 0 { return true; }
-    if stop || n == 0 || 4+n*4 > MAX_MEM_PAGES*65536 || !read_exact(c.aot_bytes,n*4) {
+    if stop || n == 0 || 4+n*4 > MAX_MEM_PAGES*65536 {
         err.append("invalid_abi: invalid guest worker reply"); return false;
     }
-    response.resize(n,0.0);
-    for i in n { response[i] = binary::f32_of_bits(binary::u32le(c.aot_bytes,i*4)); }
+    // Read the body straight into a Goose array image. Its ULEB prefix
+    // counts bytes, while the worker's u32 header counts f32 lanes.
+    c.aot_bytes.clear();
+    format_uleb(c.aot_bytes,n*4);
+    if !read_until_size(c.aot_bytes,c.aot_bytes.len+n*4) {
+        err.append("guest worker disconnected"); return false;
+    }
+    let lanes,valid = from_bytes<f32[]>(c.aot_bytes);
+    if !valid { err.append("invalid guest array"); return false; }
+    response.append(lanes);
+    return true;
+}
+
+// Compile once without opening an instance. A benchmark times this load
+// separately and reuses the result for every fresh session.
+fn aot_compile(c: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool {
+    if !aot_stage(c,wasm,m,c.err) { return false; }
+    if !c.aot_fresh { return true; }
+    if !write_file(c.aot_pipe,"build 0\n") || !aot_reply(c,c.raw_resp,true,c.err) {
+        c.err.append(" guest compilation failed"); return false;
+    }
+    c.aot_fresh = false;
     return true;
 }
 
@@ -152,7 +163,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
 fn aot_exchange(c: PenSession&, request: const f32[:], response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
     c.aot_bytes.clear();
     binary::write_u32le(c.aot_bytes,request.len as! u32);
-    for v in request { binary::write_u32le(c.aot_bytes,binary::bits_of_f32(v)); }
+    c.aot_bytes.append(bytes_of(request));
     if !write_file(c.aot_pipe,c.aot_bytes) { err.append("guest worker write failed"); return false; }
     return aot_reply(c,response,stop,err);
 }

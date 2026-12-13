@@ -29,32 +29,11 @@ import services;
 import settings;
 import saves;
 import kernels;
+import aot_client;
+import bench;
+import extensions;
 
 const MOMENT_INTERVAL: i64 = 30;
-
-fn fmt_pad5(out: u8[>..]&, n: i64) {
-    var d: u8[5] = ['0'; 5];
-    var v = n;
-    var i: i64 = 4;
-    while i >= 0 {
-        d[i] = ('0' + (v % 10)) as! u8;
-        v /= 10;
-        i -= 1;
-    }
-    for k in 5 { out.push(d[k]); }
-}
-
-fn write_f32_file(path: const u8[:], lanes: const f32[:]) -> bool {
-    var bytes: u8[>..] = [];
-    for v in lanes {
-        let b = binary::bits_of_f32(v);
-        bytes.push((b & 0xff) as! u8);
-        bytes.push(((b >> 8) & 0xff) as! u8);
-        bytes.push(((b >> 16) & 0xff) as! u8);
-        bytes.push(((b >> 24) & 0xff) as! u8);
-    }
-    return write_file(path, bytes);
-}
 
 fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
     out.clear();
@@ -131,21 +110,27 @@ fn save_fb_png(fb: const Framebuffer&, path: const u8[:]) -> bool {
     return write_file(path, png_bytes);
 }
 
-fn read_script(opts: const RunOpts&, sc: ScriptRunner&) -> bool {
+fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> bool {
     var err: u8[>..] = [];
+    if opts.script_file.len > 0 || opts.script_text.len > 0 || opts.packets_dir.len > 0 {
+        let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+        if !read_declarations(decl,dir,err) {
+            write_stderr(str("error: ",err,"\n")); return false;
+        }
+    }
     if opts.script_file.len > 0 {
         var stxt: u8[>..] = [];
         if !read_file(opts.script_file, stxt) {
             write_stderr("error: cannot read script file "); write_stderr(opts.script_file); write_stderr("\n");
             return false;
         }
-        if !script_parse(sc, stxt, err) {
+        if !script_parse(sc, decl, stxt, err) {
             write_stderr("error: "); write_stderr(err); write_stderr("\n");
             return false;
         }
     }
     if opts.script_text.len > 0 {
-        if !script_parse(sc, opts.script_text, err) {
+        if !script_parse(sc, decl, opts.script_text, err) {
             write_stderr("error: "); write_stderr(err); write_stderr("\n");
             return false;
         }
@@ -304,7 +289,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     }
 
     var sc = ScriptRunner {};
-    if !read_script(opts, sc) { return 1; }
+    var decl = Declarations {};
+    if !read_script(opts,sc,decl) { return 1; }
     let has_script = sc.steps.len > 0;
     let max_frames: i64 = if replay_mode {
         history.frames.len
@@ -690,40 +676,62 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 }
 
 // =========================================================================
-// `pen packets DIR` (writes schema.txt, input/NNNNN.f32, output/NNNNN.f32, hashes.txt)
+// Packet capture and guest benchmarks use the same scripted input.
 // =========================================================================
 
-fn packet_write_error(path: const u8[:]) -> i64 {
-    write_stderr("error: cannot write ");
-    write_stderr(path);
-    write_stderr("\n");
-    return 1;
+// Delete only previous numeric captures, leaving other files alone.
+fn clean_capture_dir(dir: const u8[:]) -> bool {
+    if !make_dir(dir) { return false; }
+    var list: u8[>..] = [];
+    if !list_dir(dir,list) { return false; }
+    var start: i64 = 0;
+    for i in list.len+1 {
+        if i < list.len && list[i] != '\n' { continue; }
+        let name = list[start..i];
+        start = i+1;
+        if name.len < 9 || name[name.len-4..] != ".f32" { continue; }
+        var numeric = true;
+        for c in name[..name.len-4] {
+            if c < '0' || c > '9' { numeric = false; break; }
+        }
+        if numeric && !delete_file(str(dir,"/",name)) { return false; }
+    }
+    return true;
 }
 
-fn cmd_packets(opts: const RunOpts&) -> i64 {
+fn capture_frame(dir: const u8[:], frame: i64, input: const f32[:], packet: const f32[:],
+                 lay: const PacketLayout&, scene: const RetainedScene&, hashes: u8[>..]&) -> bool {
+    let digits = str(frame);
+    var file: u8[>..] = [];
+    for _ in digits.len..5 { file.push('0'); }
+    format(file,digits,".f32");
+    // All packet-producing targets are little-endian. Hash precisely the
+    // same bytes as we write, without re-encoding each f32 twice.
+    let a = bytes_of(input);
+    let b = bytes_of(packet);
+    if !write_file(str(dir,"/input/",file),a) || !write_file(str(dir,"/output/",file),b) { return false; }
+    format(hashes,frame," ");
+    let in_sha = sha256_bytes(a);
+    let out_sha = sha256_bytes(b);
+    append_sha256_hex(hashes,in_sha);
+    hashes.push(' ');
+    append_sha256_hex(hashes,out_sha);
+    hashes.push(' ');
+    append_hex_u64(hashes,hash_published_frame(packet,lay,scene));
+    hashes.push('\n');
+    return true;
+}
+
+fn packet_session(opts: const RunOpts&, sess: PenSession&, game_mod: const WasmModule&,
+                  cat: const Catalog&, scene_path: const u8[:], best: BenchMetrics&) -> i64 {
+    let capture = opts.packets_dir.len > 0;
     var sc = ScriptRunner {};
-    if !read_script(opts, sc) { return 1; }
-    var wasm_bytes: u8[>..] = [];
-    var assets_dir: u8[>..] = [];
-    var scene_path: u8[>..] = [];
-    var cat = Catalog {};
-    var err: u8[>..] = [];
-
-    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
-        write_stderr("error: "); write_stderr(err); write_stderr("\n");
-        return 1;
-    }
-
-    var game_mod = WasmModule {};
+    var decl = Declarations {};
+    if !read_script(opts,sc,decl) { return 1; }
     var game_vm = WasmVm {};
-    var sess = PenSession {};
-    if opts.aot { sess.aot_slot = 1; }
-    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
-        return 1;
+    if !session_open(sess,game_mod,game_vm) {
+        write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
-
     var has_mod = false;
     var mod_mod = WasmModule {};
     var mod_vm = WasmVm {};
@@ -752,203 +760,121 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
             var serr: u8[>..] = [];
             let ssc, sok = decode_save_file(sraw, slanes, serr);
             if sok && ssc == sess.schema {
-                if session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, slanes, resp) {
-                    session_accept(sess);
+                if !session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, slanes, resp) {
+                    write_stderr(str("error: loading scene: ",sess.err,"\n")); return 1;
                 }
+                session_accept(sess);
             }
         }
     }
 
-    var in_dir: u8[>..] = [];
-    var out_dir: u8[>..] = [];
-    path_join(opts.packets_dir, "input", in_dir);
-    path_join(opts.packets_dir, "output", out_dir);
-    if !make_dir(opts.packets_dir) || !make_dir(in_dir) || !make_dir(out_dir) {
-        write_stderr("error: cannot create packet directories\n");
-        return 1;
+    if capture {
+        let dir = opts.packets_dir[..];
+        let extensions = str(dir,"/extensions.jsonl");
+        if !make_dir(dir) || !clean_capture_dir(str(dir,"/input")) || !clean_capture_dir(str(dir,"/output")) ||
+           (file_exists(extensions) && !delete_file(extensions)) || !write_file(str(dir,"/schema.txt"),str(sess.schema)) {
+            write_stderr(str("error: cannot prepare packet directory ",dir,"\n")); return 1;
+        }
     }
 
-    var sc_path: u8[>..] = [];
-    path_join(opts.packets_dir, "schema.txt", sc_path);
-    var sc_txt: u8[>..] = [];
-    format(sc_txt, sess.schema);
-    if !write_file(sc_path, sc_txt) { return packet_write_error(sc_path); }
-
-    if sc.steps.len == 0 && opts.frames < 0 {
-        let _ = script_parse(sc, "wait=120", err);
-    }
-    let scripted = opts.frames < 0;
-    let total_frames = if opts.frames >= 0 { opts.frames } else { 1000000 };
-
+    let scripted = opts.frames < 0 && sc.steps.len > 0;
+    let total_frames = if opts.frames >= 0 { opts.frames } else { 120 };
+    var samples: f64[>..] = [];
+    var snapshots: f64[>..] = [];
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];
     var render_pkt: f32[>..] = [];
-    var hashes_txt: u8[>..] = [];
+    var hashes: u8[>..] = [];
     var retained = RetainedScene {};
-    var written: i64 = 0;
-
-    for i in total_frames {
-        if scripted && script_done(sc) { break; }
+    var i: i64 = 0;
+    while (scripted && !script_done(sc)) || (!scripted && i < total_frames) {
         events.clear();
-        if sc.steps.len > 0 { script_tick(sc, opts.width, events); }
         if i == 0 {
-            var pref: EventRecord[>..] = [];
-            pref.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
-            pref.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
-            for ev in events { pref.push(ev); }
-            events.clear();
-            for ev in pref { events.push(ev); }
+            events.push(ev_make(EV_SESSION_STARTED,0.0,0.0,0.0,0.0));
+            events.push(ev_make(EV_RENDERER_READY,0.0,0.0,0.0,0.0));
         }
-        let dt = if i == 0 { 0.0 } else { 1.0 / 60.0 };
-        if !encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt) {
+        if sc.steps.len > 0 { script_tick(sc,opts.width,events); }
+        let dt = if i == 0 { 0.0 } else { 1.0/60.0 };
+        if !encode_input_frame(dt,opts.width,opts.height,events,empty_f32,input_pkt) {
             write_stderr("error: invalid input frame\n"); return 1;
         }
-        if has_mod { let _ = mod_apply_frame(pm, mod_mod, mod_vm, i, input_pkt); }
-        if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
-            write_stderr("error: frame "); write_stderr(sess.err); write_stderr("\n");
-            return 1;
+        if has_mod { let _ = mod_apply_frame(pm,mod_mod,mod_vm,i,input_pkt); }
+        let start = clock_ns();
+        if !session_request(sess,game_mod,game_vm,OP_FRAME,input_pkt,render_pkt) {
+            write_stderr(str("error: frame ",i,": ",sess.err,"\n")); return 1;
         }
-        var verr: u8[>..] = [];
-        let lay = validate_scene(retained,render_pkt, sess.schema, cat, verr);
+        let elapsed_ms = ((clock_ns()-start) as f64)/1000000.0;
+        if i >= BENCH_WARMUP { samples.push(elapsed_ms); }
+        session_accept(sess);
+        var err: u8[>..] = [];
+        let lay = validate_scene(retained,render_pkt,sess.schema,cat,err);
         if !lay.valid {
-            write_stderr("error: invalid frame packet: "); write_stderr(verr); write_stderr("\n");
-            return 1;
+            write_stderr(str("error: invalid frame packet: ",err," (frame ",i,")\n")); return 1;
+        }
+        if capture {
+            if !capture_frame(opts.packets_dir,i,input_pkt,render_pkt,lay,retained,hashes) ||
+               !write_sections(opts.packets_dir,i,render_pkt,lay,decl) {
+                write_stderr(str("error: cannot write frame ",i," to ",opts.packets_dir,"\n")); return 1;
+            }
+        } else if (i+1)%MOMENT_INTERVAL == 0 {
+            let then = clock_ns();
+            if !session_request(sess,game_mod,game_vm,OP_SNAPSHOT,empty_f32,resp) {
+                write_stderr(str("error: snapshot at frame ",i,": ",sess.err,"\n")); return 1;
+            }
+            snapshots.push(((clock_ns()-then) as f64)/1000000.0);
+            session_accept(sess);
+        }
+        i += 1;
+    }
+    if samples.len > 0 { bench_samples(best,samples,snapshots); }
+    if capture {
+        if !session_request(sess,game_mod,game_vm,OP_SNAPSHOT,empty_f32,resp) {
+            write_stderr("error: failed to snapshot final packet state\n"); return 1;
         }
         session_accept(sess);
-
-        var fname: u8[>..] = [];
-        fmt_pad5(fname, i);
-        fname.append(".f32");
-        var ipath: u8[>..] = [];
-        var opath: u8[>..] = [];
-        path_join(in_dir, fname, ipath);
-        path_join(out_dir, fname, opath);
-        if !write_f32_file(ipath, input_pkt) { return packet_write_error(ipath); }
-        if !write_f32_file(opath, render_pkt) { return packet_write_error(opath); }
-
-        let in_sha = sha256_f32_le(input_pkt);
-        let out_sha = sha256_f32_le(render_pkt);
-        let fnv = hash_published_frame(render_pkt,lay,retained);
-        format(hashes_txt, i, " ");
-        append_sha256_hex(hashes_txt, in_sha);
-        hashes_txt.push(' ');
-        append_sha256_hex(hashes_txt, out_sha);
-        hashes_txt.push(' ');
-        append_hex_u64(hashes_txt, fnv);
-        hashes_txt.push('\n');
-        written += 1;
+        var bytes: u8[>..] = [];
+        encode_save_file(sess.schema,resp,bytes);
+        if !write_file(str(opts.packets_dir,"/native.snapshot"),bytes) ||
+           !write_file(str(opts.packets_dir,"/hashes.txt"),hashes) {
+            write_stderr(str("error: cannot write packet results to ",opts.packets_dir,"\n")); return 1;
+        }
     }
-
-    var hpath: u8[>..] = [];
-    path_join(opts.packets_dir, "hashes.txt", hpath);
-    if !write_file(hpath, hashes_txt) { return packet_write_error(hpath); }
-
-    // Write final snapshot witness matching Rust `pen packets`.
-    var final_snap: f32[>..] = [];
-    if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, final_snap) {
-        session_accept(sess);
-        var snap_bytes: u8[>..] = [];
-        encode_save_file(sess.schema, final_snap, snap_bytes);
-        var sn_path: u8[>..] = [];
-        path_join(opts.packets_dir, "native.snapshot", sn_path);
-        if !write_file(sn_path, snap_bytes) { return packet_write_error(sn_path); }
-    } else {
-        write_stderr("error: failed to snapshot final packet state\n");
-        return 1;
+    if !session_stop(sess,game_mod,game_vm) {
+        write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
-
-    if !session_stop(sess, game_mod, game_vm) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
-        return 1;
+    if capture {
+        print("wrote ",i," frame packet pairs to ",opts.packets_dir," (schema=",sess.schema,")");
     }
-    print("wrote ", written, " frame packet pairs to ", opts.packets_dir, " (schema=", sess.schema, ")");
     return 0;
 }
 
-// =========================================================================
-// `pen bench` (guest execution timing without rendering)
-// =========================================================================
-
-fn cmd_bench(opts: const RunOpts&) -> i64 {
-    var wasm_bytes: u8[>..] = [];
+fn cmd_packets(opts: const RunOpts&, timing: const BenchOptions&) -> i64 {
+    var wasm: u8[>..] = [];
+    var path: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene_path: u8[>..] = [];
     var cat = Catalog {};
-    var err: u8[>..] = [];
-
-    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err, opts.checkout) {
-        write_stderr("error: "); write_stderr(err); write_stderr("\n");
-        return 1;
-    }
-
-    let t_load0 = clock_ns();
-    var game_mod = WasmModule {};
-    var game_vm = WasmVm {};
     var sess = PenSession {};
+    var game_mod = WasmModule {};
+    var best = BenchMetrics {};
+    let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !resolve_game_paths(dir,path,assets_dir,scene_path,sess.err,opts.checkout) {
+        write_stderr(str("error: ",sess.err,"\n")); return 1;
+    }
+    let started = clock_ns();
+    if !read_file(path,wasm) { write_stderr(str("error: cannot read ",path,"\n")); return 1; }
     if opts.aot { sess.aot_slot = 1; }
-    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
-        return 1;
+    if !decode_game(sess,game_mod,wasm) || (opts.aot && !aot_compile(sess,wasm,game_mod)) {
+        write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
-    let load_ms = ((clock_ns() - t_load0) as f64) / 1000000.0;
-
-    var empty_f32: f32[>..] = [];
-    var resp: f32[>..] = [];
-    if !session_request(sess, game_mod, game_vm, OP_CREATE, empty_f32, resp) {
-        write_stderr("error: Create failed\n");
-        return 1;
+    keep_best(best,3,((clock_ns()-started) as f64)/1000000.0);
+    if !read_catalog_file(str(assets_dir,"/catalog.json"),cat,sess.err) {
+        write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
-    session_accept(sess);
-
-    let total = if opts.frames > 0 { opts.frames } else { 600 };
-    let warmup = if total > 120 { 120 } else { total / 5 };
-    var times: f64[>..] = [];
-    var events: EventRecord[>..] = [];
-    var input_pkt: f32[>..] = [];
-    var render_pkt: f32[>..] = [];
-
-    for i in total {
-        events.clear();
-        if i == 0 {
-            events.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
-            events.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
-        }
-        let dt = if i == 0 { 0.0 } else { 1.0 / 60.0 };
-        if !encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt) {
-            write_stderr("error: invalid input frame\n"); return 1;
-        }
-        let t0 = clock_ns();
-        if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
-            write_stderr("error: bench frame failed\n");
-            return 1;
-        }
-        let dt_ms = ((clock_ns() - t0) as f64) / 1000000.0;
-        session_accept(sess);
-        if i >= warmup {
-            times.push(dt_ms);
-        }
+    for _ in timing.runs {
+        if packet_session(opts,sess,game_mod,cat,scene_path,best) != 0 { return 1; }
     }
-
-    if !session_stop(sess, game_mod, game_vm) {
-        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
-        return 1;
-    }
-    if times.len == 0 {
-        print("bench: 0 measured frames");
-        return 0;
-    }
-    sort(times) { a, b => a < b };
-    var sum = 0.0;
-    for t in times { sum += t; }
-    let mean = sum / (times.len as f64);
-    let med = times[times.len / 2];
-    let p95 = times[(times.len * 95) / 100];
-    let mn = times[0];
-    let mx = times[times.len - 1];
-    let fps = if med > 0.0 { 1000.0 / med } else { 0.0 };
-    print("bench frames=", total, " measured=", times.len, " load_ms=", load_ms);
-    print("  min=", mn, "ms median=", med, "ms p95=", p95, "ms max=", mx, "ms mean=", mean, "ms (~", fps, " fps)");
+    if opts.packets_dir.len == 0 && !bench_report(timing,best,wasm,opts.frames,opts.aot) { return 1; }
     return 0;
 }
 

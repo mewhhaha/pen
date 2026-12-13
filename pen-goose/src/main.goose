@@ -1,5 +1,6 @@
 // Pen rewritten in Goose — CLI entry point compiled via goosew and wtime-aot.
 import std;
+import version;
 import os;
 import protocol;
 import text_util;
@@ -8,15 +9,16 @@ import assets;
 import gltf;
 import codegen;
 import commands;
+import bench;
 import bugreport;
 import plugins;
 import options;
 import package;
 
-const PEN_GOOSE_VERSION: const u8[:] = "pen-goose 0.1.8 (Goose + wtime-aot)";
+fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
 fn print_usage() {
-    print(PEN_GOOSE_VERSION);
+    print_version();
     print("Usage: pen [COMMAND] [OPTIONS]");
     print("");
     print("Commands:");
@@ -24,6 +26,9 @@ fn print_usage() {
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
     print("    --clipboard                 Allow desktop copy and paste, including recorded input");
     print("  bench [OPTIONS]               Benchmark guest frame time without rendering");
+    print("    --runs N --json              Best of N runs with a format 1 JSON result");
+    print("    --compare FILE               Compare with one or more previous JSON results");
+    print("    --threshold PERCENT          Override the per-metric regression thresholds");
     print("  packets DIR [OPTIONS]         Dump per-frame input/output .f32 packets and hashes");
     print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");
     print("  inspect FILE                  Inspect .wasm, .penrec, GDEVSAVE, or .f32 packet");
@@ -93,6 +98,7 @@ fn cli_main() -> i64 {
 
     var cmd: u8[>..] = [];
     var opts = RunOpts {};
+    var timing = BenchOptions {};
     var pos_args: StrSpan[>..] = [];
     var pos_pool: u8[>..] = [];
     var schema_path: u8[>..] = [];
@@ -116,7 +122,7 @@ fn cli_main() -> i64 {
         return 0;
     }
     if str_eq(cur, "--version") || str_eq(cur, "-V") {
-        print(PEN_GOOSE_VERSION);
+        print_version();
         return 0;
     }
     if str_eq(cur, "build") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
@@ -137,7 +143,7 @@ fn cli_main() -> i64 {
             return 0;
         }
         if str_eq(cur, "--version") || str_eq(cur, "-V") {
-            print(PEN_GOOSE_VERSION);
+            print_version();
             return 0;
         }
         if cmd[..] == "run" && cur[..] == "--gpu" {
@@ -197,6 +203,11 @@ fn cli_main() -> i64 {
             opts.aot = true;
             i += 1;
             continue;
+        }
+        if cmd[..] == "bench" {
+            let used = bench_option(timing,cur,i);
+            if used < 0 { return 2; }
+            if used > 0 { i += used; continue; }
         }
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }
@@ -272,8 +283,20 @@ fn cli_main() -> i64 {
     }
     if str_eq(cmd, "bench") {
         if !size_set { opts.width = 1280; opts.height = 720; }
+        if timing.has_threshold && timing.bases.len == 0 {
+            write_stderr("error: --threshold is for --compare\n"); return 2;
+        }
+        if pos_args.len > 0 {
+            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 2; }
+            opts.game_dir.append(pos_pool);
+        }
+        if opts.frames < 0 { opts.frames = 600; }
+        if opts.frames <= BENCH_WARMUP {
+            write_stderr(str("error: a bench needs more frames than its ",opts.frames," warm-up frames (--frames)\n"));
+            return 1;
+        }
         if !prepare_game(opts) { return 1; }
-        return cmd_bench(opts);
+        return cmd_packets(opts,timing);
     }
     if str_eq(cmd, "packets") {
         if !size_set { opts.width = 1280; opts.height = 720; }
@@ -285,7 +308,7 @@ fn cli_main() -> i64 {
         }
         if opts.packets_dir.len == 0 { write_stderr("error: packets requires DIR\n"); return 2; }
         if !prepare_game(opts) { return 1; }
-        return cmd_packets(opts);
+        return cmd_packets(opts,timing);
     }
     if str_eq(cmd, "report") {
         if pos_args.len != 1 { write_stderr("error: report requires FILE\n"); return 2; }

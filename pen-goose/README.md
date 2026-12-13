@@ -329,6 +329,10 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## Convex solids
+
+Both renderers build solid geometry from the face planes in each accepted packet. They group triangles by material, generate world-aligned UVs and reuse geometry while the planes are unchanged. Generated meshes stay separate from the catalog. A degenerate face normal rejects the packet and leaves the previous picture intact.
+
 ## Local reflections
 
 The native and browser WebGPU players keep up to eight local reflection probes. The renderer ranks probes by priority and distance from the camera, with a bias toward resident probes. Each frame captures up to the requested face budget. A new revision or a rising capture flag starts a fresh cube. Materials continue sampling the last complete cube until all six faces and their filtered mip levels are ready. Headless runs advance this work between screenshots.

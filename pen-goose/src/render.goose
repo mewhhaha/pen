@@ -2,6 +2,7 @@
 // Renders sky/clear background, 3D Z-buffered meshes (draws + retained instances +
 // insets) with directional/ambient/point lighting & fog, and anti-aliased SDF 2D sprites.
 import asset_data;
+import solids;
 import std;
 import math;
 import math_ext;
@@ -310,6 +311,7 @@ fn prepare_frame_assets(
         let mesh_idx = packet[lay.inset_draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;
         ensure_mesh_loaded(assets_dir, cat, assets, mesh_idx);
     }
+    solid_geometry(assets,packet,lay);
 }
 
 // Renders one validated Pen render packet into `fb`.
@@ -360,7 +362,7 @@ fn render_packet(
     }
 
     // 3D scene pass (immediate draws + retained instances)
-    if lay.draws_count > 0 || retained.slots.len > 0 {
+    if lay.draws_count > 0 || retained.slots.len > 0 || lay.solids_count > 0 {
         let view = mat4_from_f32(packet, HDR_VIEW);
         let proj = mat4_from_f32(packet, HDR_PROJECTION);
         let vp = mat4_mul(proj, view);
@@ -386,6 +388,11 @@ fn render_packet(
             let mat_idx = packet[base + LANE_DRAW_MATERIAL] as! i64;
             let model = mat4_from_f32(packet, base + LANE_DRAW_TRANSFORM);
             draw_mesh_3d(fb, assets, mesh_idx, mat_idx, model, vp, ambient, ldir, lcol, 0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
+        }
+        let identity = mat4_identity();
+        for mat,i in assets.solid_materials {
+            draw_mesh_3d(fb, assets, assets.solid_base+i, mat, identity, vp, ambient, ldir, lcol,
+                         0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
         }
     }
 

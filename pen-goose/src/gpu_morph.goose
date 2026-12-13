@@ -57,6 +57,7 @@ fn morph_pass(g: GpuFrame&, m: MorphPass&, assets: const AssetStore&, p: const f
     var jobs: i64[>..] = [];
     var vertices: i64 = 0;
     for &draw in draws {
+        if draw.mesh >= assets.solid_base { continue; }
         var index = draw.source;
         if index >= lay.retained_after {
             if index < lay.retained_after+retained { continue; }

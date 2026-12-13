@@ -17,6 +17,10 @@ fn reset_geometry(store: AssetStore&, count: i64) {
     store.indices.clear();
     store.rigs.clear();
     store.meshes.clear();
+    store.solid_base = count;
+    store.solid_source.clear();
+    store.solid_materials.clear();
+    store.solid_revision += 1;
     for _ in count {
         store.meshes.push(MeshRec {
             pos_start: 0, vert_count: 0,

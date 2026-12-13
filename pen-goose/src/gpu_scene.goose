@@ -134,6 +134,7 @@ root struct GpuScene {
     insets: InsetTarget[>..] = [],
     inset_order: i64[>..] = [],
     main_count: i64 = 0,
+    solid_revision: i64 = -1,
     post: GpuPost = GpuPost {},
     elapsed: f32 = 0.0,
 }
@@ -491,6 +492,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.velocity = VelocityPass {};
     s.palettes.clear();
     s.meshes.clear();
+    s.solid_revision = -1;
     s.materials.clear();
     s.fields.clear();
     s.fields.resize(materials,FieldImage {});
@@ -726,7 +728,19 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
 
 fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
                 lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
-    let n = lay.draws_count+retained.order.len+lay.inset_draws_count;
+    if s.solid_revision != assets.solid_revision {
+        for mesh in s.meshes[assets.solid_base..] {
+            if mesh.vertex != 0 {
+                g_words(g,[G_DROP,mesh.vertex,G_DROP,mesh.index]);
+                g.unused_ids.push(mesh.vertex);
+                g.unused_ids.push(mesh.index);
+            }
+        }
+        s.meshes.resize(assets.solid_base,MeshBuffers {});
+        s.meshes.resize(assets.meshes.len,MeshBuffers {});
+        s.solid_revision = assets.solid_revision;
+    }
+    let n = lay.draws_count+retained.order.len+lay.inset_draws_count+assets.solid_materials.len;
     if n > 2*MAX_DRAWS+MAX_INSTANCES { return false; }
     if n > s.draws_capacity {
         var capacity: i64 = 64;
@@ -764,6 +778,12 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         let bones: u32 = if i < groups.len { groups[i] } else { 0 };
         if !mesh_packet_draw<Flush>(g,s,dir,assets,p,base,next,bones,false) { return false; }
     }
+    let identity = mat4_identity();
+    for mat,i in assets.solid_materials {
+        if !mesh_add<Flush>(g,s,dir,assets,assets.solid_base+i,mat,identity,p[..0],p[..0],0,false) { return false; }
+    }
+    // Inset morph and pose targets count only packet draws.
+    s.next_source -= assets.solid_materials.len;
     // The packet order breaks ties. Alpha blending depends on the view
     // depth of each object's origin, independent of the material ID.
     let view = mat4_from_f32(p,HDR_VIEW);
@@ -1034,7 +1054,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     let sharp = post_sharpness(p);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
-    let scene_needed = temporal || p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
+    let scene_needed = temporal || p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) || lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
     if scene_needed {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }

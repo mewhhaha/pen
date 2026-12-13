@@ -64,7 +64,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -92,7 +92,9 @@ try {
     const stored = await page.evaluate(() => JSON.stringify(localStorage));
     assert.ok(stored.includes('preferences.json') && !stored.includes('game.wasm'), stored.slice(0, 256));
   }
-  const difference = await page.evaluate(async reference => {
+  // SwiftShader and Vulkan round interpolated UVs differently at half levels.
+  const tolerance = mode === 'solids' ? 1 : 0;
+  const difference = await page.evaluate(async ([reference, tolerance]) => {
     async function pixels(src) {
       const img = new Image();
       img.src = src;
@@ -104,10 +106,10 @@ try {
     const a = await pixels(window.frame);
     const b = await pixels(reference);
     if (a.length !== b.length) throw Error('different framebuffer dimensions');
-    return a.findIndex((v,i) => i % 4 !== 3 && v !== b[i]);
-  }, 'data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'));
+    return a.findIndex((v,i) => i % 4 !== 3 && Math.abs(v - b[i]) > tolerance);
+  }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance]);
   assert.equal(difference, -1, 'first differing color byte ' + difference);
-  console.log('[PASS] browser', mode || 'first frame', 'matched native Goose RGB');
+  console.log('[PASS] browser', mode || 'first frame', 'matched native Goose RGB', tolerance ? 'within 1 level' : 'exactly');
 } finally {
   await browser.close();
   server.close();

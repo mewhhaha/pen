@@ -946,6 +946,15 @@ def check_animation(tmp, run):
     print("[PASS] hierarchical clips, negative time, layer blending, overrides and morph normals")
 
 
+def scene_packet(picture, samples):
+    # Populate the camera, exposure and atmosphere defaults required by Rust.
+    frame = picture(1, samples, 0)
+    frame[59] = frame[127] = frame[229] = frame[70] = 1
+    frame[183:193] = [-6, 6, 3, 1, .1, .9, 0, -10, 6, .18]
+    frame[199], frame[214], frame[216], frame[238], frame[239], frame[243] = .18, 1, .5, .05, 8, .025
+    return frame
+
+
 def reflection_fixture(game, budget=2, samples=1):
     picture = scale_fixture(game)
     (game/"assets"/"mesh.wgsl").write_text("""
@@ -968,10 +977,7 @@ def reflection_fixture(game, budget=2, samples=1):
         }
     """)
     def probe(revision=1, flag=0, faces=budget, position=0):
-        frame = picture(1,samples,0)
-        frame[59] = frame[127] = frame[229] = frame[70] = 1
-        frame[183:193] = [-6,6,3,1,.1,.9,0,-10,6,.18]
-        frame[199],frame[214],frame[216],frame[238],frame[239],frame[243] = .18,1,.5,.05,8,.025
+        frame = scene_packet(picture, samples)
         frame[171] = 1
         frame[218] = faces
         return frame + [2,revision,10,flag, position,0,0, 0,0,0, 4,4,4, 1, 0,0,0, 2,2,2, 20]
@@ -1017,3 +1023,69 @@ def check_reflections(tmp, run):
     assert pixel(first) == pixel(half) == (0, 0, 0)
     assert pixel(complete) == red[::-1]
     print("[PASS] local reflections, GGX filtering, capture budgets, skipped frames and cube replacement")
+
+
+def solid_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text("""
+        struct Out {
+            @builtin(position) clip: vec4f,
+            @location(0) n: vec3f,
+            @location(1) uv: vec2f,
+        };
+        @vertex fn vertex(@location(0) p: vec3f, @location(1) n: vec3f, @location(2) uv: vec2f) -> Out {
+            return Out(vec4f(p,1.0),n,uv);
+        }
+        @fragment fn fragment(v: Out) -> @location(0) vec4f {
+            return vec4f(0.5+v.uv,abs(v.n.z),1.0);
+        }
+    """)
+    def slab(left, right):
+        # Equivalent faces may use non-unit normals.
+        return [6, 2,0,0,right*2,0, -1,0,0,-left,0, 0,1,0,0.5,0,
+                0,-1,0,0.5,0, 0,0,1,0.6,0, 0,0,-1,-0.2,0]
+
+    def packet(*brushes, draw=False):
+        result = scene_packet(picture, samples)
+        if not draw:
+            result = result[:266]
+            result[3] = 0
+        result[4:6] = [len(brushes), sum(map(len,brushes))]
+        return result + sum(brushes, [])
+
+    first = packet(slab(-0.75, -0.125), slab(0.125, 0.75))
+    second = packet(slab(-0.625, 0.625))
+    third = packet(draw=True)
+    make_frames(game, first, second, third, startup=packet(), save_clock=True)
+    return first, second, third
+
+
+
+def check_solids(tmp, run):
+    game = tmp / "solid-planes"
+    first, second, _ = solid_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+    a, b, c = [shot_pixels(game / (name + ".png")) for name in "abc"]
+
+    def pixel(frame, x):
+        start = (120*320+x)*4
+        return tuple(frame[start:start+3])
+
+    # The first two packets contain no mesh draws. Check the gap, the
+    # dominant-axis UVs and the face normal, then replace the entire brush.
+    assert pixel(a, 160) == pixel(a, 20) == (0, 0, 0)
+    for x, red in [(80, 64), (240, 192)]:
+        r, g, blue = pixel(a, x)
+        assert abs(r-red) <= 1 and abs(g-128) <= 1 and blue > 230
+    assert pixel(b, 160)[2] > 230 and pixel(b, 20) == (0, 0, 0)
+    # The last packet removes both brushes and loads a catalog mesh lazily.
+    assert pixel(c, 20)[1] > 230
+
+    broken = second.copy()
+    broken[267] = 1e-8
+    make_frames(game, first, broken)
+    result = run(game, "--frames", "2", "--shot", game / "rejected.png")
+    assert "rejected=1" in result.stdout, result
+    assert shot_pixels(game / "rejected.png") == a
+    print("[PASS] convex brush geometry, UV projection, replacement and rejected planes")

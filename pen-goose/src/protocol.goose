@@ -363,6 +363,10 @@ fn valid_solid_section(p: const f32[:], first: i64, end: i64, n: i64, cat: const
         at += SOLID_FLOATS;
         if !ok || at+faces*SOLID_FACE_FLOATS > end ||
            !valid_records(p,at,faces,SOLID_FACE_FLOATS,BOUNDS_SOLID_FACE,cat) { return false; }
+        for i in faces {
+            let base = at+i*SOLID_FACE_FLOATS;
+            if v3_len(v3(p[base],p[base+1],p[base+2])) < 1e-6 { return false; }
+        }
         at += faces*SOLID_FACE_FLOATS;
     }
     return at == end;

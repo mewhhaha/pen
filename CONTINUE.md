@@ -930,3 +930,11 @@ matched three Rust probe captures exactly. Checked interrupted captures,
 replacement, filtering and skipped frames on Vulkan and compared a
 4× MSAA capture with Chromium. Wchair mean RGB error 0.25163/255,
 Gdev gameplay 0.10834. The opening and Rust example matched exactly.
+
+Convex solids. CLI
+`dbf8c6f9ba12fa1386c02214c14134be8b64b17cf52cc2dbcb9a2f95cdd6712c`
+matched all three Rust slab captures. Chromium UV interpolation differed
+by at most one level. The 105-frame Gdev comparison measured 0.00927
+mean RGB error (17 pixels over five), Wchair 0.26266. The standalone
+suite passed with a longer external timeout for Squid component codegen
+on this loaded machine. Native GPU, Xvfb and browser checks passed.

@@ -115,7 +115,8 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
     g_upload(g,v.camera,0,bytes_of(camera[..]));
     // Index by packet order so that material sorting and skipped draws
     // cannot redirect motion to another object.
-    let n = lay.draws_count+retained.order.len;
+    var n = lay.draws_count+retained.order.len;
+    for draw in draws { n = max(n,draw.source+1); }
     if n > v.capacity {
         v.capacity = max(n,2*v.capacity);
         g_words(g,[G_BUFFER,v.draw_buffer,(v.capacity*256) as u32,G_BUF_UNIFORM,

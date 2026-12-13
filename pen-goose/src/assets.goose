@@ -1,5 +1,6 @@
 // Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json).
 import geometry;
+import solids;
 import asset_data;
 import std;
 import os;
@@ -89,6 +90,8 @@ fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: Asset
     var raw: u8[>..] = [];
     if !read_file(pbuf, raw) { return; }
 
+    // Lazily loaded catalog meshes must precede the transient brush data.
+    if store.solid_source.len > 0 { clear_solids(store); }
     read_mesh(raw,store,mesh_idx);
 }
 

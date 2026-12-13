@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 
 
@@ -102,6 +103,37 @@ def check_compiler(pen, tmp, game):
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")
     assert output.read_bytes() == expected
+    def trial(tag, words, message, *, fails=False, trap=False, extra=()):
+        # Real Wasm guest with Unit parameter and an ABI-declared return value.
+        # Both passing and failing report functions return the same pointer.
+        packed = struct.pack("<I", len(words))
+        packed += struct.pack("<" + ("f" if tag == 6 else "I") * len(words), *words)
+        raw = "".join(f"\\{b:02x}" for b in packed)
+        code = "(loop br 0) unreachable" if trap else "i32.const 16"
+        wat = f'''(module (memory 1) (data (i32.const 16) "{raw}")
+                    (func (export "spec_trial") (param i32) (result i32) {code}))'''
+        module = subprocess.run(["wat2wasm", "-", "-o", "-"], input=wat.encode(),
+                                capture_output=True, check=True).stdout
+        def custom(payload):
+            return bytes([0, len(payload)]) + payload
+        module += custom(b"\x09squid:abi\x08\x01\x0aspec_trial\x00" + bytes([tag, 0]))
+        if trap:
+            module += custom(b"\x0bsquid:tests\x01\x01\x01\x0aspec_trial\x00\x00\x01")
+        source.write_bytes(module)
+        result = subprocess.run([Path(pen).resolve(), "test-guest", "--project", ".", *extra],
+                                cwd=project, text=True, capture_output=True, timeout=10)
+        assert result.returncode == int(fails) and message in result.stderr, result
+        assert output.read_bytes() == expected and source.read_bytes() == module
+
+    magic = 0x42545354
+    trial(5, [magic, 1, 1, 0], "1 passed, 0 failed")
+    trial(5, [magic, 1, 1, 0], "0 passed, 0 failed", extra=("--filter", "other"))
+    trial(5, [magic, 1, 0, 1, 3, 98, 97, 100, 0, 0, 0, 0], "bad", fails=True)
+    trial(5, [magic, 1, 0, 1], "malformed check report", fails=True)
+    trial(6, [1, 1, 1, 1, 42, 1, 7], "expected 42.0 got 7.0", fails=True)
+    trial(2, [], "execution deadline exceeded", fails=True, trap=True, extra=("--deadline", "1"))
+    print("[PASS] project discovery, overlays, typed check reports and trap deadlines")
+
     source.unlink()
     invoke(failure="cannot read compiler entry")
     assert output.read_bytes() == expected

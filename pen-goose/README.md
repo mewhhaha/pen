@@ -54,11 +54,23 @@ pen-goose/out/pen run "$GAME" --frames 10
 
 `compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.
 
-An in-VM compiler can read the configured entry and return Wasm directly. For plugins that call a native compiler, Goose resolves the named `plugins.NAME.run` grant and accepts one child per invocation. The Linux launcher uses Bash pipes, `head`, `timeout` and `env` to start that program in the project root with the plugin’s argument vector and environment. The plugin owns the compiler protocol. The pipe supports exact-sized reads like those used by Squid. Timeouts apply to the process as a whole. Compiler stderr goes to the terminal. Independent read timeouts, process trees, general filesystem grants, source overlays, watch mode and Stage-0 generators remain open. Compile only trusted checkouts.
+An in-VM compiler can read the configured entry and return Wasm directly. For plugins that call a native compiler, Goose resolves the named `plugins.NAME.run` grant and accepts one child per invocation. The Linux launcher uses Bash pipes, `head`, `timeout` and `env` to start that program in the project root with the plugin’s argument vector and environment. The plugin owns the compiler protocol. The pipe supports exact-sized reads like those used by Squid. Timeouts apply to the process as a whole. Compiler stderr goes to the terminal. Independent read timeouts, process trees, general filesystem grants, watch mode and Stage-0 generators remain open. Compile only trusted checkouts.
 
 The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. The host checks relative paths but cannot resolve filesystem links itself.
 
 This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The generator gets logging and an insecure random seed, with no file or process imports. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
+
+### Guest tests
+
+Use the project’s language plugin to discover tests, build each module with temporary source overlays and run the exports. The test build leaves the published game and source files in place. A test plugin can list and read files inside the trusted checkout during discovery.
+
+```sh
+pen-goose/out/pen test-guest --project "$GAME"
+pen-goose/out/pen test-guest --project "$GAME" tests/example.sq --filter inventory --deadline 60
+pen-goose/out/pen test-guest suite.wasm
+```
+
+The optional file paths are relative to the project. The plugin chooses the entry, export prefix and expected result for each module using `pen:plugin/tests@0.4.0`. The runner checks compiler rejections, expected traps, Unit and Bool results and numeric check reports. Each test starts with fresh guest state. The per-test deadline defaults to 600 seconds. A timeout fails even an expected trap. Tests run sequentially and the native compiler process limit still applies while guest tests run.
 
 ## Shipping a Linux game
 

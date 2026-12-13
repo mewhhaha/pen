@@ -106,6 +106,12 @@ struct WasmElemSeg {
     vals_len: i64,
 }
 
+struct GuestSignature {
+    name: StrSpan,
+    parameter: u8,
+    result: u8,
+}
+
 struct WasmTestEntry {
     kind: i64, // 0 = Check, 1 = Trap
     export_span: StrSpan,
@@ -194,6 +200,8 @@ root struct WasmModule {
     abi_kind: i64 = ABI_NONE,
     abi_version: i64 = 0,
     has_invocation_finish: bool = false,
+    signatures: GuestSignature[>..] = [],
+    has_tests: bool = false,
     tests: WasmTestEntry[>..] = [],
     traps: WasmTrapSite[>..] = [],
     kernels: WasmKernelEntry[>..] = [],
@@ -386,6 +394,31 @@ fn parse_wire_schema_sec(src: const u8[:], r: Rdr&, m: WasmModule&) -> WasmWireS
     return ws, true;
 }
 
+fn value_tag(tag: u8) -> bool { tag <= 3 || tag == VTYPE_ARRAY_U32 || tag == VTYPE_ARRAY_F32 }
+
+fn read_signatures(src: const u8[:], r: Rdr&, m: WasmModule&) -> bool {
+    let count = r_uleb(src,r);
+    if r.bad || count > ((r.end-r.pos)/3) as u64 { return false; }
+    for _ in count as i64 {
+        let span = r_str(src,r,m);
+        let tag = r_u8(src,r);
+        if tag == 4 || (tag == 13 && m.abi_version != 8) {
+            if !value_tag(r_u8(src,r)) || !value_tag(r_u8(src,r)) { return false; }
+        } else if !value_tag(tag) { return false; }
+        let result = r_u8(src,r);
+        if r.bad || !value_tag(result) { return false; }
+        for f in m.signatures { if mod_str(m,f.name) == mod_str(m,span) { return false; } }
+        m.signatures.push(GuestSignature { span,tag,result });
+    }
+    let constants = r_uleb(src,r);
+    if r.bad || constants > ((r.end-r.pos)/2) as u64 { return false; }
+    for _ in constants as i64 {
+        let _ = r_str(src,r,m);
+        if r_u8(src,r) > 3 || r.bad { return false; }
+    }
+    return r.pos == r.end;
+}
+
 fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmModule&) {
     var r = Rdr { pos: sec_start, end: sec_end, bad: false };
     let name_sp = r_str(src, r, m);
@@ -403,6 +436,7 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
         }
         m.abi_kind = ABI_SQUID;
         m.abi_version = ver;
+        if !read_signatures(src,r,m) { mod_fail(m,"invalid_abi: invalid squid:abi signatures"); }
         return;
     }
     if str_eq(name, "squid:invocation") {
@@ -415,15 +449,20 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
     }
     if str_eq(name, "squid:tests") {
         let ver = r_u8(src, r);
-        if r.bad || ver != 1 { return; }
+        if r.bad || ver != 1 || m.has_tests {
+            mod_fail(m,"invalid_abi: duplicate or unsupported squid:tests");
+            return;
+        }
+        m.has_tests = true;
         let cnt = r_uleb(src, r) as! i64;
+        if r.bad || cnt < 0 || cnt > (r.end-r.pos)/5 { mod_fail(m,"invalid_abi: truncated tests"); return; }
         for _ in cnt {
             let kind: i64 = r_u8(src, r);
             let exp_sp = r_str(src, r, m);
             let disp_sp = r_str(src, r, m);
             let file_sp = r_str(src, r, m);
             let line = r_uleb(src, r) as! i64;
-            if r.bad { return; }
+            if r.bad || kind > 1 { mod_fail(m,"invalid_abi: malformed test"); return; }
             m.tests.push(WasmTestEntry {
                 kind: kind,
                 export_span: exp_sp,
@@ -432,6 +471,7 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
                 line: line,
             });
         }
+        if r.pos != r.end { mod_fail(m,"invalid_abi: trailing test metadata"); }
         return;
     }
     if str_eq(name, "squid:traps") {

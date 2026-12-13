@@ -465,56 +465,163 @@ fn decode_save_file(bytes: const u8[:], state_out: f32[>..]&, err_out: u8[>..]&)
 // Guest test runner (squid:tests custom section)
 // =========================================================================
 
-fn run_guest_tests(wasm_bytes: const u8[:]) -> i64, i64, bool {
-    var m = WasmModule {};
-    if !decode_wasm_module(wasm_bytes, m) {
-        write_stderr("error: failed to decode wasm: ");
-        write_stderr(m.err);
-        write_stderr("\n");
-        return 0, 0, false;
+fn report_count(mem: const u8[:], pos: i64&, end: i64) -> i64 {
+    if pos >= end { return -1; }
+    let value = binary::f32_of_bits(mem_r32(mem,pos));
+    pos += 4;
+    let n, ok = whole_nonneg(value);
+    return if ok && n <= 16777216 { n } else { -1 };
+}
+
+// Validate both report formats while the guest still owns the array.
+// Never interpret a nonzero pointer as a passing Boolean.
+fn test_report(mem: const u8[:], ptr: i64, tag: u8, detail: u8[>..]&) -> bool {
+    if ptr%4 != 0 || ptr+4 > mem.len { return false; }
+    let len = mem_r32(mem,ptr) as i64;
+    var pos = ptr+4;
+    let end = pos+4*len;
+    if end > mem.len { return false; }
+    if tag == VTYPE_ARRAY_U32 {
+        if len < 4 || mem_r32(mem,pos) != 0x42545354 || mem_r32(mem,pos+4) != 1 { return false; }
+        let failed = mem_r32(mem,pos+12) as i64;
+        pos += 16;
+        if failed > (len-4)/5 { return false; }
+        for failure in failed {
+            for field in 5 {
+                if pos >= end { return false; }
+                let n = mem_r32(mem,pos) as i64;
+                pos += 4;
+                if pos+4*n > end { return false; }
+                if failure == 0 && field > 0 { detail.append(" "); }
+                for _ in n {
+                    let cp = mem_r32(mem,pos) as i64;
+                    if cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return false; }
+                    if failure == 0 && detail.len < 4096 { push_utf8(detail,cp); }
+                    pos += 4;
+                }
+            }
+        }
+        if failed > 0 { format(detail," (",failed," failed checks)"); }
+        return failed == 0 && pos == end;
     }
-    if m.tests.len == 0 {
-        print("0 guest tests declared in squid:tests");
-        return 0, 0, true;
+    let checks = report_count(mem,pos,end);
+    let failed = report_count(mem,pos,end);
+    if failed < 0 || failed > checks || failed > (len-2)/3 { return false; }
+    for failure in failed {
+        let place = report_count(mem,pos,end);
+        if place < 1 || place > checks { return false; }
+        if failure == 0 { format(detail,failed," of ",checks," checks failed, first at ",place); }
+        for field in 2 {
+            let count = report_count(mem,pos,end);
+            if count < 0 || pos+count*4 > end { return false; }
+            if failure == 0 {
+                detail.append(if field == 0 { " expected" } else { " got" });
+                for i in min(count,16) { format(detail," ",binary::f32_of_bits(mem_r32(mem,pos+4*i))); }
+            }
+            pos += 4*count;
+        }
+    }
+    return failed == 0 && pos == end;
+}
+
+fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
+              result: u8, timeout: i64, detail: u8[>..]&) -> bool {
+    let idx = mod_find_export(m,name,0);
+    // Squid encodes Unit in a single i32 lane with canonical value zero.
+    let squid = m.abi_kind == ABI_SQUID;
+    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import ||
+        m.funcs[idx].param_slots != (if squid { 1 } else { 0 }) {
+        detail.append("missing export or wrong parameter");
+        return false;
+    }
+    if kind == 0 && !hook_signature(m,idx,squid,squid || result != VTYPE_UNIT) {
+        detail.append("wrong result signature");
+        return false;
+    }
+    vm.deadline_ns = clock_ns()+timeout*1000000000;
+    if !vm_instantiate(vm,m) {
+        detail.append("guest initialization failed ");
+        detail.append(vm.trap_msg);
+        return false;
+    }
+    if m.abi_version == 3 && !vm_hook(vm,m,mod_find_export(m,"squid:ownership_enter",0),0) { return false; }
+    if !vm_hook(vm,m,mod_find_export(m,"squid:reset",0),0) { detail.append("reset failed"); return false; }
+    var empty: u64[>..] = [];
+    var values: u64[>..] = [];
+    if squid { empty.push(0); }
+    let status = vm_call_nested(vm,m,idx,empty,values);
+    if status != VM_DONE {
+        if status == VM_TRAP && kind > 0 && !starts_with(vm.trap_msg,"execution deadline exceeded") &&
+           (kind == 1 || starts_with(vm.trap_msg,"unreachable")) { return true; }
+        detail.append(vm.trap_msg);
+        if status == VM_YIELD_HOST { detail.append("unexpected host call"); }
+        return false;
+    }
+    if kind > 0 { detail.append("expected trap, returned normally"); return false; }
+    var ok = result == VTYPE_UNIT && (!squid || (values.len == 1 && values[0] == 0));
+    if result == VTYPE_BOOL {
+        ok = values.len == 1 && values[0] == 1;
+        if !ok { detail.append("returned false or invalid Bool"); }
+    } else if result == VTYPE_ARRAY_U32 || result == VTYPE_ARRAY_F32 {
+        ok = values.len == 1 && test_report(vm.mem,u32v(values[0]) as i64,result,detail);
+        if !ok && detail.len == 0 { detail.append("malformed check report"); }
+    }
+    if !vm_hook(vm,m,mod_find_export(m,"squid:finish_invocation",0),0) ||
+       (m.abi_version == 3 && !vm_hook(vm,m,mod_find_export(m,"squid:ownership_leave",0),0)) {
+        detail.append("invocation cleanup failed");
+        return false;
+    }
+    return ok;
+}
+
+fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const u8[:],
+                    traps: bool, timeout: i64) -> i64, i64, bool {
+    var m = WasmModule {};
+    if !decode_wasm_module(wasm_bytes,m) {
+        write_stderr(str("failed to decode guest tests: ",m.err,"\n"));
+        return 0,0,false;
     }
     var passed: i64 = 0;
     var failed: i64 = 0;
     var vm = WasmVm {};
-    var empty_args: u64[>..] = [];
-    var res: u64[>..] = [];
-    for t in m.tests {
-        let exp_name = mod_str(m, t.export_span);
-        let disp_name = mod_str(m, t.display_span);
-        let fidx = mod_find_export(m, exp_name, 0);
-        if fidx < 0 {
-            print("FAIL ", disp_name, " (missing export ", exp_name, ")");
-            failed += 1;
-            continue;
-        }
-        if !vm_instantiate(vm, m) {
-            print("FAIL ", disp_name, " (instantiate failed: ", vm.trap_msg, ")");
-            failed += 1;
-            continue;
-        }
-        let st = vm_call_nested(vm, m, fidx, empty_args, res);
-        if t.kind == 0 {
-            let ok_val = st == VM_DONE && (res.len == 0 || res[0] != 0 || m.funcs[fidx].res_slots == 0);
-            if ok_val {
-                print("PASS ", disp_name);
-                passed += 1;
-            } else {
-                print("FAIL ", disp_name, " (", vm.trap_msg, ")");
-                failed += 1;
-            }
-        } else {
-            if st == VM_TRAP {
-                print("PASS ", disp_name, " (trapped as expected)");
-                passed += 1;
-            } else {
-                print("FAIL ", disp_name, " (expected trap, returned normally)");
-                failed += 1;
+    var entries: WasmTestEntry[>..] = [];
+    if !traps { for test in m.tests { entries.push(test); } }
+    if prefix.len > 0 {
+        for f in m.signatures {
+            let name = mod_str(m,f.name);
+            if !starts_with(name,prefix) || f.parameter != VTYPE_UNIT { continue; }
+            var declared = false;
+            for test in m.tests { if mod_str(m,test.export_span) == name { declared = true; } }
+            if !declared {
+                entries.push(WasmTestEntry {
+                    kind: if traps { 2 } else { 0 }, export_span: f.name, display_span: f.name, file_span: f.name, line: 0,
+                });
             }
         }
     }
-    return passed, failed, true;
+    for test in entries {
+        let name = mod_str(m,test.export_span);
+        let display = if test.display_span.len == 0 { name } else { mod_str(m,test.display_span) };
+        if filter.len != 0 && find(name,filter) < 0 && find(display,filter) < 0 { continue; }
+        var result = VTYPE_BOOL;
+        var found = m.abi_kind != ABI_SQUID;
+        if found && hook_signature(m,mod_find_export(m,name,0),false,false) { result = VTYPE_UNIT; }
+        for f in m.signatures {
+            if mod_str(m,f.name) == name {
+                result = f.result;
+                found = f.parameter == VTYPE_UNIT;
+                break;
+            }
+        }
+        var detail: u8[>..] = [];
+        if !found { detail.append("missing Unit signature"); }
+        if found && guest_test(vm,m,name,test.kind,result,timeout,detail) {
+            write_stderr(str("PASS ",display,"\n"));
+            passed += 1;
+        } else {
+            write_stderr(str("FAIL ",display," (",detail,")\n"));
+            failed += 1;
+        }
+    }
+    return passed,failed,true;
 }

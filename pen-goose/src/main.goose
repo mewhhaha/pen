@@ -27,7 +27,9 @@ fn print_usage() {
     print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");
     print("  inspect FILE                  Inspect .wasm, .penrec, GDEVSAVE, or .f32 packet");
     print("  test-guest FILE [FILE...]     Run squid:tests entries inside guest Wasm module(s)");
-    print("  test-squid FILE [FILE...]     Alias for test-guest");
+    print("  test-guest --project DIR [FILES...] [--filter TEXT] [--deadline SECONDS]");
+    print("                                Discover, compile and run tests through the plugin");
+    print("  test-squid                    Alias for test-guest");
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
     print("  diverge RECORDING [OPTIONS]   Replay recording and check/bisect determinism");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
@@ -152,6 +154,19 @@ fn cli_main() -> i64 {
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }
         if consumed > 0 { i += consumed; continue; }
+        if (cmd[..] == "test-guest" || cmd[..] == "test-squid") && (cur[..] == "--filter" || cur[..] == "--deadline") {
+            if i+1 >= argc { write_stderr("error: missing test option value\n"); return 2; }
+            var value: u8[>..] = [];
+            arg(i+1,value);
+            if cur[..] == "--filter" { tests_request.filter.clear(); tests_request.filter.append(value); }
+            else {
+                let seconds, ok = parse_int(value);
+                if !ok || seconds < 1 || seconds > 86400 { write_stderr("invalid test deadline\n"); return 2; }
+                tests_request.timeout = seconds;
+            }
+            i += 2;
+            continue;
+        }
         if str_eq(cur, "--other") {
             if i + 1 >= argc { write_stderr("error: missing value for --other\n"); return 2; }
             opts.other_wasm.clear();
@@ -232,6 +247,12 @@ fn cli_main() -> i64 {
         return cmd_inspect(pos_pool[p0.start..p0.start + p0.len]);
     }
     if str_eq(cmd, "test-guest") || str_eq(cmd, "test-squid") {
+        if opts.game_dir.len > 0 {
+            tests_request.enabled = true;
+            tests_request.names.append(pos_pool);
+            for span in pos_args { tests_request.paths.push(span); }
+            return if run_plugin(opts.game_dir,"","",false,true) { 0 } else { 1 };
+        }
         if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 2; }
         var total_pass: i64 = 0;
         var total_fail: i64 = 0;
@@ -242,7 +263,7 @@ fn cli_main() -> i64 {
                 write_stderr("error: cannot read "); write_stderr(fpath); write_stderr("\n");
                 return 1;
             }
-            let p, f, ok = run_guest_tests(wbytes);
+            let p, f, ok = run_module_tests(wbytes,"test_",tests_request.filter,false,tests_request.timeout);
             if !ok { return 1; }
             total_pass += p;
             total_fail += f;

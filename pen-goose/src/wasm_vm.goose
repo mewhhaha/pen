@@ -47,7 +47,7 @@ root struct WasmVm {
     yield_args: u64[>..] = [],
     // Accounting
     steps: u64 = 0,
-    // Only plugin instances arm the monotonic deadline.
+    // Plugins and isolated guest tests arm the monotonic deadline.
     deadline_ns: i64 = 0,
     next_poll: u64 = 0,
 }
@@ -1019,7 +1019,7 @@ fn vm_instantiate(vm: WasmVm&, m: const WasmModule&) -> bool {
     vm.yield_arg_count = 0;
     vm.yield_args.clear();
     vm.steps = 0;
-    vm.next_poll = 0;
+    vm.next_poll = if vm.deadline_ns > 0 { 1 } else { 0 };
 
     vm_ensure_stack(vm, 65536);
 
@@ -1115,7 +1115,7 @@ fn vm_run(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
             pc += 1;
             vm.steps += 1;
             if vm.steps == vm.next_poll {
-                if clock_ns() >= vm.deadline_ns { return vm_trap(vm,m,"plugin deadline exceeded"); }
+                if clock_ns() >= vm.deadline_ns { return vm_trap(vm,m,"execution deadline exceeded"); }
                 vm.next_poll += 16384;
             }
 

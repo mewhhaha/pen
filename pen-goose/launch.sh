@@ -6,7 +6,16 @@ set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
-if [[ ${1:-} != compile ]]; then exec "${pen[@]}" "$@"; fi
+case "${1:-}" in
+  compile) ;;
+  test-guest|test-squid)
+    project=0
+    for arg in "$@"; do
+      if [[ $arg == --project || $arg == --game ]]; then project=1; fi
+    done
+    if [[ $project == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
+  *) exec "${pen[@]}" "$@" ;;
+esac
 for arg in "$@"; do
   case "$arg" in --help|-h|-V|--version) exec "${pen[@]}" "$@";; esac
 done

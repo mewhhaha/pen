@@ -447,3 +447,16 @@ nonzero float samples in 12 frames on the SDL disk driver. Browser
 matched the desktop software captures for Gdev and Wchair on frame one
 and the Rust example after keyboard input. See the [desktop build and
 limits](pen-goose/README.md#linux-desktop). GPU and sample parity remain open.
+
+Plugin test discovery checkpoint. CLI
+`4d58317bb70fb7333fca3c8399bfceea802bc8e54f6a0773b9e41661c048a90c`
+passed 32 checks, all 150 frame pairs and final snapshots (Gdev `708c0876`,
+Wchair `4bf3d562`). Player
+`b6beebe6daaf4acd949df3ca264d47c902b40d473af7a3b3a37a8ca8c98febb9`
+passed the Xvfb check and browser
+`d9613e7ea59b080be59e621272eeca2afec25821d828a3423170a909e211c931`
+passed Chromium keyboard and audio checks. With plugin `3e7dc1f0` and compiler
+`73731f295e441a6d7b81b721168e5526817afd1c3d85dcd6da087a96aab2a994`,
+seven Gdev cases passed across hud_storage, building_kinds,
+rejected/actor_and_home_ids and traps/elements. The interpreter exceeded
+155 seconds on Wchair’s sustained debris test. Rust ran it in 616 ms.

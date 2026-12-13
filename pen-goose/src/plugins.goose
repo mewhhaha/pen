@@ -9,6 +9,7 @@ import wasm_dec;
 import wasm_vm;
 import text_util;
 import protocol;
+import guest;
 
 const GENERATE: const u8[:] = "pen:plugin/codegen@0.4.0#generate";
 const MAX_PLUGIN_FILES: i64 = 4096;
@@ -270,7 +271,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     if !compile && !read_file(schema_path,schema) { return plugin_error(str("cannot read ", schema_path)); }
     var m = WasmModule {};
     var vm = WasmVm {};
-    let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
+    let iface = if tests_request.enabled { "pen:plugin/tests@0.4.0" } else if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
     if !plugin_decode(bytes,iface,m) || !vm_instantiate(vm,m) {
         return plugin_error("cannot instantiate plugin reactor");
     }
@@ -415,6 +416,9 @@ fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: con
     }
     if a.len == 0 { return plugin_error(str("unsupported import ",ns,".",name)); }
     let at = u32v(a[a.len-1]) as i64;
+    if ns == "pen:plugin/files@0.4.0" && tests_request.discovering {
+        return discovery_files(vm,m,name,a);
+    }
     if ns == "pen:plugin/files@0.4.0" && name == "read" && a.len == 3 && at+12 <= vm.mem.len {
         let p = u32v(a[0]) as i64;
         let n = u32v(a[1]) as i64;
@@ -513,7 +517,7 @@ fn plugin_post(vm: WasmVm&, m: const WasmModule&, name: const u8[:], result: i64
     return plugin_call(vm,m,str("cabi_post_",name),post,0) == 0;
 }
 
-fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&) -> bool {
+fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
     if !plugin_success(mem,result) || result+16 > mem.len { return false; }
     if mem[result+4] == 1 {
         // diagnostic: three strings, two offsets, message, three optional strings
@@ -524,9 +528,10 @@ fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&) -> bool {
             let file, f = plugin_text(mem,at);
             let code, c = plugin_text(mem,at+16);
             let msg, v = plugin_text(mem,at+32);
-            if f && c && v { write_stderr(str(file,":",mem_r32(mem,at+24)," [",code,"] ",msg,"\n")); }
+            if !f || !c || !v { return plugin_error("invalid diagnostic"); }
+            format(diagnostics,file,":",mem_r32(mem,at+24)," [",code,"] ",msg,"\n");
         }
-        return plugin_error("build rejected");
+        return n > 0;
     }
     let p, n, ok = plugin_list(mem,result+8,1);
     if mem[result+4] != 0 || !ok || n < 8 || mem_r32(mem,p) != 0x6d736100 || mem_r32(mem,p+4) != 1 {
@@ -548,34 +553,33 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
         if !env("PWD",cwd) || cwd.len == 0 || cwd[0] != '/' { return plugin_error("use an absolute --project path"); }
         path_join(cwd,dir,compiler.root_dir);
     }
+    // Discovery receives absolute paths. Strip redundant separators and dot
+    // segments before comparing paths returned by the language plugin.
+    var clean: u8[>..] = [];
+    var start: i64 = 1;
+    for i in compiler.root_dir.len+1 {
+        if i < start || (i < compiler.root_dir.len && compiler.root_dir[i] != '/') { continue; }
+        let segment = compiler.root_dir[start..i];
+        if segment.len > 0 && segment != "." {
+            clean.push('/');
+            clean.append(segment);
+        }
+        start = i+1;
+    }
+    compiler.root_dir.clear();
+    if clean.len == 0 { clean.push('/'); }
+    compiler.root_dir.append(clean);
     path_join(compiler.root_dir,entry,compiler.entry);
     path_join(compiler.root_dir,".pen/cache",compiler.cache);
     if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
-    var args: u64[>..] = [];
-    if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
-       !plugin_string(vm,m,settings,args) { return false; }
-    let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
-    if !plugin_success(vm.mem,opened) {
-        if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
-        return false;
-    }
-    let handle = mem_r32(vm.mem,opened+4);
-    if !plugin_post(vm,m,OPEN_SESSION,opened) { return false; }
-    let rep = if compiler.session != 0 { compiler.session } else { handle as u64 };
-    let build: u64[3] = [rep,4,0];
-    let result = plugin_call(vm,m,BUILD_SESSION,build,1);
-    if result < 0 { return false; }
+    if tests_request.enabled { return project_tests(vm,m,settings); }
+    let handle = open_compiler(vm,m,settings);
+    if handle < 0 { return false; }
     var wasm: u8[>..] = [];
-    let built = build_result(vm.mem,result,wasm);
-    if !plugin_post(vm,m,BUILD_SESSION,result) { return false; }
-    let close: u64[1] = [rep];
-    let closed = plugin_call(vm,m,CLOSE_SESSION,close,1);
-    if closed < 0 { return false; }
-    let ok = plugin_success(vm.mem,closed);
-    if !plugin_post(vm,m,CLOSE_SESSION,closed) || !ok { return false; }
-    let dtor = "pen:plugin/compiler@0.4.0#[dtor]session";
-    if mod_find_export(m,dtor,0) >= 0 && plugin_call(vm,m,dtor,close,0) != 0 { return false; }
-    if !built { return false; }
+    var diagnostics: u8[>..] = [];
+    let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics);
+    if !close_compiler(vm,m,handle as u64) || !built { return false; }
+    if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
     var game = WasmModule {};
     if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)); }
     if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"); }
@@ -584,4 +588,301 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     if !ensure_directory(path_dir(path)) || !write_file_atomic(path,wasm) { return plugin_error(str("cannot publish ", path)); }
     write_stderr(str("compiled ",path," (",wasm.len," bytes)\n"));
     return true;
+}
+
+fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i64 {
+    var args: u64[>..] = [];
+    if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
+       !plugin_string(vm,m,settings,args) { return -1; }
+    let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
+    if !plugin_success(vm.mem,opened) {
+        if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
+        return -1;
+    }
+    let handle = mem_r32(vm.mem,opened+4);
+    if !plugin_post(vm,m,OPEN_SESSION,opened) { return -1; }
+    return if compiler.session != 0 { compiler.session as i64 } else { handle as i64 };
+}
+
+fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, count: i64,
+                wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
+    let build: u64[3] = [rep,overlays as u64,count as u64];
+    let result = plugin_call(vm,m,BUILD_SESSION,build,1);
+    if result < 0 { return false; }
+    let built = build_result(vm.mem,result,wasm,diagnostics);
+    return plugin_post(vm,m,BUILD_SESSION,result) && built;
+}
+
+fn close_compiler(vm: WasmVm&, m: const WasmModule&, rep: u64) -> bool {
+    let close: u64[1] = [rep];
+    let closed = plugin_call(vm,m,CLOSE_SESSION,close,1);
+    if closed < 0 { return false; }
+    let ok = plugin_success(vm.mem,closed);
+    if !plugin_post(vm,m,CLOSE_SESSION,closed) || !ok { return false; }
+    let dtor = "pen:plugin/compiler@0.4.0#[dtor]session";
+    if mod_find_export(m,dtor,0) >= 0 && plugin_call(vm,m,dtor,close,0) != 0 { return false; }
+    return true;
+}
+
+// A compiler plugin supplies test paths, entry overlays and expectations.
+// The CLI never interprets test source or infers a language from a suffix.
+const FIND_TESTS: const u8[:] = "pen:plugin/tests@0.4.0#find";
+root struct TestRequest {
+    enabled: bool = false,
+    discovering: bool = false,
+    names: u8[>..] = [],
+    paths: StrSpan[>..] = [],
+    filter: u8[>..] = [],
+    timeout: i64 = 600,
+}
+
+var tests_request = TestRequest {};
+
+fn under_checkout(path: const u8[:]) -> bool {
+    let root = compiler.root_dir[..];
+    if path == root { return true; }
+    if !starts_with(path,root) || path.len <= root.len || path[root.len] != '/' { return false; }
+    return safe_relative(path[root.len+1..]);
+}
+
+fn return_names(vm: WasmVm&, m: const WasmModule&, at: i64, lines: const u8[:]) -> bool {
+    var names: StrSpan[>..] = [];
+    var start: i64 = 0;
+    for i in lines.len+1 {
+        if i < lines.len && lines[i] != '\n' { continue; }
+        if i > start { names.push(StrSpan { start,i-start }); }
+        start = i+1;
+    }
+    sort(names) { x,y => compare(lines[x.start..x.start+x.len],lines[y.start..y.start+y.len]) < 0 };
+    let alloc = mod_find_export(m,"cabi_realloc",0);
+    if alloc < 0 || !hook_allocator(m,alloc) { return false; }
+    var out: u64[>..] = [];
+    let args: u64[4] = [0,0,4,(names.len*8) as u64];
+    if vm_call_nested(vm,m,alloc,args,out) != VM_DONE { return false; }
+    let table = u32v(out[0]) as i64;
+    if table+names.len*8 > vm.mem.len { return false; }
+    for span,i in names {
+        if !return_bytes(vm,m,table+i*8,lines[span.start..span.start+span.len]) { return false; }
+    }
+    vm.mem[at] = 0;
+    mem_w32(vm.mem,at+4,table as u32);
+    mem_w32(vm.mem,at+8,names.len as u32);
+    return true;
+}
+
+fn hook_allocator(m: const WasmModule&, idx: i64) -> bool {
+    return idx >= 0 && idx < m.funcs.len && !m.funcs[idx].is_import &&
+           m.funcs[idx].param_slots == 4 && m.funcs[idx].res_slots == 1;
+}
+
+// Discovery gets read-only checkout access. Only the configured entry is
+// readable through this interface once discovery has finished.
+fn discovery_files(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[:]) -> bool {
+    if a.len < 2 { return false; }
+    let p = u32v(a[0]) as i64;
+    let n = u32v(a[1]) as i64;
+    if p+n > vm.mem.len { return false; }
+    let path = str(vm.mem[p..p+n]);
+    let allowed = under_checkout(path);
+    if a.len == 2 && (name == "is-file" || name == "exists") {
+        let found = allowed && (file_exists(path) || (name == "exists" && is_dir(path)));
+        vm_push(vm,if found { 1 } else { 0 });
+        return true;
+    }
+    if a.len != 3 { return false; }
+    let at = u32v(a[2]) as i64;
+    if at+12 > vm.mem.len { return false; }
+    var data: u8[>..] = [];
+    if allowed && name == "read" && read_file(path,data) {
+        vm.mem[at] = 0;
+        return return_bytes(vm,m,at+4,data);
+    }
+    if allowed && name == "read-directory" && list_dir(path,data) {
+        return return_names(vm,m,at,data);
+    }
+    vm.mem[at] = 1;
+    return return_bytes(vm,m,at+4,"cannot read test path in checkout");
+}
+
+struct TestOverlay { path: StrSpan, contents: StrSpan, present: bool }
+struct TestModule {
+    path: StrSpan, entry: StrSpan, prefix: StrSpan, expected: StrSpan,
+    kind: i64, start: i64, count: i64,
+}
+
+root struct TestPlan {
+    pool: u8[>..] = [],
+    modules: TestModule[>..] = [],
+    overlays: TestOverlay[>..] = [],
+}
+
+fn plan_text(plan: const TestPlan&, span: StrSpan) -> const u8[:] {
+    return plan.pool[span.start..span.start+span.len];
+}
+
+fn copy_plan_string(plan: TestPlan&, mem: const u8[:], at: i64, path: bool) -> StrSpan, bool {
+    let s, valid = plugin_text(mem,at);
+    let span = StrSpan { plan.pool.len,s.len };
+    if !valid || s.len+plan.pool.len > 67108864 || (path && !under_checkout(s)) { return span,false; }
+    plan.pool.append(s);
+    return span,true;
+}
+
+// Canonical wasm32 layouts from wit/pen-plugin.wit. Keep no borrowed views
+// into the reactor after cabi_post_find.
+fn read_test_plan(mem: const u8[:], result: i64, plan: TestPlan&) -> bool {
+    if !plugin_success(mem,result) { return false; }
+    let base,n,valid = plugin_list(mem,result+4,44);
+    if !valid || n > MAX_PLUGIN_FILES { return false; }
+    for i in n {
+        let at = base+i*44;
+        let path,ok1 = copy_plan_string(plan,mem,at,true);
+        let entry,ok2 = copy_plan_string(plan,mem,at+8,true);
+        let overlays,count,ok3 = plugin_list(mem,at+16,20);
+        let prefix,ok4 = copy_plan_string(plan,mem,at+24,false);
+        let kind = mem[at+32] as i64;
+        if !ok1 || !ok2 || !ok3 || !ok4 || count > MAX_PLUGIN_FILES || kind > 2 { return false; }
+        var expected = StrSpan { 0,0 };
+        if kind == 2 {
+            let msg,ok = copy_plan_string(plan,mem,at+36,false);
+            if !ok || msg.len == 0 { return false; }
+            expected = msg;
+        }
+        let start = plan.overlays.len;
+        for j in count {
+            let row = overlays+j*20;
+            let file,ok = copy_plan_string(plan,mem,row,true);
+            if !ok || mem[row+8] > 1 { return false; }
+            let present = mem[row+8] == 1;
+            var text = StrSpan { 0,0 };
+            if present {
+                let s,good = copy_plan_string(plan,mem,row+12,false);
+                if !good { return false; }
+                text = s;
+            }
+            plan.overlays.push(TestOverlay { file,text,present });
+        }
+        plan.modules.push(TestModule { path,entry,prefix,expected,kind,start,count });
+    }
+    return true;
+}
+
+fn allocate_table(vm: WasmVm&, m: const WasmModule&, size: i64) -> i64 {
+    if size == 0 { return 4; }
+    let args: u64[4] = [0,0,4,size as u64];
+    let p = plugin_call(vm,m,"cabi_realloc",args,1);
+    if p < 0 || p+size > vm.mem.len { return -1; }
+    return p;
+}
+
+fn lower_text(vm: WasmVm&, m: const WasmModule&, at: i64, value: const u8[:]) -> bool {
+    var ptr: u64[>..] = [];
+    if !plugin_string(vm,m,value,ptr) || at+8 > vm.mem.len { return false; }
+    mem_w32(vm.mem,at,ptr[0] as u32);
+    mem_w32(vm.mem,at+4,ptr[1] as u32);
+    return true;
+}
+
+fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan: TestPlan&) -> bool {
+    var args: u64[>..] = [];
+    if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
+       !plugin_string(vm,m,settings,args) { return false; }
+    let table = allocate_table(vm,m,tests_request.paths.len*8);
+    if table < 0 { return false; }
+    for span,i in tests_request.paths {
+        let path = tests_request.names[span.start..span.start+span.len];
+        var full: u8[>..] = [];
+        if path.len > 0 && path[0] == '/' { full.append(path); }
+        else {
+            var start: i64 = 0;
+            while starts_with(path[start..],"./") { start += 2; }
+            path_join(compiler.root_dir,path[start..],full);
+        }
+        if !under_checkout(full) || !lower_text(vm,m,table+8*i,full) { return plugin_error("invalid test path"); }
+    }
+    args.push(table as u64);
+    args.push(tests_request.paths.len as u64);
+    if tests_request.filter.len == 0 { args.push(0); args.push(0); args.push(0); }
+    else {
+        args.push(1);
+        if !plugin_string(vm,m,tests_request.filter,args) { return false; }
+    }
+    tests_request.discovering = true;
+    let result = plugin_call(vm,m,FIND_TESTS,args,1);
+    tests_request.discovering = false;
+    if result < 0 { return false; }
+    let valid = read_test_plan(vm.mem,result,plan);
+    if !plugin_post(vm,m,FIND_TESTS,result) || !valid { return plugin_error("invalid test discovery result"); }
+    return true;
+}
+
+fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, test: const TestModule&) -> i64,i64,bool {
+    let table = allocate_table(vm,m,test.count*20);
+    if table < 0 { return 0,0,false; }
+    for i in test.count {
+        let overlay = plan.overlays[test.start+i];
+        let at = table+20*i;
+        if !lower_text(vm,m,at,plan_text(plan,overlay.path)) { return 0,0,false; }
+        vm.mem[at+8] = if overlay.present { 1 } else { 0 };
+        if overlay.present && !lower_text(vm,m,at+12,plan_text(plan,overlay.contents)) { return 0,0,false; }
+    }
+    var wasm: u8[>..] = [];
+    var diagnostics: u8[>..] = [];
+    if !build_module(vm,m,rep,table,test.count,wasm,diagnostics) { return 0,0,false; }
+    if test.kind == 2 {
+        let expected = plan_text(plan,test.expected);
+        if diagnostics.len > 0 && find(diagnostics,expected) >= 0 {
+            write_stderr(str("PASS rejected ",expected,"\n"));
+            return 1,0,true;
+        }
+        write_stderr(str("FAIL expected rejection containing ",expected,"\n",diagnostics));
+        return 0,1,true;
+    }
+    if diagnostics.len != 0 { write_stderr(diagnostics); return 0,1,true; }
+    return run_module_tests(wasm,plan_text(plan,test.prefix),tests_request.filter,test.kind == 1,tests_request.timeout);
+}
+
+fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bool {
+    var plan = TestPlan {};
+    if !discover_tests(vm,m,settings,plan) { return false; }
+    if plan.modules.len == 0 {
+        if tests_request.filter.len == 0 { return plugin_error("no test modules"); }
+        write_stderr("no matching tests\n");
+        return true;
+    }
+    var options: u8[>..] = [];
+    options.append("{\"testMode\":true");
+    var reader = json::reader(settings);
+    json::each_member(reader) {
+        let start = reader.pos;
+        json::skip(reader);
+        if it != "testMode" {
+            options.push(','); json::format_string(options,it); options.push(':');
+            options.append(settings[start..reader.pos]);
+        }
+    }
+    options.push('}');
+    var passed: i64 = 0;
+    var failed: i64 = 0;
+    var handle: i64 = -1;
+    var ok = true;
+    for test in plan.modules {
+        let entry = plan_text(plan,test.entry);
+        if handle < 0 || entry != compiler.entry[..] {
+            if handle >= 0 && !close_compiler(vm,m,handle as u64) { return false; }
+            compiler.entry.clear();
+            compiler.entry.append(entry);
+            handle = open_compiler(vm,m,options);
+            if handle < 0 { return false; }
+        }
+        write_stderr(str(plan_text(plan,test.path),"\n"));
+        vm.deadline_ns = clock_ns()+compiler.timeout*1000000000;
+        let p,f,valid = build_test(vm,m,handle as u64,plan,test);
+        if !valid { ok = false; break; }
+        passed += p;
+        failed += f;
+    }
+    if !close_compiler(vm,m,handle as u64) || !ok { return false; }
+    write_stderr(str("guest tests: ",passed," passed, ",failed," failed\n"));
+    return failed == 0 && (passed > 0 || tests_request.filter.len > 0);
 }

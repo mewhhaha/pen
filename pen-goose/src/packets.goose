@@ -72,6 +72,7 @@ const TEST_DRIVER_OP_EQUAL: i64 = 7;
 const TEST_DRIVER_OP_SCREENSHOT: i64 = 8;
 const TEST_DRIVER_OP_FINISH: i64 = 9;
 const TEST_DRIVER_OP_COUNT: i64 = 10;
+const TEST_DRIVER_OP_NAMES: const u8[:][10] = ["launch","step","click","visible","hidden","press","snapshot","equal","screenshot","finish"];
 
 const UI_ROLE_GROUP: i64 = 0;
 const UI_ROLE_TEXT: i64 = 1;
@@ -98,6 +99,7 @@ const UI_ROLE_RADIO: i64 = 21;
 const UI_ROLE_TEXTBOX: i64 = 22;
 const UI_ROLE_LOG: i64 = 23;
 const UI_ROLE_COUNT: i64 = 24;
+const UI_ROLE_NAMES: const u8[:][24] = ["group","text","heading","button","checkbox","switch","slider","spinbutton","list","listitem","dialog","menu","menuitem","tablist","tab","tabpanel","toolbar","image","status","progressbar","radiogroup","radio","textbox","log"];
 
 const UI_ACTION_FOCUS: i64 = 0;
 const UI_ACTION_BLUR: i64 = 1;

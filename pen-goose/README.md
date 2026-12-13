@@ -137,6 +137,20 @@ pen-goose/out/pen test-guest --aot --project "$GAME"
 
 The same Goose CLI discovers and validates tests, then stages the modules in a private directory under `/var/tmp` and closes the compiler. This mode gives the CLI a 4 GiB cumulative output budget for staging. The launcher invokes `wtime-aot --cdylib` once per module. Each test runs in a fresh process with a timeout. The worker uses Goose native FFI via `goosew --target c` and the system C compiler to call the library. It copies array reports before invocation cleanup. No Rust Pen runtime or language-specific test tool is required. The interpreter remains available without the native worker.
 
+### Session scenarios
+
+An explicit scenario file can drive a separate game through a numeric callback. Build the WebGPU device with `just pen-goose --gpu` and run
+
+```sh
+pen-goose/out/pen test-guest --project "$GAME" --session tests/scenarios/continue.sq
+```
+
+The plugin builds the game once without overlays, then builds the selected drivers in test mode. Each matching ABI 8 export takes an Array F32 callback and returns an Array F32 report. The game can use either guest ABI. The driver receives copied arrays. Pen handles ticks, key presses, accessible names, clipped pointer clicks, snapshots, equality checks and screenshot comparisons. Each case starts with separate player data and must make at least one assertion before finishing. Cases run sequentially.
+
+Use `--filter TEXT` to select exports and `--deadline SECONDS` to set the per-case wall-clock limit. Add `--aot` to compile the game guest. The driver runs on the interpreter. `--software` requests a fallback Vulkan adapter or uses the software rasterizer in a build without a device.
+
+The default output under `.pen/session-tests/run-*/` includes the loose game bundle, input recording, initial and final saves, UI tree, trace, shots and failure images. Reference images live in `tests/scenarios/golden`. Select other locations with `--out DIR` and `--golden DIR`. `--update` writes new goldens. Missing or out-of-tolerance images fail an ordinary comparison.
+
 ### Compiled gameplay on Linux
 
 The CLI and player run guest Wasm in Goose by default. To compile gameplay too, build the optional worker with `just pen-goose --guest-aot`. Combine that flag with `--desktop --gpu` for accelerated desktop rendering.

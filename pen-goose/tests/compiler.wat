@@ -43,7 +43,12 @@
   (data (i32.const 496) "overlay")
   (func (export "pen:plugin/tests@0.4.0#find")
     (param i32 i32 i32 i32 i32 i32 i32 i32 i32 i32 i32) (result i32)
-    ;; One checks module, with the supplied entry as both source and entry.
+    ;; A selected file supplies the test driver. Without operands, the
+    ;; game entry is also the module under test.
+    local.get 7 if
+      local.get 6 i32.load local.set 2
+      local.get 6 i32.load offset=4 local.set 3
+    end
     i32.const 260 i32.const 288 i32.store
     i32.const 264 i32.const 1 i32.store
     i32.const 288 local.get 2 i32.store

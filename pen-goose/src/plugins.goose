@@ -302,7 +302,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let settings = raw_field(raw_field(manifest,"compiler"),"settings");
         if !compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
             settings,raw_field(raw_field(manifest,"plugins"),name),output,timeout) { return false; }
-        if tests_request.enabled && tests_request.paths.len == 0 {
+        if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
             return plan_reference_checks(json::member(root,"tests"));
         }
         let tools = json::member(choice,"devtools");
@@ -839,6 +839,11 @@ fn close_compiler(vm: WasmVm&, m: const WasmModule&, rep: u64) -> bool {
 // A compiler plugin supplies test paths, entry overlays and expectations.
 // The CLI never interprets test source or infers a language from a suffix.
 const FIND_TESTS: const u8[:] = "pen:plugin/tests@0.4.0#find";
+struct ScenarioModule {
+    path: StrSpan,
+    prefix: StrSpan,
+}
+
 root struct TestRequest {
     enabled: bool = false,
     names: u8[>..] = [],
@@ -846,6 +851,11 @@ root struct TestRequest {
     filter: u8[>..] = [],
     timeout: i64 = 600,
     jobs: i64 = 0,
+    session: bool = false,
+    software: bool = false,
+    golden: u8[>..] = [],
+    scenarios: ScenarioModule[>..] = [],
+    labels: u8[>..] = [],
     aot: bool = false,
     directory: u8[>..] = [],
 }
@@ -861,6 +871,11 @@ fn prepare_test_suite() -> bool {
         let _ = env("PEN_TEST_CPUS",count);
         let n,ok = parse_int(count);
         tests_request.jobs = if ok { max(1,min(8,n/2)) } else { 1 };
+    }
+    if tests_request.session {
+        if tests_request.paths.len == 0 { return plugin_error("--session requires explicit guest scenario files"); }
+        if !bridged { return plugin_error("use the pen launcher to run session tests"); }
+        tests_request.jobs = 1;
     }
     if !bridged {
         return (!tests_request.aot && tests_request.jobs == 1) || plugin_error("use the pen launcher for test workers");
@@ -1168,13 +1183,29 @@ fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&
         return 0,1,true;
     }
     if diagnostics.len != 0 { write_stderr(diagnostics); return 0,1,true; }
+    if tests_request.session {
+        if test.kind != 0 { return 0,0,plugin_error("a session driver must export checks"); }
+        let path = plan_text(plan,test.path);
+        let prefix = plan_text(plan,test.prefix);
+        let start = tests_request.labels.len;
+        tests_request.labels.append(path);
+        tests_request.labels.append(prefix);
+        let file = str(tests_request.directory,"/driver-",tests_request.scenarios.len,".wasm");
+        if !write_file(file,wasm) { return 0,0,plugin_error("cannot stage session driver"); }
+        tests_request.scenarios.push(ScenarioModule {StrSpan {start,path.len},StrSpan {start+path.len,prefix.len}});
+        return 0,0,true;
+    }
     return run_module_tests(wasm,plan_text(plan,test.prefix),tests_request.filter,test.kind == 1,tests_request.timeout);
 }
 
 fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bool {
+    if tests_request.session {
+        // The game build has its own compiler session and no test overlays.
+        if !compile_once(vm,m,settings,str(tests_request.directory,"/game.wasm")) { return false; }
+    }
     var plan = TestPlan {};
     if !discover_tests(vm,m,settings,plan) { return false; }
-    plan_test_modules(plan.modules.len);
+    if !tests_request.session { plan_test_modules(plan.modules.len); }
     if plan.modules.len == 0 {
         if tests_request.filter.len == 0 { return plugin_error("no test modules"); }
         write_stderr("no matching tests\n");
@@ -1212,6 +1243,7 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bo
         failed += f;
     }
     if !close_compiler(vm,m,handle as u64) || !ok { return false; }
+    if tests_request.session { return failed == 0; }
     if test_plan_dir.len > 0 {
         if !write_file(str(test_plan_dir,"/rejections"),str(passed,"\n")) { return false; }
         return failed == 0 && (passed+staged_modules > 0 || tests_request.filter.len > 0);

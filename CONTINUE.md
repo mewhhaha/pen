@@ -783,3 +783,25 @@ passed 62 standalone checks, including ordered parallel module results
 and checkout-owned Cargo tests. The Gdev filter `constructor_syntax`
 selected the same native test in Rust and Goose. Compilation through the
 language plugin still uses a serial session per entry.
+
+Session tests. With CLI
+`5f7075dbad627f3650f0b7826a1b8c30e39188891f6fafccfa8298231f8ca19f`,
+64 standalone checks passed. Both execution modes reproduced Rust's 96
+ticks, UI, input and saves for the isolated Gdev resume test. Its screenshot
+RMSE was 0.00566. The original source fixture failed in the reference
+compiler, so the driver below uses a real save. SHA-256 digests follow.
+
+```text
+2d27ae1493b4c5009182f5d557ad994b07a8f95025f72311b8a744b6c64bb15a  squidc-goose
+3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720  squid.wasm
+04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3  game.wasm
+968f95631ccf8047ff25ff359e51a2398b182c7f442e721c362a71f4b3220558  saved.sq
+```
+
+The isolated suite runner
+`dbd5bba71259567a54e027faeb4f8e0f9bc4baed6ad2224593b7ed4eba4352bd`
+with launcher
+`0e17ae8101d56e54aea9faa1b6e1c921b87f5f91f6d7acfecdf68020692efe72`
+passed all 1,461 Gdev cases in 229 modules with four AOT workers and all 16
+checkout-owned Cargo tests. The names and rejection reasons matched the
+previous full run. That candidate predates the session driver.

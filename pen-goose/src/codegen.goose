@@ -227,6 +227,17 @@ fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
             item .= item.next;
         }
         emit_number(out, "", name, "_COUNT", index);
+        if name == "TEST_DRIVER_OP" || name == "UI_ROLE" {
+            format(out, "const ", name, "_NAMES: const u8[:][", index, "] = [");
+            var value .= vals.first;
+            while value {
+                let code, _ = json::as_string(value);
+                json::format_string(out,code);
+                value .= value.next;
+                if value { out.push(','); }
+            }
+            out.append("];\n");
+        }
         if str_eq(name, "GAMEPAD_BUTTON") || str_eq(name, "GAMEPAD_AXIS") {
             let lookup = if str_eq(name, "GAMEPAD_BUTTON") { "gamepad_button" } else { "gamepad_axis" };
             format(out, "fn ", lookup, "_index(key: const u8[:]) -> i64 {\n");

@@ -119,7 +119,10 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
     if d.instance == 0 { return false; }
 
     var result: u64[2] = [0;2];
+    var software: u8[>..] = [];
+    let fallback = env("PEN_SOFTWARE",software) && software[..] == "1";
     let opts = WGPURequestAdapterOptions {
+        forceFallbackAdapter: if fallback { 1 } else { 0 },
         powerPreference: WGPUPowerPreference_HighPerformance,
         backendType: WGPUBackendType_Vulkan,
     };

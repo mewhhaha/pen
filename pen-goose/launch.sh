@@ -8,8 +8,16 @@ if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local gpu=0 aot=0
+  local gpu=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
+    test-guest|test-squid)
+      local scenario=0
+      for arg in "$@"; do
+        case "$arg" in --session) scenario=1 ;; --software) software=1 ;; --aot) aot=1 ;; esac
+      done
+      if ((scenario)); then
+        if [[ -x "$dir/pen-gpu" ]]; then gpu=1; fi
+      else aot=0; fi ;;
     run|packets|bench|test|diverge|build|-*)
       for arg in "$@"; do
         if [[ $arg == --aot ]]; then aot=1; fi
@@ -256,7 +264,7 @@ run_cli() {
   cleanup_children
   trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
-  if ((gpu)); then "$dir/pen-gpu" <&3 >&4; fi
+  if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4; fi
   cat <&3
   exec 3<&- 4>&-
   local launch_status=0

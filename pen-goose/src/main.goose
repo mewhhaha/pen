@@ -21,6 +21,7 @@ import options;
 import package;
 import pipeline;
 import checkout;
+import scenarios;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -45,6 +46,9 @@ fn print_usage() {
     print("  test-guest --project DIR [FILES...] [--filter TEXT] [--deadline SECONDS] [--jobs N]");
     print("                                Discover, compile and run tests through the plugin");
     print("    --aot                       Compile guest tests with wtime-aot on Linux");
+    print("    --session FILES...          Run isolated game scenarios with a guest driver");
+    print("    --out DIR --golden DIR      Select session artifacts and reference pictures");
+    print("    --update --software         Write goldens or request a software adapter");
     print("  test-squid                    Alias for test-guest");
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
     print("  diverge RECORDING [OPTIONS]   Compare each packet and resulting state");
@@ -209,10 +213,17 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
-        if (cmd[..] == "test-guest" || cmd[..] == "test-squid") && cur[..] == "--aot" {
-            tests_request.aot = true;
-            i += 1;
-            continue;
+        if cmd[..] == "test-guest" || cmd[..] == "test-squid" {
+            if cur[..] == "--aot" { tests_request.aot = true; i += 1; continue; }
+            if cur[..] == "--session" { tests_request.session = true; i += 1; continue; }
+            if cur[..] == "--software" { tests_request.software = true; i += 1; continue; }
+            if cur[..] == "--golden" {
+                if i+1 >= argc { write_stderr("missing --golden directory\n"); return 2; }
+                tests_request.golden.clear();
+                arg(i+1,tests_request.golden);
+                i += 2;
+                continue;
+            }
         }
         if cur[..] == "--aot" && (cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "packets" ||
                                   cmd[..] == "test" || cmd[..] == "diverge" || cmd[..] == "build") {
@@ -302,7 +313,7 @@ fn cli_main() -> i64 {
         cmd[..] == "packets" || cmd[..] == "test" || cmd[..] == "diverge" ||
         (cmd[..] == "codegen" && schema_path.len == 0 && out_path.len == 0) ||
         ((cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "check") && pos_args.len == 0) ||
-        (project_tests && (pos_args.len == 0 || !ends_with(pos_pool,".wasm")))));
+        (project_tests && (tests_request.session || pos_args.len == 0 || !ends_with(pos_pool,".wasm")))));
     if resolve {
         var root: u8[>..] = [];
         if find_checkout(opts.game_dir,root) {
@@ -363,13 +374,20 @@ fn cli_main() -> i64 {
         return cmd_inspect(pos_pool[p0.start..p0.start + p0.len]);
     }
     if project_tests {
-        if !prepare_test_suite() { return 1; }
+        if !tests_request.session && (update_flag || tests_request.software || out_path.len > 0 || tests_request.golden.len > 0) {
+            write_stderr("--out, --golden, --update and --software need --session\n");
+            return 2;
+        }
         if opts.game_dir.len > 0 {
             tests_request.enabled = true;
             tests_request.names.append(pos_pool);
             for span in pos_args { tests_request.paths.push(span); }
+            if !prepare_test_suite() { return 1; }
+            if tests_request.session { return session_tests(opts.game_dir,out_path,update_flag); }
             return if run_plugin(opts.game_dir,"","",false,true) { 0 } else { 1 };
         }
+        if tests_request.session { write_stderr("--session needs a checkout\n"); return 2; }
+        if !prepare_test_suite() { return 1; }
         finish_compilation();
         if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 2; }
         plan_test_modules(pos_args.len);

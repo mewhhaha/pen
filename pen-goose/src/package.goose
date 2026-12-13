@@ -177,6 +177,12 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
     var scene: u8[>..] = [];
     var err: u8[>..] = [];
     if !resolve_game_paths(dir,wasm,assets_dir,scene,err,checkout) { return package_error(err); }
+    return write_bundle(out,dir,web,desktop,gpu,aot,checkout,wasm,assets_dir,scene);
+}
+
+fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool,
+                wasm: const u8[:], assets_dir: const u8[:], scene: const u8[:]) -> bool {
+    var err: u8[>..] = [];
     var catalog = Catalog {};
     if !read_catalog_file(str(assets_dir,"/catalog.json"),catalog,err) { return package_error(err); }
     var adapter = StateAdapter {};

@@ -23,6 +23,7 @@ from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
 from services import check_services
+from scenarios import check_scenarios
 from plugins import check_plugins, check_compiler, check_checkout_tool
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -559,6 +560,7 @@ def main():
         check_checkout_tool(PEN_GOOSE, tmp)
         check_plugins(PEN_GOOSE, tmp)
         check_compiler(PEN_GOOSE, tmp, game_wasm)
+        check_scenarios(PEN_GOOSE, tmp)
         check_dev(PEN_GOOSE, tmp)
         check_player(tmp, bundle_dir)
 

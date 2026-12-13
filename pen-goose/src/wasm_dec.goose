@@ -110,6 +110,8 @@ struct GuestSignature {
     name: StrSpan,
     parameter: u8,
     result: u8,
+    callback_in: u8,
+    callback_out: u8,
 }
 
 struct WasmTestEntry {
@@ -137,6 +139,7 @@ const VTYPE_UNIT: u8 = 0;
 const VTYPE_U32: u8 = 1;
 const VTYPE_BOOL: u8 = 2;
 const VTYPE_F32: u8 = 3;
+const VTYPE_CALLBACK: u8 = 4;
 const VTYPE_ARRAY_U32: u8 = 5;
 const VTYPE_ARRAY_F32: u8 = 6;
 
@@ -440,13 +443,17 @@ fn read_signatures(src: const u8[:], r: Rdr&, m: WasmModule&) -> bool {
     for _ in count as i64 {
         let span = r_str(src,r,m);
         let tag = r_u8(src,r);
-        if tag == 4 || (tag == 13 && m.abi_version != 8) {
-            if !value_tag(r_u8(src,r)) || !value_tag(r_u8(src,r)) { return false; }
+        var input: u8 = 0;
+        var output: u8 = 0;
+        if tag == VTYPE_CALLBACK || (tag == 13 && m.abi_version != 8) {
+            input = r_u8(src,r);
+            output = r_u8(src,r);
+            if !value_tag(input) || !value_tag(output) { return false; }
         } else if !value_tag(tag) { return false; }
         let result = r_u8(src,r);
         if r.bad || !value_tag(result) { return false; }
         for f in m.signatures { if mod_str(m,f.name) == mod_str(m,span) { return false; } }
-        m.signatures.push(GuestSignature { span,tag,result });
+        m.signatures.push(GuestSignature { span,tag,result,input,output });
     }
     let constants = r_uleb(src,r);
     if r.bad || constants > ((r.end-r.pos)/2) as u64 { return false; }

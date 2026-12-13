@@ -74,6 +74,7 @@ root struct RunOpts {
     width: i64 = 960,
     height: i64 = 640,
     frames: i64 = -1,
+    deadline_ns: i64 = 0,
     headless: bool = true,
     gpu: bool = false,
     browser: bool = false,
@@ -187,6 +188,17 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
 // The window adapter supplies input before the tick and receives the
 // published picture after it. Both players share the session and services.
 fn run_game<Display>(opts: const RunOpts&) -> i64 {
+    return drive_session<Display>(opts,false) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+}
+
+// External drivers can inspect the published frame, request a picture
+// without ticking or enqueue a tick's input. Snapshots go through the
+// regular guest protocol. The driver never receives guest memory.
+const DRIVE_STOP: i64 = 0;
+const DRIVE_TICK: i64 = 1;
+const DRIVE_PICTURE: i64 = 2;
+
+fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     let developing = opts.dev_dir.len > 0;
     var dev = Development {};
     if developing {
@@ -197,6 +209,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var module_b = WasmModule {};
     var vm_a = WasmVm {};
     var vm_b = WasmVm {};
+    vm_a.deadline_ns = opts.deadline_ns;
+    vm_b.deadline_ns = opts.deadline_ns;
     var session_a = PenSession {};
     var session_b = PenSession {};
     if opts.aot { session_a.aot_slot = 1; session_b.aot_slot = 2; }
@@ -333,6 +347,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         // simulation has already run, but it advanced the display clock.
         if replay_mode { gpu_scene.post.effects.frame = 1; }
     }
+    var front: f32[>..] = [];
+    var last_lay = empty_layout();
     var startup_loading = false;
     if !replay_mode {
         // GameRuntime::new validates a zero-time startup frame before
@@ -353,6 +369,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         }
         session_accept(active.sess);
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
+        if driven { front.append(output); last_lay = first; }
         startup_loading = output[HDR_LOADING] != 0.0;
         history.schema = active.sess.schema;
         if !checkpoint_scene(active,edits) { write_stderr("error: could not read initial scene\n"); return 1; }
@@ -385,11 +402,9 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];
-    var front: f32[>..] = [];
     var back: f32[>..] = [];
     var render_pkt: f32[>..]& = back;
     var last_pkt: f32[>..]& = front;
-    var last_lay = empty_layout();
     var pictured = false;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
@@ -452,6 +467,17 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
         }
         events.clear();
+        if driven {
+            var next = Advance(active,events,last_pkt,last_lay,fb,pictured,frames_run,exit_requested);
+            while next == DRIVE_PICTURE {
+                if pictured || !last_lay.valid ||
+                   !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                            graphics,gpu_scene,opts,events,active.cat) { return 1; }
+                pictured = true;
+                next = Advance(active,events,last_pkt,last_lay,fb,pictured,frames_run,exit_requested);
+            }
+            if exit_requested || next != DRIVE_TICK { break; }
+        }
         if !opts.headless {
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
@@ -733,7 +759,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
         }
 
-        if exit_requested {
+        if exit_requested && !driven {
             break;
         }
         if sc.quit_hit {
@@ -764,6 +790,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
         return 1;
     }
+    if driven { return 0; }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];

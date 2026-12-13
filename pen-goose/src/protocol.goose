@@ -81,6 +81,7 @@ fn whole_nonneg(v: f32) -> i64, bool {
 }
 
 fn check_count(packet: const f32[:], idx: i64, max_val: i64) -> i64, bool {
+    if idx < 0 || idx >= packet.len { return 0,false; }
     let v = packet[idx];
     if !is_finite_f32(v) || v < 0.0 || v > (max_val as f32) {
         return 0, false;

@@ -169,10 +169,19 @@ awk '
 if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --check "$here/src/test_aot.goose"
+    "$GOOSEW" --check "$here/src/aot_callback.goose"
+    "$GOOSEW" --check "$here/src/guest_aot.goose"
   else
     "$GOOSEW" "$here/src/test_aot.goose" --target c "$opt_flag" -o "$here/out/test_aot.c"
     "${CC:-cc}" "$opt_flag" "$here/out/test_aot.c" -lm -ldl -pthread -o "$here/out/test-aot.new"
     mv "$here/out/test-aot.new" "$here/out/test-aot"
+    "$GOOSEW" "$here/src/aot_callback.goose" --target c "$opt_flag" --shared --standalone \
+      --header "$here/out/aot_callback.h" -o "$here/out/aot_callback.c"
+    "${CC:-cc}" "$opt_flag" -fPIC -shared "$here/out/aot_callback.c" -ldl -lm -pthread -o "$here/out/libpen-aot-callback.so.new"
+    mv "$here/out/libpen-aot-callback.so.new" "$here/out/libpen-aot-callback.so"
+    "$GOOSEW" "$here/src/guest_aot.goose" --target c "$opt_flag" -o "$here/out/guest_aot.c"
+    "${CC:-cc}" "$opt_flag" "$here/out/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$here/out/pen-guest.new"
+    mv "$here/out/pen-guest.new" "$here/out/pen-guest"
     ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$here/out/test-compiler"
   fi
 fi
@@ -257,6 +266,7 @@ bash "$here/build.sh" "$@" --player
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
+install -m 644 "$here/aot.sh" "$here/out/aot.sh"
 install -m 755 "$here/launch.sh" "$here/out/pen.new"
 install -m 755 "$here/play.sh" "$here/out/play.new"
 mv -f "$here/out/pen.new" "$here/out/pen"

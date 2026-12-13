@@ -8,6 +8,10 @@ import locale;
 import protocol;
 import bugreport;
 import text_util;
+import aot_client;
+import session_state;
+import sha256;
+import wasm_dec;
 
 fn package_error(s: const u8[:]) -> bool {
     write_stderr(str("build: ",s,"\n"));
@@ -57,7 +61,27 @@ fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
     return true;
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, checkout: bool) -> bool {
+fn package_aot(out: u8[>..]&, host: const u8[:], wasm: const u8[:]) -> bool {
+    var session = PenSession { aot_slot: 1 };
+    var module_data = WasmModule {};
+    var bytes: u8[>..] = [];
+    if !read_file(wasm,bytes) { return package_error("cannot read game.wasm"); }
+    if !decode_wasm_module(bytes,module_data) { return package_error(module_data.err); }
+    if !aot_stage(session,bytes,module_data,session.err) { return package_error(session.err); }
+    if !write_file(session.aot_pipe,"build 0\n") ||
+       !aot_reply(session,session.raw_resp,true,session.err) { return package_error("guest compilation failed"); }
+    var digest: u8[>..] = [];
+    let sha = sha256_bytes(bytes);
+    append_sha256_hex(digest,sha);
+    return tar_member(out,"game/game.wasm",bytes,420,0) &&
+           tar_member(out,"module.sha256",digest,420,0) &&
+           package_file(out,str(path_dir(session.aot_pipe),"/guest.so"),"guest.so",false) &&
+           package_file(out,str(host,"/pen-guest"),"pen-guest",true) &&
+           package_file(out,str(host,"/libpen-aot-callback.so"),"libpen-aot-callback.so",false) &&
+           package_file(out,str(host,"/aot.sh"),"aot.sh",false);
+}
+
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
@@ -77,12 +101,15 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
                !package_file(out,str(path_dir(exe),"/libwgpu_native.so"),"libwgpu_native.so",false) ||
                !package_file(out,str(path_dir(exe),"/LICENSE.WGPU"),"LICENSE.WGPU",false) { return false; }
         }
+    }
+    if aot && !package_aot(out,path_dir(exe),wasm) { return false; }
+    if desktop || aot {
         var play: u8[>..] = [];
         if !read_file(str(path_dir(exe),"/play"),play) || !tar_member(out,"play",play,493,0) {
             return package_error("cannot package desktop launcher");
         }
     }
-    if !package_file(out,wasm,"game/game.wasm",false) { return false; }
+    if !aot && !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     let base = path_dir(assets_dir);
     let meta = str(dir,"/game.json");

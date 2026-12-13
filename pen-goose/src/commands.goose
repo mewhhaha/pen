@@ -75,6 +75,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 
 root struct RunOpts {
     checkout: bool = false,
+    aot: bool = false,
     game_dir: u8[>..] = [],
     data_dir: u8[>..] = [],
     mod_path: u8[>..] = [],
@@ -224,6 +225,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var game_mod = WasmModule {};
     var game_vm = WasmVm {};
     var sess = PenSession {};
+    if opts.aot { sess.aot_slot = 1; }
     if !session_start(sess, game_mod, game_vm, wasm_bytes) {
         write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
         return 1;
@@ -716,6 +718,7 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
     var game_mod = WasmModule {};
     var game_vm = WasmVm {};
     var sess = PenSession {};
+    if opts.aot { sess.aot_slot = 1; }
     if !session_start(sess, game_mod, game_vm, wasm_bytes) {
         write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
         return 1;
@@ -883,6 +886,7 @@ fn cmd_bench(opts: const RunOpts&) -> i64 {
     var game_mod = WasmModule {};
     var game_vm = WasmVm {};
     var sess = PenSession {};
+    if opts.aot { sess.aot_slot = 1; }
     if !session_start(sess, game_mod, game_vm, wasm_bytes) {
         write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
         return 1;
@@ -1086,6 +1090,7 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
 
     var mod_a = WasmModule {}; var vm_a = WasmVm {}; var sess_a = PenSession {};
     var mod_b = WasmModule {}; var vm_b = WasmVm {}; var sess_b = PenSession {};
+    if opts.aot { sess_a.aot_slot = 1; sess_b.aot_slot = 2; }
     if !session_start(sess_a, mod_a, vm_a, wasm_a) || !session_start(sess_b, mod_b, vm_b, wasm_b) {
         write_stderr("error: failed to start sessions for diverge\n");
         return 1;
@@ -1237,6 +1242,7 @@ fn cmd_test_visual(opts: const RunOpts&, scenarios_path: const u8[:], update_gol
                     var sub = RunOpts {};
                     sub.game_dir.append(opts.game_dir);
                     sub.checkout = opts.checkout;
+                    sub.aot = opts.aot;
                     sub.mod_path.append(opts.mod_path);
                     sub.width = opts.width;
                     sub.height = opts.height;

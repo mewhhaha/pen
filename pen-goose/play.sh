@@ -1,35 +1,79 @@
 #!/usr/bin/env bash
-# Connect the AOT player's inherited streams to the Goose SDL2 device.
+# The shipping player has no compiler. Optional AOT packages carry a
+# precompiled guest and use the same request pipes as a development run.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
-if [[ ! -x "$dir/pen-window" ]]; then
-    echo "Build the device with just pen-goose --desktop first" >&2
-    exit 1
-fi
+device="$dir/pen-window"
+aot=0
+window=1
 if [[ -x "$dir/player-bin" ]]; then
-    player=("$dir/player-bin" --allow-files / --allow-env '*' -- --window)
-    if [[ $# -gt 0 && $1 != -* ]]; then player+=(--game "$1"); shift; fi
+    player=("$dir/player-bin" --allow-files / --allow-env '*')
+    if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
 else
     cd "$dir"
-    player=(./pen --allow-files . -- --window --data data)
+    player=(./pen --allow-files .)
+    if [[ -f module.sha256 ]]; then aot=1; fi
+    if [[ ! -x $device ]]; then window=0; fi
+    set -- --data data "$@"
 fi
 for arg in "$@"; do
-    if [[ $arg == --help ]]; then exec "${player[@]}" --help; fi
+    case "$arg" in
+      --headless) window=0 ;;
+      --aot) aot=1 ;;
+      --gpu) device="$dir/pen-window-gpu" ;;
+    esac
 done
-device="$dir/pen-window"
-for arg in "$@"; do
-  if [[ $arg == --gpu ]]; then
-    device="$dir/pen-window-gpu"
-    if [[ ! -x "$device" ]]; then
-      echo "This player needs a --desktop --gpu build for WebGPU" >&2
-      exit 1
+mode=()
+if ((window)); then
+    if [[ ! -x $device ]]; then
+        echo "Build the device with just pen-goose --desktop (and --gpu for WebGPU) first" >&2
+        exit 1
     fi
-  fi
+    mode+=(--window)
+fi
+for arg in "$@"; do
+    if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
 done
-coproc DEVICE { exec "$device"; }
+if ((aot)); then
+    if [[ ! -f $dir/aot.sh ]]; then echo "This player needs an --aot package" >&2; exit 1; fi
+    source "$dir/aot.sh"
+    work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
+    trap 'rm -rf -- "$work"' EXIT
+    aot_prepare "$work"
+    if [[ ! -x "$dir/player-bin" ]]; then
+        player+=(--allow-files "$PEN_GUEST_AOT" --allow-env PEN_GUEST_AOT)
+    fi
+    mode+=(--aot)
+fi
+player+=(-- "${mode[@]}")
+status=0
+if ((!window)); then
+    if ((!aot)); then exec "${player[@]}" "$@"; fi
+    coproc HEADLESS { exec "${player[@]}" "$@"; }
+    pid=$HEADLESS_PID
+    exec 3<&"${HEADLESS[0]}" 4>&"${HEADLESS[1]}"
+    aot_start >&4
+    cat <&3
+    wait "$pid" || status=$?
+    aot_stop
+    exit "$status"
+fi
+
+# The player requests either a guest reply or a device reply at a time.
+# Share the response channel without relaying frame data through Bash.
+if ((aot)); then
+    coproc DEVICE {
+        aot_start
+        device_status=0
+        "$device" 5>&- 6>&- || device_status=$?
+        aot_stop
+        exit "$device_status"
+    }
+else
+    coproc DEVICE { exec "$device"; }
+fi
 pid=$DEVICE_PID
 exec 3<&"${DEVICE[0]}" 4>&"${DEVICE[1]}"
-status=0
 "${player[@]}" "$@" <&3 >&4 || status=$?
 writer=${DEVICE[1]:-}
 if [[ -n $writer ]]; then exec {writer}>&-; fi

@@ -3,6 +3,8 @@
 import std;
 import os;
 import binary;
+import session_state;
+import aot_client;
 import protocol;
 import text_util;
 import packets;
@@ -67,22 +69,6 @@ fn guest_write_f32_array(
     return ptr_u, true;
 }
 
-root struct PenSession {
-    alive: bool = false,
-    abi_kind: i64 = ABI_NONE,
-    main_func: i64 = -1,
-    alloc_func: i64 = -1,
-    reset_func: i64 = -1,
-    finish_func: i64 = -1,
-    leave_func: i64 = -1,
-    schema: i64 = 0,
-    has_scenes: bool = false,
-    published: bool = true,
-    err: u8[>..] = [],
-    req_buf: f32[>..] = [],
-    raw_resp: f32[>..] = [],
-}
-
 fn session_extract_yield_packet(sess: PenSession&, vm: const WasmVm&, out: f32[>..]&) -> bool {
     if sess.abi_kind == ABI_PEN_GUEST_1 {
         if vm.yield_arg_count < 1 {
@@ -103,7 +89,7 @@ fn session_extract_yield_packet(sess: PenSession&, vm: const WasmVm&, out: f32[>
     return guest_read_f32_array(vm, vm.yield_args[1], out, sess.err);
 }
 
-fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
+fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bool {
     sess.alive = false;
     sess.err.clear();
     sess.schema = 0;
@@ -115,11 +101,16 @@ fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: con
         sess.err.append(m.err);
         return false;
     }
+    return true;
+}
+
+fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
+    if !decode_game(sess,m,wasm_bytes) { return false; }
+    if sess.aot_slot > 0 && !aot_stage(sess,wasm_bytes,m,sess.err) { return false; }
     return session_open(sess, m, vm);
 }
 
-// Reuse the compiled module, with fresh globals and linear memory on restore.
-fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
+fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
     sess.abi_kind = m.abi_kind;
     sess.leave_func = -1;
     if sess.abi_kind == ABI_PEN_GUEST_1 {
@@ -147,6 +138,40 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         sess.err.append("guest missing required main or allocate export");
         return false;
     }
+    return true;
+}
+
+// Reuse the compiled module, with fresh globals and linear memory on restore.
+fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
+    if !bind_game_exports(sess,m) { return false; }
+    if sess.aot_slot > 0 {
+        if !aot_open(sess,m,sess.reset_func,sess.finish_func,sess.raw_resp,sess.err) { return false; }
+    } else if !open_interpreter(sess,m,vm) { return false; }
+    return accept_handshake(sess);
+}
+
+fn accept_handshake(sess: PenSession&) -> bool {
+    // Validate Session Protocol v2 handshake: [4670544.0, 2.0, schema, scenes]
+    if sess.raw_resp.len != 4 ||
+       sess.raw_resp[0] != HANDSHAKE_MAGIC ||
+       sess.raw_resp[1] != PROGRAM_VERSION ||
+       (sess.raw_resp[3] != 0.0 && sess.raw_resp[3] != 1.0) {
+        sess.err.append("invalid game program handshake");
+        return false;
+    }
+    let sc, ok_sc = validate_schema_f32(sess.raw_resp[2]);
+    if !ok_sc {
+        sess.err.append("invalid handshake state schema");
+        return false;
+    }
+    sess.schema = sc;
+    sess.has_scenes = sess.raw_resp[3] == 1.0;
+    sess.published = true;
+    sess.alive = true;
+    return true;
+}
+
+fn open_interpreter(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if !vm_instantiate(vm, m) {
         sess.err.append("guest instantiate failed: ");
         sess.err.append(vm.trap_msg);
@@ -185,23 +210,6 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if !session_extract_yield_packet(sess, vm, sess.raw_resp) {
         return false;
     }
-    // Validate Session Protocol v2 handshake: [4670544.0, 2.0, schema, scenes]
-    if sess.raw_resp.len != 4 ||
-       sess.raw_resp[0] != HANDSHAKE_MAGIC ||
-       sess.raw_resp[1] != PROGRAM_VERSION ||
-       (sess.raw_resp[3] != 0.0 && sess.raw_resp[3] != 1.0) {
-        sess.err.append("invalid game program handshake");
-        return false;
-    }
-    let sc, ok_sc = validate_schema_f32(sess.raw_resp[2]);
-    if !ok_sc {
-        sess.err.append("invalid handshake state schema");
-        return false;
-    }
-    sess.schema = sc;
-    sess.has_scenes = sess.raw_resp[3] == 1.0;
-    sess.published = true;
-    sess.alive = true;
     return true;
 }
 
@@ -248,6 +256,18 @@ fn session_request(
 // The platform adapters pass complete protocol requests and receive the
 // untouched response (including a refused-state packet) in raw_resp.
 fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i64) -> bool {
+    if sess.aot_slot > 0 {
+        if !aot_exchange(sess,sess.req_buf,sess.raw_resp,op == OP_STOP,sess.err) {
+            sess.alive = false;
+            return false;
+        }
+        if op == OP_STOP { sess.alive = false; return true; }
+        return valid_response(sess,op);
+    }
+    return exchange_interpreted(sess,m,vm,op);
+}
+
+fn exchange_interpreted(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i64) -> bool {
     sess.raw_resp.clear();
     let ptr_u, wok = guest_write_f32_array(vm, m, sess.alloc_func, sess.req_buf, sess.err);
     if !wok {
@@ -284,6 +304,10 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
         sess.alive = false;
         return false;
     }
+    return valid_response(sess,op);
+}
+
+fn valid_response(sess: PenSession&, op: i64) -> bool {
     if sess.raw_resp.len == 1 && sess.raw_resp[0] == -1.0 { return true; }
     if sess.raw_resp.len == 0 || sess.raw_resp[0] != (op as f32) {
         sess.err.append("game response operation does not match request");

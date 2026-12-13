@@ -100,7 +100,9 @@ def check_device(tmp, gpu=False):
     game, _ = ensure_rust_guest_bundle(tmp)
     archive = tmp / "example.tar"
     flags = ["--gpu"] if gpu else []
-    subprocess.run([PEN_GOOSE, "build", "--desktop", *flags, "--game", game, "--out", archive], check=True)
+    # Replay the compiled guest's recording in the interpreter.
+    aot = ["--aot"] if gpu and PLAYER.with_name("pen-guest").exists() else []
+    subprocess.run([PEN_GOOSE, "build", "--desktop", *flags, *aot, "--game", game, "--out", archive], check=True)
     target = tmp / "package"
     target.mkdir()
     subprocess.run(["tar", "xf", archive, "-C", target], check=True)
@@ -158,7 +160,7 @@ def check_device(tmp, gpu=False):
         finally:
             if dev.poll() is None:
                 dev.kill()
-    print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay", *flags)
+    print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay", *flags, *aot)
 
 
 if __name__ == "__main__":

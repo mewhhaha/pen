@@ -7,7 +7,13 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local gpu=0
+  local gpu=0 aot=0
+  case "${1:-}" in
+    run|packets|bench|test|diverge|build|-*)
+      for arg in "$@"; do
+        if [[ $arg == --aot ]]; then aot=1; fi
+      done ;;
+  esac
   if [[ ${1:-} == run || ${1:-} == -* ]]; then
     for arg in "$@"; do
       if [[ $arg == --gpu ]]; then gpu=1; fi
@@ -24,7 +30,7 @@ run_cli() {
       for arg in "$@"; do
         if [[ $arg == --project || ( $arg == --game && ( $1 == test-guest || $1 == test-squid ) ) ]]; then project=1; fi
       done
-      if [[ $project == 0 && $gpu == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
+      if [[ $project == 0 && $gpu == 0 && $aot == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
     *) exec "${pen[@]}" "$@" ;;
   esac
   for arg in "$@"; do
@@ -59,9 +65,15 @@ run_cli() {
   }
   cleanup_children() {
     for id in "${!workers[@]}"; do stop_child; done
+  }
+  cleanup_launch() {
+    cleanup_children
+    if ((aot)); then aot_stop; fi
     rm -rf -- "$work"
   }
-  trap cleanup_children EXIT
+  if ((aot)); then source "$dir/aot.sh"; fi
+  trap cleanup_launch EXIT
+  if ((aot)); then aot_prepare "$work"; fi
   coproc HOST { PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   if [[ ${1:-} == compile ]]; then
@@ -70,6 +82,7 @@ run_cli() {
     done
   fi
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
+  if ((aot)); then aot_start >&4; fi
   field() { IFS= read -r -d '' "$1" <&3; }
   reply() { printf '%09d' "$1" >&4; }
   send_bytes() {
@@ -168,12 +181,16 @@ run_cli() {
     esac
   done
   cleanup_children
-  trap - EXIT INT TERM
+  trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
   if ((gpu)); then "$dir/pen-gpu" <&3 >&4; fi
   cat <&3
   exec 3<&- 4>&-
-  wait "$pid"
+  local launch_status=0
+  wait "$pid" || launch_status=$?
+  cleanup_launch
+  trap - EXIT
+  return "$launch_status"
 }
 
 # Keep the compiler's stdin/stdout private. Run tests after closing its session

@@ -89,6 +89,21 @@ pen-goose/out/pen test-guest --aot --project "$GAME"
 
 The same Goose CLI discovers and validates tests, then stages the modules in a private directory under `/var/tmp` and closes the compiler. This mode gives the CLI a 4 GiB cumulative output budget for staging. The launcher invokes `wtime-aot --cdylib` once per module. Each test runs in a fresh process with a timeout. The worker uses Goose native FFI via `goosew --target c` and the system C compiler to call the library. It copies array reports before invocation cleanup. No Rust Pen runtime or language-specific test tool is required. The interpreter remains available without the native worker.
 
+### Compiled gameplay on Linux
+
+The CLI and player run guest Wasm in Goose by default. To compile gameplay too, build the optional worker with `just pen-goose --guest-aot`. Combine that flag with `--desktop --gpu` for accelerated desktop rendering.
+
+```sh
+pen-goose/out/pen run --game "$GAME" --aot --frames 120 --record-input demo.penrec
+pen-goose/out/pen packets pairs --game "$GAME" --aot --frames 120
+pen-goose/out/pen diverge demo.penrec --game "$GAME" --aot
+pen-goose/out/pen bench --project "$CHECKOUT" --aot --frames 600
+```
+
+The game must expose the normal Pen session over one `pen:guest/1` or Squid ABI 8 exchange import. The Goose host adds a `wtime:allocate` alias to the allocator in a private copy and invokes `wtime-aot --cdylib`. Each guest runs in a separate process. A restore reuses the compiled library with new linear memory and globals. The Goose host and worker exchange copied, length-prefixed numeric packets. Guest memory views stay inside the callback, which reacquires the base after guest allocation. Mods and kernel batches continue to use the interpreter.
+
+This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
+
 ## Shipping a Linux game
 
 The default build creates a separate `out/player-bin` with the run command and its runtime dependencies. The CLI packages that executable, the guest Wasm, game metadata, assets, translations and optional scene into a ustar archive. Compile first if the game only has sources. The archive uses the architecture of the local player. For example, from the repository root, run
@@ -103,6 +118,8 @@ cd dist/game
 ```
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
+
+With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
 ## WebGPU on Linux
 
@@ -189,6 +206,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
+| `aot_client.goose`, `guest_aot.goose`, `aot_callback.goose` | Optional native guest compilation, instance lifecycle and copied packet transport |
 | `services.goose` | Live platform queries, action bindings and capture, preferences, locale tables, captions and recorded answers |
 | `saves.goose` | Version 2 player saves, scene files, lineage and five rotating backups |
 | `settings.goose` | Game and engine preferences, persisted action mappings and environment overrides |

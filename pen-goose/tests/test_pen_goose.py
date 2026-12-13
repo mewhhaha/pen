@@ -12,6 +12,7 @@ import tempfile
 import tarfile
 from pathlib import Path
 from images import check_images
+from aot import check_game_aot
 from retained import check_retained
 from services import check_services
 from plugins import check_plugins, check_compiler
@@ -519,6 +520,7 @@ def main():
 
         check_services(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
+        check_game_aot(PEN_GOOSE, bundle_dir, tmp)
         check_plugins(PEN_GOOSE, tmp)
         check_compiler(PEN_GOOSE, tmp, game_wasm)
         check_player(tmp, bundle_dir)

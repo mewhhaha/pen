@@ -39,6 +39,7 @@ fn print_usage() {
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
+    print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
@@ -54,6 +55,7 @@ fn print_usage() {
     print("  --gpu                         Render meshes and sprites with WebGPU (Linux run)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
+    print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
@@ -74,7 +76,7 @@ fn print_usage() {
 // Run once per command, even for a suite with many visual scenarios.
 fn prepare_game(opts: const RunOpts&) -> bool {
     if !opts.checkout {
-        if opts.gpu { finish_compilation(); }
+        if opts.gpu || opts.aot { finish_compilation(); }
         return true;
     }
     let built = run_plugin(opts.game_dir,"","",false,true);
@@ -187,6 +189,12 @@ fn cli_main() -> i64 {
                 write_stderr("use the pen launcher for --aot tests\n");
                 return 2;
             }
+            i += 1;
+            continue;
+        }
+        if cur[..] == "--aot" && (cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "packets" ||
+                                  cmd[..] == "test" || cmd[..] == "diverge" || cmd[..] == "build") {
+            opts.aot = true;
             i += 1;
             continue;
         }
@@ -365,9 +373,10 @@ fn cli_main() -> i64 {
             write_stderr("error: build requires --game DIR or --project DIR and --out PATH\n"); return 2;
         }
         if opts.gpu && !desktop { write_stderr("error: --gpu packaging requires --desktop\n"); return 2; }
+        if web && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !prepare_game(opts) { return 1; }
-        return if package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.checkout) { 0 } else { 1 };
+        return if package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

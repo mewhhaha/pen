@@ -33,7 +33,10 @@ fn receive() -> bool {
     let limit = if program.alive { (2 + FRAME_HEADER_FLOATS + MAX_EVENTS * 5 + MAX_STATE_FLOATS) * 4 } else { 268435456 };
     if size < 8 || size > limit || !read_bytes(size) { return false; }
     if !program.alive {
-        return session_start(program, module_data, machine, incoming);
+        // This embeddable module uses only its two streams. Keep filesystem
+        // and process-launch imports out of the embedding contract.
+        return decode_game(program,module_data,incoming) && bind_game_exports(program,module_data) &&
+               open_interpreter(program,module_data,machine) && accept_handshake(program);
     }
     if size % 4 != 0 { return false; }
     program.req_buf.clear();
@@ -43,7 +46,7 @@ fn receive() -> bool {
     let accepted = program.req_buf[0];
     let op, valid = whole_nonneg(program.req_buf[1]);
     if !valid || op > OP_LOAD_SCENE || (accepted != 0.0 && accepted != 1.0) { return false; }
-    return session_exchange(program, module_data, machine, op);
+    return exchange_interpreted(program, module_data, machine, op);
 }
 
 export fn exchange() -> i32 {

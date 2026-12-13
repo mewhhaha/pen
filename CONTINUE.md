@@ -584,7 +584,7 @@ error was 0.312/255 for Wchair and 0.253/255 for Gdev gameplay. Respectively
 These measurements use the NVIDIA Vulkan adapter and the same guest and Rust
 reference identities above.
 
-Retained scenes. The [Linux candidates](pen-goose/QUALIFICATION.md)
+Retained scenes. The Linux players at `9e0f302`
 passed 43 checks, both 90-frame Xvfb replays and headless Chromium.
 A separate Rust check used `pen-protocol` and `pen-runtime/src/instances.rs`
 from this tree. All 150 hashes matched, including the ten Wchair frames
@@ -592,3 +592,13 @@ that previously hashed the incoming updates. Packet files and final
 snapshots also matched. At 640×480 the two opening screens still matched
 every pixel. Mean absolute RGB errors were 0.312/255 on Wchair and
 0.253/255 on Gdev gameplay.
+
+Compiled gameplay. The [Linux candidates](pen-goose/QUALIFICATION.md)
+passed 45 checks, browser playback and two 90-frame Xvfb replays. The
+WebGPU package ran a precompiled guest and the interpreter reproduced its
+recording, final pixels and frame hash. With `--aot`, all 150 input and
+output pairs and three final snapshots matched the interpreter on the
+Rust example, Wchair `4bf3d562` and Gdev `04ccbc1d`. Standalone packages
+need the Goose worker and callback library, with no compiler or plugin.
+Mean RGB errors versus Rust were 0.302/255 for Wchair and 0.253/255 for
+Gdev gameplay. The two opening screens still matched exactly.

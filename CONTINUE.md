@@ -375,29 +375,9 @@ The Linux x64 releases used for the generator and tests were goosew
 `ff1c2c8854fac062aad1005911e7b74198b1ce471d68cd40823cda22379fad75`
 and wtime-aot `b00a28aa1509c295afb674f14370bfed26fb0152d2626dbf28bd494312a20d8d`.
 
-The optional `just pen-goose-platform` build uses the same Goose session
-module on the desktop and in the browser. The December 13 Linux test used
-Pen platform `0b67f8aa3df6bab60e1085d39abeb725292e822473fdf7c04a8e6a589622fdc6`,
-worker `102107f64ea4bb635a2e783efe3abeb9a3df3e8043ce920b2887040399c2bb43`,
-session Wasm `e20644d95f4267c1fd47f26fd15a92b2fb647ea253429ae8b1741a9a47900cd0`
-and web platform `195bfb1b2424b345075b6ca0f8fc0f381fd28d20dc642eace9b5097a697da107`.
-The standalone CLI with reporting and 30-frame checkpoints was
-`2048b802e3cf25ed262065cb20acf180fef4d56d2a2936aed37bd5badd0a1b1d`.
-The Gdev and Wchair modules above matched Rust on native packets and state.
-Chromium matched the 120 Gdev frames and snapshot, and played the example
-offline on plain and Brotli servers. Vulkan recordings matched for both games.
-Gdev's frame matched. Wchair's image varied even between Rust runs.
-Use `PEN_WTIME_AOT=0` for the Wasmtime control because the installed wtime-aot
-does not accept this checkout's guest compilation flag `--cdylib`.
-
-After the lifecycle checks, the standalone binary
-`0c4ee308200c8c07ffbcf95721b8c5b0ce2d500a1b0665ac22432a759a66f36a`
-and session worker `606ac69a0e7a0185fe0a69846b683a49044eaf95fb24eb0bd057a65e83405aaa`
-each matched the same native reference for 120 Gdev frames, 10 Wchair
-frames and both snapshots. Chromium with the updated session Wasm
-`979159e88bfba634e0ece69edcf9778e9182edff827f64c56e591560b705934a`
-matched Gdev again. The earlier hashes identify the GPU and offline runs.
-
+The Rust platform experiment ended at `930756a`. PR #5 now targets a
+standalone Goose host with language-specific tooling supplied by plugins.
+Use `bash pen-goose/build.sh --session` for the optional transport tests.
 Standalone `2511f462394edd80eb53cb6bd6ccbddc43ce8dc0abd98d496745fcacde121f77`
 matched the actual native input recordings byte for byte with a settled
 renderer. The example used shared settings and two 320×240 frames. Gdev
@@ -407,9 +387,4 @@ hash. This covers startup, scene capture and the initial asset notifications.
 
 The stamped-save build `3b998828bdc1e2c2d54957c662d0020380ee7cfd101c654d12d6722998c9be2b`
 matched the three live recordings again. Rust decoded and re-encoded both
-Goose v2 files byte for byte. Platform
-`264de9214a0a60582c6ce4aeb20de450a69433a4eeb37668962d3129a4b26bc5`
-with `cc8e9b28f4422ba3a864fe92bc6b0ec042f4200f98db0725ea684c544722f171`
-passed the example package, packet, recording and GPU checks. Session Wasm
-`842141b1142a5720907751dc94ad9abb12a2f88b613a80c39b9d040a7bec8e09`
-matched the 120-frame native Gdev reference in Chromium.
+Goose v2 files byte for byte.

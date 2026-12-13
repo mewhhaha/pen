@@ -21,7 +21,7 @@ const evidence = [];
 async function settled(page) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await page.waitForFunction(() => document.getElementById('status')?.textContent === ''
+      await page.waitForFunction(() => document.querySelector('$status')?.textContent === ''
         && document.querySelector('canvas')?.getAttribute('aria-busy') === 'false', null, { timeout: 120000 });
       break;
     } catch (error) {
@@ -52,9 +52,6 @@ for (const encoded of [true, false]) {
     await page.goto(url, { waitUntil: 'commit' });
     const first = await settled(page);
     const firstRequests = [...server.requests];
-    if (process.env.PEN_EXPECT_GOOSE && !firstRequests.some(path => path.startsWith('/session.wasm'))) {
-      throw new Error(`${host}: Goose session was not fetched`);
-    }
     if (!first.controlled) throw new Error(`${host}: the service worker did not take the first visit over`);
     if (without.has('jspi') && (first.jspi || !first.isolated)) throw new Error(`${host}: without JSPI the page must be cross-origin isolated: ${JSON.stringify(first)}`);
     // Where the host decodes Brotli copies, the worker fetches those of the

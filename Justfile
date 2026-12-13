@@ -483,7 +483,3 @@ pen-goose *args:
 test-pen-goose: pen-goose
   bash pen-goose/build.sh --session
   python3 pen-goose/tests/test_pen_goose.py --sessions
-
-# Use Goose sessions with the existing desktop, compiler and browser platform.
-pen-goose-platform *args:
-  bash pen-goose/platform.sh {{args}}

@@ -53,9 +53,8 @@ try {
     await window.penQualificationStage('checking browser platform adapters');
     const platform = await host.qualify_platform();
     await window.penQualificationStage('transferring binary results');
-    const goose = performance.getEntriesByType('resource').some(entry =>
-      new URL(entry.name).pathname.endsWith('/session.wasm'));
-    const guests = goose ? 'Goose' : typeof WebAssembly.Suspending === 'function' ? 'JSPI' : 'workers (no JSPI)';
+    // How the guests ran: suspended by JSPI, or in workers.
+    const guests = typeof WebAssembly.Suspending === 'function' ? 'JSPI' : 'workers (no JSPI)';
     return { platform, guests, received: output.map(encode) };
   }, packets);
   const timeout = new Promise((_, reject) => {
@@ -64,7 +63,6 @@ try {
   const result = await Promise.race([evaluated, timeout]);
   clearTimeout(timer);
   const { received, platform, guests } = result;
-  if (process.env.PEN_EXPECT_GOOSE && guests !== 'Goose') throw new Error('Goose session was not loaded');
   const snapshot = received.pop();
   if (received.length !== names.length) throw new Error(`Expected ${names.length} browser packets; received ${received.length}`);
   const mismatches = [];

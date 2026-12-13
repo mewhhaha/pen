@@ -81,11 +81,3 @@ export async function openSession(module, bytes) {
     },
   };
 }
-
-// The browser platform uses its existing isolated kernel workers.
-export async function compileKernelModuleLazy(bytes) {
-  return (await import('./kernels.js')).compileKernelModuleAsync(bytes);
-}
-export async function openKernelPoolLazy(source, name, config) {
-  return (await import('./kernels.js')).BrowserKernelPool.open(source, name, config);
-}

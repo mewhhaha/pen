@@ -78,8 +78,6 @@ enum CompiledModule {
 /// to instantiate many times.
 #[derive(Clone)]
 pub struct GuestModule {
-    /// Retained only for a platform using an external session interpreter.
-    session_source: Option<Arc<[u8]>>,
     module: CompiledModule,
     trace: Option<Arc<SystemTrace>>,
     abi: Arc<GuestAbi>,
@@ -180,29 +178,6 @@ fn engine_allows_aot(engine: &Engine) -> bool {
 }
 
 impl GuestModule {
-    /// Compile and validate the module for workers and retain those same
-    /// bytes for the platform's separate game session.
-    #[cfg(feature = "compiler")]
-    pub fn for_external_session(engine: &Engine, wasm: Vec<u8>, cache: Option<&Path>) -> Result<Self> {
-        let mut module = Self::new_wasmtime(engine, &wasm, cache)?;
-        module.session_source = Some(wasm.into());
-        Ok(module)
-    }
-
-    /// Attach the original Wasm paired with a validated native package.
-    pub fn with_session_source(mut self, wasm: Vec<u8>, metadata: &[u8]) -> Result<Self> {
-        ensure!(
-            pen_runtime::net::wire::hash_bytes(&wasm) == native_fingerprint(metadata)?,
-            "Goose game.wasm does not match the precompiled package"
-        );
-        self.session_source = Some(wasm.into());
-        Ok(self)
-    }
-
-    pub fn session_source(&self) -> Option<&[u8]> {
-        self.session_source.as_deref()
-    }
-
     /// Compiles `wasm`, reusing a compiled copy from `cache` when one exists
     /// for these bytes and this engine's configuration. Fails without the
     /// `compiler` feature.
@@ -237,7 +212,6 @@ impl GuestModule {
         validate_module(&module, &abi)?;
         let imaged = Arc::new(imaged_globals(wasm));
         Ok(GuestModule {
-            session_source: None,
             module: CompiledModule::Wasmtime(module),
             trace: None,
             abi,
@@ -267,14 +241,7 @@ impl GuestModule {
                 validate_module(&module, &abi)?;
                 (CompiledModule::Wasmtime(module), Arc::new(imaged_globals(wasm)))
             };
-            Ok(GuestModule {
-                session_source: None,
-                module,
-                trace: None,
-                abi,
-                symbols: Arc::new(Symbols::read(wasm)),
-                imaged,
-            })
+            Ok(GuestModule { module, trace: None, abi, symbols: Arc::new(Symbols::read(wasm)), imaged })
         }
         #[cfg(not(feature = "compiler"))]
         {

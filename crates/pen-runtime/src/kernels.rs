@@ -541,8 +541,7 @@ impl KernelCore {
             return Err(ERR_INVALID_REQUEST);
         }
         let mut words = row.words.to_vec();
-        let (edits, _) = patch[4..].as_chunks::<2>();
-        for edit in edits {
+        for edit in patch[4..].chunks_exact(2) {
             let at = whole(edit[0]).ok_or(ERR_INVALID_REQUEST)? as usize;
             if !edit[1].is_finite() {
                 return Err(ERR_INVALID_REQUEST);

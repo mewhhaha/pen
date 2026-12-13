@@ -101,7 +101,6 @@ impl GuestModule {
         validate_native_memory_shape(&module, &abi, &shape)?;
         validate_module(&module, &abi)?;
         Ok(Self {
-            session_source: None,
             module: CompiledModule::Wasmtime(module),
             trace: None,
             abi,

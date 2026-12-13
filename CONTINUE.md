@@ -897,3 +897,11 @@ small Wasm revision, each patch was 71,198 bytes for 83.6 MB. The CLI
 reconstructed Rust's target byte for byte. The earlier self-update probe
 used player `674b78b58cba6d7e504843d737a11f95c8c837c04f8a7f62ee8e3718c36748e9`
 and matched a clean first frame (`fd19c429e825ebc3`).
+
+Audio measurement. CLI
+`8b6a2eaf977e8a9e6ccaa853512c1dd45a4ec5ca03fa13d19ba18ed3cac22f03`
+with `--audio` matched Rust reports on 54 Gdev and Wchair clips. All 53
+WAV and Opus outputs matched byte for byte. The two normalized wind
+recipes decoded through Goose to PCM SHA-256
+`27c27538189a040b5d48acde5fb469470ed03fbe150f41a886eb4b6ec7424dbb`.
+Standalone, session, both SDL2 and Chromium WebGPU suites passed.

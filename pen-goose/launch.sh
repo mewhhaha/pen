@@ -9,9 +9,10 @@ if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local gpu=0 http=0 aot=0 software=${PEN_SOFTWARE:-0}
+  local gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     --web-host) http=1 ;;
+    loudness) if [[ -x "$dir/pen-audio" ]]; then audio=1; fi ;;
     test-guest|test-squid)
       local scenario=0
       for arg in "$@"; do
@@ -40,7 +41,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    compile|build|export|assets|loudness|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
@@ -104,7 +105,7 @@ run_cli() {
   printf -v cleanup_command 'cleanup_launch %q %q' "$work" "$aot"
   trap "$cleanup_command" EXIT
   if ((aot)); then aot_prepare "$work"; fi
-  coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
+  coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
     touch "$work/stop"
@@ -286,6 +287,7 @@ run_cli() {
   cleanup_children
   trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
+  if ((audio)); then "$dir/pen-audio" <&3 >&4 || exit 1; fi
   if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1; fi
   if ((http)); then
     "$dir/pen-socket" <&3 >&4 &

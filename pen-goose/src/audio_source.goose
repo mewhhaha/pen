@@ -33,6 +33,7 @@ fn wav(raw: const u8[:], samples: f32[>..]&, encoded: u8[>..]&) -> SoundClip {
         if off+n > raw.len { return bad; }
         if tag == "fmt " && n >= 16 {
             encoding = binary::u16le(raw,off) as i64;
+            if encoding == 65534 && n >= 40 { encoding = binary::u16le(raw,off+24) as i64; }
             clip.channels = binary::u16le(raw,off+2) as i64;
             clip.rate = binary::u32le(raw,off+4) as i64;
             bits = binary::u16le(raw,off+14) as i64;

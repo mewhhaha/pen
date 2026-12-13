@@ -15,6 +15,7 @@ from asset_lint import check_lints
 from edits import check_edits
 from state_adapter import check_adapter
 from images import check_images
+from loudness import check_loudness
 from packed import check_packed
 from packing import check_packing
 from pipeline import check_pipeline
@@ -385,6 +386,7 @@ def main():
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
         check_lints(tmp, run, PEN_GOOSE)
+        check_loudness(tmp, PEN_GOOSE, find_rust_pen())
         check_adapter(tmp, run, PEN_GOOSE)
         check_edits(tmp, run, PEN_GOOSE)
         check_packed(tmp, run, PEN_GOOSE)

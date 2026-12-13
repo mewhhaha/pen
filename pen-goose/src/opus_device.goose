@@ -122,3 +122,18 @@ fn read_opus(d: OpusDevice&, request: const u8[:]) {
     r.cursor = position+count;
     opus_reply(d.scratch);
 }
+
+fn opus_request(opus: OpusDevice&, kind: u32, bytes: u8[>..]&) -> bool {
+    if kind == WINDOW_OPUS {
+        if !read_exact(bytes,4) { return false; }
+        let n = binary::u32le(bytes,0) as i64;
+        if n <= 0 || n > MAX_OPUS_BYTES || !read_exact(bytes,n) { return false; }
+        decode_opus(opus,bytes);
+    } else if kind == WINDOW_OPUS_READ {
+        if !read_exact(bytes,16) { return false; }
+        read_opus(opus,bytes);
+    } else if kind == WINDOW_OPUS_RESET {
+        close_tracks(opus);
+    } else { return false; }
+    return true;
+}

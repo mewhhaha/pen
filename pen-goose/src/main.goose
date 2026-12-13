@@ -27,6 +27,7 @@ import visual;
 import http;
 import asset_cache;
 import patch;
+import loudness;
 import package_manifest;
 import web_server;
 
@@ -69,6 +70,8 @@ fn print_usage() {
     print("  patch OLD NEW --out FILE     Create a package patch from folders or stored versions");
     print("  apply PATCH [DIR]            Verify and publish a package update");
     print("    --store DIR                Version store for build or patch (default .pen/store in a checkout)");
+    print("  loudness FILE...              Measure LUFS and true peak. Normalize with --normalize");
+    print("    --lufs N --ceiling N --targets FILE  Set target, peak ceiling and overrides");
     print("  clean                         Clear Pen caches in the platform cache directory");
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
@@ -166,6 +169,7 @@ fn cli_main() -> i64 {
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
+    if cur[..] == "loudness" { return loudness_command(); }
     if cur[..] == "clean" {
         if argc != 2 {
             var option: u8[>..] = [];

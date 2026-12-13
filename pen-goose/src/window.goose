@@ -222,16 +222,8 @@ fn window_loop<Render>() {
             send_word(if SDL_SetClipboardText(bytes[0]) == 0 { 0 } else { WINDOW_CLIPBOARD_FAILED });
         } else if kind == WINDOW_PASTE {
             paste_text(bytes);
-        } else if kind == WINDOW_OPUS {
-            if !read_exact(bytes,4) { break; }
-            let n = binary::u32le(bytes,0) as i64;
-            if n <= 0 || n > MAX_OPUS_BYTES || !read_exact(bytes,n) { break; }
-            decode_opus(opus,bytes);
-        } else if kind == WINDOW_OPUS_READ {
-            if !read_exact(bytes,16) { break; }
-            read_opus(opus,bytes);
-        } else if kind == WINDOW_OPUS_RESET {
-            close_tracks(opus);
+        } else if kind == WINDOW_OPUS || kind == WINDOW_OPUS_READ || kind == WINDOW_OPUS_RESET {
+            if !opus_request(opus,kind,bytes) { break; }
         } else if kind == WINDOW_GPU {
             if !Render(bytes) { break; }
         } else if kind == WINDOW_SHOW {

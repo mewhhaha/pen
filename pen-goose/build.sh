@@ -10,6 +10,7 @@
 #   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
+#   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
 #   bash pen-goose/build.sh --http       # Linux loopback device for visual review
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
@@ -27,6 +28,7 @@ check_only=0
 desktop=0
 gpu=0
 http=0
+audio=0
 guest_aot=0
 max_pages=524288
 entry=main
@@ -38,7 +40,8 @@ for arg in "$@"; do
     --O2|-O2) opt_flag="-O2" ;;
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
-    --desktop) desktop=1 ;;
+    --desktop) desktop=1; audio=1 ;;
+    --audio) audio=1 ;;
     --gpu) gpu=1 ;;
     --http) http=1 ;;
     --guest-aot) guest_aot=1 ;;
@@ -200,14 +203,17 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   fi
 fi
 
-if [[ "$http" == 1 && "$entry" == main ]]; then
-  if [[ "$check_only" == 1 ]]; then
-    "$GOOSEW" --check "$here/src/socket_device.goose"
-  else
-    "$GOOSEW" "$here/src/socket_device.goose" --target c "$opt_flag" -o "$here/out/socket.c"
-    "${CC:-cc}" "$opt_flag" "$here/out/socket.c" -lm -ldl -pthread -o "$here/out/pen-socket.new"
-    mv "$here/out/pen-socket.new" "$here/out/pen-socket"
-  fi
+if [[ "$entry" == main ]]; then
+  for device in socket audio; do
+    if [[ "$device" == socket && "$http" == 0 || "$device" == audio && "$audio" == 0 ]]; then continue; fi
+    if [[ "$check_only" == 1 ]]; then
+      "$GOOSEW" --check "$here/src/${device}_device.goose"
+    else
+      "$GOOSEW" "$here/src/${device}_device.goose" --target c "$opt_flag" -o "$here/out/$device.c"
+      "${CC:-cc}" "$opt_flag" "$here/out/$device.c" -lm -ldl -pthread -o "$here/out/pen-$device.new"
+      mv "$here/out/pen-$device.new" "$here/out/pen-$device"
+    fi
+  done
 fi
 
 if [[ "$gpu" == 1 && "$entry" == main ]]; then

@@ -343,6 +343,15 @@ The GPU renderer can draw meshes with persistent records. Use an opaque material
 
 ## Shared sound support
 
+Measure WAV and procedural `.sound` files with `pen loudness FILE...`. For Ogg Opus, build with `just pen-goose --audio` or `--desktop` and install libopusfile. The offline codec opens no display or audio device. The AOT host measures at the source rate and reports integrated LUFS, inter-sample peak in dBTP and duration.
+
+```sh
+pen-goose/out/pen loudness effect.wav music.ogg
+pen-goose/out/pen loudness --normalize --lufs -23 --ceiling -1 effect.wav
+```
+
+`--normalize` replaces each input in place, subject to the peak ceiling. It scales WAV samples, the Opus header gain or the recipe peak. Use `--targets FILE` with JSON such as `{"target":-23,"peak":-1,"sounds":{"music.ogg":-20}}`. A filename override takes precedence over `--lufs`. Files that are silent or within 0.1 dB of the computed gain stay unchanged.
+
 Desktop and web use the same 48 kHz Goose mixer. One-shots and persistent voices support start offsets, looping, pitch, fades and gliding controls. The mixer resamples at 32 taps per sample, renders 128 frames at a time and carries unused samples into the next device buffer. Each bus has lowpass filtering, three-band EQ, compression, sidechain ducking and reverb routing.
 
 Spatial sources use the listener or camera, distance and directional gain, Doppler shift, occlusion, optional binaural filtering and reverb zones. A partitioned stereo convolver handles generated rooms and the game's optional early reflection taps in extension `65004`. Six synth modes support envelopes, retriggers and a resonant filter. The granular mode mixes seeded, overlapping grains.

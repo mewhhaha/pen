@@ -331,6 +331,14 @@ After building both targets, run `python3 pen-goose/tests/test_browser.py` with 
 
 ## Mesh assets
 
+Use `pen gltf model.glb --out src/assets` to import the default scene's triangle meshes, materials, textures and lights. Both commands also accept JSON glTF, external buffers and base64 data. Use `--name` to choose a stable file prefix and `--shader` to select the material shader. The importer keeps skinned meshes and GPU instances in local space. It bakes the node transforms into ordinary static meshes.
+
+- `pen import-scene room.gltf --out src/assets --scale 2` also exports a neutral scene hierarchy and a re-import preset. Use `--scene FILE` to override the scene path. The scale changes root node transforms. Use suffixes `-col`, `-convcol`, `-colonly` and `_LOD0`, `_LOD1` for collision and detail groups.
+- `pen gltf crowd.glb --vat 30` samples the skinned mesh's clips at 30 frames per second. It emits a VAT1 texture in GTEX, a material and a default shader. Use `--vat-shader KEY` to choose an asset key. Existing shader files are preserved.
+- Repeating the command leaves identical files untouched and removes obsolete generated assets listed in the previous import manifest. Invalid input is rejected before publication. Files are replaced individually.
+- Sparse accessors and automatic tangent generation are still outstanding. Supply tangent vectors for normal-mapped and anisotropic surfaces.
+
+
 The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.
 
 Use `pen texture IMAGE [--out NAME.ktx2]` to convert a PNG or JPEG. It builds a full mip chain with straight alpha and linear-light color filtering. Use `--linear` for normal maps or other data and `--flat` for a single level. Name the base key in materials. A 4×4 block-aligned image produces BC7, ASTC, ETC2 and RGBA variants. Other dimensions produce RGBA only and remove older compressed variants after the fallback is written. Encoding runs on one CPU thread.
@@ -408,7 +416,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `asset_data.goose`, `geometry.goose`, `mesh_json.goose`, `mesh_format.goose` | Shared asset pools, streaming JSON channels, checked PMSH record layouts and decompression |
 | `asset_graph.goose`, `scene_assets.goose`, `mesh_pack.goose`, `deflate.goose` | Shipping dependencies, prefetch order, mesh encoding and bounded zlib compression |
 | `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
-| `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
+| `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`, `pen import-scene`) |
 | `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
 | `script.goose`, `recording.goose` & `edits.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
 | `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |

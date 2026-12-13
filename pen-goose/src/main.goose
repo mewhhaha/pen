@@ -66,7 +66,11 @@ fn print_usage() {
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Build the game and dev tools and lint the assets");
     print("    --assets-only               Check assets without running a language plugin");
-    print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  gltf FILE [--out DIR]         Import glTF or GLB assets. Defaults to src/assets");
+    print("    --vat FPS --vat-shader KEY  Bake clips to a vertex animation texture and material");
+    print("  import-scene FILE             Import the scene hierarchy and write a re-import preset");
+    print("    --name NAME --shader KEY    Set the asset prefix and material shader for either command");
+    print("    --scene FILE --scale N      Set the scene path and scale the root nodes");
     print("  tool NAME [-- ARGS...]       Run a checkout tool declared in pen.json");
     print("  patch OLD NEW --out FILE     Create a package patch from folders or stored versions");
     print("  apply PATCH [DIR]            Verify and publish a package update");
@@ -171,6 +175,7 @@ fn cli_main() -> i64 {
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
+    if cur[..] == "gltf" || cur[..] == "import-scene" { return gl_command(cur[..] == "import-scene"); }
     if cur[..] == "texture" { return texture_command(); }
     if cur[..] == "loudness" { return loudness_command(); }
     if cur[..] == "clean" {
@@ -190,7 +195,7 @@ fn cli_main() -> i64 {
     if cur[..] == "patch" || cur[..] == "apply" || str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
-       str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
+       str_eq(cur, "check") || str_eq(cur, "codegen") {
         cmd.append(cur);
         i = 2;
     } else {
@@ -537,18 +542,6 @@ fn cli_main() -> i64 {
         }
         print("check ", dir, ": ", e, " error(s), ", w, " warning(s)");
         return if e == 0 { 0 } else { 1 };
-    }
-    if str_eq(cmd, "gltf") {
-        if pos_args.len == 0 { write_stderr("error: gltf requires FILE\n"); return 2; }
-        let p0 = pos_args[0];
-        let fpath = pos_pool[p0.start..p0.start + p0.len];
-        let odir = if out_path.len > 0 { out_path[..] } else { path_dir(fpath) };
-        var err: u8[>..] = [];
-        if !import_gltf_file(fpath, odir, err) {
-            write_stderr("error: "); write_stderr(err); write_stderr("\n");
-            return 1;
-        }
-        return 0;
     }
     if cmd[..] == "build" || cmd[..] == "export" {
         let loose = cmd[..] == "export";

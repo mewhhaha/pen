@@ -15,6 +15,7 @@ from asset_lint import check_lints
 from edits import check_edits
 from state_adapter import check_adapter
 from images import check_images, check_texture_command
+from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed
 from packing import check_packing
@@ -106,6 +107,7 @@ def make_test_glb(path):
         bin_data += b"\x00"
     gltf = {
         "asset": {"version": "2.0"},
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
         "buffers": [{"byteLength": len(bin_data)}],
         "bufferViews": [
             {"buffer": 0, "byteOffset": 0, "byteLength": len(positions)},
@@ -401,8 +403,10 @@ def main():
         run([PEN_GOOSE, "gltf", glb_path, "--out", glb_out])
         imp = json.load(open(os.path.join(glb_out, "tri.import.json")))
         assert len(imp["meshes"]) == 1 and len(imp["materials"]) == 1
-        mesh = json.load(open(os.path.join(glb_out, imp["meshes"][0])))
+        mesh = json.load(open(os.path.join(glb_out, imp["meshes"][0]["mesh"])))
         assert len(mesh["positions"]) == 9 and mesh["indices"] == [0, 1, 2]
+        assert imp["meshes"][0]["material"] == "tri_default.material.json"
+        check_scene_import(tmp, glb_path, PEN_GOOSE, find_rust_pen())
         print("[PASS] gltf/glb import")
 
         # 10. Protocol codegen + --check

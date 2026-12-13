@@ -1,5 +1,5 @@
 // High-level Pen CLI commands implemented in pure Goose:
-// run/--game, bench, packets, inspect, test-guest, test (visual), new, check, gltf, diverge, codegen.
+// run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import asset_data;
 import std;
 import os;
@@ -25,7 +25,6 @@ import gpu;
 import gpu_scene;
 import gpu_temporal;
 import window_wire;
-import gltf;
 import codegen;
 import services;
 import settings;

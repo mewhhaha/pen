@@ -912,3 +912,11 @@ passed standalone, session and native GPU tests. All inflated RGBA and
 GPU levels matched Rust in 106 synthetic and 29 Gdev/Wchair outputs.
 Deflate differs and block fitting runs on one thread. In this loaded
 environment the 256×256 winch brass image took 11.19 s versus 0.41 s.
+
+Scene import. CLI
+`2ad0cae9fc4d2de780a75684dde41d4ff47ac1cd5fa19e71c34a500366fa90fc`
+matched all 35 JSON files from seven Gdev/Wchair meshes converted to
+glTF (23,398 triangles) and decoded VAT pixels on two rigs. Checked
+scene re-import, invalid input, skin, morph, materials and instances.
+Supplying a normal map without tangents still differs on all seven
+meshes. Two require seam splits. Sparse accessors remain open.

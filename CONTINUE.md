@@ -843,5 +843,13 @@ Area lighting and weighted transparency. CLI
 matched all 32,768 LTC lookup floats in the Rust renderer and lowered
 Showcase's opening error to 5.02. Swapping the order of three transparent
 surfaces gives the same pixels at 1× and 4× MSAA. The Chromium capture
-matches native 4×. Fixed-packet probes still show differences from indirect
-light and temporal history.
+matches native 4× at 75% opacity. Half opacity rounds to 74 or 75
+depending on the adapter.
+
+Temporal lighting and motion. CLI
+`73a64c8123eeede6fb7e979908432963e238bf6ea9e1d11b644e3e75fa018922`
+matched live and replayed pixels in both 3D opening shots. Mean RGB error
+against Rust was 1.84 in Citadel and 3.63 in Showcase. Repeating a fixed
+packet for 26 frames with ray tracing and DDGI disabled gave 0.35 and
+0.25 respectively. Rust draws while loading assets, so the first jitter
+phase depends on loading time. Goose starts the same sequence on every run.

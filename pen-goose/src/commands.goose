@@ -23,6 +23,7 @@ import retained_scene;
 import canonical;
 import gpu;
 import gpu_scene;
+import gpu_temporal;
 import window_wire;
 import gltf;
 import codegen;
@@ -381,7 +382,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         // A newly opened game starts with catalog geometry pending. The
         // engine's own sky, terrain and water already contribute light.
         // Preserve that meter reading even when adaptation dt stays zero.
-        if opts.gpu && need_render && output[HDR_EXPOSURE_AUTO] != 0.0 {
+        if opts.gpu && need_render && (output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output)) {
             graphics.loading_assets = true;
             graphics.history_only = true;
             if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
@@ -437,7 +438,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var render_pkt: f32[>..]& = back;
     var last_pkt: f32[>..]& = front;
     var pictured = false;
-    var pending_meter = false;
+    var pending_history = false;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
@@ -468,7 +469,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     last_lay = layout;
                     startup_loading = last_pkt[HDR_LOADING] != 0.0;
                     services_forget(svcs);
-                    gpu_scene.post.meter.reset = true;
+                    gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal);
                     kernel_fence(kh);
                     kernel_init(kh,active.code);
                     reloaded = true;
@@ -511,16 +512,16 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             if exit_requested || next != DRIVE_TICK { break; }
         }
-        // Meter a skipped headless frame only when another tick follows.
+        // Advance the meter and camera history on skipped headless frames.
         // A shot of the final packet will already do this when it is drawn.
-        if pending_meter && !pictured && last_lay.valid {
+        if pending_history && !pictured && last_lay.valid {
             prepare_frame_assets(assets_dir,active.cat,asset_store,last_pkt,last_lay,active.scene,true);
             graphics.history_only = true;
             if !Display(WINDOW_GPU,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                         graphics,gpu_scene,asset_store,active.scene) { return 1; }
             graphics.history_only = false;
         }
-        pending_meter = false;
+        pending_history = false;
         if !opts.headless {
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
@@ -534,7 +535,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
-            if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; }
+            if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal); }
             input_pkt.clear();
             for i in rf.input_len {
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
@@ -559,7 +560,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     return 1;
                 }
                 services_forget(svcs);
-                gpu_scene.post.meter.reset = true;
+                gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal);
                 kernel_fence(kh);
                 retained_clear(active.scene);
                 if opts.gpu {
@@ -577,7 +578,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
-                    if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; }
+                    if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal); }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
                     if !session_request(active.sess, active.code, active.vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
@@ -657,7 +658,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
                     pictured = false;
                     services_forget(svcs);
-                    gpu_scene.post.meter.reset = true;
+                    gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal);
                     kernel_fence(kh);
                     reset_time = true;
                 }
@@ -704,9 +705,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 session_accept(active.sess);
                 if opts.gpu {
                     mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
-                    pending_meter = need_render && render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
+                    pending_history = need_render && (needs_history(render_pkt) || (render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
                         (render_pkt[HDR_EXPOSURE_DT] > 0.0 || render_pkt[HDR_EXPOSURE_CUT] > 0.0 ||
-                         gpu_scene.post.meter.reset || gpu_scene.post.exposure == 0);
+                         gpu_scene.post.meter.reset || gpu_scene.post.exposure == 0)));
                 }
                 if !replay_mode {
                     services_answer_frame(svcs, render_pkt, lay, active.cat);
@@ -760,7 +761,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             reset_time = replacement.changed;
             if replacement.changed {
                 services_forget(svcs);
-                gpu_scene.post.meter.reset = true;
+                gpu_scene.post.meter.reset = true; temporal_cut(gpu_scene.temporal);
                 kernel_fence(kh);
                 last_pkt.clear();
                 last_pkt.append(replacement.packet);

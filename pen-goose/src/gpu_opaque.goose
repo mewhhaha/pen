@@ -29,6 +29,12 @@ struct OpaqueScene {
     ao_uniform: u32 = 0,
     ao_group: u32 = 0,
     ao_pipeline: u32 = 0,
+    bounce_pipeline: u32 = 0,
+    bounce_layout: u32 = 0,
+    bounce_group: u32 = 0,
+    bounce_uniform: u32 = 0,
+    bounce_input: u32 = 0,
+    misted: u32 = 0,
     atmosphere: u32 = 0,
     atmosphere_layout: u32 = 0,
     atmosphere_group: u32 = 0,
@@ -38,10 +44,10 @@ struct OpaqueScene {
 }
 
 fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
-    sampled_variant(source,samples,code,false,false);
+    sampled_variant(source,samples,code,"depth >= 1.0",false);
 }
 
-fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, decal: bool, paint: bool) {
+fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, empty: const u8[:], paint: bool) {
     var pos: i64 = 0;
     while pos < source.len {
         let start = find(source[pos..],"${");
@@ -56,14 +62,16 @@ fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, decal: boo
             else { code.append("texture_depth_2d"); }
         } else if key == "fullscreen" { code.append(embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl")); }
         else if key == "samples" { code.append(str(samples)); }
+        else if key == "depth_sign" { code.append("1.0"); }
         else if key == "depth_clear" { code.append("1.0"); }
+        else if key == "sample_empty_cond" { code.append("sample_depth >= 1.0"); }
         else if key == "nearer_op" { code.append("min"); }
         else if key == "sample_param" {
             if samples == 4 { code.append(", @builtin(sample_index) sample_idx: u32"); }
         }
         else if key == "sample_arg" { code.append(if samples == 4 { "i32(sample_idx)" } else { "0" }); }
         else if key == "paint" { code.append(if paint { "true" } else { "false" }); }
-        else if key == "empty_cond" { code.append(if !decal { "depth >= 1.0" } else { "d >= 1.0" }); }
+        else if key == "empty_cond" { code.append(empty); }
         else if key == "share" { code.append(if samples == 4 { "0.25" } else { "1.0" }); }
         else if key == "common" { code.append(embed_file("../../crates/pen-render/src/shaders/atmosphere_common.wgsl")); }
         else if key == "volume" { code.append(embed_file("../../crates/pen-render/src/shaders/volume_common.wgsl")); }
@@ -75,6 +83,43 @@ fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, decal: boo
 fn atmosphere_enabled(p: const f32[:]) -> bool {
     return p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 || p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
            p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0 || fog_level(p) != 0;
+}
+
+fn opaque_enabled(p: const f32[:]) -> bool {
+    return atmosphere_enabled(p) || p[HDR_QUALITY_SSGI] > 0.0;
+}
+
+fn prepare_bounce(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], source: u32) {
+    if o.bounce_pipeline == 0 {
+        var code: u8[>..] = [];
+        sampled_shader(embed_file("../../crates/pen-render/src/shaders/ssgi.wgsl"),o.samples,code);
+        let shader = g_shader(g,code);
+        let ms: u32 = if o.samples > 1 { 1 } else { 0 };
+        o.bounce_layout = g_id(g);
+        g_words(g,[G_LAYOUT,o.bounce_layout,4,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
+                   2,G_FS,G_BIND_DEPTH,G_D2,ms,3,G_FS,G_BIND_SAMPLER,0,0]);
+        o.bounce_pipeline = g_screen_pipeline(g,shader,o.bounce_layout,G_RGBA16F,1,G_REPLACE);
+        o.bounce_uniform = g_buffer(g,160,G_BUF_UNIFORM);
+        o.bounce_group = g_id(g);
+    }
+    var input = source;
+    if atmosphere_enabled(p) {
+        if o.misted == 0 { o.misted = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW); }
+        input = o.misted;
+    }
+    if o.bounce_input != input {
+        o.bounce_input = input;
+        g_bind(g,o.bounce_group,o.bounce_layout,[o.bounce_uniform,input,o.depth_view,g.linear]);
+    }
+    var data: f32[40] = [0.0;40];
+    let proj = mat4_from_f32(p,HDR_PROJECTION);
+    let inverse = mat4_inverse(proj);
+    write_matrix(data,0,proj);
+    write_matrix(data,16,inverse);
+    let w = g.width as f32;
+    let h = g.height as f32;
+    copy_lanes(data,32,[3.5,1.6,0.75,96.0,w,h,1.0/w,1.0/h]);
+    g_upload(g,o.bounce_uniform,0,bytes_of(data[..]));
 }
 
 fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
@@ -191,6 +236,7 @@ fn fog_uniform(data: f32[:], p: const f32[:], a: const f32[:]) {
 fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const PacketLayout&,
                   scene_layout: u32, light_layout: u32, source: u32, blank: u32,
                   translucent: bool) -> bool {
+    if p[HDR_QUALITY_SSGI] > 0.0 { prepare_bounce(g,o,p,source); }
     let level = fog_level(p);
     var rebound = false;
     var a: f32[56] = [0.0;56];
@@ -241,10 +287,14 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
 
 fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
                   translucent: bool, p: const f32[:]) {
-    if atmosphere_enabled(p) {
-        if p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 && p[HDR_CLOUDS_COVER] > 0.001 { cloud_march(g,o.sky); }
-        if p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
-        g_fullscreen(g,o.colors[0],o.atmosphere_pipeline,o.atmosphere_group);
+    if opaque_enabled(p) {
+        let bounce = p[HDR_QUALITY_SSGI] > 0.0;
+        if atmosphere_enabled(p) {
+            if p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 && p[HDR_CLOUDS_COVER] > 0.001 { cloud_march(g,o.sky); }
+            if p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
+            g_fullscreen(g,if bounce { o.misted } else { o.colors[0] },o.atmosphere_pipeline,o.atmosphere_group);
+        }
+        if bounce { g_fullscreen(g,o.colors[0],o.bounce_pipeline,o.bounce_group); }
         if !translucent {
             g_words(g,[G_COPY,o.color,source,g.width,g.height]);
             return;

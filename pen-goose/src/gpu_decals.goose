@@ -34,7 +34,7 @@ fn decal_pipeline(g: GpuFrame&, layout: u32, samples: u32, pbr: bool, paint: boo
     if pbr {
         sampled_shader(embed_file("../../crates/pen-render/src/shaders/decal_pbr.wgsl"),samples,code);
     } else {
-        sampled_variant(embed_file("../../crates/pen-render/src/shaders/decals.wgsl"),samples,code,true,paint);
+        sampled_variant(embed_file("../../crates/pen-render/src/shaders/decals.wgsl"),samples,code,"d >= 1.0",paint);
     }
     let shader = g_shader(g,code);
     let id = g_id(g);

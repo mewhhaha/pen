@@ -428,6 +428,14 @@ fn valid_draw_target(p: const f32[:], insets: i64, inset_at: i64, draw_at: i64) 
     return valid;
 }
 
+fn valid_lens(p: const f32[:]) -> bool {
+    return p[HDR_MOTION_BLUR_STRENGTH] >= 0.0 && p[HDR_MOTION_BLUR_STRENGTH] <= 4.0 &&
+           p[HDR_MOTION_BLUR_MAX_RADIUS] >= 0.0 && p[HDR_MOTION_BLUR_MAX_RADIUS] <= 0.25 &&
+           p[HDR_DOF_FOCUS_DISTANCE] >= 0.0 && p[HDR_DOF_FOCUS_RANGE] >= 0.0 &&
+           p[HDR_DOF_APERTURE] >= 0.0 && p[HDR_DOF_APERTURE] <= 1.0 &&
+           p[HDR_DOF_MAX_BLUR] >= 0.0 && p[HDR_DOF_MAX_BLUR] <= 0.1;
+}
+
 fn valid_exposure(p: const f32[:]) -> bool {
     if abs(p[HDR_EXPOSURE_COMPENSATION]) > 16.0 { return false; }
     if p[HDR_EXPOSURE_AUTO] == 0.0 { return true; }
@@ -681,6 +689,7 @@ fn validate_render_packet(
     if !valid_ui_section(packet,ui_start,services_start,ui_count,cat) {
         err_out.append("game returned invalid interface nodes"); return lay;
     }
+    if !valid_lens(packet) { err_out.append("game returned invalid motion blur or depth of field settings"); return lay; }
     if !valid_exposure(packet) { err_out.append("game returned invalid exposure settings"); return lay; }
     if !valid_environment(packet,probes_start,refl_probes_start,fog_vol_start,listener_start) {
         err_out.append("game returned invalid sky, probes or fog");

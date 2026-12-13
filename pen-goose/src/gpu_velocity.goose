@@ -1,0 +1,172 @@
+// The depth-tested velocity image contains unjittered UV deltas. A
+// sentinel leaves reprojection to the camera for uncovered pixels.
+import std;
+import packets;
+import protocol;
+import retained_scene;
+import gpu;
+import gpu_draw;
+import gpu_wire;
+import gpu_temporal;
+import scene_data;
+import math_ext;
+
+struct SkinRange {
+    buffer: u32 = 0,
+    offset: u32 = 0,
+    size: u32 = 0,
+    epoch: i64 = 0,
+    mesh: i64 = -1,
+}
+
+struct SkinSlot {
+    now: SkinRange = SkinRange {},
+    before: SkinRange = SkinRange {},
+    group: u32 = 0,
+    motion: u32 = 0,
+}
+
+struct VelocityPass {
+    depth: u32 = 0,
+    camera: u32 = 0,
+    camera_group: u32 = 0,
+    draw_layout: u32 = 0,
+    draw_group: u32 = 0,
+    draw_buffer: u32 = 0,
+    skin_layout: u32 = 0,
+    capacity: i64 = 0,
+    plain: u32 = 0,
+    skinned: u32 = 0,
+    dirty: bool = true,
+}
+
+fn velocity_pipeline(g: GpuFrame&, shader: u32, camera: u32, draws: u32, skin: u32) -> u32 {
+    let pipeline = g_id(g);
+    g_words(g,[G_PIPELINE,pipeline,shader]);
+    g_blob(g,if skin == 0 { "vertex_plain" } else { "vertex_skinned" });
+    g_words(g,[shader]);
+    g_blob(g,"fragment");
+    if skin == 0 { g_words(g,[2,camera,draws,1]); }
+    else { g_words(g,[3,camera,draws,skin,2]); }
+    g_words(g,[1,(MESH_STRIDE*4) as u32,1,G_FLOAT3,0,0]);
+    if skin != 0 { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
+    g_words(g,[4,G_CULL_BACK,1,1,G_DEPTH,G_LESS,1,0,0,0,1,G_RG16F,G_REPLACE,15]);
+    return pipeline;
+}
+
+fn velocity_init(g: GpuFrame&, v: VelocityPass&) {
+    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/velocity.wgsl"));
+    v.depth = g_texture(g,g.width,g.height,G_DEPTH,G_TEX_DRAW);
+    let camera = g_id(g);
+    v.draw_layout = g_id(g);
+    v.skin_layout = g_id(g);
+    g_words(g,[G_LAYOUT,camera,1,0,G_VS,G_BIND_UNIFORM,0,0,
+               G_LAYOUT,v.draw_layout,1,0,G_VS,G_BIND_UNIFORM,0,1,
+               G_LAYOUT,v.skin_layout,2,0,G_VS,G_BIND_STORAGE,0,0,1,G_VS,G_BIND_STORAGE,0,0]);
+    v.camera = g_buffer(g,192,G_BUF_UNIFORM);
+    v.camera_group = g_bind_group(g,camera,[v.camera]);
+    v.draw_group = g_id(g);
+    v.draw_buffer = g_id(g);
+    v.plain = velocity_pipeline(g,shader,camera,v.draw_layout,0);
+    v.skinned = velocity_pipeline(g,shader,camera,v.draw_layout,v.skin_layout);
+}
+
+fn earlier_skin(slot: const SkinSlot&) -> bool {
+    return slot.now.epoch == slot.before.epoch+1 && slot.now.mesh == slot.before.mesh &&
+           slot.now.size == slot.before.size && slot.before.buffer != 0;
+}
+
+fn packet_draw(index: i64, lay: const PacketLayout&, retained: const RetainedScene&) -> i64 {
+    if index < lay.retained_after { return index; }
+    return index-retained.order.len;
+}
+
+fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[:], lay: const PacketLayout&,
+                 retained: const RetainedScene&, draws: const MeshDraw[:], meshes: const MeshBuffers[:],
+                 uniforms: const f32[:], palettes: SkinSlot[:]) {
+    if t.motion_map == 0 {
+        t.motion_map = g_texture(g,g.width,g.height,G_RG16F,G_TEX_DRAW|G_TEX_SAMPLE);
+        v.dirty = true;
+    }
+    let count = p[HDR_MOTION_COUNT] as! i64;
+    let generated = min(retained.motions.len,MAX_MOTIONS-count);
+    var moving = count+generated > 0;
+    for draw in draws {
+        if draw.skin_group == 0 || draw.translucent { continue; }
+        let index = packet_draw(draw.source,lay,retained);
+        if t.valid && earlier_skin(palettes[index]) { moving = true; break; }
+    }
+    if !moving || draws.len == 0 {
+        if v.dirty {
+            g_words(g,[G_BEGIN,1,t.motion_map,0,2,0x44800000,0x44800000,0,0,0,G_END]);
+            v.dirty = false;
+        }
+        return;
+    }
+    if v.plain == 0 { velocity_init(g,v); }
+    let projection = mat4_from_f32(p,HDR_PROJECTION);
+    let view = mat4_from_f32(p,HDR_VIEW);
+    let clip = mat4_mul(projection,view);
+    var camera: f32[48] = [0.0;48];
+    write_matrix(camera,0,clip);
+    write_matrix(camera,16,t.current);
+    if t.valid { write_matrix(camera,32,t.previous); }
+    else { write_matrix(camera,32,t.current); }
+    g_upload(g,v.camera,0,bytes_of(camera[..]));
+    // Index by packet order so that material sorting and skipped draws
+    // cannot redirect motion to another object.
+    let n = lay.draws_count+retained.order.len;
+    if n > v.capacity {
+        v.capacity = max(n,2*v.capacity);
+        g_words(g,[G_BUFFER,v.draw_buffer,(v.capacity*256) as u32,G_BUF_UNIFORM,
+                   G_GROUP,v.draw_group,v.draw_layout,1,0,v.draw_buffer,0,128]);
+    }
+    var models: f32[>..] = [];
+    models.resize(n*64,0.0);
+    for draw in draws {
+        let at = (draw.offset as i64)/4;
+        let model = uniforms[at..at+16];
+        copy_lanes(models,draw.source*64,model);
+        copy_lanes(models,draw.source*64+16,model);
+        if draw.skin_group == 0 || draw.translucent { continue; }
+        let index = packet_draw(draw.source,lay,retained);
+        var slot = palettes[index];
+        if slot.motion == 0 { slot.motion = g_id(g); palettes[index] = slot; }
+        let a = slot.now;
+        let b = if t.valid && earlier_skin(slot) { slot.before } else { a };
+        g_words(g,[G_GROUP,slot.motion,v.skin_layout,2,0,a.buffer,a.offset,a.size,1,b.buffer,b.offset,b.size]);
+    }
+    for i in count {
+        let at = lay.ribbons_start-(count-i)*MOTION_FLOATS;
+        var index = p[at+LANE_MOTION_DRAW] as! i64;
+        if index >= lay.retained_after { index += retained.order.len; }
+        let prev = p[at+LANE_MOTION_PREVIOUS..at+MOTION_FLOATS];
+        if models[index*64..index*64+16] != prev { copy_lanes(models,index*64+16,prev); }
+    }
+    for i in generated {
+        let motion = retained.motions[i];
+        write_matrix(models,motion.draw*64+16,motion.previous);
+    }
+    g_upload(g,v.draw_buffer,0,bytes_of(models[..]));
+    g_words(g,[G_BEGIN,1,t.motion_map,0,2,0x44800000,0x44800000,0,0,v.depth,2,0x3f800000,0]);
+    var last: u32 = 0;
+    for draw in draws {
+        let mesh = meshes[draw.mesh];
+        if draw.translucent || mesh.instances != 0 { continue; }
+        let pipe = if draw.skin_group == 0 { v.plain } else { v.skinned };
+        if last != pipe {
+            last = pipe;
+            g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,v.camera_group,0]);
+        }
+        g_words(g,[G_SET_GROUP,1,v.draw_group,1,(draw.source*256) as u32,
+                   G_VERTEX,0,mesh.vertex,0,mesh.vertices*((MESH_STRIDE*4) as u32),
+                   G_INDEX,2,mesh.index,0,mesh.indices*4]);
+        if draw.skin_group != 0 {
+            let slot = palettes[packet_draw(draw.source,lay,retained)];
+            g_words(g,[G_SET_GROUP,2,slot.motion,0,G_VERTEX,1,mesh.skin,0,mesh.vertices*24]);
+        }
+        g_words(g,[G_DRAW_INDEXED,mesh.indices,1,0,0,0]);
+    }
+    g_words(g,[G_END]);
+    v.dirty = true;
+}

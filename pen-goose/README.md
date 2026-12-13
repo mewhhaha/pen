@@ -245,11 +245,13 @@ python3 pen-goose/tests/test_desktop.py --gpu
 
 Inside the extracted GPU package use `./play --gpu`. Without that flag the same package plays in software. A headless run renders requested screenshots. The WebGPU path executes mesh and sprite WGSL, including local and built-in `#include` modules. It draws indexed meshes, retained instances and animated skins into a half-float scene with optional 4× MSAA. It uploads field patches and local lights, packs surface maps in a compute pass and applies exposure, color grading, tone mapping and scene filters before the HUD. Sun cascades, spot and point lights cast shadows. A depth pass supports contact shadows. The renderer computes half-resolution ambient occlusion and sky lighting. It builds a roughness-filtered reflection cube and accepts grids of spherical harmonic light probes. Perspective cameras can use a volumetric fog grid with local media and camera history. Other views use analytic fog.
 
-The physical sky path builds transmittance and scattering tables, then draws clouds against scene depth. Terrain heightmaps, water and foliage arrive through packet extensions 65001–65003. Automatic exposure meters the HDR image before the HUD. Headless runs that request pictures also submit intermediate frames when the meter needs them. These submissions stay on the GPU and do not read pixels back. Camera cuts reset adaptation.
+The physical sky path builds transmittance and scattering tables, then draws clouds against scene depth. Terrain heightmaps, water and foliage arrive through packet extensions 65001–65003. Automatic exposure meters the HDR image before the HUD. Headless runs that request pictures also submit intermediate frames when the meter or camera history needs them. These submissions stay on the GPU and do not read pixels back. Camera cuts reset adaptation.
 
 Materials opt into decals with `"decals": true`. The renderer batches projected boxes by material, uses the stencil to select receivers, and reads depth without changing the surface. Lit decals multiply the surface color. Unlit decals paint over it. Physically based decals can combine color, normal, occlusion, roughness, metallic and emission.
 
 Rectangular, disk and tube lights use the same LTC lookup tables as the reference renderer. Projectors can share up to eight 32×32 images. The renderer repacks a slot when its source changes.
+
+Screen-space global illumination draws indirect light from nearby surfaces. Screen-space reflections use two depth layers and the previous resolved HDR image. Temporal anti-aliasing shifts the projection through a Halton sequence at 1× MSAA and uses a centered footprint at 4×. The camera, retained instances, explicit motion records and successive joint palettes supply motion vectors. Camera cuts discard history. Depth of field and motion blur run before exposure metering.
 
 Translucent surfaces can sample the opaque picture at multiple resolutions and the nearest depth. With order-independent transparency enabled, the renderer accumulates weighted color and coverage separately. It derives a second fragment entry for standard color shaders. Other shaders and overlays retain the sorted pass. Overlay meshes remain faintly visible through nearer objects. The final image can use bloom, FXAA, sharpening, grain, flare, depth outlines and stencil-masked color shifts. Insets have their own cameras and can appear between sprite layers. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
 
@@ -333,6 +335,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_scene.goose`, `scene_data.goose`, `gpu_atlas.goose`, `gpu_post.goose` | 3D passes, camera and draw buffers, skinning, field patches, texture packing and display transform |
 | `gpu_depth.goose`, `scene_lights.goose`, `gpu_opaque.goose`, `gpu_insets.goose` | Shadow cameras, depth resolves, occlusion, atmosphere, translucent backgrounds and overlay views |
 | `gpu_environment.goose`, `gpu_volume.goose` | Sky reflections, light probes and temporal fog grids |
+| `gpu_draw.goose`, `gpu_temporal.goose`, `gpu_velocity.goose` | Temporal anti-aliasing, screen-space reflections, velocity, depth of field and motion blur |
 | `gpu_area.goose`, `ltc.goose` | Area lights, projector images and linearly transformed cosine tables |
 | `gpu_oit.goose`, `wgsl_oit.goose`, `wgsl_tokens.goose` | Weighted transparency and mesh shader variants |
 | `gpu_decals.goose` | Projected paint, multiplicative and physically based decals on marked surfaces |
@@ -432,4 +435,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Local and screen-space reflections, live global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Local reflection probes, ray-traced global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

@@ -718,3 +718,83 @@ def check_outdoors(tmp, run):
         assert pixel(a, 160, 10) != pixel(a, 160, 210)
         assert sum(abs(x-y) > 3 for x, y in zip(a, b)) > 500, samples
     print("[PASS] physical atmosphere, cloud noise and depth at 1× and 4× MSAA")
+
+
+def motion_fixture(game, kind, samples=4):
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text(MESH.split("@fragment")[0].replace(
+        "return draw.model *", """return mat4x4f(scene[4],scene[5],scene[6],scene[7]) *
+        mat4x4f(scene[0],scene[1],scene[2],scene[3]) * draw.model *""") + """
+        @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+          return vec4f(vec3f(select(0.0,1.0,fract(pixel.x/16.0)<0.5)),1.0);
+        }
+    """)
+    def picture(moving):
+        header = frame(False)[:266]
+        header[8], header[67], header[73], header[235] = 0, samples, 1, int(kind == "skin")
+        header[157:159] = [0, 0]
+        header[237:240] = [1, 0.1, 16]
+        model = IDENTITY.copy()
+        model[0] = 0.6
+        model[12] = 0 if moving or kind != "object" else -0.2
+        skin = IDENTITY.copy()
+        if kind == "skin" and not moving:
+            skin[12] = -1/3
+        if kind in ("camera", "cut") and not moving:
+            header[32] = -0.2
+        if kind == "cut" and moving:
+            header[194] = 1
+        if kind == "focus":
+            header[240:244] = [2, 0.01, 0.9, 0.08]
+        if kind == "temporal":
+            header[167], header[245] = 1, 1
+            model[0] = 0.608
+        tail = [0, 0, 0, *skin] if kind == "skin" else []
+        if kind == "object" and moving:
+            header[244] = 1
+            prev = model.copy()
+            prev[12] = -0.2
+            tail = [0, *prev]
+        return [*header, 0, 0, *model, *([0]*6), *tail]
+    first, second = picture(False), picture(True)
+    static = second.copy()
+    if kind == "object":
+        static[244] = 0
+        static = static[:-17]
+    make_frames(game, first, second, static, save_clock=True)
+    return first, second
+
+
+def check_motion(tmp, run):
+    # The same 32-pixel shift from three independent sources must blur
+    # the stripes equally, then stop affecting them on the next frame.
+    for kind in ("object", "skin", "camera", "cut", "focus"):
+        game = tmp / f"motion-{kind}"
+        motion_fixture(game, kind)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        start = (120*320+148)*4
+        a, b, c = [shot_pixels(game / f"{name}.png")[start:start+64:4] for name in "abc"]
+        if kind == "focus":
+            assert a == b == c and all(80 < v < 175 for v in b), b
+        else:
+            assert max(a) > 225 and min(a) == 0 and a == c, (kind, a, c)
+            if kind == "cut":
+                assert b == a, b
+            else:
+                assert all(110 < v < 145 for v in b), (kind, b)
+    print("[PASS] rigid, skeletal and camera motion, stopping, cuts and depth of field")
+
+    game = tmp / "temporal"
+    first, second = motion_fixture(game, "temporal", 1)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game),
+        "--record-input", game / "history.penrec")
+    run(game, "--frames", "3", "--shot", game / "skipped.png")
+    run(game, "--replay", game / "history.penrec", "--shot", game / "replay.png")
+    a, b, c, skipped, replay = [shot_pixels(game / f"{name}.png") for name in ("a", "b", "c", "skipped", "replay")]
+    assert a != b and c == skipped == replay
+    second[238] = 0.251
+    make_frames(game, first, second)
+    result = run(game, "--frames", "2")
+    assert "rejected=1" in result.stdout, result
+    print("[PASS] jittered camera, skipped readbacks and replay preserve temporal history")

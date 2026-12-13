@@ -10,6 +10,9 @@ import gpu_sky;
 import protocol;
 
 struct OpaqueScene {
+    diffuse_pipeline: u32 = 0,
+    diffuse_groups: u32[2] = [0;2],
+    diffuse_uniforms: u32[2] = [0;2],
     sky: PhysicalSky = PhysicalSky {},
     samples: u32 = 1,
     volume_image: u32 = 0,
@@ -61,6 +64,25 @@ fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, empty: con
             if samples == 4 { code.append("texture_depth_multisampled_2d"); }
             else { code.append("texture_depth_2d"); }
         } else if key == "fullscreen" { code.append(embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl")); }
+        else if key == "marks_texture" {
+            if samples == 4 { code.append("texture_multisampled_2d<u32>"); }
+            else { code.append("texture_2d<u32>"); }
+        }
+        else if key == "mark" { code.append("4"); }
+        else if key == "kernel" {
+            // Fixed 1 cm diffusion profile from subsurface.rs::kernel_wgsl.
+            // RGB weights and fractional radius for the centre and seven pairs.
+            code.append("const KERNEL = array<vec4f,8>(");
+            code.append("vec4f(0.590051336, 0.723509658, 0.837093279, 0.000000000),");
+            code.append("vec4f(0.124234400, 0.114689882, 0.067305831, 0.020408163),");
+            code.append("vec4f(0.050354753, 0.013592408, 0.008508008, 0.081632653),");
+            code.append("vec4f(0.014010698, 0.005687122, 0.003533168, 0.183673469),");
+            code.append("vec4f(0.007612271, 0.002819516, 0.001563808, 0.326530612),");
+            code.append("vec4f(0.004741929, 0.001131103, 0.000441108, 0.510204082),");
+            code.append("vec4f(0.003098682, 0.000289924, 0.000091072, 0.734693878),");
+            code.append("vec4f(0.000921600, 0.000035216, 0.000010366, 1.000000000)");
+            code.append(");");
+        }
         else if key == "samples" { code.append(str(samples)); }
         else if key == "depth_sign" { code.append("1.0"); }
         else if key == "depth_clear" { code.append("1.0"); }
@@ -273,6 +295,41 @@ fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const Pac
     return rebound;
 }
 
+// Borrow mip zero of the opaque scene as scratch before it is
+// populated for transmission. Both passes read the original stencil.
+fn opaque_diffuse(g: GpuFrame&, o: OpaqueScene&, source: u32, depth: u32, p: const f32[:]) {
+    if o.diffuse_pipeline == 0 {
+        var code: u8[>..] = [];
+        sampled_shader(embed_file("../../crates/pen-render/src/shaders/subsurface.wgsl"),o.samples,code);
+        let fs = g_shader(g,code);
+        let ms: u32 = if o.samples > 1 { 1 } else { 0 };
+        let layout = g_id(g);
+        let marks = g_id(g);
+        g_words(g,[G_LAYOUT,layout,4,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
+                   2,G_FS,G_BIND_DEPTH,G_D2,ms,3,G_FS,G_BIND_UINT,G_D2,ms,
+                   G_VIEW,marks,depth,G_STENCIL,G_D2,2,0,1,0,1]);
+        o.diffuse_pipeline = g_screen_pipeline(g,fs,layout,G_RGBA16F,1,G_REPLACE);
+        for i in 2 {
+            let input = if i == 0 { source } else { o.colors[0] };
+            o.diffuse_uniforms[i] = g_buffer(g,96,G_BUF_UNIFORM);
+            o.diffuse_groups[i] = g_bind_group(g,layout,[o.diffuse_uniforms[i],input,o.depth_view,marks]);
+        }
+    }
+    var data: f32[24] = [0.0;24];
+    let projection = mat4_from_f32(p,HDR_PROJECTION);
+    let inverse = mat4_inverse(projection);
+    write_matrix(data,0,inverse);
+    let w = g.scene_w as f32;
+    let h = g.scene_h as f32;
+    copy_lanes(data,18,[0.01,0.0,w,h,1.0/w,1.0/h]);
+    for i in 2 {
+        data[16+i] = 1.0;
+        g_upload(g,o.diffuse_uniforms[i],0,bytes_of(data[..]));
+        data[16+i] = 0.0;
+        g_fullscreen(g,if i == 0 { o.colors[0] } else { source },o.diffuse_pipeline,o.diffuse_groups[i]);
+    }
+}
+
 fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
     var data: f32[40] = [0.0;40];
     let proj = mat4_from_f32(p,HDR_PROJECTION);
@@ -287,7 +344,7 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
 }
 
 fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
-                  translucent: bool, p: const f32[:], traced: bool) {
+                  translucent: bool, p: const f32[:], traced: bool, diffused: bool) {
     if opaque_enabled(p) {
         let bounce = p[HDR_QUALITY_SSGI] > 0.0;
         if atmosphere_enabled(p) {
@@ -306,7 +363,7 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
                    G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
     } else {
         g_words(g,[G_COPY,source,o.color,g.scene_w,g.scene_h,0,0]);
-        if traced && resolve != 0 {
+        if (traced || diffused) && resolve != 0 {
             g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,o.backdrop_pipeline,
                        G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
         }

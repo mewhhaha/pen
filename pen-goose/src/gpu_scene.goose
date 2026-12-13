@@ -86,6 +86,7 @@ root struct GpuScene {
     decals: DecalLayer = DecalLayer {},
     pbr_decals: DecalLayer = DecalLayer {},
     translucent: bool = false,
+    subsurface: bool = false,
     overlays: bool = false,
     empty_lights: u32 = 0,
     sun: DepthMaps = DepthMaps {},
@@ -816,7 +817,9 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     // The packet order breaks ties. Alpha blending depends on the view
     // depth of each object's origin, independent of the material ID.
     let view = mat4_from_f32(p,HDR_VIEW);
+    s.subsurface = false;
     for &draw in s.draws {
+        if !draw.translucent && (draw.marks & 4) != 0 { s.subsurface = true; }
         if draw.translucent {
             let at = (draw.offset as i64)/4+12;
             draw.sort_depth = view.m[2]*(s.uniforms[at] as f64) + view.m[6]*(s.uniforms[at+1] as f64) +
@@ -942,7 +945,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         screen = s.contact.array;
     } else { s.temporal.contacts = 0; }
     g.sized = true;
-    if (s.tracing.active || s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
+    if (s.tracing.active || s.subsurface || s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
         lay.decals_count > 0 || lay.pbr_decals_count > 0) && s.opaque.color == 0 {
         opaque_init(g,s.opaque,s.depth,s.samples,s.color,s.empty_volume,s.clear);
         changed = true;
@@ -987,8 +990,9 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
                           s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color,s.samples);
             }
+            if s.subsurface { opaque_diffuse(g,s.opaque,s.color,s.depth,p); }
             if s.translucent || opaque_enabled(p) {
-                opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p,s.tracing.active);
+                opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p,s.tracing.active,s.subsurface);
             }
             if !s.translucent { return; }
             if !s.oit.active { continue; }

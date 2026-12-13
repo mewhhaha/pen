@@ -975,3 +975,9 @@ from 0.974 to 0.350 on Showcase and 1.549 to 0.423 on Citadel. After
 matching Rust warmup draws, probe-lit captures matched at 1× and 4×.
 Cache-lit ones differed by up to 5 levels. Chromium vs native Vulkan
 peaked at 3 with mean 0.0416. See pen-goose/QUALIFICATION.md for builds.
+
+Subsurface diffusion. CLI
+`aac633f7326adde40bb72445c937882e88f77b19970743d0b87abe5f6c224108`.
+All six 320×240 material-switch captures matched Rust exactly (peak
+error previously 12). Chromium at 960×640 was within one RGB level.
+Decal, transmission, display, metering and protocol checks passed.

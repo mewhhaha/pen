@@ -1303,3 +1303,41 @@ def check_rays(tmp, run):
         run(game, "--script", "wait=14", "--shot", game / "final.png")
         assert shot_pixels(game / "final.png") == d
     print("[PASS] ray-traced shadows, ambient visibility, sky bounce, reservoirs, probe switch, rewind and replay")
+
+
+def diffusion_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text("""
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p,1.0);
+        }
+        @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+          let panel = (p.x > 160.0) != (p.y > 120.0);
+          return vec4f(vec3f(select(0.0,1.0,panel)),1.0);
+        }
+    """)
+    skin = {"shader": "mesh.wgsl", "color": [1,1,1,1], "lighting": "unlit", "subsurface": True}
+    (assets / "mesh.material.json").write_text(json.dumps(skin))
+    skin["subsurface"] = False
+    (assets / "filter.material.json").write_text(json.dumps(skin))
+    a = scene_packet(picture, samples)
+    b = a.copy()
+    b[267] = 1
+    make_frames(game, a, b, a, startup=a)
+
+
+def check_diffusion(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"diffuse-{samples}"
+        diffusion_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert a == c
+        # The red profile is wider than the green and blue profiles.
+        # Removing the material bit must restore both hard edges.
+        for x, y, expected in ((159, 60, (7, 2, 1)), (40, 119, (5, 2, 1))):
+            i = 4*(y*320+x)
+            assert all(abs(v-e) <= 1 for v, e in zip(a[i:i+3], expected))
+            assert list(b[i:i+3]) == [0, 0, 0]
+    print("[PASS] subsurface diffusion along both axes and material changes at 1× and 4× MSAA")

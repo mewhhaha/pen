@@ -8,6 +8,8 @@ import text_util;
 import packets;
 import assets;
 import noise;
+import locale;
+import display;
 
 // =========================================================================
 // Helper: ASCII / case / string utilities
@@ -24,148 +26,6 @@ fn str_eq_ci(a: const u8[:], b: const u8[:]) -> bool {
         if ascii_lower_byte(a[i]) != ascii_lower_byte(b[i]) { return false; }
     }
     return true;
-}
-
-fn normalize_locale_tag(src: const u8[:], out: u8[>..]&) {
-    out.clear();
-    for b in src {
-        if b == '.' || b == '@' { break; }
-        if b == '_' { out.push('-'); }
-        else if b == '-' || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') ||
-                (b >= '0' && b <= '9') { out.push(ascii_lower_byte(b)); }
-        else { out.clear(); return; }
-    }
-}
-
-fn fmt_count_str(count: f64, out: u8[>..]&) {
-    out.clear();
-    var c = count;
-    if c < 0.0 {
-        out.push('-');
-        c = -c;
-    }
-    // Up to 3 decimal places, trailing zeros dropped (matching pen-runtime::locale::plural).
-    let scaled = (c * 1000.0 + 0.5) as i64;
-    let whole_part = scaled / 1000;
-    var frac_part = scaled % 1000;
-    format(out, whole_part);
-    if frac_part > 0 {
-        out.push('.');
-        let d0 = frac_part / 100;
-        let d1 = (frac_part / 10) % 10;
-        let d2 = frac_part % 10;
-        out.push(('0' + d0) as! u8);
-        if d1 != 0 || d2 != 0 {
-            out.push(('0' + d1) as! u8);
-            if d2 != 0 {
-                out.push(('0' + d2) as! u8);
-            }
-        }
-    }
-}
-
-fn is_rtl_language(tag: const u8[:]) -> bool {
-    var norm: u8[>..] = [];
-    normalize_locale_tag(tag, norm);
-    var end = norm.len;
-    for i in norm.len {
-        if norm[i] == '-' { end = i; break; }
-    }
-    let lang = norm[0..end];
-    return str_eq(lang, "ar") || str_eq(lang, "he") || str_eq(lang, "iw") ||
-           str_eq(lang, "fa") || str_eq(lang, "ur") || str_eq(lang, "ps") ||
-           str_eq(lang, "yi") || str_eq(lang, "dv") || str_eq(lang, "sd") ||
-           str_eq(lang, "ug") || str_eq(lang, "ckb");
-}
-
-// CLDR cardinal plural category for BCP 47 tag & count (matching pen-runtime::locale::plural).
-fn locale_plural_category(tag: const u8[:], count: f64) -> i64 {
-    var norm: u8[>..] = [];
-    normalize_locale_tag(tag, norm);
-    var dash: i64 = norm.len;
-    for i in norm.len {
-        if norm[i] == '-' { dash = i; break; }
-    }
-    let lang = norm[0..dash];
-
-    let ac = if count < 0.0 { -count } else { count };
-    let scaled = (ac * 1000.0 + 0.5) as i64;
-    let i_val = scaled / 1000;
-    let f_raw = scaled % 1000;
-    let has_frac = f_raw != 0;
-    let mod10 = i_val % 10;
-    let mod100 = i_val % 100;
-
-    // Root (always OTHER): ja, zh, ko, th, vi, id, ms, etc.
-    if str_eq(lang, "ja") || str_eq(lang, "zh") || str_eq(lang, "ko") ||
-       str_eq(lang, "th") || str_eq(lang, "vi") || str_eq(lang, "id") || str_eq(lang, "ms") {
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // English-family: i == 1 && v == 0
-    if str_eq(lang, "en") || str_eq(lang, "de") || str_eq(lang, "nl") ||
-       str_eq(lang, "sv") || str_eq(lang, "fi") || str_eq(lang, "et") ||
-       str_eq(lang, "ur") || str_eq(lang, "yi") || str_eq(lang, "sw") ||
-       str_eq(lang, "gl") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Single: n == 1
-    if str_eq(lang, "nb") || str_eq(lang, "no") || str_eq(lang, "nn") ||
-       str_eq(lang, "bg") || str_eq(lang, "el") || str_eq(lang, "hu") ||
-       str_eq(lang, "tr") || str_eq(lang, "af") || str_eq(lang, "eu") ||
-       str_eq(lang, "sq") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // French / Brazilian Portuguese
-    if str_eq(lang, "fr") || (str_eq(lang, "pt") && !str_eq(norm, "pt-pt")) {
-        if i_val == 0 || i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Spanish / Italian / Catalan / pt-PT
-    if str_eq(lang, "es") || str_eq(lang, "it") || str_eq(lang, "ca") || str_eq(norm, "pt-pt") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Russian / Ukrainian / Belarusian
-    if str_eq(lang, "ru") || str_eq(lang, "uk") || str_eq(lang, "be") {
-        if !has_frac && mod10 == 1 && mod100 != 11 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_CATEGORY_FEW; }
-        if !has_frac && (mod10 == 0 || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 11 && mod100 <= 14)) { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Polish
-    if str_eq(lang, "pl") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_CATEGORY_FEW; }
-        if !has_frac && ((i_val != 1 && mod10 <= 1) || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 12 && mod100 <= 14)) { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Czech / Slovak
-    if str_eq(lang, "cs") || str_eq(lang, "sk") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && i_val >= 2 && i_val <= 4 { return PLURAL_CATEGORY_FEW; }
-        if has_frac { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Arabic
-    if str_eq(lang, "ar") {
-        if !has_frac && i_val == 0 { return PLURAL_CATEGORY_ZERO; }
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && i_val == 2 { return PLURAL_CATEGORY_TWO; }
-        if !has_frac && mod100 >= 3 && mod100 <= 10 { return PLURAL_CATEGORY_FEW; }
-        if !has_frac && mod100 >= 11 && mod100 <= 99 { return PLURAL_CATEGORY_MANY; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    // Hebrew
-    if str_eq(lang, "he") || str_eq(lang, "iw") {
-        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
-        if !has_frac && i_val == 2 { return PLURAL_CATEGORY_TWO; }
-        return PLURAL_CATEGORY_OTHER;
-    }
-    return PLURAL_CATEGORY_OTHER;
 }
 
 // =========================================================================
@@ -197,17 +57,6 @@ fn binding_read(vals: const f32[:], off: i64) -> ActionBinding, bool {
 // =========================================================================
 // Locale & Captions entries
 // =========================================================================
-
-struct LocaleEntry {
-    key_start: i64,
-    key_len: i64,
-    is_plural: bool,
-    // Plain text or plural forms [zero, one, two, few, many, other]
-    text_start: i64,
-    text_len: i64,
-    p_start: i64[6],
-    p_len: i64[6],
-}
 
 struct CaptionDef {
     sound_start: i64,
@@ -282,7 +131,7 @@ root struct HostServices {
     // Locale (service::LOCALE)
     has_locales: bool = false,
     active_locale: u8[>..] = [],
-    active_rtl: bool = false,
+    normalized_locale: u8[>..] = [],
     loc_entries: LocaleEntry[>..] = [],
     loc_pool: u8[>..] = [],
 
@@ -297,69 +146,6 @@ root struct HostServices {
 
     // Queued canonical answer events for next live frame
     pending_answers: EventRecord[>..] = [],
-}
-
-fn services_load_locale_table(svcs: HostServices&, path: const u8[:], overlay: bool) -> bool {
-    var raw: u8[>..] = [];
-    if !read_file(path, raw) { return false; }
-    var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
-    let root, perr = json::parse(raw, doc, dec);
-    if perr.len > 0 || !root || !json_is_obj(root) { return false; }
-    var cur = root.first;
-    while cur {
-        let k = cur.key;
-        var existing: i64 = -1;
-        if overlay {
-            for ei in svcs.loc_entries.len {
-                let e = svcs.loc_entries[ei];
-                if str_eq(svcs.loc_pool[e.key_start..e.key_start + e.key_len], k) {
-                    existing = ei;
-                    break;
-                }
-            }
-        }
-        var entry = LocaleEntry {
-            key_start: 0, key_len: 0, is_plural: false,
-            text_start: 0, text_len: 0,
-            p_start: [0; 6], p_len: [0; 6],
-        };
-        if existing >= 0 {
-            entry.key_start = svcs.loc_entries[existing].key_start;
-            entry.key_len = svcs.loc_entries[existing].key_len;
-        } else {
-            entry.key_start = svcs.loc_pool.len;
-            svcs.loc_pool.append(k);
-            entry.key_len = k.len;
-        }
-        let sv, is_s = json::as_string(cur);
-        if is_s {
-            entry.is_plural = false;
-            entry.text_start = svcs.loc_pool.len;
-            svcs.loc_pool.append(sv);
-            entry.text_len = sv.len;
-            if existing >= 0 { svcs.loc_entries[existing] = entry; }
-            else { svcs.loc_entries.push(entry); }
-        } else if json_is_obj(cur) {
-            entry.is_plural = true;
-            let pnames: const u8[:][6] = ["zero", "one", "two", "few", "many", "other"];
-            for pi in 6 {
-                let pv = json::member(cur, pnames[pi]);
-                if pv {
-                    let ps, pok = json::as_string(pv);
-                    if pok {
-                        entry.p_start[pi] = svcs.loc_pool.len;
-                        svcs.loc_pool.append(ps);
-                        entry.p_len[pi] = ps.len;
-                    }
-                }
-            }
-            if existing >= 0 { svcs.loc_entries[existing] = entry; }
-            else { svcs.loc_entries.push(entry); }
-        }
-        cur .= cur.next;
-    }
-    return true;
 }
 
 fn services_load_captions(svcs: HostServices&, path: const u8[:]) {
@@ -459,42 +245,10 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     // Load optional string tables beside assets_dir (<parent>/text.json + locales/<tag>.json)
     let parent = path_dir(assets_dir);
     if parent.len > 0 {
-        var text_path: u8[>..] = [];
-        path_join(parent, "text.json", text_path);
-        if file_exists(text_path) && services_load_locale_table(svcs, text_path, false) {
-            svcs.has_locales = true;
-            svcs.active_locale.clear();
-            svcs.active_locale.append("en");
-            var requested: u8[>..] = [];
-            if !env("PEN_LOCALE", requested) || requested.len == 0 { requested.append(svcs.locale_tag); }
-            if requested.len > 0 {
-                var want: u8[>..] = [];
-                normalize_locale_tag(requested, want);
-                var loc_dir: u8[>..] = [];
-                path_join(parent, "locales", loc_dir);
-                var cur_len = want.len;
-                while cur_len > 0 {
-                    var fname: u8[>..] = [];
-                    fname.append(want[0..cur_len]);
-                    fname.append(".json");
-                    var tpath: u8[>..] = [];
-                    path_join(loc_dir, fname, tpath);
-                    if file_exists(tpath) && services_load_locale_table(svcs, tpath, true) {
-                        svcs.active_locale.clear();
-                        svcs.active_locale.append(want[0..cur_len]);
-                        break;
-                    }
-                    var next_len: i64 = 0;
-                    var j = cur_len - 1;
-                    while j > 0 {
-                        if want[j] == '-' { next_len = j; break; }
-                        j -= 1;
-                    }
-                    cur_len = next_len;
-                }
-            }
-            svcs.active_rtl = is_rtl_language(svcs.active_locale);
-        }
+        var requested: u8[>..] = [];
+        if !env("PEN_LOCALE",requested) || requested.len == 0 { requested.append(svcs.locale_tag); }
+        svcs.has_locales = load_locale(parent,requested,svcs.active_locale,svcs.normalized_locale,
+                                      svcs.loc_pool,svcs.loc_entries);
     }
 
     // Load optional captions.json inside assets_dir
@@ -1038,63 +792,25 @@ fn services_answer_one(
             val = bl as f32;
         }
     } else if req.service == SERVICE_LOCALE && svcs.has_locales {
-        let rtl_f: f32 = if svcs.active_rtl { 1.0 } else { 0.0 };
         if req.operation == LOCALE_OP_LANGUAGE {
             status = SERVICE_STATUS_OK;
-            val = rtl_f;
-            utf8_to_codepoints(svcs.active_locale, ans_vals);
+            val = if is_rtl_language(svcs.normalized_locale) { 1.0 } else { 0.0 };
+            utf8_to_codepoints(svcs.active_locale,ans_vals);
         } else if req.operation == LOCALE_OP_PLURAL {
             status = SERVICE_STATUS_OK;
-            val = locale_plural_category(svcs.active_locale, req.a as f64) as f32;
+            var number: u8[>..] = [];
+            val = locale_count(svcs.normalized_locale,req.a as f64,number) as f32;
         } else if req.operation == LOCALE_OP_TEXT {
-            var key_u8: u8[>..] = [];
-            codepoints_to_utf8(vals, key_u8);
-            var found: i64 = -1;
-            for ei in svcs.loc_entries.len {
-                let e = svcs.loc_entries[ei];
-                if str_eq(svcs.loc_pool[e.key_start..e.key_start + e.key_len], key_u8) {
-                    found = ei;
-                    break;
-                }
-            }
+            var key: u8[>..] = [];
+            codepoints_to_utf8(vals,key);
+            let found = locate_text(svcs.loc_pool,svcs.loc_entries,key);
             if found < 0 {
                 status = SERVICE_STATUS_UNAVAILABLE;
             } else {
-                let e = svcs.loc_entries[found];
-                let has_cnt = req.b == 1.0;
-                var raw_s: i64 = e.text_start;
-                var raw_l: i64 = e.text_len;
-                if e.is_plural {
-                    let cat_id = if has_cnt { locale_plural_category(svcs.active_locale, req.a as f64) } else { PLURAL_CATEGORY_OTHER };
-                    if cat_id >= 0 && cat_id < 6 && e.p_len[cat_id] > 0 {
-                        raw_s = e.p_start[cat_id];
-                        raw_l = e.p_len[cat_id];
-                    } else {
-                        raw_s = e.p_start[PLURAL_CATEGORY_OTHER];
-                        raw_l = e.p_len[PLURAL_CATEGORY_OTHER];
-                    }
-                }
-                let tmpl = svcs.loc_pool[raw_s..raw_s + raw_l];
-                var formatted: u8[>..] = [];
-                if has_cnt {
-                    var cnt_s: u8[>..] = [];
-                    fmt_count_str(req.a as f64, cnt_s);
-                    var i: i64 = 0;
-                    while i < tmpl.len {
-                        if i + 7 <= tmpl.len && str_eq(tmpl[i..i + 7], "{count}") {
-                            formatted.append(cnt_s);
-                            i += 7;
-                        } else {
-                            formatted.push(tmpl[i]);
-                            i += 1;
-                        }
-                    }
-                } else {
-                    formatted.append(tmpl);
-                }
                 status = SERVICE_STATUS_OK;
-                val = rtl_f;
-                utf8_to_codepoints(formatted, ans_vals);
+                var text: u8[>..] = [];
+                locale_text(svcs.loc_pool,svcs.loc_entries[found],svcs.normalized_locale,req.a as f64,req.b == 1.0,text);
+                if locale_display(text,ans_vals) { val = 1.0; }
             }
         }
     } else if req.service == SERVICE_CAPTIONS {

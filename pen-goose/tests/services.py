@@ -18,7 +18,8 @@ def packet(lanes):
     return "".join(f"\\{b:02x}" for b in raw)
 
 
-def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=()):
+def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
+               second_frame=""):
     header = [4670534, 1] + [0] * 264
     header[7] = len(sounds)
     header[11] = len(preferences)
@@ -30,7 +31,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
         body.extend([rid, service, op, *numbers, len(values), *values])
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
-    source = source.replace("FINISH", finish)
+    source = source.replace("FINISH", finish).replace("SECOND_LIVE_FRAME", second_frame)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
     source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
     clips = [lane for sound in sounds for lane in sound]
@@ -66,14 +67,63 @@ def recorded_events(path):
         pos += 4 * size + 8
 
 
-def simulate(pen, game, requests, script="wait=2"):
+def simulate(pen, game, requests, script="wait=2", language="sv-SE"):
     make_guest(game, requests)
     rec = game / "test.penrec"
-    env = dict(os.environ, PEN_LOCALE="sv-SE", LC_ALL="en_US.UTF-8", PEN_KERNELS="1")
+    env = dict(os.environ, PEN_LOCALE=language, LC_ALL="en_US.UTF-8", PEN_KERNELS="1")
     run = subprocess.run([pen, "run", game, "--script", script, "--record-input", rec],
                          env=env, text=True, capture_output=True)
     assert run.returncode == 0, (run.stdout, run.stderr)
     return run, list(recorded_events(rec))
+
+
+def check_locale(pen, game):
+    base = {"items": {"one": "{count} item", "other": "{count} items"}, "menu": ["Play", "Exit"]}
+    (game / "text.json").write_text(json.dumps(base))
+    locales = game / "locales"
+
+    def probe(language, table, counts=(), keys=()):
+        (locales / (language + ".json")).write_text(json.dumps(table))
+        requests = [(1, 12, 1, [0]*4, [])]
+        for count in counts:
+            requests.append((len(requests)+1, 12, 2, [count, 0, 0, 0], []))
+        for key, count in keys:
+            requests.append((len(requests)+1, 12, 0, [count, 1, 0, 0], list(map(ord, key))))
+        _, events = simulate(pen, game, requests, language=language.replace("-", "_")+".UTF-8")
+        replies = []
+        for kind, a, b, c, d in events[1]:
+            if kind == 13:
+                assert a == 0 and b == len(replies)+1, (language, events)
+                replies.append([c, int(d), []])
+            elif kind == 14:
+                replies[-1][2].extend((b, c, d))
+        assert len(replies) == len(requests), (language, replies)
+        return [(value, "".join(chr(int(v)) for v in data[:size])) for value, size, data in replies]
+
+    assert probe("pt-Latn-PT", {"title": "{count}"}, [0, 1, 1e6],
+                 [("title", 2.5), ("items", 2.5), ("menu.1", 0)]) == [
+        (0, "pt-Latn-PT"), (5, ""), (1, ""), (4, ""), (0, "2,5"), (0, "2.5 items"), (0, "Exit")]
+    assert probe("sv-SE", {"title": "Bad", "invalid": {"one": "Bad"}}) == [(0, "sv")]
+    assert probe("sv", {"title": "{count}"}, (), [("title", -0.0001), ("title", 0.0625)]) == [
+        (0, "sv"), (0, "0"), (0, "0,062")]
+    for tag, counts, categories in [
+        ("lv", [0.11, 0.1, 2, 20], [0, 1, 5, 0]),
+        ("sr", [1.01, 1.02, 1.11, 1.12], [1, 3, 5, 5]),
+        ("cy", [0, 1, 2, 3, 6, 8], [0, 1, 2, 3, 4, 5]),
+        ("he", [0, 0.5, 1, 2], [5, 1, 1, 2]),
+        ("fr", [0, 1.1, 2, 1e6], [1, 1, 5, 4]),
+    ]:
+        got = [value for value, _ in probe(tag, {}, counts)[1:]]
+        assert got == categories, (tag, got)
+    assert probe("ar", {"words": ["سلام", "Score: 12 نقطة"]}, (),
+                 [("words.0", 0), ("words.1", 0), ("items", 1)]) == [
+        (1, "ar"), (1, "\ufee1\ufefc\ufeb3\0سلام"),
+        (0, "Score: 12 \ufe94\ufec4\ufed8\ufee7\0Score: 12 نقطة"), (0, "1 item")]
+    assert probe("he", {"title": "שלום (12)"}, (), [("title", 0)]) == [
+        (1, "he"), (1, "(12) םולש\0שלום (12)")]
+    assert probe("he", {"title": "abc \u2067שלום\u2069 25"}, (), [("title", 0)]) == [
+        (1, "he"), (0, "abc םולש 25\0abc \u2067שלום\u2069 25")]
+    print("[PASS] locale selection, list and base fallback, counts, Arabic joining and mixed Hebrew")
 
 
 def check_services(pen, tmp):
@@ -128,6 +178,8 @@ def check_services(pen, tmp):
     assert reply(12) == (0, 0, [3, 0, 0, *binding, *geometry, 1, 0, 42]), answers
     assert reply(13) == (2, 0, [2, 8, 0])
     print("[PASS] live service answers, action mapping, isolated kernel context and batch")
+
+    check_locale(pen, game)
 
     run, frames = simulate(pen, game, [requests[0], (2, 16, 0, zeros, [])])
     assert "rejected=2" in run.stdout and not frames[1], (run.stdout, frames)

@@ -472,3 +472,14 @@ against 1.59 s in Rust and an interpreter timeout after 155 s. A full
 Gdev run on that candidate hit the default cumulative output budget at
 module 76. The new launcher uses 4 GiB for staging and times plugin calls
 individually.
+
+Locale checkpoint. CLI
+`6d149340f1695957752b500cb967f91bc394b5094129ba096f90c7d722c45761`
+passed 34 standalone checks and matched all 150 frame pairs and snapshots.
+In a separate comparison with Rust's plural and display functions, 5,643
+count replies across 99 tags and 41 display strings matched. This samples
+the bidi algorithm. AOT player
+`253f131431df515e78b592afe73e22468f2cf4cc85300dc8338226f8e7865d0a`
+passed Xvfb pixel and replay checks. Browser
+`faac1d229ff1a7a533607fede2502143490da9c27da4ba87f53805ebe52cdff1`
+passed keyboard, audio and a regional translation lookup in Chromium.

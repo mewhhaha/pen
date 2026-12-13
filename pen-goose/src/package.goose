@@ -4,6 +4,7 @@ import std;
 import os;
 import json;
 import assets;
+import locale;
 import protocol;
 import bugreport;
 import text_util;
@@ -89,9 +90,24 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool)
     }
     if file_exists(scene) && !package_file(out,scene,"game/main.scene",false) { return false; }
     let text_path = str(base,"/text.json");
-    if file_exists(text_path) && !package_file(out,text_path,"game/text.json",false) { return false; }
-    let locales = str(base,"/locales");
-    if is_dir(locales) && !package_tree(out,locales,"game/locales") { return false; }
+    if file_exists(text_path) {
+        if !package_file(out,text_path,"game/text.json",false) { return false; }
+        let locales = str(base,"/locales");
+        var files: u8[>..] = [];
+        var tags: StrSpan[>..] = [];
+        translation_files(locales,files,tags);
+        var index: u8[>..] = [];
+        index.push('[');
+        for span,i in tags {
+            let tag = files[span.start..span.start+span.len];
+            if i > 0 { index.push(','); }
+            json::format_string(index,tag);
+            let name = str("/",tag,".json");
+            if !package_file(out,str(locales,name),str("game/locales",name),false) { return false; }
+        }
+        index.push(']');
+        if !tar_member(out,"game/locales/index.json",index,420,0) { return false; }
+    }
     if !package_tree(out,assets_dir,"game/assets") { return false; }
     out.resize(out.len+1024,0);
     if web { return export_site(str(path_dir(exe),"/browser"),output,out); }

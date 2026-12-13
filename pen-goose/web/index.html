@@ -64,6 +64,7 @@ button.addEventListener('click', async () => {
     // The browser persists writes only. Never copy the bundle into localStorage.
     class PlayerFS extends LocalStorageFS {
       readFile(...args) { return bundle.readFile(...args) ?? super.readFile(...args); }
+      listDir(path) { return bundle.listDir(path) ?? super.listDir(path); }
       isDir(path) { return bundle.isDir(path) || super.isDir(path); }
       fileExists(path) { return bundle.fileExists(path) || super.fileExists(path); }
     }

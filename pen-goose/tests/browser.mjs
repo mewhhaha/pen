@@ -22,7 +22,7 @@ const browser = await chromium.launch({
 });
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const page = await browser.newPage({ viewport: {width: 960, height: 640} });
+  const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -41,7 +41,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'locale' ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');

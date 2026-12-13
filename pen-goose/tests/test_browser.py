@@ -1,5 +1,6 @@
 """WebGL presentation, live keyboard input and Web Audio in exported games."""
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -14,8 +15,9 @@ def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    env = dict(os.environ, PEN_LOCALE="pt-BR") if mode == "locale" else None
     subprocess.run([PEN_GOOSE, "run", game, "--data", tmp / "data", "--script", script,
-                    "--shot", expected], check=True)
+                    "--shot", expected], check=True, env=env)
     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, mode], check=True)
 
 
@@ -34,3 +36,15 @@ if __name__ == "__main__":
             stream.writeframes(struct.pack("<2205h", *samples))
         make_guest(game, [], preferences=(0.5,), sounds=[(0, 0, 0.5, 0, 1, 24000, 0)])
         compare(tmp, game, "audio", "wait=1")
+
+        # Require the second frame to receive the translation as service data.
+        # The base and fallback both differ from the regional translation.
+        (game / "text.json").write_text('{"label":"A"}')
+        (game / "locales").mkdir()
+        (game / "locales/pt.json").write_text('{"label":"B"}')
+        (game / "locales/pt-BR.json").write_text('{"label":"Ç"}')
+        make_guest(game, [(1, 12, 0, [0]*4, list(map(ord, "label")))], second_frame="""
+          (if (f32.ne (f32.load (i32.const 32820)) (f32.const 14)) (then unreachable))
+          (if (f32.ne (f32.load (i32.const 32828)) (f32.const 199)) (then unreachable))
+        """)
+        compare(tmp, game, "locale", "wait=2")

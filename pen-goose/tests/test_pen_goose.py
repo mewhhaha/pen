@@ -188,12 +188,20 @@ def check_player(tmp, bundle):
         "plugins": {"unavailable": {"run": {"program": "local-path"}}},
     }))
     (project / "src/main.sq").write_text("private source")
+    (project / "src/text.json").write_text('{"title":"Start"}')
+    locales = project / "src/locales"
+    locales.mkdir()
+    for tag in ["sv", "pt-BR", "index"]:
+        (locales / (tag + ".json")).write_text("{}")
+    (locales / "notes.txt").write_text("private draft")
     archive = Path(tmp) / "game.tar"
     dest = Path(tmp) / "extracted"
     dest.mkdir()
     run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)])
     with tarfile.open(archive) as package:
-        expected = {"pen", "game/game.json", "game/game.wasm"}
+        expected = {"pen", "game/game.json", "game/game.wasm", "game/text.json",
+                    "game/locales/sv.json", "game/locales/pt-BR.json", "game/locales/index.json"}
+        assert json.load(package.extractfile("game/locales/index.json")) == ["pt-BR", "sv"]
         expected.update("game/assets/" + f.relative_to(assets).as_posix()
                         for f in assets.rglob("*") if f.is_file())
         assert set(package.getnames()) == expected

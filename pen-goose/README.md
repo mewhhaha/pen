@@ -199,7 +199,9 @@ A live game validates its startup frame before recording the initial state, incl
 
 Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, `bindings.json` and reports are kept. The Linux default is the game directory under `$XDG_DATA_HOME` or `~/.local/share`. Loading a recording leaves settings untouched. Action remaps follow names when a game reorders them. The host reads `PEN_TEXT_SCALE`, `PEN_REDUCED_MOTION` and `PEN_COLOR_FILTER`. For example, `PEN_COLOR_FILTER=deuteranopia:0.5` applies a half-strength correction to software captures and `PEN_COLOR_FILTER=simulate-deuteranopia` previews the deficiency.
 
-Locale support covers a subset of plural rules and lacks bidirectional text shaping. Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+Locale lookup tries successively shorter tags and uses the language of the selected string for counts. Translation files support strings, lists and plural objects. A malformed translation leaves the base table intact. Both players use Unicode 16 display tables, Arabic presentation forms and bidirectional ordering. The service returns logical text for speech after a zero separator when display order differs. The display checks cover mixed numbers, marks, brackets and isolates. Full Unicode bidirectional conformance remains unverified. Regenerate the checked-in tables with `python3.14 pen-goose/tools/unicode_tables.py`. The Unicode data license is in [LICENSE-UNICODE](LICENSE-UNICODE).
+
+Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope and limitations
 

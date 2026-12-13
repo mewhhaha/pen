@@ -18,6 +18,7 @@
     (local.get 0))
   (func (export "main") (param externref)
     (local $reply i32) (local $op f32) (local $seen i32)
+    (local $frames i32)
     (loop $next
       (local.set $op (f32.load offset=8
         (call $exchange (local.get 0) (local.get $reply))))
@@ -35,6 +36,10 @@
           (if (f32.ne (f32.load (i32.const 32800)) (f32.const 27)) (then unreachable))
           (local.set $reply (i32.const 16384))
           (local.set $seen (i32.const 1))))
+      (if (f32.eq (local.get $op) (f32.const 2))
+        (then
+          (local.set $frames (i32.add (local.get $frames) (i32.const 1)))
+          (if (i32.eq (local.get $frames) (i32.const 3)) (then SECOND_LIVE_FRAME))))
       br $next))
   (data (i32.const 0) "HANDSHAKE")
   (data (i32.const 16384) "STARTUP")

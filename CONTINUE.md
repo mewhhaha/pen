@@ -886,3 +886,14 @@ Cache cleanup. CLI
 `695a34893df2d3d73b487e41ad4afa489db21c52f3d1157fd7337af759336241`
 passed the recipe and cache suite. The cleanup test used a temporary
 home with ten cache categories, a separate package store and game data.
+
+Native package updates. CLI
+`65d87db68f103f6d3f991428d3cadd3f85f251e0b194b452c17e4c04946568bf`
+and player
+`56a89de10b6f8f06899d2a8957e18f6ae407fca8e6637fc06020ee105c292665`
+passed the standalone, session, Xvfb and Chromium suites. Rust and Goose
+accepted each other's PENPATCH v1 output. For the Wchair fixture with a
+small Wasm revision, each patch was 71,198 bytes for 83.6 MB. The CLI
+reconstructed Rust's target byte for byte. The earlier self-update probe
+used player `674b78b58cba6d7e504843d737a11f95c8c837c04f8a7f62ee8e3718c36748e9`
+and matched a clean first frame (`fd19c429e825ebc3`).

@@ -4,8 +4,28 @@ import os;
 import commands;
 import options;
 import desktop;
+import patch;
+import launcher;
+import assets;
 
 fn main() {
+    if arg_count() == 3 {
+        var command: u8[>..] = [];
+        arg(1,command);
+        if command[..] == "apply" {
+            var pipe: u8[>..] = [];
+            if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" {
+                write_stderr("use ./play apply PATCH\n"); exit(2);
+            }
+            var file: u8[>..] = [];
+            var exe: u8[>..] = [];
+            arg(0,exe);
+            arg(2,file);
+            let applied = apply_patch(file,path_dir(exe));
+            finish_launch();
+            exit(if applied { 0 } else { 1 });
+        }
+    }
     var opts = RunOpts {};
     opts.game_dir.append("game");
     var i: i64 = 1;

@@ -6,7 +6,7 @@ import protocol;
 import pipeline_graph;
 import globs;
 import file_stats;
-import plugins;
+import launcher;
 import sha256;
 
 fn source_roots(g: const AssetPipeline&, root: const u8[:], globs: PathSet&, roots: PathSet&) {

@@ -10,6 +10,32 @@ if [[ -x "$dir/player-bin" ]]; then
     player=("$dir/player-bin" --allow-files / --allow-env '*')
     if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
 else
+    # Applying an update needs the sibling staging directory and the
+    # patch. This path never boots a game or starts a display device.
+    if [[ ${1:-} == apply ]]; then
+        if [[ $# != 2 || ! -f $2 ]]; then echo "usage: ./play apply PATCH" >&2; exit 2; fi
+        patch="$(realpath -e -- "$2")"
+        parent="$(dirname "$dir")"
+        coproc UPDATE {
+            PEN_LAUNCH_PIPE=1 exec "$dir/pen" --allow-files "$parent" --allow-files "$(dirname "$patch")" \
+                --allow-env PEN_LAUNCH_PIPE -- apply "$patch"
+        }
+        pid=$UPDATE_PID
+        exec 3<&"${UPDATE[0]}" 4>&"${UPDATE[1]}"
+        while IFS= read -r -d '' op <&3 && [[ -n $op ]]; do
+            [[ $op == executable ]] || exit 1
+            IFS= read -r -d '' id <&3
+            IFS= read -r -d '' delay <&3
+            IFS= read -r -d '' file <&3
+            if [[ $file == "$parent"/.pen-build-*/?* && -f $file && ! -L $file ]] && chmod 755 -- "$file"; then
+                printf '000000000' >&4
+            else
+                printf '000000001' >&4
+            fi
+        done
+        wait "$pid"
+        exit 0
+    fi
     cd "$dir"
     player=(./pen --allow-files .)
     if [[ -f module.sha256 ]]; then aot=1; fi

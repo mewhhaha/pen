@@ -231,6 +231,17 @@ pen-goose/out/pen build --game "$GAME/dist/loose" --out "$GAME/dist/player"
 
 `build` defaults to the current checkout and writes a Linux player to `.pen/package`. The browser default is `.pen/web-export`. A native folder has a `play` launcher and a second launcher named after the game when the name is available. Both start in the package directory. Choose an output under `.pen`, `dist` or `target` inside a checkout, or choose a separate directory outside. Pen stages the output alongside its destination and replaces it on success. A rebuild keeps the player's `data` directory. Keep other personal files outside the output tree.
 
+A native folder includes a version manifest in `game/files.json`. A checkout build saves the version under `.pen/store`. Use `--store DIR` to choose another store or to retain versions when packaging prebuilt bundles. The patch command accepts two native folders or stored version IDs (including unique prefixes).
+
+```sh
+pen-goose/out/pen patch old-player new-player --out update.patch
+pen-goose/out/pen apply update.patch installed-player
+# The installed player can also update itself
+./other-player/play apply update.patch
+```
+
+Only install patches from a trusted source. They can replace the player itself. The updater verifies the source version and reconstructed file hashes before replacing the package. It keeps player saves in `data`. Patches apply to native folders, excluding web exports and tar archives.
+
 An output ending in `.tar` creates a Linux ustar archive. The build uses the local `out/player-bin` and targets its architecture.
 
 ```sh

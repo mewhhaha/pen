@@ -8,6 +8,7 @@ import asset_graph;
 import protocol;
 import locale;
 import plugins;
+import launcher;
 import text_util;
 import reload;
 import http;
@@ -82,7 +83,7 @@ fn web_bake(req: const LocalRequest&, source: const u8[:]) {
     var updated: u8[>..] = [];
     var result: u8[>..] = [];
     var path: u8[>..] = [];
-    if !resolve_plugin_path(file,path) || path[..] != file[..] || !read_file(file,original) {
+    if !resolve_path(file,path) || path[..] != file[..] || !read_file(file,original) {
         http_text("400 Bad Request","cannot read tunables.json");
     } else if !bake_tunables(original,req.body,updated,result) {
         http_text("400 Bad Request",result);
@@ -150,7 +151,7 @@ fn web_host() -> i64 {
     }
     var host: u8[>..] = [];
     if root.len == 0 || work.len == 0 || !file_exists(str(work,"/build")) { return 2; }
-    if !resolve_plugin_path(str(path_dir(exe),"/browser"),host) || !file_exists(str(host,"/player.wasm")) {
+    if !resolve_path(str(path_dir(exe),"/browser"),host) || !file_exists(str(host,"/player.wasm")) {
         write_stderr("build the browser player with just pen-goose --web\n"); return 1;
     }
     finish_compilation();

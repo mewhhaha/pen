@@ -6,7 +6,7 @@ import json;
 import assets;
 import game_identity;
 import staging;
-import plugins;
+import launcher;
 import asset_graph;
 import ink_saved;
 import scene_assets;
@@ -18,6 +18,8 @@ import text_util;
 import aot_client;
 import session_state;
 import sha256;
+import package_manifest;
+import asset_cache;
 import wasm_dec;
 
 fn package_error(s: const u8[:]) -> bool {
@@ -30,6 +32,9 @@ fn package_error(s: const u8[:]) -> bool {
 root struct Package {
     temp: u8[>..] = [],
     folder: u8[>..] = [],
+    store: u8[>..] = [],
+    entries: VersionEntry[>..] = [],
+    entry_pool: u8[>..] = [],
     loose: bool = false,
     bytes: u8[>..] = [],
     index: u8[>..] = [],
@@ -59,6 +64,9 @@ fn package_member(out: Package&, name: const u8[:], data: const u8[:], mode: i64
             child_request("executable",1,1);
             pipe_field(path);
             if child_reply() != 0 { return package_error(str("cannot mark executable ",rel)); }
+        }
+        if !out.loose {
+            version_entry(out.entries,out.entry_pool,name,asset_digest(data),data.len,mode == 493);
         }
         out.written += data.len;
         return true;
@@ -127,7 +135,7 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
 }
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool,
-                checkout: bool, loose: bool) -> bool {
+                checkout: bool, loose: bool, store: const u8[:]) -> bool {
     var out = Package { web: web, loose: loose };
     if !web && !loose && ends_with(output,".tar") {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
@@ -146,7 +154,20 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
         path_join(stage.work,"game.tar",out.temp);
         if !write_file(out.temp,"") { return staging_finish(stage,false); }
         out.index.push('[');
-    } else { out.folder.append(stage.work); }
+    } else {
+        out.folder.append(stage.work);
+        if !loose {
+            if store.len > 0 { out.store.append(store); }
+            else if checkout { path_join(dir,".pen/store",out.store); }
+            if out.store.len > 0 {
+                var place: u8[>..] = [];
+                if !destination_path(out.store,place) || within_root(place,stage.target) || within_root(stage.target,place) {
+                    let _ = staging_finish(stage,false);
+                    return package_error("store and package must be separate");
+                }
+            }
+        }
+    }
     var built = package_files(out,dir,web,desktop,gpu,aot,checkout);
     if built && web {
         out.index.push(']');
@@ -248,7 +269,9 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     if web && !file_exists(str(assets_dir,"/saved.json")) &&
        !package_member(out,"game/assets/saved.json","{\"format\":\"opaque\"}\n",420) { return false; }
     if scanned && !package_member(out,"game/assets/scenes.json",hints,420) { return false; }
-    if out.folder.len > 0 { return true; }
+    if out.folder.len > 0 {
+        return out.loose || record_package(out.folder,name,out.store,out.entries,out.entry_pool);
+    }
     out.bytes.resize(out.bytes.len+1024,0);
     return package_flush(out);
 }

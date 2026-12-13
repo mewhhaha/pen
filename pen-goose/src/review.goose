@@ -6,7 +6,7 @@ import json;
 import text_util;
 import globs;
 import assets;
-import plugins;
+import launcher;
 import http;
 
 fn html_escape(out: u8[>..]&, value: const u8[:]) {
@@ -140,9 +140,9 @@ fn accept_shots(body: const u8[:], ids: const PathSet&, out: const u8[:], golden
         var source: u8[>..] = [];
         var dir: u8[>..] = [];
         var data: u8[>..] = [];
-        if !resolve_plugin_path(str(out,"/",id),source) || !within_root(source,out) ||
+        if !resolve_path(str(out,"/",id),source) || !within_root(source,out) ||
            !read_file(source,data) || !ensure_directory(path_dir(target)) ||
-           !resolve_plugin_path(path_dir(target),dir) || !within_root(dir,golden) ||
+           !resolve_path(path_dir(target),dir) || !within_root(dir,golden) ||
            !write_file_atomic(target,data) || !write_file_atomic(preview,data) {
             http_text("400 Bad Request",str("could not accept ",id));
             return;

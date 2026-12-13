@@ -9,7 +9,7 @@ import sha256;
 import assets;
 import file_stats;
 import staging;
-import plugins;
+import launcher;
 import protocol;
 import text_util;
 
@@ -49,7 +49,7 @@ fn clean_platform_caches() -> i64 {
         let path = str(base,"/",name);
         if !is_dir(path) && !file_exists(path) { continue; }
         var actual: u8[>..] = [];
-        if !resolve_plugin_path(path,actual) || actual[..] != path[..] || !is_dir(path) {
+        if !resolve_path(path,actual) || actual[..] != path[..] || !is_dir(path) {
             write_stderr(str("expected a cache directory at ",path,"\n")); return 1;
         }
         var sizes: u8[>..] = [];

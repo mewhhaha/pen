@@ -4,12 +4,13 @@ import std;
 import os;
 import json;
 import plugins;
+import launcher;
 import text_util;
 import assets;
 
 fn find_checkout(start: const u8[:], root: u8[>..]&) -> bool {
     var path: u8[>..] = [];
-    if !resolve_plugin_path(if start.len == 0 { "." } else { start },path) { return false; }
+    if !resolve_path(if start.len == 0 { "." } else { start },path) { return false; }
     var n = path.len;
     while n > 1 {
         if file_exists(str(path[..n],"/pen.json")) { root.append(path[..n]); return true; }
@@ -38,7 +39,7 @@ fn checkout_tool(root: const u8[:], name: const u8[:], start: i64) -> bool {
         return plugin_error("expected a checkout-relative manifest and a binary name");
     }
     var manifest: u8[>..] = [];
-    if !resolve_plugin_path(str(root,"/",file),manifest) || !within_root(manifest,root) || !file_exists(manifest) {
+    if !resolve_path(str(root,"/",file),manifest) || !within_root(manifest,root) || !file_exists(manifest) {
         return plugin_error("tool manifest must be inside the checkout");
     }
     var pipe: u8[>..] = [];

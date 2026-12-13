@@ -40,7 +40,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|clean|tool|check|test|test-guest|test-squid) ;;
+    compile|build|export|assets|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.

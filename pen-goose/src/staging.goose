@@ -4,7 +4,7 @@ import std;
 import os;
 import assets;
 import protocol;
-import plugins;
+import launcher;
 import text_util;
 
 root struct Staging {
@@ -21,7 +21,7 @@ fn destination_path(input: const u8[:], path: u8[>..]&) -> bool {
     if input.len == 0 || input.len > 4095 || contains(input,0) { return false; }
     var cursor: u8[>..] = [];
     if input[0] == '/' { cursor.push('/'); }
-    else if !resolve_plugin_path(".",cursor) { return false; }
+    else if !resolve_path(".",cursor) { return false; }
     for part in split(input,'/') {
         if part.len == 0 || part == "." { continue; }
         if part == ".." {
@@ -37,7 +37,7 @@ fn destination_path(input: const u8[:], path: u8[>..]&) -> bool {
         if file_exists(cursor[..n]) { return false; }
         n = path_dir(cursor[..n]).len;
     }
-    if !resolve_plugin_path(cursor[..n],path) { return false; }
+    if !resolve_path(cursor[..n],path) { return false; }
     if n == 1 && cursor.len > 1 { path.append(cursor[1..]); }
     else { path.append(cursor[n..]); }
     return true;
@@ -52,7 +52,7 @@ fn build_subdir(root: const u8[:], dest: const u8[:]) -> bool {
 
 fn staging_open(stage: Staging&, source: const u8[:], output: const u8[:]) -> bool {
     var root: u8[>..] = [];
-    if !resolve_plugin_path(source,root) || !destination_path(output,stage.target) {
+    if !resolve_path(source,root) || !destination_path(output,stage.target) {
         return staging_error(str("expected a game and an output directory, got ",source," and ",output));
     }
     let dest = stage.target[..];
@@ -88,7 +88,7 @@ fn discard_output(path: const u8[:]) -> bool {
         next += 1;
         let dir = str(names[span.start..span.start+span.len]);
         var actual: u8[>..] = [];
-        if !resolve_plugin_path(dir,actual) || actual[..] != dir[..] { return false; }
+        if !resolve_path(dir,actual) || actual[..] != dir[..] { return false; }
         var list: u8[>..] = [];
         if !list_dir(dir,list) { return false; }
         for name in split(list,'\n') {

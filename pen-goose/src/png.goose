@@ -204,6 +204,10 @@ const DIST_EX: i64[30] = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,1
 const CL_ORDER: i64[19] = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
 
 fn zlib_inflate(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
+    return inflate_limit(src,expected,out) && out.len == expected;
+}
+
+fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     out.clear();
     if src.len < 6 { return false; }
     let cmf = src[0];
@@ -301,7 +305,7 @@ fn zlib_inflate(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
         }
         if bfinal != 0 { break; }
     }
-    if out.len != expected || br.bad || br.pos != src.len - 4 { return false; }
+    if br.bad || br.pos != src.len - 4 { return false; }
     var a: u32 = 1;
     var b: u32 = 0;
     for byte in out {

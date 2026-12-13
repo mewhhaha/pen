@@ -10,6 +10,7 @@ import atlas;
 import assets;
 import checkout;
 import plugins;
+import launcher;
 import text_util;
 
 const STEP_CURRENT: i64 = 0;
@@ -90,7 +91,7 @@ fn advance_step(g: const AssetPipeline&, pos: i64, root: const u8[:], cache: con
 fn run_assets(project: const u8[:], cache: const u8[:], only: const PathSet&, check: bool, watch: bool) -> bool {
     var root: u8[>..] = [];
     if file_exists(str(project,"/pipeline.json")) || !find_checkout(project,root) {
-        if !resolve_plugin_path(project,root) { return pipeline_error(str("cannot find project ",project)); }
+        if !resolve_path(project,root) { return pipeline_error(str("cannot find project ",project)); }
     }
     var g = AssetPipeline {};
     if !load_steps(g,root) { return false; }
@@ -169,7 +170,7 @@ fn assets_command() -> i64 {
         return 2;
     }
     var canonical: u8[>..] = [];
-    let success = ensure_directory(cache) && resolve_plugin_path(cache,canonical) && run_assets(project,canonical,only,check,watch);
+    let success = ensure_directory(cache) && resolve_path(cache,canonical) && run_assets(project,canonical,only,check,watch);
     finish_compilation();
     return if success { 0 } else { 1 };
 }

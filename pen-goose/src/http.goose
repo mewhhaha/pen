@@ -5,7 +5,7 @@ import os;
 import binary;
 import window_wire;
 import text_util;
-import plugins;
+import launcher;
 
 const FREE_PORT: u32 = 65536;
 
@@ -115,7 +115,7 @@ fn http_text(status: const u8[:], data: const u8[:]) {
 fn http_file(root: const u8[:], path: const u8[:], mime: const u8[:]) {
     var full: u8[>..] = [];
     var body: u8[>..] = [];
-    if safe_relative(path) && resolve_plugin_path(str(root,"/",path),full) && within_root(full,root) &&
+    if safe_relative(path) && resolve_path(str(root,"/",path),full) && within_root(full,root) &&
        file_exists(full) && read_file(full,body) {
         http_reply("200 OK",mime,body);
     } else { http_text("404 Not Found","file unavailable"); }

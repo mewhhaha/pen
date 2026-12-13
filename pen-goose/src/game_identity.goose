@@ -3,7 +3,7 @@
 import std;
 import os;
 import json;
-import plugins;
+import launcher;
 import text_util;
 import assets;
 
@@ -25,7 +25,7 @@ fn valid_game_name(name: const u8[:]) -> bool {
 
 fn default_game_name(dir: const u8[:], name: u8[>..]&) {
     var resolved: u8[>..] = [];
-    if resolve_plugin_path(dir,resolved) {
+    if resolve_path(dir,resolved) {
         var start = resolved.len;
         while start > 0 && resolved[start-1] != '/' { start -= 1; }
         for c in resolved[start..] {

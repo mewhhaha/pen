@@ -17,6 +17,7 @@ import diverge;
 import bench;
 import bugreport;
 import plugins;
+import launcher;
 import options;
 import package;
 import pipeline;
@@ -25,6 +26,8 @@ import scenarios;
 import visual;
 import http;
 import asset_cache;
+import patch;
+import package_manifest;
 import web_server;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
@@ -63,6 +66,9 @@ fn print_usage() {
     print("    --assets-only               Check assets without running a language plugin");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
     print("  tool NAME [-- ARGS...]       Run a checkout tool declared in pen.json");
+    print("  patch OLD NEW --out FILE     Create a package patch from folders or stored versions");
+    print("  apply PATCH [DIR]            Verify and publish a package update");
+    print("    --store DIR                Version store for build or patch (default .pen/store in a checkout)");
     print("  clean                         Clear Pen caches in the platform cache directory");
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
@@ -132,6 +138,7 @@ fn cli_main() -> i64 {
     var pos_pool: u8[>..] = [];
     var schema_path: u8[>..] = [];
     var out_path: u8[>..] = [];
+    var store: u8[>..] = [];
     var name_arg: u8[>..] = [];
     var plugin_arg: u8[>..] = [];
     var entry_arg: u8[>..] = [];
@@ -173,7 +180,7 @@ fn cli_main() -> i64 {
         return status;
     }
     if cur[..] == "assets" { return assets_command(); }
-    if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
+    if cur[..] == "patch" || cur[..] == "apply" || str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
@@ -212,6 +219,13 @@ fn cli_main() -> i64 {
         if str_eq(cur, "--verbose") || str_eq(cur, "-v") {
             opts.verbose = true;
             i += 1;
+            continue;
+        }
+        if (cmd[..] == "patch" || cmd[..] == "build") && cur[..] == "--store" {
+            if i+1 >= argc { write_stderr("missing --store DIR\n"); return 2; }
+            store.clear();
+            arg(i+1,store);
+            i += 2;
             continue;
         }
         if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
@@ -334,6 +348,32 @@ fn cli_main() -> i64 {
         pos_pool.append(cur);
         pos_args.push(StrSpan { start: st, len: cur.len });
         i += 1;
+    }
+
+    if cmd[..] == "patch" {
+        if pos_args.len != 2 || out_path.len == 0 { write_stderr("patch needs OLD NEW --out FILE\n"); return 2; }
+        if store.len == 0 {
+            var root: u8[>..] = [];
+            if find_checkout("",root) { path_join(root,".pen/store",store); }
+        }
+        let first = entry_text(pos_pool,pos_args[0]);
+        let second = entry_text(pos_pool,pos_args[1]);
+        return if make_patch(first,second,store,out_path) { 0 } else { 1 };
+    }
+    if cmd[..] == "apply" {
+        if pos_args.len < 1 || pos_args.len > 2 { write_stderr("apply needs PATCH [DIR]\n"); return 2; }
+        var dir: u8[>..] = [];
+        if pos_args.len == 2 { dir.append(entry_text(pos_pool,pos_args[1])); }
+        else {
+            var exe: u8[>..] = [];
+            arg(0,exe);
+            dir.append(path_dir(exe));
+        }
+        var marker: u8[>..] = [];
+        if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { write_stderr("use the pen launcher\n"); return 1; }
+        let applied = apply_patch(entry_text(pos_pool,pos_args[0]),dir);
+        finish_compilation();
+        return if applied { 0 } else { 1 };
     }
 
     // A named game or positional bundle is already built. An implicit
@@ -515,7 +555,7 @@ fn cli_main() -> i64 {
         if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose);
+        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose,store);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

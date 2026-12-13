@@ -18,6 +18,7 @@ from images import check_images
 from packed import check_packed
 from packing import check_packing
 from pipeline import check_pipeline
+from patches import check_patches
 from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
@@ -371,6 +372,7 @@ def main():
         print("[PASS] branched recordings, embedded saves and truncated replay")
 
         check_visual(PEN_GOOSE, bundle_dir, tmp)
+        check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)
 

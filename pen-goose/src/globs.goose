@@ -3,7 +3,7 @@
 import std;
 import os;
 import protocol;
-import plugins;
+import launcher;
 import text_util;
 
 root struct PathSet {
@@ -161,7 +161,7 @@ fn walk_globs(root: const u8[:], globs: const PathSet&, paths: PathSet&) {
         }
         let full = if dir.len == 0 { str(root) } else { str(root,"/",dir) };
         var canonical: u8[>..] = [];
-        if !resolve_plugin_path(full,canonical) || canonical[..] != full[..] { continue; }
+        if !resolve_path(full,canonical) || canonical[..] != full[..] { continue; }
         var entries: u8[>..] = [];
         if !list_dir(full,entries) { continue; }
         for item in split(entries,'\n') {
@@ -176,7 +176,7 @@ fn walk_globs(root: const u8[:], globs: const PathSet&, paths: PathSet&) {
                 descend.push(true);
             } else if want && file_exists(path) {
                 var real: u8[>..] = [];
-                if resolve_plugin_path(path,real) && real[..] == path[..] { add_path(paths,key); }
+                if resolve_path(path,real) && real[..] == path[..] { add_path(paths,key); }
             }
         }
     }

@@ -3,7 +3,7 @@
 import std;
 import os;
 import protocol;
-import plugins;
+import launcher;
 import globs;
 import text_util;
 

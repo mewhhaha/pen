@@ -862,3 +862,9 @@ screen-space indirect light off, reduced RGB errors from 2.65 and 2.15 to
 errors were 0.011 and 0.032. At 1× MSAA the jitter phase still affects
 comparisons. With camera cuts, aligning the 32-frame sequence reduced
 Citadel's sampled error to 0.0014.
+
+Animation. CLI
+`1aec74a4a9666ed50df2e61edd87b843898c53522486a47be3c659fc1ecd8a91`
+passed the host and GPU suites. A separate sampler comparison against
+Rust matched all 134,400 float lanes over 700 requests for a 12-joint rig.
+Chromium and native WebGPU pixels matched for the posed and morphed mesh.

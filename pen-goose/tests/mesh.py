@@ -843,3 +843,104 @@ def check_render_scale(tmp, run):
     make_frames(game, picture(0.6, 1, 1), picture(1, 1, 0), picture(0.5, 1, 0))
     check([(77, 77, 94), (128, 128, 0), (64, 64, 0)])
     print("[PASS] spatial and temporal upscaling, texture bias and changing scene targets")
+
+
+def animation_fixture(game):
+    prepare_mesh(game)
+    assets = game / "assets"
+    path = assets / "quad.mesh.json"
+    quad = json.loads(path.read_text())
+    root = quad["skeleton"][0]
+    root["translation"][0] = 0.1
+    quad["skeleton"].append(dict(name="leaf", parent=0, translation=[0, 0, 0],
+                                 rotation=[0, 0, 0, 1], scale=[1]*3))
+    quad["skin"][0]["node"] = 1
+    quad["skin"][0]["inverseBind"] = IDENTITY.copy()
+    quad["skin"][0]["inverseBind"][12] = -0.1
+    quad["clips"] = [
+        dict(name="left", duration=2, channels=[
+            dict(node=1, path="translation", interpolation="linear",
+                 times=[0, 1], values=[0, 0, 0, -0.8, 0, 0])]),
+        dict(name="right", duration=2, channels=[
+            dict(node=1, path="translation", interpolation="step",
+                 times=[0, 1], values=[0, 0, 0, 0.8, 0, 0])]),
+        dict(name="spline", duration=2, channels=[
+            dict(node=1, path="translation", interpolation="cubic",
+                 times=[0, 1], values=[0, 0, 0, 0, 0, 0, -1.6, 0, 0, 0, 0, 0, -0.4, 0, 0, 0, 0, 0])]),
+    ]
+    quad["morphs"] = [dict(positions=[0.6, 0, 0]*4, normals=[1, 0, 0]*4)]
+    quad["colors"] = [0, 0.75, 0, 1]*4
+    path.write_text(json.dumps(quad))
+    (assets / "mesh.wgsl").write_text("""
+        @group(3) @binding(0) var<storage, read> bones: array<mat4x4f>;
+        struct V { @builtin(position) pos: vec4f, @location(0) color: vec3f }
+        @vertex fn vertex(@location(0) p: vec3f) -> V {
+          return V(vec4f(p,1), vec3f(1,0,0));
+        }
+        @vertex fn vertex_skinned(@location(0) p: vec3f, @location(1) n: vec3f,
+            @location(9) j: vec4u, @location(13) tint: vec4f) -> V {
+          let point = bones[j.x] * vec4f(p*vec3f(0.1,1,1),1);
+          return V(point,vec3f(n.x,tint.y,n.z));
+        }
+        @fragment fn fragment(v: V) -> @location(0) vec4f { return vec4f(v.color,1.0); }
+    """)
+    header = frame(False)[:266]
+    header[8], header[67], header[235] = 0, 1, 0
+    header[157:159] = [0, 0]
+    draw = [0, 0, *IDENTITY, *([0]*6)]
+
+    def pose(layers, override=None, morph=False):
+        hdr = header.copy()
+        hdr[165] = len(layers)
+        tail = [v for clip, time, weight in layers for v in (0, clip, time, weight, 0)]
+        if override is not None:
+            hdr[235] = 1
+            bone = IDENTITY.copy()
+            bone[12] = override
+            tail.extend([0, 0, 0, *bone])
+        if morph:
+            hdr[236] = 3
+            # Repeated weights add. A missing target contributes nothing.
+            tail.extend([0, 0, 0, 0.25, 0, 0, 0, 0.75, 0, 0, 9, 1])
+        return hdr + draw + tail
+
+    # x = -0.4 with wrapping, +0.4 from a weighted pair, then 0.06
+    # after adding the morph delta before scaling and overriding the bone.
+    first = pose([(2, 2.5, 1)])
+    second = pose([(0, 1, 1), (1, -0.75, 3)])
+    third = pose([(0, 0.5, 1)], override=0, morph=True)
+    make_frames(game, first, second, third)
+    return first, second, third
+
+def check_animation(tmp, run):
+    game = tmp / "animation"
+    first, second, third = animation_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    images = [shot_pixels(game / f"{name}.png") for name in "abc"]
+    for image, x, morph in zip(images, (96, 224, 169), (False, False, True)):
+        start = 120*320*4
+        row = image[start:start+320*4]
+        points = [i for i in range(320) if row[i*4+1] > 100]
+        assert points and abs(points[0]+points[-1]+1-2*x) <= 2, (points, x)
+        rgb = row[x*4:x*4+3]
+        if morph:
+            assert 160 <= rgb[0] <= 190 and abs(rgb[0]-rgb[2]) <= 1, rgb
+        else:
+            assert rgb[0] == 0 and rgb[2] > 220, rgb
+    # Give two instances of the same mesh different poses and opposite
+    # shapes. The next frame drops both morphs and the third uses one.
+    pair = first[:266]
+    pair[3], pair[165], pair[236] = 2, 2, 2
+    pair += first[266:290]*2 + [0, 0, 0.5, 1, 0, 1, 1, 1, 1, 0]
+    pair += [0, 0, 0, 1, 0, 1, 0, -0.5]
+    make_frames(game, pair, first, third)
+    run(game, "--script", "shot=d shot=e shot=f", "--shots", str(game))
+    result = shot_pixels(game / "d.png")
+    def pixel(x):
+        at = (120*320+x)*4
+        return result[at:at+3]
+    assert pixel(106) == images[2][(120*320+169)*4:(120*320+169)*4+3], pixel(106)
+    assert pixel(283)[0] == 0 and pixel(283)[2] > 208, pixel(283)
+    assert pixel(160)[1] == 0, pixel(160)
+    assert [shot_pixels(game / f"{name}.png") for name in "ef"] == [images[0], images[2]]
+    print("[PASS] hierarchical clips, negative time, layer blending, overrides and morph normals")

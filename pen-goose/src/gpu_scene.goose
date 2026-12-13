@@ -30,6 +30,8 @@ import gpu_oit;
 import gpu_temporal;
 import gpu_draw;
 import gpu_velocity;
+import gpu_skin;
+import gpu_morph;
 import scene_lights;
 
 struct MeshMaterial {
@@ -112,9 +114,8 @@ root struct GpuScene {
     samples: u32 = 0,
     draws_buffer: u32 = 0,
     draws_capacity: i64 = 0,
-    skin_buffer: u32 = 0,
-    previous_skin: u32 = 0,
-    skin_epoch: i64 = 0,
+    morphs: MorphPass = MorphPass {},
+    skin: PaletteFrames = PaletteFrames {},
     next_source: i64 = 0,
     velocity: VelocityPass = VelocityPass {},
     palettes: SkinSlot[>..] = [],
@@ -471,9 +472,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.samples = 0;
     s.draws_buffer = 0;
     s.draws_capacity = 0;
-    s.skin_buffer = 0;
-    s.previous_skin = 0;
-    s.skin_epoch = 0;
+    s.morphs = MorphPass {};
+    s.skin = PaletteFrames {};
     s.velocity = VelocityPass {};
     s.palettes.clear();
     s.meshes.clear();
@@ -538,7 +538,13 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     var data: f32[>..] = [];
     mesh_vertices(assets,mesh,data);
     var buffers = MeshBuffers { vertices: mesh.vert_count as u32, indices: mesh.idx_count as u32 };
-    buffers.vertex = g_static_buffer(g,bytes_of(data[..]),G_BUF_VERTEX);
+    var usage = G_BUF_VERTEX;
+    if mesh.targets > 0 {
+        let deltas = assets.attributes[mesh.morphs..mesh.morphs+mesh.targets*mesh.vert_count*6];
+        buffers.deltas = g_static_buffer(g,bytes_of(deltas),G_BUF_STORAGE);
+        usage |= G_BUF_STORAGE;
+    }
+    buffers.vertex = g_static_buffer(g,bytes_of(data[..]),usage);
     buffers.index = g_static_buffer(g,bytes_of(indices),G_BUF_INDEX);
     var skin: u8[>..] = [];
     if mesh_skin(assets,mesh,skin) { buffers.skin = g_static_buffer(g,skin,G_BUF_VERTEX); }
@@ -574,10 +580,10 @@ fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
 }
 
 fn mesh_streams(g: GpuFrame&, skinned: bool, instanced: bool) {
-    let count: u32 = if skinned || instanced { 2 } else { 1 };
-    g_words(g,[count,1,(MESH_STRIDE*4) as u32,7,
-               G_FLOAT3,0,0,G_FLOAT3,12,1,G_FLOAT2,24,2,G_FLOAT2,32,8,
-               G_FLOAT4,40,11,G_FLOAT2,56,12,G_FLOAT4,64,13]);
+    let count: u32 = if skinned || instanced { 3 } else { 2 };
+    let stride = (MESH_STRIDE*4) as u32;
+    g_words(g,[count,1,stride,4,G_FLOAT3,0,0,G_FLOAT3,12,1,G_FLOAT2,24,2,G_FLOAT2,32,8,
+               1,stride,3,G_FLOAT4,0,11,G_FLOAT2,16,12,G_FLOAT4,24,13]);
     if skinned { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
     if instanced {
         g_words(g,[2,80,5,G_FLOAT4,0,3,G_FLOAT4,16,4,G_FLOAT4,32,5,G_FLOAT4,48,6,G_FLOAT4,64,7]);
@@ -619,67 +625,6 @@ fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persist
     }
     s.pipelines.push(MeshPipeline { module_id: shader, layer: layer, inset: inset, depth_only: depth_only, skinned: skinned, persistent: persistent, translucent: translucent, id: id });
     return id;
-}
-
-// A palette belongs to a packet draw, independent of the order the
-// renderer eventually chooses. Bind only the matrices of that draw.
-fn mesh_bones(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&, groups: u32[>..]&) -> bool {
-    s.skin_epoch += 1;
-    if lay.bones_count == 0 { return true; }
-    let old = s.skin_buffer;
-    s.skin_buffer = s.previous_skin;
-    s.previous_skin = old;
-    if s.skin_buffer == 0 { s.skin_buffer = g_buffer(g,MAX_BONE_MATRICES*256,G_BUF_STORAGE); }
-    var sizes: i64[>..] = [];
-    sizes.resize(lay.draws_count+lay.inset_draws_count,0);
-    var offsets: i64[MAX_INSETS+2] = [0;MAX_INSETS+2];
-    offsets[1] = lay.draws_count;
-    for i in lay.insets_count {
-        offsets[i+2] = offsets[i+1]+(p[lay.insets_start+i*INSET_FLOATS+LANE_INSET_DRAWS] as! i64);
-    }
-    for i in lay.bones_count {
-        let at = lay.bones_start+i*BONE_MATRIX_FLOATS;
-        let index,has_index = check_count(p,at+LANE_BONE_MATRIX_INSET,lay.insets_count);
-        if !has_index { return false; }
-        let local,ok = whole_nonneg(p[at+LANE_BONE_MATRIX_DRAW]);
-        let draw = offsets[index]+local;
-        let joint,valid = whole_nonneg(p[at+LANE_BONE_MATRIX_JOINT]);
-        if !ok || !valid || draw >= offsets[index+1] || joint >= 1024 { return false; }
-        if sizes[draw] <= joint { sizes[draw] = joint+1; }
-    }
-    var starts: i64[>..] = [];
-    groups.resize(sizes.len,0);
-    if s.palettes.len < sizes.len { s.palettes.resize(sizes.len,SkinSlot {}); }
-    var count: i64 = 0;
-    var total: i64 = 0;
-    for n,draw in sizes {
-        starts.push(count);
-        if n == 0 { continue; }
-        total += n;
-        if total > MAX_BONE_MATRICES { return false; }
-        let mesh: i64 = if draw < lay.draws_count {
-            p[lay.draws_start+draw*DRAW_FLOATS+LANE_DRAW_MESH] as! i64
-        } else { -1 };
-        var slot = s.palettes[draw];
-        if slot.group == 0 { slot.group = g_id(g); }
-        slot.before = slot.now;
-        slot.now = SkinRange { buffer: s.skin_buffer, offset: (count*64) as u32, size: (n*64) as u32, epoch: s.skin_epoch, mesh: mesh };
-        s.palettes[draw] = slot;
-        groups[draw] = slot.group;
-        g_words(g,[G_GROUP,groups[draw],s.joints_layout,1,0,s.skin_buffer,(count*64) as u32,(n*64) as u32]);
-        count += ((n+3)/4)*4;
-    }
-    var bones: f32[>..] = [];
-    bones.resize(count*16,0.0);
-    for i in lay.bones_count {
-        let at = lay.bones_start+i*BONE_MATRIX_FLOATS;
-        let index = p[at+LANE_BONE_MATRIX_INSET] as! i64;
-        let draw = offsets[index]+(p[at+LANE_BONE_MATRIX_DRAW] as! i64);
-        let joint = p[at+LANE_BONE_MATRIX_JOINT] as! i64;
-        copy_lanes(bones,(starts[draw]+joint)*16,p[at+LANE_BONE_MATRIX_MATRIX..at+BONE_MATRIX_FLOATS]);
-    }
-    if count > 0 { g_upload(g,s.skin_buffer,0,bytes_of(bones[..])); }
-    return true;
 }
 
 fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
@@ -730,7 +675,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     }
     let at = s.draws.len*DRAW_STRIDE;
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
-    s.draws.push(MeshDraw { source: source, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
+    s.draws.push(MeshDraw { source: source, vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
         skin_group: if skinned { bones } else { 0 }, offset: (at*4) as u32, translucent: translucent });
     return true;
 }
@@ -785,7 +730,7 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     s.oit.active = false;
     s.oit.fallback = false;
     var groups: u32[>..] = [];
-    if !mesh_bones(g,s,p,lay,groups) { return false; }
+    if !joint_palette(g,s.skin,s.palettes,assets,p,lay,s.joints_layout,groups) { return false; }
     var next = lay.extras_start;
     s.inset_order.clear();
     s.main_count = 0;
@@ -838,7 +783,7 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
                 let bones: u32 = if id < groups.len { groups[id] } else { 0 };
                 if visible {
                     if !mesh_packet_draw<Flush>(g,s,dir,assets,p,base,next,bones,true) { return false; }
-                } else { next += (p[base+LANE_DRAW_EXTRA] as! i64)*4; }
+                } else { s.next_source += 1; next += (p[base+LANE_DRAW_EXTRA] as! i64)*4; }
                 index += 1;
             }
         }
@@ -846,17 +791,19 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
             s.insets[i].after < s.insets[j].after || (s.insets[i].after == s.insets[j].after && i < j)
         };
     }
+    if !morph_pass(g,s.morphs,assets,p,lay,s.draws,s.meshes,retained.order.len) { return false; }
     if n > 0 { g_upload(g,s.draws_buffer,0,bytes_of(s.uniforms[..])); }
     return true;
 }
 
 fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
-    g_words(g,[G_VERTEX,0,mesh.vertex,0,mesh.vertices*((MESH_STRIDE*4) as u32),
+    let size = mesh.vertices*((MESH_STRIDE*4) as u32);
+    g_words(g,[G_VERTEX,0,draw.vertex,draw.vertex_offset,size,G_VERTEX,1,mesh.vertex,size,size,
                G_INDEX,2,mesh.index,0,mesh.indices*4]);
     if draw.skin_group != 0 {
-        g_words(g,[G_SET_GROUP,3,draw.skin_group,0,G_VERTEX,1,mesh.skin,0,mesh.vertices*24]);
+        g_words(g,[G_SET_GROUP,3,draw.skin_group,0,G_VERTEX,2,mesh.skin,0,mesh.vertices*24]);
     } else if mesh.instances != 0 {
-        g_words(g,[G_VERTEX,1,mesh.instances,0,mesh.instance_count*80]);
+        g_words(g,[G_VERTEX,2,mesh.instances,0,mesh.instance_count*80]);
     }
     let count: u32 = if mesh.instances == 0 { 1 } else { mesh.instance_count };
     g_words(g,[G_DRAW_INDEXED,mesh.indices,count,0,0,0]);

@@ -41,7 +41,7 @@ try {
         return begin.apply(this, args);
       };
     }
-    if (mode === 'webgpu') {
+    if (['webgpu', 'animation'].includes(mode)) {
       const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
       GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
         window.dispatches++;
@@ -64,7 +64,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -76,7 +76,7 @@ try {
   if (mode === 'temporal') assert.ok(await page.evaluate(() => window.layers >= 2), 'missing temporal history');
   if (mode === 'weighted') assert.ok(await page.evaluate(() => window.layers > 0), 'no weighted pass');
   if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');
-  if (mode === 'webgpu') assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
+  if (['webgpu', 'animation'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);

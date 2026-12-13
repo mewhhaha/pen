@@ -11,7 +11,7 @@ import tempfile
 import wave
 
 from audio import audio_blocks, bus_frames, check_opus_streams
-from mesh import motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
+from mesh import animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -19,7 +19,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal") else []
+    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "animation") else []
     subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
     with tarfile.open(site / "game.tar") as archive:
         saved = archive.extractfile("game/assets/saved.json")
@@ -96,3 +96,6 @@ if __name__ == "__main__":
             history = tmp / "camera"
             motion_fixture(history, "temporal")
             compare(tmp, history, "temporal", "wait=2")
+            animated = tmp / "rig"
+            animation_fixture(animated)
+            compare(tmp, animated, "animation", "wait=3")

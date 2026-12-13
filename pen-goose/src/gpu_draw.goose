@@ -2,6 +2,7 @@
 struct MeshBuffers {
     vertex: u32 = 0,
     index: u32 = 0,
+    deltas: u32 = 0,
     skin: u32 = 0,
     instances: u32 = 0,
     instance_count: u32 = 0,
@@ -11,6 +12,8 @@ struct MeshBuffers {
 
 struct MeshDraw {
     source: i64,
+    vertex: u32,
+    vertex_offset: u32 = 0,
     mesh: i64,
     material: i64,
     pipeline: u32,

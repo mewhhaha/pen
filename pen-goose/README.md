@@ -251,6 +251,8 @@ Materials opt into decals with `"decals": true`. The renderer batches projected 
 
 Rectangular, disk and tube lights use the same LTC lookup tables as the reference renderer. Projectors can share up to eight 32×32 images. The renderer repacks a slot when its source changes.
 
+Skinned meshes support looping step, linear and cubic clips. Pen blends weighted layers, applies inverse bind matrices and uses explicit joint updates last. A compute pass applies per-draw morph weights before skinning. Shadows, velocity and visible surfaces share each deformed vertex buffer.
+
 Screen-space global illumination draws indirect light from nearby surfaces. Screen-space reflections use two depth layers and the previous resolved HDR image. Render scale controls the scene resolution independently of the display. The renderer can reconstruct at display resolution with temporal history or use edge-adaptive spatial upsampling. It applies the corresponding texture mip bias and retains display-sized history across changes of internal resolution. Temporal anti-aliasing shifts the projection through a Halton sequence at 1× MSAA and uses a centered footprint at 4×. The camera, retained instances, explicit motion records and successive joint palettes supply motion vectors. Camera cuts discard history. Depth of field and motion blur run before exposure metering.
 
 Translucent surfaces can sample the opaque picture at multiple resolutions and the nearest depth. With order-independent transparency enabled, the renderer accumulates weighted color and coverage separately. It derives a second fragment entry for standard color shaders. Other shaders and overlays retain the sorted pass. Overlay meshes remain faintly visible through nearer objects. The final image can use bloom, FXAA, sharpening, grain, flare, depth outlines and stencil-masked color shifts. Insets have their own cameras and can appear between sprite layers. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
@@ -335,6 +337,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_scene.goose`, `scene_data.goose`, `gpu_atlas.goose`, `gpu_post.goose` | 3D passes, camera and draw buffers, skinning, field patches, texture packing and display transform |
 | `gpu_depth.goose`, `scene_lights.goose`, `gpu_opaque.goose`, `gpu_insets.goose` | Shadow cameras, depth resolves, occlusion, atmosphere, translucent backgrounds and overlay views |
 | `gpu_environment.goose`, `gpu_volume.goose` | Sky reflections, light probes and temporal fog grids |
+| `animation.goose`, `gpu_skin.goose`, `gpu_morph.goose` | Animation clips, joint palettes and morph targets |
 | `gpu_draw.goose`, `gpu_temporal.goose`, `gpu_velocity.goose` | Temporal anti-aliasing, screen-space reflections, velocity, depth of field and motion blur |
 | `gpu_area.goose`, `ltc.goose` | Area lights, projector images and linearly transformed cosine tables |
 | `gpu_oit.goose`, `wgsl_oit.goose`, `wgsl_tokens.goose` | Weighted transparency and mesh shader variants |

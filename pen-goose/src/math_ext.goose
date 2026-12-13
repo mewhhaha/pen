@@ -229,8 +229,10 @@ fn mat4_mul(a: const Mat4&, b: const Mat4&) -> Mat4 {
     var out = Mat4 { m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] };
     for c in 4 {
         for r in 4 {
-            var sum = 0.0;
-            for k in 4 {
+            // Starting with the first product preserves an all-negative
+            // zero dot product in joint matrices.
+            var sum = a.m[r]*b.m[c*4];
+            for k in 1..4 {
                 sum += a.m[k * 4 + r] * b.m[c * 4 + k];
             }
             out.m[c * 4 + r] = sum;

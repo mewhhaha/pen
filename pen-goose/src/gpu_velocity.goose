@@ -159,7 +159,7 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
             g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,v.camera_group,0]);
         }
         g_words(g,[G_SET_GROUP,1,v.draw_group,1,(draw.source*256) as u32,
-                   G_VERTEX,0,mesh.vertex,0,mesh.vertices*((MESH_STRIDE*4) as u32),
+                   G_VERTEX,0,draw.vertex,draw.vertex_offset,mesh.vertices*((MESH_STRIDE*4) as u32),
                    G_INDEX,2,mesh.index,0,mesh.indices*4]);
         if draw.skin_group != 0 {
             let slot = palettes[packet_draw(draw.source,lay,retained)];

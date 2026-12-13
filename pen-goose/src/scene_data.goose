@@ -160,12 +160,15 @@ fn mesh_uniform(out: f32[:], m: const MaterialRec&, images: const DrawTextures&,
 
 // The mesh's original UV and custom attributes occupy the first ten
 // floats. Keep optional tangents, secondary UVs and colors at stable offsets.
-const MESH_STRIDE: i64 = 20;
+// Split position, normal and UVs from tangent, UV1 and vertex color
+// so the shared morph kernel can replace just the first vertex stream.
+const MESH_STRIDE: i64 = 10;
 fn mesh_vertices(assets: const AssetStore&, mesh: const MeshRec&, data: f32[>..]&) {
-    data.resize(mesh.vert_count*MESH_STRIDE,0.0);
+    data.resize(mesh.vert_count*MESH_STRIDE*2,0.0);
     let attr = if mesh.attributes >= 0 { mesh.attributes } else { mesh.uv1 };
     for i in mesh.vert_count {
         let p = i*MESH_STRIDE;
+        let extra = (i+mesh.vert_count)*MESH_STRIDE;
         let pos = mesh.pos_start+i*3;
         let norm = mesh.norm_start+i*3;
         let uv = mesh.uv_start+i*2;
@@ -174,11 +177,11 @@ fn mesh_vertices(assets: const AssetStore&, mesh: const MeshRec&, data: f32[>..]
         for j in 2 { data[p+6+j] = assets.uvs[uv+j]; }
         if attr >= 0 { for j in 2 { data[p+8+j] = assets.attributes[attr+i*2+j]; } }
         if mesh.tangents >= 0 {
-            for j in 4 { data[p+10+j] = assets.attributes[mesh.tangents+i*4+j]; }
+            for j in 4 { data[extra+j] = assets.attributes[mesh.tangents+i*4+j]; }
         }
-        if mesh.uv1 >= 0 { for j in 2 { data[p+14+j] = assets.attributes[mesh.uv1+i*2+j]; } }
+        if mesh.uv1 >= 0 { for j in 2 { data[extra+4+j] = assets.attributes[mesh.uv1+i*2+j]; } }
         for j in 4 {
-            data[p+16+j] = if mesh.colors < 0 { 1.0 } else { assets.attributes[mesh.colors+i*4+j] };
+            data[extra+6+j] = if mesh.colors < 0 { 1.0 } else { assets.attributes[mesh.colors+i*4+j] };
         }
     }
 }

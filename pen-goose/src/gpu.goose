@@ -8,6 +8,7 @@ import packets;
 import assets;
 import protocol;
 import texture;
+import texture_formats;
 import gpu_wire;
 import wgsl;
 import window_wire;
@@ -27,6 +28,7 @@ struct GpuProgram {
 root struct GpuFrame {
     bytes: u8[>..] = [],
     next_id: u32 = 1,
+    texture_families: u32 = 0,
     discard_before: u32 = 0,
     trial: bool = false,
     streaming: bool = false,
@@ -36,6 +38,9 @@ root struct GpuFrame {
     white: u32 = 0,
     previous: u32 = 0,
     linear: u32 = 0,
+    mip_layout: u32 = 0,
+    mip_color: u32 = 0,
+    mip_data: u32 = 0,
     screen: u32 = 0,
     sprites: u32 = 0,
     sprite_layout: u32 = 0,
@@ -116,6 +121,49 @@ fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64
     return g.programs[key].shader;
 }
 
+fn g_screen_pipeline(g: GpuFrame&, program: u32, layout: u32, format: u32, samples: u32, blend: u32) -> u32 {
+    let pipeline = g_id(g);
+    g_words(g,[G_PIPELINE,pipeline,program]);
+    g_blob(g,"vertex");
+    g_words(g,[program]);
+    g_blob(g,"fragment");
+    g_words(g,[1,layout,0,4,G_CULL_NONE,1,samples,0,1,format,blend,15]);
+    return pipeline;
+}
+
+fn g_fullscreen(g: GpuFrame&, target: u32, pipeline: u32, group: u32) {
+    g_words(g,[G_BEGIN,1,target,0,2,0,0,0,0,0,G_SET_PIPELINE,pipeline,
+               G_SET_GROUP,0,group,0,G_DRAW,3,1,0,0,G_END]);
+}
+
+// Ordinary images supply only the base level. Generate the remaining
+// levels on the device, filtering color in linear space via the sRGB view.
+fn g_image_mips(g: GpuFrame&, texture_id: u32, format: u32, levels: i64) {
+    if g.mip_layout == 0 {
+        g.mip_layout = g_id(g);
+        g_words(g,[G_LAYOUT,g.mip_layout,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0]);
+    }
+    var pipeline = if format == G_SRGBA8 { g.mip_color } else { g.mip_data };
+    if pipeline == 0 {
+        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/mipmaps.wgsl"));
+        pipeline = g_screen_pipeline(g,shader,g.mip_layout,format,1,G_REPLACE);
+        if format == G_SRGBA8 { g.mip_color = pipeline; } else { g.mip_data = pipeline; }
+        g_words(g,[G_DROP,shader]);
+    }
+    var previous: u32 = 0;
+    for i in levels {
+        let current = g_id(g);
+        g_words(g,[G_VIEW,current,texture_id,format,G_D2,1,i as u32,1,0,1]);
+        if i > 0 {
+            let group = g_bind_group(g,g.mip_layout,[previous,g.linear]);
+            g_fullscreen(g,current,pipeline,group);
+            g_words(g,[G_DROP,group,G_DROP,previous]);
+        }
+        previous = current;
+    }
+    g_words(g,[G_DROP,previous]);
+}
+
 // A GPU texture owns its pixels after the queue upload. Decode one
 // image at a time, retaining only its device registrations. Small batches
 // keep the command buffer bounded on platforms with a small data region.
@@ -125,28 +173,40 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     if known != 0 { return known; }
     var raw: u8[>..] = [];
     var pixels: u8[>..] = [];
-    if !dependency_bytes(dir,assets,key,raw) { g.images[key].failed = true; return fallback; }
-    let tex = load_texture(raw,pixels);
+    if !dependency_bytes(dir,assets,key,g.texture_families,raw) { g.images[key].failed = true; return fallback; }
+    let tex = load_texture(raw,pixels,g.texture_families);
     if tex.levels == 0 { g.images[key].failed = true; return fallback; }
     var fmt = if tex.srgb && !linear { G_SRGBA8 } else { G_RGBA8 };
     if tex.channels == 1 { fmt = G_R8; }
     if tex.channels == 2 { fmt = G_RG8; }
+    if tex.compression != 0 {
+        if (tex.width&3) != 0 || (tex.height&3) != 0 { g.images[key].failed = true; return fallback; }
+        fmt = if tex.compression == KTX_BC { G_BC7 } else if tex.compression == KTX_ASTC { G_ASTC4 } else { G_ETC2 };
+        if tex.srgb && !linear { fmt += 1; }
+    }
     let id = g_id(g);
-    g_words(g,[G_TEXTURE,id,tex.width as u32,tex.height as u32,1,tex.levels as u32,1,fmt,G_TEX_UPLOAD|G_TEX_SAMPLE,G_D2]);
+    let levels = if tex.generate_mips { mip_count(tex.width,tex.height) } else { tex.levels };
+    var usage = G_TEX_UPLOAD|G_TEX_SAMPLE;
+    if levels > tex.levels { usage |= G_TEX_DRAW; }
+    g_words(g,[G_TEXTURE,id,tex.width as u32,tex.height as u32,1,levels as u32,1,fmt,usage,G_D2]);
     for level in tex.levels {
-        let w = mip_size(tex.width,level);
-        let h = mip_size(tex.height,level);
+        // Compressed rows contain 16-byte 4x4 blocks. Copies use the
+        // physical extent even for levels smaller than one block.
+        let side: i64 = if tex.compression == 0 { 1 } else { 4 };
+        let w = (mip_size(tex.width,level)+side-1)/side*side;
+        let h = (mip_size(tex.height,level)+side-1)/side;
         let stride = w*tex.channels;
         let start = tex.offsets[level];
         var row: i64 = 0;
         while row < h {
             let count = if (h-row)*stride > G_CHUNK { G_CHUNK/stride } else { h-row };
-            g_words(g,[G_TEXELS,id,level as u32,0,0,row as u32,w as u32,count as u32,stride as u32]);
+            g_words(g,[G_TEXELS,id,level as u32,0,0,(row*side) as u32,w as u32,(count*side) as u32,stride as u32]);
             g_blob(g,pixels[start+row*stride..start+(row+count)*stride]);
             row += count;
             if g.bytes.len >= G_CHUNK { Flush(g); }
         }
     }
+    if levels > tex.levels { g_image_mips(g,id,fmt,levels); }
     if !tex.srgb || !linear { g.images[key].color = id; }
     if !tex.srgb || linear { g.images[key].data = id; }
     return id;

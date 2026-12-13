@@ -5,12 +5,14 @@ import std;
 import text_util;
 import gpu_reader;
 import gpu_wire;
+import texture_formats;
 
 root struct WebDevice {
     kind: u32[>..] = [],
 }
 
 extern fn wgpu_open() -> bool = "wgpu_open";
+extern fn wgpu_feature(name: const u8[:]) -> bool = "wgpu_feature";
 extern fn w_dict() = "wgpu_dict";
 extern fn w_list() = "wgpu_list";
 extern fn w_field(key: const u8[:]) = "wgpu_field";
@@ -50,6 +52,16 @@ extern fn w_stencil(n: u32) = "wgpu_stencil";
 extern fn w_dispatch(x: u32, y: u32, z: u32) = "wgpu_dispatch";
 extern fn w_read(id: u32, width: u32, height: u32, out: u8[:]) -> bool = "wgpu_read";
 
+fn web_open() -> u32 {
+    let optional: const u8[:][3] = ["texture-compression-bc","texture-compression-astc","texture-compression-etc2"];
+    w_list();
+    for feature in optional { w_text("",feature); }
+    if !wgpu_open() { abort("WebGPU is unavailable"); }
+    var families: u32 = 0;
+    for feature,i in optional { if wgpu_feature(feature) { families |= KTX_FAMILIES[i]; } }
+    return families;
+}
+
 fn web_format(fmt: u32) -> const u8[:] {
     if fmt == G_R8 { return "r8unorm"; }
     if fmt == G_R8UINT { return "r8uint"; }
@@ -65,6 +77,12 @@ fn web_format(fmt: u32) -> const u8[:] {
     if fmt == G_DEPTH24 { return "depth24plus"; }
     if fmt == G_DEPTH_STENCIL { return "depth24plus-stencil8"; }
     if fmt == G_DEPTH { return "depth32float"; }
+    if fmt == G_BC7 { return "bc7-rgba-unorm"; }
+    if fmt == G_BC7+1 { return "bc7-rgba-unorm-srgb"; }
+    if fmt == G_ASTC4 { return "astc-4x4-unorm"; }
+    if fmt == G_ASTC4+1 { return "astc-4x4-unorm-srgb"; }
+    if fmt == G_ETC2 { return "etc2-rgba8unorm"; }
+    if fmt == G_ETC2+1 { return "etc2-rgba8unorm-srgb"; }
     abort("unknown texture format");
 }
 

@@ -8,6 +8,7 @@ import json;
 import protocol;
 import text_util;
 import texture;
+import texture_formats;
 import math_ext;
 
 fn ensure_directory(path: const u8[:]) -> bool {
@@ -133,21 +134,28 @@ fn material_dependencies(store: AssetStore&, obj: json::Node?, mat: MaterialRec&
     }
 }
 
-fn dependency_bytes(dir: const u8[:], store: const AssetStore&, id: i64, data: u8[>..]&) -> bool {
+fn dependency_bytes(dir: const u8[:], store: const AssetStore&, id: i64, families: u32, data: u8[>..]&) -> bool {
     if id < 0 || id >= store.dependencies.len { return false; }
     let span = store.dependencies[id];
     let name = store.dependency_names[span.start..span.start+span.len];
     if !safe_relative(name) { return false; }
     var path: u8[>..] = [];
     path_join(dir,name,path);
+    if ktx_base(name) {
+        for family,i in KTX_FAMILIES {
+            if family != 0 && (families & family) == 0 { continue; }
+            let candidate = str(path[..path.len-5],KTX_SUFFIX[i]);
+            if file_exists(candidate) { return read_file(candidate,data); }
+        }
+    }
     return read_file(path,data);
 }
 
 fn ensure_texture_loaded(dir: const u8[:], store: AssetStore&, id: i64) {
     if id < 0 || id >= store.textures.len || store.textures[id].attempted { return; }
     var data: u8[>..] = [];
-    if dependency_bytes(dir,store,id,data) {
-        store.textures[id] = load_texture(data,store.pixels);
+    if dependency_bytes(dir,store,id,0,data) {
+        store.textures[id] = load_texture(data,store.pixels,0);
     } else {
         store.textures[id].attempted = true;
     }
@@ -161,7 +169,7 @@ fn prepare_sprite(dir: const u8[:], store: AssetStore&, id: i64) {
     m.sprite_checked = true;
     ensure_texture_loaded(dir,store,m.texture_id);
     var shader: u8[>..] = [];
-    if dependency_bytes(dir,store,m.shader_id,shader) {
+    if dependency_bytes(dir,store,m.shader_id,0,shader) {
         m.distance_field = m.texture_id >= 0 && find(shader,"fwidth") >= 0 && find(shader,"smoothstep") >= 0;
         m.rounded = m.texture_id < 0 && find(shader,"abs(") >= 0 && find(shader,"length(") >= 0;
         m.premultiply = find(shader,".rgb * coverage") >= 0;

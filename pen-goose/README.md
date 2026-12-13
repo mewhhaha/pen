@@ -97,7 +97,7 @@ pen-goose/out/pen assets --project "$CHECKOUT" --watch
 
 `assets` reads `pipeline.json`, orders the recipes by which outputs they consume and runs one at a time. With no selector it brings all steps up to date. A repeated `--only STEP` selects individual steps in dependency order. A check reports unknown builds separately and fails on stale files. A normal build can restore missing or changed outputs from the cache. Use `--cache DIR` or `PEN_ASSET_CACHE` to share a cache with Rust Pen. The default is `$XDG_CACHE_HOME/pen/assets` or `~/.cache/pen/assets`.
 
-External recipes use `just` in the checkout. The Linux launcher uses `setsid` to stop a running recipe with the watcher. Use trusted checkouts. An `atlas` step packs PNG sprites in Goose and writes an atlas map, one or more PNG pages and optional Squid frame constants. Configure it with `out`, `squid`, `maxSize`, `extrude`, `spacing`, `trim` and `powerOfTwo`.
+External recipes use `just` in the checkout. The Linux launcher uses `setsid` to stop a running recipe with the watcher. Use trusted checkouts. An `atlas` step packs PNG and JPEG sprites in Goose and writes an atlas map, one or more PNG pages and optional Squid frame constants. Configure it with `out`, `squid`, `maxSize`, `extrude`, `spacing`, `trim` and `powerOfTwo`.
 
 `dev` starts this watcher when a checkout has a pipeline. Use `--no-pipeline` to disable it. The watcher establishes a baseline, then rebuilds when source content changes, including edits that arrive during another build. Restart the watcher to pick up a new pipeline definition.
 
@@ -233,6 +233,10 @@ After building both targets, run `python3 pen-goose/tests/test_browser.py` with 
 
 The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.
 
+Loose PNG and JPEG textures get a full mip chain on the GPU. GTEX v2 and KTX2 supply their own levels. For `name.ktx2`, the player looks for the first supported variant in the order `name.bc7.ktx2`, `name.astc.ktx2`, `name.etc2.ktx2`, `name.rgba.ktx2`, then the original file. Provide an RGBA option for devices without the corresponding compression family and for software playback. KTX2 supports raw and zlib-compressed levels.
+
+GTEX v3 embeds a JPEG and an image recipe. Both players run the same Goose decoder and filters. Recipe targets use power-of-two dimensions up to 1,048,576 pixels in total. The graph accepts up to 32 nodes with backward references. Color mips average in linear space and normal mips renormalize the result.
+
 The packager writes PMSH v2 with byte-plane compression or PMSH v1 when smaller. It rounds positions and normals only when the author specifies `precision`. Recipes, secondary UVs and vertex colors use the compressed JSON envelope so those channels survive shipping. Existing PMSH and PMRP files are validated and copied unchanged. Authored levels of detail survive packaging. Generating new simplified geometry and baked meshlets remains open.
 
 The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
@@ -282,7 +286,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `packets.goose` and `protocol.goose` | Generated schema constants, integer bounds, key codes, input frame encoder and 266-lane render packet decoder |
 | `retained_scene.goose` and `canonical.goose` | Transactional retained updates, ordered draws, previous transforms and resolved frame hashes |
 | `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
-| `texture.goose` & `png.goose` | GTEX v2 mip chains, non-interlaced PNG textures, PNG encoding and pixel comparisons |
+| `texture.goose`, `png.goose`, `jpeg.goose` | KTX2, GTEX v2, PNG including Adam7, sequential and progressive JPEG, PNG encoding and pixel comparisons |
+| `texture_recipe.goose`, `resize.goose` | GTEX v3 graph validation, Lanczos3 resampling, filters and mip generation |
 | `asset_data.goose`, `geometry.goose`, `mesh_json.goose`, `mesh_format.goose` | Shared asset pools, streaming JSON channels, checked PMSH record layouts and decompression |
 | `asset_graph.goose`, `scene_assets.goose`, `mesh_pack.goose`, `deflate.goose` | Shipping dependencies, prefetch order, mesh encoding and bounded zlib compression |
 | `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
@@ -354,4 +359,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. Local and screen-space reflections, live global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Local and screen-space reflections, live global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

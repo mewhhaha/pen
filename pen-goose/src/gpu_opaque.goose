@@ -59,21 +59,6 @@ fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
     }
 }
 
-fn g_screen_pipeline(g: GpuFrame&, program: u32, layout: u32, format: u32, samples: u32, blend: u32) -> u32 {
-    let pipeline = g_id(g);
-    g_words(g,[G_PIPELINE,pipeline,program]);
-    g_blob(g,"vertex");
-    g_words(g,[program]);
-    g_blob(g,"fragment");
-    g_words(g,[1,layout,0,4,G_CULL_NONE,1,samples,0,1,format,blend,15]);
-    return pipeline;
-}
-
-fn g_fullscreen(g: GpuFrame&, target: u32, pipeline: u32, group: u32) {
-    g_words(g,[G_BEGIN,1,target,0,2,0,0,0,0,0,G_SET_PIPELINE,pipeline,
-               G_SET_GROUP,0,group,0,G_DRAW,3,1,0,0,G_END]);
-}
-
 fn atmosphere_enabled(p: const f32[:]) -> bool {
     return p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
            p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0 || fog_level(p) != 0;

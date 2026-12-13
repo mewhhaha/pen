@@ -9,6 +9,7 @@ import text_util;
 import assets;
 import staging;
 import png;
+import texture;
 import rectangles;
 import deflate;
 
@@ -108,7 +109,7 @@ fn read_sprites(c: AtlasSettings, root: const u8[:], paths: const PathSet&, name
         var data: u8[>..] = [];
         var rgba: u8[>..] = [];
         if !read_file(str(root,"/",path),data) { return pipeline_error(str("cannot read ",path)); }
-        let w,h,ok = png_decode_rgba(data,rgba);
+        let w,h,ok = decode_image(data,rgba);
         if !ok { return pipeline_error(str("cannot decode ",path)); }
         var visible = PixelRect {0,0,w,h};
         if c.trim { visible = alpha_bounds(rgba,w,h); }

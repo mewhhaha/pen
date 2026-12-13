@@ -740,3 +740,14 @@ and current squidc-goose
 a nested `check` reproduced Wchair `4bf3d562` and Gdev `04ccbc1d`.
 The previous Goose CLI built the same Gdev bytes with that compiler.
 The older `708c0876` compiler combination is recorded separately above.
+
+Texture decoding. Against Rust image 0.25.10 and this checkout's KTX2 and
+GTEX readers, 150 PNG, 80 JPEG, 3 KTX2 and 2 recipe fixtures matched across
+all levels. The full standalone, SDL2, WebGPU, Chromium and packet runs
+used CLI `a86a54bf392051a57c6bd9b20ac534f330007d8b7c6918ab7151304e552aaa4c`.
+After adding Adam7, CLI
+`fb491ce205caa31ac3a9394a03dde47f35976f69dc8b43c2d2d05a79350c2f13`
+passed software and WebGPU image checks and the Chromium mesh comparison.
+At 640×480 the Wchair and Gdev gameplay recordings matched, with mean
+RGB errors of 0.28231 and 0.16546 out of 255. Linux negotiated BC7.
+ASTC and ETC2 still need a device that exposes them.

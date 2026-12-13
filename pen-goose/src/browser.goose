@@ -49,7 +49,7 @@ fn main() {
     opts.headless = false;
     opts.browser = true;
     opts.gpu = file_exists("webgpu");
-    if opts.gpu && !wgpu_open() { abort("WebGPU is unavailable"); }
+    let families: u32 = if opts.gpu { web_open() } else { 0 };
     opts.frames = 2147483647;
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
     gfx::text_input(true);
@@ -63,6 +63,7 @@ fn main() {
     let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU {
+            graphics.texture_families = families;
             w_encoder();
             running = gpu_record(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height) { commands =>
                 if !web_execute(gpu_device,commands.bytes,rgba,false) { abort("WebGPU upload failed"); }

@@ -16,13 +16,15 @@ export function webGPU(memory) {
     wgpu_open: new WebAssembly.Suspending(async () => {
       const adapter = await navigator.gpu?.requestAdapter();
       if (!adapter) return 0;
-      device = await adapter.requestDevice();
+      const requiredFeatures = stack.pop().filter(f => adapter.features.has(f));
+      device = await adapter.requestDevice({requiredFeatures});
       device.addEventListener('uncapturederror', e => console.error(e.error.message));
       device.lost.then(info => {
         if (info.reason !== 'destroyed') console.error(info.message || 'WebGPU device lost');
       });
       return 1;
     }),
+    wgpu_feature: (p, n) => device.features.has(text(p, n)),
     wgpu_dict: () => stack.push(Object.create(null)),
     wgpu_list: () => stack.push([]),
     wgpu_field: (p, n) => put(p, n, stack.pop()),

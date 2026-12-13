@@ -1,6 +1,8 @@
 """Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
 from pathlib import Path
 from packed import check_instances
+import struct
+import subprocess
 import tempfile
 
 from mesh import check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers
@@ -57,7 +59,14 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
-        check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)))
+        # Query the same adapter the player will use. An adapter with
+        # no block compression must select the uncompressed fallback.
+        query = struct.pack("<III", 6, 0x3fffffff, 0)
+        answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
+        families, closed = struct.unpack("<II", answer)
+        assert not closed and not (families & ~7)
+        check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
+                     gpu=True, compression=bool(families))
         check_programs(tmp, bundle)
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)

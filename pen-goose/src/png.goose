@@ -323,12 +323,37 @@ fn paeth(a: i64, b: i64, c: i64) -> i64 {
     return c;
 }
 
-// Non-interlaced image samples are big-endian and may share a byte.
+// Image samples are big-endian and may share a byte within a pass.
 fn png_sample(row: const u8[:], sample: i64, bits: i64) -> i64 {
     if bits == 8 { return row[sample] as i64; }
     if bits == 16 { return (row[sample * 2] as i64) * 256 + (row[sample * 2 + 1] as i64); }
     let start = sample * bits;
     return ((row[start / 8] as i64) >> ((8 - start % 8 - bits) as! u64)) & ((1 << (bits as! u64)) - 1);
+}
+
+struct PngPass {
+    x: i64, y: i64, dx: i64, dy: i64,
+    width: i64 = 0, rows: i64 = 0, stride: i64 = 0,
+}
+
+// Prediction is independent for each pass. Recover samples in place so
+// the previous scanline stays available without allocating two extra rows.
+fn png_predict(raw: u8[:], at: i64, stride: i64, y: i64, bpp: i64) -> bool {
+    let filter = raw[at-1];
+    if filter == 0 { return true; }
+    if filter > 4 { return false; }
+    for i in stride {
+        let pos = at+i;
+        let a = if i >= bpp { raw[pos-bpp] as i64 } else { 0 };
+        let b = if y > 0 { raw[pos-stride-1] as i64 } else { 0 };
+        let c = if y > 0 && i >= bpp { raw[pos-stride-1-bpp] as i64 } else { 0 };
+        var prediction = a;
+        if filter == 2 { prediction = b; }
+        else if filter == 3 { prediction = (a+b)/2; }
+        else if filter == 4 { prediction = paeth(a,b,c); }
+        raw[pos] = ((raw[pos] as i64)+prediction) as! u8;
+    }
+    return true;
 }
 
 // Decodes grayscale, indexed, RGB and alpha images into RGBA8.
@@ -339,6 +364,7 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
     }
     var width: i64 = 0;
     var height: i64 = 0;
+    var interlaced = false;
     var ctype: u8 = 0;
     var bits: i64 = 0;
     var channels: i64 = 0;
@@ -365,7 +391,8 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
             else if ctype == 4 && bits >= 8 { channels = 2; }
             else if ctype == 6 && bits >= 8 { channels = 4; }
             else { return 0, 0, false; }
-            if bytes[pos+10] != 0 || bytes[pos+11] != 0 || bytes[pos+12] != 0 { return 0, 0, false; }
+            if bytes[pos+10] != 0 || bytes[pos+11] != 0 || bytes[pos+12] > 1 { return 0, 0, false; }
+            interlaced = bytes[pos+12] == 1;
         } else if bytes[pos-4..pos] == "PLTE" && clen <= 768 && clen % 3 == 0 {
             palette.append(bytes[pos..pos+clen]);
         } else if bytes[pos-4..pos] == "tRNS" && clen <= 256 {
@@ -383,42 +410,46 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
     if !ended || width <= 0 || height <= 0 || width > 16384 || height > 16384 || idat.len == 0 { return 0, 0, false; }
     var raw: u8[>..] = [];
     let bpp = (channels * bits + 7) / 8;
-    let stride = (width * channels * bits + 7) / 8;
-    if !zlib_inflate(idat, height * (1 + stride), raw) { return 0, 0, false; }
+    // Adam7 uses the first seven grids. The last grid describes ordinary
+    // scanlines, so both layouts share filtering, palette and tRNS logic.
+    var grids: PngPass[8] = [
+        PngPass {0,0,8,8}, PngPass {4,0,8,8}, PngPass {0,4,4,8}, PngPass {2,0,4,4},
+        PngPass {0,2,2,4}, PngPass {1,0,2,2}, PngPass {0,1,1,2}, PngPass {0,0,1,1},
+    ];
+    let first = if interlaced { 0 } else { 7 };
+    let end = if interlaced { 7 } else { 8 };
+    var size: i64 = 0;
+    for i in first..end {
+        let grid = grids[i];
+        if grid.x >= width || grid.y >= height { continue; }
+        grids[i].width = (width-grid.x+grid.dx-1)/grid.dx;
+        grids[i].rows = (height-grid.y+grid.dy-1)/grid.dy;
+        grids[i].stride = (grids[i].width*channels*bits+7)/8;
+        size += grids[i].rows*(grids[i].stride+1);
+    }
+    if !zlib_inflate(idat,size,raw) { return 0,0,false; }
     let maximum: i64 = (1 << (bits as! u64)) - 1;
-
-    var prev: u8[>..] = [];
-    prev.resize(stride, 0);
-    var cur: u8[>..] = [];
-    cur.resize(stride, 0);
-
+    rgba_out.resize(width*height*4,0);
     var rpos: i64 = 0;
-    for _ in height {
-        let flt = raw[rpos]; rpos += 1;
-        if flt > 4 { return 0, 0, false; }
-        for i in stride {
-            let x = raw[rpos + i] as i64;
-            let a = if i >= bpp { cur[i - bpp] as i64 } else { 0 };
-            let b = prev[i] as i64;
-            let c = if i >= bpp { prev[i - bpp] as i64 } else { 0 };
-            var v = x;
-            if flt == 1 { v = (x + a) & 0xff; }
-            else if flt == 2 { v = (x + b) & 0xff; }
-            else if flt == 3 { v = (x + ((a + b) >> 1)) & 0xff; }
-            else if flt == 4 { v = (x + paeth(a, b, c)) & 0xff; }
-            cur[i] = v as! u8;
-        }
-        rpos += stride;
-        if ctype == 6 && bits == 8 {
-            rgba_out.append(cur);
-        } else {
-            for x in width {
+    for pass in grids[first..end] {
+        for y in pass.rows {
+            rpos += 1;
+            if !png_predict(raw,rpos,pass.stride,y,bpp) { return 0,0,false; }
+            let cur = raw[rpos..rpos+pass.stride];
+            rpos += pass.stride;
+            let output_row = (pass.y+y*pass.dy)*width;
+            if ctype == 6 && bits == 8 && pass.dx == 1 {
+                copy_from(rgba_out[output_row*4..output_row*4+pass.stride],cur);
+                continue;
+            }
+            for x in pass.width {
+                let dest = (output_row+pass.x+x*pass.dx)*4;
                 let off = x * channels;
                 let r = png_sample(cur, off, bits);
                 if ctype == 3 {
                     if r * 3 + 3 > palette.len { return 0, 0, false; }
-                    rgba_out.append(palette[r*3..r*3+3]);
-                    rgba_out.push(if r < trans.len { trans[r] } else { 255 });
+                    for j in 3 { rgba_out[dest+j] = palette[r*3+j]; }
+                    rgba_out[dest+3] = if r < trans.len { trans[r] } else { 255 };
                     continue;
                 }
                 let g = if channels < 3 { r } else { png_sample(cur, off+1, bits) };
@@ -428,13 +459,12 @@ fn png_decode_rgba(bytes: const u8[:], rgba_out: u8[>..]&) -> i64, i64, bool {
                 else if ctype == 0 && trans.len == 2 && png_sample(trans,0,16) == r { a = 0; }
                 else if ctype == 2 && trans.len == 6 && png_sample(trans,0,16) == r &&
                         png_sample(trans,1,16) == g && png_sample(trans,2,16) == b { a = 0; }
-                rgba_out.push(((r*255 + maximum/2) / maximum) as! u8);
-                rgba_out.push(((g*255 + maximum/2) / maximum) as! u8);
-                rgba_out.push(((b*255 + maximum/2) / maximum) as! u8);
-                rgba_out.push(((a*255 + maximum/2) / maximum) as! u8);
+                rgba_out[dest+0] = ((r*255 + maximum/2) / maximum) as! u8;
+                rgba_out[dest+1] = ((g*255 + maximum/2) / maximum) as! u8;
+                rgba_out[dest+2] = ((b*255 + maximum/2) / maximum) as! u8;
+                rgba_out[dest+3] = ((a*255 + maximum/2) / maximum) as! u8;
             }
         }
-        for i in stride { prev[i] = cur[i]; }
     }
     return width, height, true;
 }

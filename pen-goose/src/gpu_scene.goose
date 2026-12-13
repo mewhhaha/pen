@@ -12,6 +12,7 @@ import render;
 import retained_scene;
 import gpu;
 import gpu_wire;
+import window_wire;
 import scene_data;
 import gpu_post;
 import gpu_effects;
@@ -360,6 +361,9 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.next_id = 1;
     g.target = 0;
     g.previous = 0;
+    g.mip_layout = 0;
+    g.mip_color = 0;
+    g.mip_data = 0;
     g.sprites = 0;
     g.sprite_layout = 0;
     g.sprite_groups.clear();
@@ -869,6 +873,13 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                width: i64, height: i64, pixels: u8[>..]&) -> bool {
+    if g.target == 0 {
+        send_word(WINDOW_GPU);
+        send_word(G_QUERY_FAMILIES);
+        var answer: u8[>..] = [];
+        if !read_exact(answer,4) { return false; }
+        g.texture_families = binary::u32le(answer,0);
+    }
     let ok = gpu_record(g,s,dir,assets,p,lay,retained,width,height) { commands =>
         g_chunk(commands,true);
     };

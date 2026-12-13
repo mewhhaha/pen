@@ -5,6 +5,7 @@ import os;
 import binary;
 import webgpu_abi;
 import gpu_wire;
+import texture_formats;
 import gpu_reader;
 import window_wire;
 
@@ -21,6 +22,7 @@ extern "libpen-gpu-callbacks.so" {
 extern "libwgpu_native.so" {
     fn wgpuCreateInstance(desc: u64) -> u64;
     fn wgpuInstanceRequestAdapter(ins: u64, opts: const WGPURequestAdapterOptions&, cb: WGPURequestAdapterCallbackInfo) -> WGPUFuture;
+    fn wgpuAdapterHasFeature(adapter: u64, feature: u32) -> u32;
     fn wgpuAdapterGetLimits(adapter: u64, limits: WGPULimits&) -> u32;
     fn wgpuAdapterRequestDevice(adapter: u64, desc: const WGPUDeviceDescriptor&, cb: WGPURequestDeviceCallbackInfo) -> WGPUFuture;
     fn wgpuDeviceGetQueue(device: u64) -> u64;
@@ -94,6 +96,7 @@ root struct GpuDevice {
     on_map: u64 = 0,
     instance: u64 = 0,
     adapter: u64 = 0,
+    texture_families: u32 = 0,
     device: u64 = 0,
     queue: u64 = 0,
     error: u64 = 0,
@@ -129,7 +132,20 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
 
     var limits = WGPULimits {};
     if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
+    let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
+                               WGPUFeatureName_TextureCompressionETC2];
+    var required: u32[3] = [0; 3];
+    var count: i64 = 0;
+    for feature,i in compression {
+        if wgpuAdapterHasFeature(d.adapter,feature) != 0 {
+            d.texture_families |= KTX_FAMILIES[i];
+            required[count] = feature;
+            count += 1;
+        }
+    }
     let desc = WGPUDeviceDescriptor {
+        requiredFeatureCount: count as u64,
+        requiredFeatures: gpu_address(required[0]),
         requiredLimits: gpu_address(limits),
         uncapturedErrorCallbackInfo: WGPUUncapturedErrorCallbackInfo { callback: error, userdata1: gpu_address(d.error) },
     };
@@ -719,6 +735,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if size == G_QUERY_FAMILIES { send_word(d.texture_families); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;

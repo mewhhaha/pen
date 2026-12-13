@@ -9,6 +9,8 @@ const G_TRIAL: u32 = 0x80000000;
 // Large uploads can span several length-prefixed chunks. Each ends on
 // an instruction boundary. Only the last one submits and reads the frame.
 const G_MORE: u32 = 0x40000000;
+// Reserved control exchange before preparing the first GPU frame.
+const G_QUERY_FAMILIES: u32 = 0x3fffffff;
 const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;
 const G_TEXTURE: u32 = 2;
@@ -52,6 +54,9 @@ const G_STENCIL: u32 = 44;
 const G_DEPTH24: u32 = 46;
 const G_DEPTH_STENCIL: u32 = 47;
 const G_DEPTH: u32 = 48;
+const G_BC7: u32 = 62;
+const G_ETC2: u32 = 68;
+const G_ASTC4: u32 = 74;
 const G_TEX_READ: u32 = 1;
 const G_TEX_UPLOAD: u32 = 2;
 const G_TEX_SAMPLE: u32 = 4;

@@ -88,5 +88,8 @@ if __name__ == "__main__":
             decal_fixture(marks, 4)
             compare(tmp, marks, "decals", "wait=2")
             sheets = tmp / "sheets"
-            oit_fixture(sheets, 4)
+            # At 50% the R8 revealage blend falls on a rounding boundary.
+            # Lavapipe resolves to 75 and SwiftShader to 74. Exercise an
+            # exactly comparable blend here and both half-alpha orders in check_oit.
+            oit_fixture(sheets, 4, opacity=0.75)
             compare(tmp, sheets, "weighted", "wait=2")

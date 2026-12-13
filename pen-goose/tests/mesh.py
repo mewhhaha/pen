@@ -465,7 +465,7 @@ def check_lighting_layers(tmp, run):
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
 
 
-def oit_fixture(game, samples):
+def oit_fixture(game, samples, *, opacity=0.5):
     prepare_mesh(game)
     assets = game / "assets"
     (assets / "catalog.json").write_text(json.dumps({
@@ -479,23 +479,23 @@ def oit_fixture(game, samples):
         }
     """
     for name, color, shader in [
-        ("red", [1, 0, 0, 0.5], """
+        ("red", [1, 0, 0, opacity], """
             // @fragment fn fragment(fake: Invalid) -> @location(0) vec4f {
             @fragment fn fragment(@builtin(position) pos: vec4<f32>, @builtin(front_facing) front: bool,)
               -> @location(0) vec4<f32> {
               return select(vec4f(0), draw[8], front && pos.w > 0.0);
             }
         """),
-        ("blue", [0, 0, 1, 0.5], """
+        ("blue", [0, 0, 1, opacity], """
             struct Pixel { @builtin(position) screen: vec4f }
             @fragment fn fragment(/* ignored: ) */ p: Pixel) -> @location(0) vec4f {
               return select(vec4f(0), draw[8], p.screen.w > 0.0);
             }
         """),
-        ("green", [0, 1, 0, 0.5], """
+        ("green", [0, 1, 0, opacity], """
             @fragment fn fragment() -> @location(0) vec4f { return draw[8]; }
         """),
-        ("fallback", [0, 1, 0, 0.5], """
+        ("fallback", [0, 1, 0, opacity], """
             struct Color { @location(0) result: vec4f }
             @fragment fn fragment() -> Color { return Color(draw[8]); }
         """),

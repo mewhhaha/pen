@@ -11,6 +11,9 @@ import text_util;
 import protocol;
 import guest;
 
+// Bundled goosew host import, provided by the pinned wtime-aot runtime.
+extern fn gs_os_realpath(path: const u8[:], out: u8[:]) -> i64 = "gs_os_realpath";
+
 const GENERATE: const u8[:] = "pen:plugin/codegen@0.4.0#generate";
 const MAX_PLUGIN_FILES: i64 = 4096;
 
@@ -316,6 +319,8 @@ root struct Compiler {
     entry: u8[>..] = [],
     cache: u8[>..] = [],
     grants: u8[>..] = [],
+    roots: StrSpan[>..] = [],
+    root_paths: u8[>..] = [],
     timeout: i64 = 0,
     session: u64 = 0,
 }
@@ -431,33 +436,7 @@ fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: con
     }
     if a.len == 0 { return plugin_error(str("unsupported import ",ns,".",name)); }
     let at = u32v(a[a.len-1]) as i64;
-    if ns == "pen:plugin/files@0.4.0" && tests_request.discovering {
-        return discovery_files(vm,m,name,a);
-    }
-    if ns == "pen:plugin/files@0.4.0" && name == "read" && a.len == 3 && at+12 <= vm.mem.len {
-        let p = u32v(a[0]) as i64;
-        let n = u32v(a[1]) as i64;
-        if p+n > vm.mem.len { return false; }
-        // Only this known input may cross the boundary. Never open a
-        // path supplied by the reactor with the CLI's broader grants.
-        if vm.mem[p..p+n] != compiler.entry[..] {
-            vm.mem[at] = 1;
-            return return_bytes(vm,m,at+4,"file outside the granted entry");
-        }
-        var data: u8[>..] = [];
-        if !read_file(compiler.entry,data) {
-            vm.mem[at] = 1;
-            return return_bytes(vm,m,at+4,"cannot read compiler entry");
-        }
-        vm.mem[at] = 0;
-        return return_bytes(vm,m,at+4,data);
-    }
-    // Canonicalization is optional for plugins that can work with an
-    // unresolved path. Do not claim a filesystem identity we cannot verify.
-    if ns == "pen:plugin/files@0.4.0" && name == "canonical" && a.len == 3 && at+12 <= vm.mem.len {
-        vm.mem[at] = 1;
-        return return_bytes(vm,m,at+4,"canonical paths unavailable");
-    }
+    if ns == "pen:plugin/files@0.4.0" { return plugin_files(vm,m,name,a); }
     if ns != "pen:plugin/process@0.4.0" { return plugin_error(str("unsupported import ",ns,".",name)); }
     if name == "cache-directory" && a.len == 1 {
         return return_bytes(vm,m,at,compiler.cache);
@@ -562,28 +541,10 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     compiler.enabled = true;
     compiler.timeout = timeout;
     compiler.grants.append(grants);
-    if dir[0] == '/' { compiler.root_dir.append(dir); }
-    else {
-        var cwd: u8[>..] = [];
-        if !env("PWD",cwd) || cwd.len == 0 || cwd[0] != '/' { return plugin_error("use an absolute --project path"); }
-        path_join(cwd,dir,compiler.root_dir);
+    if !resolve_plugin_path(dir,compiler.root_dir) || !is_dir(compiler.root_dir) {
+        return plugin_error("cannot resolve checkout directory");
     }
-    // Discovery receives absolute paths. Strip redundant separators and dot
-    // segments before comparing paths returned by the language plugin.
-    var clean: u8[>..] = [];
-    var start: i64 = 1;
-    for i in compiler.root_dir.len+1 {
-        if i < start || (i < compiler.root_dir.len && compiler.root_dir[i] != '/') { continue; }
-        let segment = compiler.root_dir[start..i];
-        if segment.len > 0 && segment != "." {
-            clean.push('/');
-            clean.append(segment);
-        }
-        start = i+1;
-    }
-    compiler.root_dir.clear();
-    if clean.len == 0 { clean.push('/'); }
-    compiler.root_dir.append(clean);
+    if !configure_read_roots() { return false; }
     path_join(compiler.root_dir,entry,compiler.entry);
     path_join(compiler.root_dir,".pen/cache",compiler.cache);
     if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
@@ -660,7 +621,6 @@ fn close_compiler(vm: WasmVm&, m: const WasmModule&, rep: u64) -> bool {
 const FIND_TESTS: const u8[:] = "pen:plugin/tests@0.4.0#find";
 root struct TestRequest {
     enabled: bool = false,
-    discovering: bool = false,
     names: u8[>..] = [],
     paths: StrSpan[>..] = [],
     filter: u8[>..] = [],
@@ -706,17 +666,81 @@ fn hook_allocator(m: const WasmModule&, idx: i64) -> bool {
            m.funcs[idx].param_slots == 4 && m.funcs[idx].res_slots == 1;
 }
 
-// Discovery gets read-only checkout access. Only the configured entry is
-// readable through this interface once discovery has finished.
-fn discovery_files(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[:]) -> bool {
+// The bundled host rejects ".." components. Resolve the existing directory
+// before each parent step, so a failed lookup never becomes an implicit grant.
+fn resolve_plugin_path(input: const u8[:], path: u8[>..]&) -> bool {
+    if input.len == 0 || input.len >= 4096 || contains(input,0) { return false; }
+    var buf: u8[4096] = [0;4096];
+    var pending: u8[>..] = [];
+    if input[0] == '/' { pending.push('/'); } else { pending.push('.'); }
+    var first: i64 = 0;
+    for i in input.len+1 {
+        if i < input.len && input[i] != '/' { continue; }
+        let part = input[first..i];
+        first = i+1;
+        if part.len == 0 || part == "." { continue; }
+        if part == ".." {
+            let n = gs_os_realpath(pending,buf[..]);
+            if n <= 0 || n >= buf.len || !is_dir(buf[..n]) { return false; }
+            pending.clear();
+            pending.append(path_dir(buf[..n]));
+        } else {
+            if pending[pending.len-1] != '/' { pending.push('/'); }
+            pending.append(part);
+        }
+    }
+    let n = gs_os_realpath(pending,buf[..]);
+    if n <= 0 || n >= buf.len || buf[0] != '/' { return false; }
+    path.append(buf[..n]);
+    return true;
+}
+
+fn configure_read_roots() -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, _ = json::parse(compiler.grants,nodes,decoded);
+    let read = json::member(root,"read");
+    if !read { return true; }
+    if !json_is_arr(read) { return plugin_error("plugin read must be an array of paths"); }
+    var cur .= read.first;
+    while cur {
+        let name,ok = json::as_string(cur);
+        if !ok || name.len == 0 || contains(name,0) { return plugin_error("invalid plugin read root"); }
+        var full: u8[>..] = [];
+        if name[0] == '/' { full.append(name); } else { path_join(compiler.root_dir,name,full); }
+        let start = compiler.root_paths.len;
+        if resolve_plugin_path(full,compiler.root_paths) {
+            compiler.roots.push(StrSpan { start,compiler.root_paths.len-start });
+        }
+        cur .= cur.next;
+    }
+    return true;
+}
+
+fn within_root(path: const u8[:], root: const u8[:]) -> bool {
+    return path == root || (starts_with(path,root) && (root == "/" || path[root.len] == '/'));
+}
+
+fn readable_path(input: const u8[:], path: u8[>..]&) -> bool {
+    if input.len == 0 || input[0] != '/' || !resolve_plugin_path(input,path) { return false; }
+    if within_root(path,compiler.root_dir) { return true; }
+    for span in compiler.roots {
+        if within_root(path,compiler.root_paths[span.start..span.start+span.len]) { return true; }
+    }
+    return false;
+}
+
+fn plugin_files(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[:]) -> bool {
     if a.len < 2 { return false; }
     let p = u32v(a[0]) as i64;
     let n = u32v(a[1]) as i64;
     if p+n > vm.mem.len { return false; }
-    let path = str(vm.mem[p..p+n]);
-    let allowed = under_checkout(path);
+    let requested = vm.mem[p..p+n];
+    let entry = requested == compiler.entry[..];
+    var path: u8[>..] = [];
+    let allowed = readable_path(requested,path);
     if a.len == 2 && (name == "is-file" || name == "exists") {
-        let found = allowed && (file_exists(path) || (name == "exists" && is_dir(path)));
+        let found = allowed && (name == "exists" || file_exists(path));
         vm_push(vm,if found { 1 } else { 0 });
         return true;
     }
@@ -724,6 +748,10 @@ fn discovery_files(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: cons
     let at = u32v(a[2]) as i64;
     if at+12 > vm.mem.len { return false; }
     var data: u8[>..] = [];
+    if allowed && name == "canonical" {
+        vm.mem[at] = 0;
+        return return_bytes(vm,m,at+4,path);
+    }
     if allowed && name == "read" && read_file(path,data) {
         vm.mem[at] = 0;
         return return_bytes(vm,m,at+4,data);
@@ -732,7 +760,7 @@ fn discovery_files(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: cons
         return return_names(vm,m,at,data);
     }
     vm.mem[at] = 1;
-    return return_bytes(vm,m,at+4,"cannot read test path in checkout");
+    return return_bytes(vm,m,at+4,if entry { "cannot read compiler entry" } else { "path unavailable under plugin read grants" });
 }
 
 struct TestOverlay { path: StrSpan, contents: StrSpan, present: bool }
@@ -838,9 +866,7 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
         args.push(1);
         if !plugin_string(vm,m,tests_request.filter,args) { return false; }
     }
-    tests_request.discovering = true;
     let result = plugin_call(vm,m,FIND_TESTS,args,1);
-    tests_request.discovering = false;
     if result < 0 { return false; }
     let valid = read_test_plan(vm.mem,result,plan);
     if !plugin_post(vm,m,FIND_TESTS,result) || !valid { return plugin_error("invalid test discovery result"); }

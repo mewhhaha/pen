@@ -130,6 +130,29 @@ def check_compiler(pen, tmp, game):
     assert result.returncode == 0 and result.stdout.startswith("frames=1 "), result
     print("[PASS] project compilation before launch and packaging, stale bundle and failed builds")
 
+    # A compiler that imports the first file of a directory by sorted name.
+    # The adjacent library with the same prefix must stay outside the grant.
+    local = project / "local"
+    library = Path(tmp) / "shared library"
+    neighbor = Path(tmp) / "shared library extra"
+    for folder in (local, library, neighbor):
+        folder.mkdir()
+        (folder / "z.bin").write_bytes(b"not Wasm")
+        (folder / "a.bin").write_bytes(expected)
+    source.write_bytes(bytes(local))
+    invoke()
+    source.write_bytes(bytes(project / ".." / library.name))
+    invoke(failure="path unavailable")
+    config["plugins"]["sample"]["read"] = ["../shared library"]
+    manifest.write_text(json.dumps(config))
+    invoke()
+    assert output.read_bytes() == expected
+    source.write_bytes(bytes(neighbor))
+    invoke(failure="path unavailable")
+    source.write_bytes(bytes(library / ".." / neighbor.name))
+    invoke(failure="path unavailable")
+    print("[PASS] compiler imports, canonical checkout and explicit library read roots")
+
     modes = [()]
     if Path(pen).resolve().with_name("test-aot").is_file():
         modes.append(("--aot",))

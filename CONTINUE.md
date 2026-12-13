@@ -494,3 +494,10 @@ passed 35 checks including stale bundles and failed builds. The same
 150 frame pairs and final snapshots matched Rust. Player `59f378e2` and
 web module `0f6eaf73` passed Xvfb and Chromium. Use `run --project DIR`
 to compile before play or `run --game DIR` for an existing build.
+
+Plugin file grants. CLI
+`77cbc0aebbf5e5d4f25ed2437b0e63b4809e96a96b023e17d0e078db8082ca3d`
+passed the compiler and library import checks. Plugin `3e7dc1f0` with
+squidc-goose `b387c16b9ac0bf6887eded660dbbe7dcf740bdccecbf55dcec571eb477b2231e`
+rebuilt Wchair as `4bf3d562` and ran two frames. Gdev's hud_storage and
+rejected/actor_and_home_ids passed via AOT.

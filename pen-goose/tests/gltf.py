@@ -229,3 +229,56 @@ def check_scene_import(tmp, glb, pen, reference):
     assert sorted(reordered) == sorted(triangles)
     assert sum(abs(a[0]-b[0]) == 1 for a, b in zip(reordered, reordered[1:])) >= 40
     print("[PASS] vertex cache ordering and winding across disconnected strips")
+
+    # A mirrored UV seam splits both common vertices. Skin weights and
+    # morph offsets must still refer to the same corners after the split.
+    position = add("VEC3", 5126, "3f", [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)])
+    model["accessors"][position].update(min=[0, 0, 0], max=[1, 1, 0])
+    model["nodes"][0]["skin"] = 0
+    model["skins"] = [dict(joints=[2, 1], inverseBindMatrices=binds)]
+    material["normalTexture"] = dict(index=0)
+    uv = add("VEC2", 5126, "2f", [(0, 0), (1, 0), (0, 1), (0, 0)])
+    joints = add("VEC4", 5121, "4B", [(0, 1, 0, 0)] * 4)
+    weights = add("VEC4", 5126, "4f", [(0, 1, 0, 0), (1, 0, 0, 0), (0.25, 0.75, 0, 0), (1, 0, 0, 0)])
+    colors = add("VEC3", 5126, "3f", [(0, 0, 1), (0, 1, 0), (1, 0, 0), (1, 1, 1)])
+    faces = add("SCALAR", 5123, "H", [(n,) for n in [0, 1, 2, 1, 3, 2]])
+    primitive.update(attributes=dict(POSITION=position, TEXCOORD_0=uv, TEXCOORD_1=uv, COLOR_0=colors,
+                                     JOINTS_0=joints, WEIGHTS_0=weights),
+                     indices=faces, targets=[dict(POSITION=position)])
+
+    def refresh():
+        model["buffers"][2].update(byteLength=len(data), uri="data:application/octet-stream;base64," +
+                                   base64.b64encode(data).decode())
+
+    refresh()
+    mesh = rig()
+    assert mesh["indices"] == [0, 1, 2, 4, 3, 5]
+    assert mesh["tangents"][3::4] == [-1, -1, -1, 1, 1, 1]
+    for key, width in [("positions", 3), ("normals", 3), ("uvs", 2), ("uvs1", 2),
+                       ("colors", 4), ("joints", 4), ("weights", 4)]:
+        assert mesh[key][4*width:] == mesh[key][width:3*width], key
+    assert mesh["morphs"][0]["positions"] == mesh["positions"]
+    print("[PASS] mirrored tangent seams preserve skin, morph, UV and color attributes")
+
+    # A sparse morph needs no dense backing store. Reuse those overrides
+    # on a dense attribute too, then reject an out-of-range sparse index.
+    at = add("SCALAR", 5121, "B", [(1,), (2,)])
+    values = add("VEC3", 5126, "3f", [(0, 0, 1), (0, 0, -1)])
+    sparse = dict(count=2,
+                  indices=dict(componentType=5121, bufferView=model["accessors"][at]["bufferView"]),
+                  values=dict(bufferView=model["accessors"][values]["bufferView"]))
+    morph = dict(count=4, type="VEC3", componentType=5126, sparse=sparse)
+    primitive["targets"] = [dict(POSITION=len(model["accessors"]))]
+    model["accessors"].append(morph)
+    refresh()
+    mesh = rig()
+    assert mesh["morphs"][0]["positions"][2::3] == [0, 1, -1, 0, 1, -1]
+    morph.update(bufferView=model["accessors"][position]["bufferView"])
+    mesh = rig()
+    assert mesh["morphs"][0]["positions"][9:12] == [1, 1, 0]
+    offset = model["bufferViews"][sparse["indices"]["bufferView"]]["byteOffset"]
+    for invalid in [1, 4]:
+        data[offset+1] = invalid
+        refresh()
+        invoke(output="animated", success=False)
+    print("[PASS] sparse glTF overrides on zero and dense bases, invalid sparse indices rejected")

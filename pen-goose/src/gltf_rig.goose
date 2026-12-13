@@ -81,7 +81,7 @@ fn gl_animations(root: json::Node&, b: const GlBuffers&, s: GlImport&) -> bool {
 }
 
 fn gl_bindings(b: const GlBuffers&, joint: GlAccessor, weight: GlAccessor, vertices: i64, size: i64,
-               skinned: bool, out: u8[>..]&) -> bool {
+               skinned: bool, copies: const i64[:], out: u8[>..]&) -> bool {
     if skinned && (joint.count != vertices || weight.count != vertices ||
        joint.channels != 4 || weight.channels != 4 || joint.normalized ||
        (joint.kind != 5121 && joint.kind != 5123) ||
@@ -90,7 +90,8 @@ fn gl_bindings(b: const GlBuffers&, joint: GlAccessor, weight: GlAccessor, verti
     }
     out.append(",\"joints\":[");
     var weights: f32[>..] = [];
-    for i in vertices {
+    for vtx in vertices+copies.len {
+        let i = if vtx < vertices { vtx } else { copies[vtx-vertices] };
         var ids: i64[4] = [0;4];
         var w: f32[4] = [0.0;4];
         var total: f32 = 0.0;
@@ -109,7 +110,7 @@ fn gl_bindings(b: const GlBuffers&, joint: GlAccessor, weight: GlAccessor, verti
         }
         for c in 4 {
             if ids[c] >= size { return false; }
-            if i+c > 0 { out.push(','); }
+            if vtx+c > 0 { out.push(','); }
             format(out,ids[c]);
         }
         weights.append(w);
@@ -118,11 +119,10 @@ fn gl_bindings(b: const GlBuffers&, joint: GlAccessor, weight: GlAccessor, verti
     return true;
 }
 
-fn gl_rig(root: json::Node&, b: const GlBuffers&, s: const GlImport&, id: i64, attrs: json::Node&,
-          vertices: i64, targets: i64, out: u8[>..]&) -> i64 {
+fn gl_rig(root: json::Node&, b: const GlBuffers&, s: const GlImport&, id: i64, skinned: bool,
+          targets: i64, out: u8[>..]&) -> i64 {
     let node = gl_at(root,"nodes",id);
     let skin_id = gl_int(node,"skin");
-    let skinned = skin_id >= 0 && gl_int(attrs,"JOINTS_0") >= 0;
     var morph = false;
     for ch in s.channels {
         if ch.target == id && ch.morphs > 0 {
@@ -133,8 +133,7 @@ fn gl_rig(root: json::Node&, b: const GlBuffers&, s: const GlImport&, id: i64, a
     if !skinned && !morph { return 0; }
     let skin = gl_at(root,"skins",skin_id);
     let size = if skinned { gl_count(skin,"joints") } else { 1 };
-    if size == 0 || !gl_bindings(b,gl_accessor(root,b,gl_int(attrs,"JOINTS_0")),
-       gl_accessor(root,b,gl_int(attrs,"WEIGHTS_0")),vertices,size,skinned,out) { return -1; }
+    if size == 0 { return -1; }
 
     // Mark all joint ancestors. A reverse pass works because scene order is
     // parent first. The forward pass then gives each node its rig-local ID.

@@ -336,7 +336,7 @@ Use `pen gltf model.glb --out src/assets` to import the default scene's triangle
 - `pen import-scene room.gltf --out src/assets --scale 2` also exports a neutral scene hierarchy and a re-import preset. Use `--scene FILE` to override the scene path. The scale changes root node transforms. Use suffixes `-col`, `-convcol`, `-colonly` and `_LOD0`, `_LOD1` for collision and detail groups.
 - `pen gltf crowd.glb --vat 30` samples the skinned mesh's clips at 30 frames per second. It emits a VAT1 texture in GTEX, a material and a default shader. Use `--vat-shader KEY` to choose an asset key. Existing shader files are preserved.
 - Repeating the command leaves identical files untouched and removes obsolete generated assets listed in the previous import manifest. Invalid input is rejected before publication. Files are replaced individually.
-- Sparse accessors and automatic tangent generation are still outstanding. Supply tangent vectors for normal-mapped and anisotropic surfaces.
+- Normal and anisotropy maps use authored tangents when present. Otherwise the importer derives tangent frames from UV0 and splits vertices at seams. It duplicates all vertex channels, including sparse morph targets, across each split.
 
 
 The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.

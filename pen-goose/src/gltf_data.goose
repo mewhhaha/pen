@@ -167,12 +167,13 @@ fn gl_view(root: json::Node&, b: const GlBuffers&, index: i64) -> StrSpan, i64 {
 struct GlAccessor {
     start: i64 = 0, step: i64 = 0, width: i64 = 0, count: i64 = 0,
     channels: i64 = 0, kind: i64 = 0, normalized: bool = false,
+    sparse_count: i64 = 0, indices: i64 = 0, index_width: i64 = 0, values: i64 = 0,
 }
 
 fn gl_accessor(root: json::Node&, buffers: const GlBuffers&, index: i64) -> GlAccessor {
     let bad = GlAccessor {};
     let acc = gl_at(root,"accessors",index);
-    if !acc || json::member(acc,"sparse") { return bad; }
+    if !acc { return bad; }
     let view,stride = gl_view(root,buffers,gl_int(acc,"bufferView"));
     let kind = gl_int(acc,"componentType");
     let size = gl_text(acc,"type");
@@ -185,13 +186,63 @@ fn gl_accessor(root: json::Node&, buffers: const GlBuffers&, index: i64) -> GlAc
     let offset = gl_int(acc,"byteOffset",0);
     let count = gl_int(acc,"count");
     let norm,_ = json::as_bool(json::member(acc,"normalized"));
-    if step < bytes || offset < 0 || offset > view.len-bytes || count <= 0 ||
-       count-1 > (view.len-offset-bytes)/step { return bad; }
-    return GlAccessor { view.start+offset,step,width,count,channels,kind,norm };
+    if step < bytes || offset < 0 || count <= 0 { return bad; }
+    var a = GlAccessor {start: -1,step: step,width: width,count: count,channels: channels,kind: kind,normalized: norm};
+    let sparse = json::member(acc,"sparse");
+    if json::member(acc,"bufferView") {
+        if offset > view.len-bytes || count-1 > (view.len-offset-bytes)/step { return bad; }
+        a.start = view.start+offset;
+    } else if !sparse || offset != 0 || count > 67108864/channels { return bad; }
+    if !sparse { return a; }
+
+    // Validate the full patch before reading any lanes. Both sparse views
+    // are tightly packed, independently of the optional base stride.
+    let indices = json::member(sparse,"indices");
+    let values = json::member(sparse,"values");
+    let id_view,id_stride = gl_view(root,buffers,gl_int(indices,"bufferView"));
+    let data_view,data_stride = gl_view(root,buffers,gl_int(values,"bufferView"));
+    let id_base = gl_int(indices,"byteOffset",0);
+    let data_base = gl_int(values,"byteOffset",0);
+    let n = gl_int(sparse,"count");
+    let code = gl_int(indices,"componentType");
+    if code != 5121 && code != 5123 && code != 5125 { return bad; }
+    let size_id = if code == 5121 { 1 } else if code == 5123 { 2 } else { 4 };
+    if id_stride != 0 || data_stride != 0 || n <= 0 || n > count ||
+       id_base < 0 || id_base > id_view.len || n > (id_view.len-id_base)/size_id ||
+       data_base < 0 || data_base > data_view.len || n > (data_view.len-data_base)/bytes { return bad; }
+    a.sparse_count = n;
+    a.indices = id_view.start+id_base;
+    a.index_width = size_id;
+    a.values = data_view.start+data_base;
+    var last: i64 = -1;
+    for i in n {
+        let id = gl_sparse_id(buffers,a,i);
+        if id <= last || id >= count { return bad; }
+        last = id;
+    }
+    return a;
 }
 
-fn gl_lane(b: const GlBuffers&, a: GlAccessor, i: i64, c: i64) -> f64 {
-    let at = a.start+a.step*i+c*a.width;
+fn gl_sparse_id(b: const GlBuffers&, a: const GlAccessor&, slot: i64) -> i64 {
+    let at = a.indices+slot*a.index_width;
+    if a.index_width == 1 { return b.data[at] as i64; }
+    if a.index_width == 2 { return binary::u16le(b.data,at) as i64; }
+    return binary::u32le(b.data,at) as i64;
+}
+
+fn gl_lane(b: const GlBuffers&, a: const GlAccessor&, i: i64, c: i64) -> f64 {
+    var at = a.start+a.step*i+c*a.width;
+    if a.sparse_count > 0 {
+        var lo: i64 = 0;
+        var hi = a.sparse_count;
+        while lo < hi {
+            let mid = (lo+hi)/2;
+            if gl_sparse_id(b,a,mid) < i { lo = mid+1; }
+            else { hi = mid; }
+        }
+        if lo < a.sparse_count && gl_sparse_id(b,a,lo) == i { at = a.values+(lo*a.channels+c)*a.width; }
+        else if a.start < 0 { return 0.0; }
+    }
     if a.kind == 5126 { return binary::f32_of_bits(binary::u32le(b.data,at)) as f64; }
     if a.kind == 5125 { return binary::u32le(b.data,at) as f64; }
     let v = if a.width == 1 { b.data[at] as i64 } else { binary::u16le(b.data,at) as i64 };

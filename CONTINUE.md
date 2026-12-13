@@ -918,5 +918,8 @@ Scene import. CLI
 matched all 35 JSON files from seven Gdev/Wchair meshes converted to
 glTF (23,398 triangles) and decoded VAT pixels on two rigs. Checked
 scene re-import, invalid input, skin, morph, materials and instances.
-Supplying a normal map without tangents still differs on all seven
-meshes. Two require seam splits. Sparse accessors remain open.
+CLI
+`5d0cd6545c3a400630b77fc3cbb2e53e61a283b7fb22b9e359f58378d17bb950`
+also matched all 35 JSON files with normal maps and all 35 without.
+Checked skin, morph and color replication across tangent seams,
+sparse accessor overrides and rejection of duplicate indices.

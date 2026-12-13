@@ -7,6 +7,7 @@ import math_ext;
 import animation;
 import gltf_data;
 import gltf_assets;
+import gltf_tangents;
 import gltf_mesh;
 import protocol;
 

@@ -6,20 +6,12 @@ import animation;
 import json;
 import gltf_assets;
 import gltf_cache;
+import gltf_tangents;
 import gltf_vat;
 import gltf_rig;
 import gltf_data;
 import math_ext;
 import protocol;
-
-fn gl_vertex(data: const f32[:], at: i64) -> Vec3 { return v3(data[at],data[at+1],data[at+2]); }
-
-fn gl_vector(data: f32[:], at: i64, v: Vec3) -> bool {
-    data[at] = v.x as! f32;
-    data[at+1] = v.y as! f32;
-    data[at+2] = v.z as! f32;
-    return is_finite_f32(data[at]) && is_finite_f32(data[at+1]) && is_finite_f32(data[at+2]);
-}
 
 fn gl_attribute(root: json::Node&, b: const GlBuffers&, attrs: json::Node&, key: const u8[:],
                 channels: i64, count: i64, out: f32[>..]&) -> bool {
@@ -80,7 +72,7 @@ fn gl_mirrored(m: const Mat4&) -> bool {
 }
 
 fn gl_targets(root: json::Node&, b: const GlBuffers&, prim: json::Node&, count: i64, world: const Mat4&,
-              normal: const Mat4&, out: u8[>..]&) -> bool {
+              normal: const Mat4&, copies: const i64[:], out: u8[>..]&) -> bool {
     let targets = gl_count(prim,"targets");
     if targets == 0 { return true; }
     out.append(",\"morphs\":[");
@@ -102,6 +94,8 @@ fn gl_targets(root: json::Node&, b: const GlBuffers&, prim: json::Node&, count: 
             }
         }
         if i > 0 { out.push(','); }
+        gl_duplicate(p,3,copies);
+        gl_duplicate(n,3,copies);
         out.append("{\"positions\":"); gl_numbers(out,p);
         if any { out.append(",\"normals\":"); gl_numbers(out,n); }
         out.push('}');
@@ -134,11 +128,14 @@ fn gl_mesh(root: json::Node&, b: const GlBuffers&, s: GlImport&, placed: GlPlace
         return false;
     }
     if normals.len == 0 && !gl_smooth(positions,indices,normals) { return false; }
-    if uvs.len == 0 { uvs.resize(2*count,0.0); }
+    let textured = uvs.len > 0;
+    if !textured { uvs.resize(2*count,0.0); }
     var rig: u8[>..] = [];
-    let joints = gl_rig(root,b,s,placed.index,attrs,count,gl_count(prim,"targets"),rig);
+    let node = gl_at(root,"nodes",placed.index);
+    let skinned = gl_int(node,"skin") >= 0 && gl_int(attrs,"JOINTS_0") >= 0;
+    let joints = gl_rig(root,b,s,placed.index,skinned,gl_count(prim,"targets"),rig);
     if joints < 0 { return false; }
-    let ext = json::member(gl_at(root,"nodes",placed.index),"extensions");
+    let ext = json::member(node,"extensions");
     let instances = json::member(json::member(ext,"EXT_mesh_gpu_instancing"),"attributes");
     let world = if joints > 0 || instances { mat4_identity() } else { placed.world };
     let normal = mat4_normal(world);
@@ -169,7 +166,19 @@ fn gl_mesh(root: json::Node&, b: const GlBuffers&, s: GlImport&, placed: GlPlace
             indices[i*3+1] = tmp;
         }
     }
-    gl_cache_order(indices,count);
+    var copies: i64[>..] = [];
+    let surface = gl_at(root,"materials",gl_int(prim,"material"));
+    let anisotropy = json::member(json::member(surface,"extensions"),"KHR_materials_anisotropy");
+    if textured && tangents.len == 0 && (json::member(surface,"normalTexture") ||
+       gl_float(anisotropy,"anisotropyStrength") != 0.0) {
+        gl_tangents(positions,normals,uvs,indices,tangents,copies);
+        gl_duplicate(positions,3,copies);
+        gl_duplicate(normals,3,copies);
+        gl_duplicate(uvs,2,copies);
+        gl_duplicate(uvs1,2,copies);
+        gl_duplicate(colors,4,copies);
+    }
+    gl_cache_order(indices,count+copies.len);
     var out: u8[>..] = [];
     out.append("{\"positions\":"); gl_numbers(out,positions);
     out.append(",\"normals\":"); gl_numbers(out,normals);
@@ -185,8 +194,10 @@ fn gl_mesh(root: json::Node&, b: const GlBuffers&, s: GlImport&, placed: GlPlace
     if tangents.len > 0 { out.append(",\"tangents\":"); gl_numbers(out,tangents); }
     let start = s.instances.len;
     if instances && !gl_instances(root,b,instances,placed.world,positions,s.instances,out,joints == 0) { return false; }
+    if joints > 0 && !gl_bindings(b,gl_accessor(root,b,gl_int(attrs,"JOINTS_0")),
+       gl_accessor(root,b,gl_int(attrs,"WEIGHTS_0")),count,joints,skinned,copies,out) { return false; }
     out.append(rig);
-    if !gl_targets(root,b,prim,count,world,normal,out) { return false; }
+    if !gl_targets(root,b,prim,count,world,normal,copies,out) { return false; }
     out.append("}\n");
     let material = gl_material(root,b,s,gl_int(prim,"material"));
     if material < 0 { return false; }

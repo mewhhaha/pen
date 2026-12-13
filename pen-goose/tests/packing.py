@@ -39,7 +39,7 @@ def check_packing(tmp, run, pen):
         f.write('\n//#include "parts/color.wgsl"\n/*\n#include "unused.wgsl"\n*/\n')
     (assets / "unused.wgsl").write_text("unreachable")
     # Use a valid Wasm custom section to name a file outside the JSON graph.
-    (assets / "extra.png").write_bytes(b"literal")
+    (assets / "extra.png").write_bytes((assets / "orm.png").read_bytes())
     with (game / "game.wasm").open("ab") as f:
         f.write(b"\x00\x0a\x09extra.png")
     dest = tmp / "shipped"

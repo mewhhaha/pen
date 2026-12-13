@@ -184,6 +184,7 @@ fn locale_count(tag: const u8[:], count: f64, text: u8[>..]&) -> i64 {
 struct LocaleEntry {
     key: StrSpan,
     translated: bool,
+    plural: bool = false,
     forms: StrSpan[6],
 }
 
@@ -213,6 +214,7 @@ fn read_message(pool: u8[>..]&, entries: LocaleEntry[>..]&, first: i64,
         item.forms[PLURAL_CATEGORY_OTHER] = store_text(pool,plain);
     } else {
         if !allow_forms || !json_is_obj(node) { return false; }
+        item.plural = true;
         let names: const u8[:][6] = ["zero","one","two","few","many","other"];
         var form = node.first;
         while form {

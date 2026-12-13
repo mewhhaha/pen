@@ -751,3 +751,11 @@ passed software and WebGPU image checks and the Chromium mesh comparison.
 At 640×480 the Wchair and Gdev gameplay recordings matched, with mean
 RGB errors of 0.28231 and 0.16546 out of 255. Linux negotiated BC7.
 ASTC and ETC2 still need a device that exposes them.
+
+Asset checks. CLI
+`b0ae4f5987f69780391a149eaaea06e3e895eb14ef1e84550b2233bfa4dc101d`
+passed 57 standalone checks, Xvfb, headless Chromium and 130 recorded
+frame comparisons in each guest mode. Offline and WebGPU checks both
+matched all 12 Rust severity/category/key findings on a broken checkout
+and accepted the 656 Gdev and 363 Wchair files. Full WGSL module
+validation requires `check --gpu`. Offline validation is structural.

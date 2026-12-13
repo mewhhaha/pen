@@ -10,6 +10,7 @@ const G_TRIAL: u32 = 0x80000000;
 // an instruction boundary. Only the last one submits and reads the frame.
 const G_MORE: u32 = 0x40000000;
 // Reserved control exchange before preparing the first GPU frame.
+const G_CHECK_SHADER: u32 = 0x3ffffffe;
 const G_QUERY_FAMILIES: u32 = 0x3fffffff;
 const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;

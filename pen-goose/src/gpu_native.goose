@@ -735,6 +735,18 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if size == G_CHECK_SHADER {
+        if !read_exact(input,4) { return false; }
+        let length = binary::u32le(input,0) as i64;
+        if length > 0x3fffffff || !read_until_size(input,length+4) { return false; }
+        var reader = GpuReader {bytes: input};
+        let module = gpu_make_shader(d,reader);
+        let valid = module != 0 && d.error == 0;
+        if module != 0 { wgpuShaderModuleRelease(module); }
+        d.error = 0;
+        send_word(if valid { 1 } else { 0 });
+        return true;
+    }
     if size == G_QUERY_FAMILIES { send_word(d.texture_families); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });

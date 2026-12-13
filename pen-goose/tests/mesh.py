@@ -123,10 +123,12 @@ def prepare_mesh(game):
     }))
     (assets / "mesh.material.json").write_text(json.dumps({
         "shader": "mesh.wgsl", "ormTexture": "orm.png",
+        "color": [1, 1, 1, 1], "lighting": "lit",
         "surface": {"clearcoatRoughnessTexture": "rough.png"},
     }))
     (assets / "filter.material.json").write_text(json.dumps({
         "shader": "filter.wgsl", "scene_filter": True,
+        "color": [1, 1, 1, 1], "lighting": "unlit",
     }))
     for name, value in (("orm", 100), ("rough", 181)):
         (assets / f"{name}.png").write_bytes(png(1, 1, 8, 6, bytes([0, 30, value, 50, 255])))

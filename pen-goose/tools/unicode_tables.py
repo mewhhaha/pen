@@ -43,4 +43,18 @@ lines += ["// Letter, isolated, final, initial and medial forms.",
 for base, row in sorted(forms.items()):
     lines.append("    " + ", ".join(hex(n) if n else "0" for n in [base, *row]) + ",")
 lines += ["];", ""]
+# Inclusive starts and exclusive ends for non-ASCII placeholder letters
+# and numbers. An odd insertion index denotes a code point in the set.
+ranges = []
+inside = False
+for cp in range(128, 0x110000):
+    if chr(cp).isalnum() != inside:
+        ranges.append(cp)
+        inside = not inside
+lines += ["// Non-ASCII letters and numbers in placeholder names.",
+          f"const PLACEHOLDER_RANGES: i64[{len(ranges)}] = ["]
+for start in range(0, len(ranges), 10):
+    lines.append("    " + ", ".join(hex(n) for n in ranges[start:start+10]) + ",")
+lines += ["];", ""]
+
 Path(__file__).resolve().parents[1].joinpath("src/unicode_data.goose").write_text("\n".join(lines))

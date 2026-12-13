@@ -154,6 +154,7 @@ fn load_wgsl(dir: const u8[:], key: const u8[:], out: u8[>..]&) -> bool {
 // Scan declarations rather than matching substrings in names or comments.
 // A stage annotation can be separated from fn by other WGSL attributes.
 struct VertexStages {
+    sprite: bool = false,
     skinned: bool = false,
     instanced: bool = false,
     persistent: bool = false,
@@ -194,6 +195,17 @@ fn vertex_stages(code: const u8[:]) -> VertexStages {
         if annotated && word == "vertex" { vertex = true; }
         else if vertex && word == "fn" { declaration = true; }
         else if declaration {
+            if word == "vertex" {
+                let next = trim_start(code[i..]);
+                if starts_with(next,"(") {
+                    let args,_,end = split_once(next[1..],')');
+                    stages.sprite = end;
+                    for param in split(args,',') {
+                        let value = trim(param);
+                        if value.len != 0 && !starts_with(value,"@builtin") { stages.sprite = false; }
+                    }
+                }
+            }
             if word == "vertex_skinned" { stages.skinned = true; }
             if word == "vertex_instanced" { stages.instanced = true; }
             if word == "vertex_persistent" { stages.persistent = true; }

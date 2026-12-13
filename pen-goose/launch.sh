@@ -15,7 +15,7 @@ run_cli() {
         if [[ $arg == --aot ]]; then aot=1; fi
       done ;;
   esac
-  if [[ ${1:-} == run || ${1:-} == -* ]]; then
+  if [[ ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
     for arg in "$@"; do
       if [[ $arg == --gpu ]]; then gpu=1; fi
     done

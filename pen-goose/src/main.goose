@@ -6,6 +6,9 @@ import protocol;
 import text_util;
 import guest;
 import assets;
+import asset_lint;
+import window_wire;
+import binary;
 import gltf;
 import codegen;
 import commands;
@@ -66,7 +69,7 @@ fn print_usage() {
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
-    print("  --gpu                         Render meshes and sprites with WebGPU (Linux run)");
+    print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
     print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
@@ -158,7 +161,7 @@ fn cli_main() -> i64 {
             print_version();
             return 0;
         }
-        if cmd[..] == "run" && cur[..] == "--gpu" {
+        if (cmd[..] == "run" || cmd[..] == "check") && cur[..] == "--gpu" {
             var marker: u8[>..] = [];
             if !env("PEN_GPU_PIPE",marker) || marker[..] != "1" {
                 write_stderr("--gpu requires the pen launcher and a GPU device build\n");
@@ -415,7 +418,12 @@ fn cli_main() -> i64 {
             if !run_plugin(dir,"","",false,true) { return 1; }
         }
         finish_compilation();
-        let w, e = lint_project(dir);
+        let w, e = lint_project(dir,opts.gpu);
+        if opts.gpu {
+            send_word(0);
+            var ack: u8[>..] = [];
+            if !read_exact(ack,4) || binary::u32le(ack,0) != 0 { return 1; }
+        }
         print("check ", dir, ": ", e, " error(s), ", w, " warning(s)");
         return if e == 0 { 0 } else { 1 };
     }

@@ -74,7 +74,20 @@ This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen comp
 
 Use `pen tool NAME -- ARGS...` to run a trusted checkout’s own command. For example, `pen tool ink --project ../ink -- pack /var/tmp/ink-dist` uses the manifest and binary selected by `tools.ink` in Ink’s `pen.json`. These external tools use Cargo with the checkout’s lockfile. They receive their original standard streams and arguments, `PEN_PROJECT` and `PEN_EXECUTABLE`. The Pen runtime and shipping players have no Cargo dependency.
 
-### Live development on Linux
+### Checking assets
+
+```sh
+pen-goose/out/pen check --project "$CHECKOUT" --assets-only
+pen-goose/out/pen check --game "$BUNDLE" --gpu
+```
+
+`check` visits every asset, including files that would be left out of a package. It checks mesh, material, image and audio formats, shader includes, catalog references, texture size and mip levels. It checks translations against the base table, including placeholders and plural forms. An existing game module counts toward asset reachability even with `--assets-only`.
+
+Configure `assets.lints` in `pen.json` with `maxTextureSize` (4096 pixels), `maxFileSize` (16000000 bytes), `deny` (lint names to make fatal) and `allow` (lint names mapped to lists of relative globs). The lint names are `format`, `missing`, `unused`, `oversized`, `mips` and `locale`. For example, `{"deny":["unused"],"allow":{"unused":["drafts/**"]}}` rejects unused assets outside the drafts folder.
+
+The default offline shader check handles includes, declaration structure and simple return types. To validate complete WGSL modules on a WebGPU adapter, build with `--gpu` and pass `--gpu` to `check`. The device runs without a window.
+
+## Live development on Linux
 
 ```sh
 pen-goose/out/pen dev --project "$CHECKOUT" --headless --frames 300

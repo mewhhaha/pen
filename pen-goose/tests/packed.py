@@ -87,7 +87,7 @@ def check_packed(tmp, run, pen):
                  json.dumps({**quad, "morphs": [{"positions": [0]}]}).encode()):
         path.write_bytes(data)
         result = run([pen, "check", str(game)], check=False)
-        assert result.returncode == 1 and "invalid mesh" in result.stdout, (data[:20], result)
+        assert result.returncode == 1 and "format: quad.mesh.json: invalid mesh" in result.stderr, (data[:20], result)
     print("[PASS] PMSH v1/v2 vertex planes, LODs, skin, rig and damaged mesh rejection")
 
 

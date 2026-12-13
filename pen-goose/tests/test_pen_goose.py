@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tarfile
 from pathlib import Path
+from asset_lint import check_lints
 from images import check_images
 from packed import check_packed
 from packing import check_packing
@@ -392,6 +393,7 @@ def main():
         rc2 = run([PEN_GOOSE, "check", "--assets-only", "--project", os.path.join(REPO_ROOT, "examples", "bounce")])
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
+        check_lints(tmp, run, PEN_GOOSE)
         check_packed(tmp, run, PEN_GOOSE)
         check_packing(tmp, run, PEN_GOOSE)
         check_pipeline(PEN_GOOSE, tmp)

@@ -39,6 +39,11 @@ def check_programs(tmp, bundle):
         raw = shot_pixels(tmp / name)
         begin = (321*40+90)*4
         assert tuple(raw[begin:begin+4]) == (153, 102, 204, 255)
+    lint = [PEN_GOOSE, "check", "--game", str(bundle), "--gpu"]
+    run(lint)
+    shader.write_text("fn broken() -> f32 { return undefined_name; }")
+    bad = run(lint, check=False)
+    assert bad.returncode and "format: fill.wgsl" in bad.stderr, bad
     for code, reason in [
         ('#include "parts/../fill.wgsl"', "cycle"),
         ('//#include "../game.json"', "invalid WGSL include"),

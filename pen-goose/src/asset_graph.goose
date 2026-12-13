@@ -119,7 +119,7 @@ fn guest_assets(wasm: const u8[:], paths: AssetPaths&) -> bool {
             needed += 1;
         }
     }
-    if needed == 0 { return true; }
+    if needed == 0 || wasm.len == 0 { return true; }
     var game: u8[>..] = [];
     if !read_file(wasm,game) { return false; }
     var at: i64 = 0;
@@ -143,6 +143,10 @@ fn guest_assets(wasm: const u8[:], paths: AssetPaths&) -> bool {
 
 fn shipping_assets(dir: const u8[:], wasm: const u8[:], paths: AssetPaths&) -> bool {
     if !asset_files(dir,paths) { return false; }
+    return reachable_assets(dir,wasm,paths);
+}
+
+fn reachable_assets(dir: const u8[:], wasm: const u8[:], paths: AssetPaths&) -> bool {
     select_asset(paths,"catalog.json");
     if paths.queue.len == 0 {
         for i in paths.used.len { paths.used[i] = true; }

@@ -1,5 +1,4 @@
-// Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json)
-// and project asset linter for `pen check`.
+// Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json).
 import geometry;
 import asset_data;
 import std;
@@ -210,7 +209,8 @@ fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
     if material_flag(obj,"decals",false) { m.marks |= 2; }
     if material_flag(obj,"subsurface",false) { m.marks |= 4; }
     m.scene_filter = material_flag(obj,"scene_filter",false);
-    m.indexed = material_flag(obj,"indexed",false);
+    let encoding,encoded = json::as_string(json::member(obj,"atlasEncoding"));
+    m.indexed = encoded && encoding == "indexed-oct";
     m.cutoff = material_num(obj,"alphaCutoff",0.0);
     material_values(obj,"instanceParameters",m.parameters);
     let source,ok = json::as_string(json::member(obj,"fieldSource"));
@@ -352,122 +352,4 @@ fn resolve_game_paths(
     err_out.append("cannot find game.wasm under ");
     err_out.append(dir);
     return false;
-}
-
-fn check_mesh_file(path: const u8[:]) -> bool {
-    var raw: u8[>..] = [];
-    var pool = AssetStore {};
-    reset_geometry(pool,1);
-    return read_file(path,raw) && read_mesh(raw,pool,0);
-}
-
-// Lints a Pen checkout or bundle (`pen check`), reporting missing/invalid assets.
-fn lint_project(dir: const u8[:]) -> i64, i64 {
-    // Returns (warnings, errors)
-    var warnings: i64 = 0;
-    var errors: i64 = 0;
-
-    var pbuf: u8[>..] = [];
-
-    // Check pen.json or game.json
-    path_join(dir, "pen.json", pbuf);
-    var has_manifest = file_exists(pbuf);
-    if !has_manifest {
-        path_join(dir, "game.json", pbuf);
-        has_manifest = file_exists(pbuf);
-    }
-    if !has_manifest {
-        print("error: missing pen.json or game.json in ", dir);
-        errors += 1;
-    } else {
-        var raw: u8[>..] = [];
-        if !read_file(pbuf, raw) {
-            print("error: cannot read ", pbuf);
-            errors += 1;
-        } else {
-            var doc: json::Node[>..] = [];
-            var dec: u8[>..] = [];
-            let root, perr = json::parse(raw, doc, dec);
-            if !root || !json_is_obj(root) {
-                print("error: invalid JSON in ", pbuf, ": ", perr);
-                errors += 1;
-            }
-        }
-    }
-
-    // Find assets directory & catalog.json
-    var assets_dir: u8[>..] = [];
-    path_join(dir, "src/assets", assets_dir);
-    if !is_dir(assets_dir) {
-        path_join(dir, "assets", assets_dir);
-    }
-    var cat_path: u8[>..] = [];
-    path_join(assets_dir, "catalog.json", cat_path);
-    var cat = Catalog {};
-    var cerr: u8[>..] = [];
-    if !read_catalog_file(cat_path, cat, cerr) {
-        print("error: ", cerr);
-        errors += 1;
-        return warnings, errors;
-    }
-
-    // Validate every mesh, material, shader, and sound referenced by catalog.json
-    for msp in cat.meshes {
-        let rel = catalog_str(cat, msp);
-        path_join(assets_dir, rel, pbuf);
-        if !file_exists(pbuf) {
-            print("error: missing catalog mesh ", rel);
-            errors += 1;
-        } else if !check_mesh_file(pbuf) {
-            print("error: invalid mesh ", rel);
-            errors += 1;
-        }
-    }
-
-    for msp in cat.materials {
-        let rel = catalog_str(cat, msp);
-        path_join(assets_dir, rel, pbuf);
-        if !file_exists(pbuf) {
-            print("error: missing catalog material ", rel);
-            errors += 1;
-        } else {
-            var raw: u8[>..] = [];
-            if read_file(pbuf, raw) {
-                var doc: json::Node[>..] = [];
-                var dec: u8[>..] = [];
-                let root, perr = json::parse(raw, doc, dec);
-                if !root || !json_is_obj(root) {
-                    print("error: invalid material JSON ", rel, ": ", perr);
-                    errors += 1;
-                } else {
-                    let sh = json::member(root, "shader");
-                    if sh {
-                        let sh_s, ok = json::as_string(sh);
-                        if ok {
-                            var sh_path: u8[>..] = [];
-                            path_join(assets_dir, sh_s, sh_path);
-                            if !file_exists(sh_path) {
-                                print("error: material ", rel, " references missing shader ", sh_s);
-                                errors += 1;
-                            }
-                        }
-                    } else {
-                        print("warning: material ", rel, " has no shader field");
-                        warnings += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    for ssp in cat.sounds {
-        let rel = catalog_str(cat, ssp);
-        path_join(assets_dir, rel, pbuf);
-        if !file_exists(pbuf) {
-            print("error: missing catalog sound ", rel);
-            errors += 1;
-        }
-    }
-
-    return warnings, errors;
 }

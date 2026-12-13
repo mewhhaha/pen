@@ -77,6 +77,29 @@ use screen::Screen;
 #[cfg(all(target_arch = "wasm32", feature = "devtools"))]
 use tools::Tools;
 
+/// Resolves after `ms`.
+#[cfg(all(target_arch = "wasm32", any(feature = "devtools", feature = "sound-recipes")))]
+async fn sleep(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+/// Keep long ambient loops from monopolizing the page while assets stream in.
+#[cfg(all(target_arch = "wasm32", feature = "sound-recipes"))]
+async fn sound_buffer(context: &web_sys::AudioContext, bytes: &[u8]) -> Result<web_sys::AudioBuffer> {
+    let recipe = pen_runtime::sound_recipe::Recipe::parse(bytes)?;
+    let mut synthesis = recipe.synthesis();
+    while synthesis.advance(256_000)? {
+        sleep(0).await;
+    }
+    let samples = synthesis.finish()?;
+    let buffer = context.create_buffer(1, u32::try_from(samples.len())?, recipe.rate as f32).map_err(error)?;
+    buffer.copy_to_channel(&samples, 0).map_err(error)?;
+    Ok(buffer)
+}
+
 /// Fetches `path`, relative to the page.
 #[cfg(target_arch = "wasm32")]
 pub async fn fetch(path: &str) -> Result<Vec<u8>> {
@@ -265,6 +288,9 @@ impl Host for Starting<'_> {
 /// `devtools`, `catalog`, `scene`, `manifest` and the `assets` directory),
 /// all relative to the page for portable exports, and set `development`
 /// (served by `pen web`) and `qualify` (the browser harnesses' hooks). A
+/// page using `onDemandAssets` can still list mesh material keys in
+/// `preloadMeshMaterials` to compile expensive shaders ahead of play and
+/// shader keys in `preloadInsetShaders` for their inset variants. A
 /// recording the page's link names (`#replay=` or `?replay=`) plays first.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
@@ -342,8 +368,21 @@ pub async fn start(canvas: HtmlCanvasElement, options: JsValue) -> Result<(), Js
     let mut screen = screen.map_err(failed)?;
     // The renderer requests missing dependencies as frames reference them.
     // On large sites this keeps unseen meshes out of the first frame's queue.
-    if development || !flag("onDemandAssets") {
+    let on_demand = !development && flag("onDemandAssets");
+    if !on_demand {
         screen.renderer.preload(&catalog);
+    }
+    #[cfg(feature = "render-3d")]
+    if on_demand
+        && let Ok(keys) = js_sys::Reflect::get(&options, &"preloadMeshMaterials".into())
+        && let Some(keys) = keys.dyn_ref::<js_sys::Array>()
+    {
+        let materials = catalog.materials.iter().filter(|key| keys.includes(&key.as_str().into(), 0));
+        let insets = js_sys::Reflect::get(&options, &"preloadInsetShaders".into())
+            .ok()
+            .and_then(|value| value.dyn_into::<js_sys::Array>().ok())
+            .unwrap_or_default();
+        screen.renderer.preload_mesh_materials(materials, insets.iter().filter_map(|value| value.as_string()));
     }
     let (name, scene, devtools, state_adapter, captions, locales) = content?;
     #[cfg(not(feature = "locales"))]

@@ -996,6 +996,8 @@ pub(crate) struct State {
     // takes only builtins draws sprites; one that takes vertex attributes
     // draws meshes.
     sorted: HashSet<String>,
+    // Mesh shaders also used for previews on the first screens.
+    pub(super) warm_insets: HashSet<String>,
     // Each solid the last frame drew and its triangles by material, and the
     // triangles of all of them by material, remade when the solids change.
     solids: Vec<(Solid, Vec<SolidBatch>)>,
@@ -1394,6 +1396,7 @@ impl State {
             scene: Vec::new(),
             deferred: None,
             sorted: HashSet::new(),
+            warm_insets: HashSet::new(),
             solids: Vec::new(),
             solids_revision: 0,
             solid_meshes: Vec::new(),

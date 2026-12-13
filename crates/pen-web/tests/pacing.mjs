@@ -55,12 +55,25 @@ try {
       }
       return acquire.apply(this, args);
     };
+    // Hold the first streamed pipeline after compilation. Frames that do
+    // not need it must still reach the canvas before we let it become ready.
+    const compile = GPUDevice.prototype.createRenderPipelineAsync;
+    GPUDevice.prototype.createRenderPipelineAsync = async function(descriptor) {
+      const pipeline = await compile.call(this, descriptor);
+      if (!probe.releasePipeline) {
+        probe.startDraw = probe.draws.length;
+        await new Promise(resolve => { probe.releasePipeline = resolve; });
+      }
+      return pipeline;
+    };
     const done = GPUQueue.prototype.onSubmittedWorkDone;
     GPUQueue.prototype.onSubmittedWorkDone = function(...args) {
       return done.apply(this, args).then(() => probe.hold ? new Promise(resolve => probe.held.push(resolve)) : undefined);
     };
   });
   await page.goto(`${server.url}pacing.html`);
+  await page.waitForFunction(() => pacing.releasePipeline && pacing.draws.length >= pacing.startDraw + 3, null, { timeout: 60000 });
+  await page.evaluate(() => pacing.releasePipeline());
   await page.waitForFunction(() => document.querySelector('canvas')?.getAttribute('aria-busy') === 'false', null, { timeout: 120000 });
   const answer = async () => {
     await page.waitForFunction(() => document.querySelector('canvas').hasAttribute('data-devtools-answer'));

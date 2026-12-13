@@ -3003,6 +3003,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "flate2",
+ "futures-util",
  "image",
  "js-sys",
  "log",

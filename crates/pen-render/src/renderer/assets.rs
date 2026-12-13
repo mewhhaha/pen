@@ -242,7 +242,11 @@ impl State {
                 self.reject(AssetKind::Mesh, key, error);
             }
         }
-        for key in &catalog.materials {
+        self.prefetch_materials(&catalog.materials);
+    }
+
+    pub fn prefetch_materials<'a>(&mut self, keys: impl IntoIterator<Item = &'a String>) {
+        for key in keys {
             if let Err(error) = self.assets.prefetch(AssetKind::Material, key) {
                 self.reject(AssetKind::Material, key, error);
             }
@@ -633,6 +637,10 @@ impl State {
                         let _ = self.assets.prefetch(AssetKind::Texture, key);
                     }
                     self.prefetch_shader(&material.shader);
+                } else if early {
+                    // A selective warmup names mesh materials only. Skip the
+                    // shader classifier's second fetch and leave textures lazy.
+                    let _ = self.assets.prefetch(AssetKind::Shader, &material.shader);
                 }
                 let next = u32::try_from(self.states.len()).map_err(|error| error.to_string())?;
                 let state = *self.states.entry(material.state_key()).or_insert(next);
@@ -681,14 +689,17 @@ impl State {
                 if need.shadow {
                     shader.request_shadow(jobs, slot);
                 }
-                // Insets draw with 4 samples a pixel: their pipeline compiles
-                // in the background now, so an inset first shown never waits
-                // on it.
-                let mut inset_needs = Variants::INSET | Variants::INSET_PERSISTENT;
-                if needs.contains(Variants::TRANSLUCENT) {
-                    inset_needs |= Variants::INSET_BLENDED;
+                // Native workers warm inset views in parallel. On WebGPU even
+                // asynchronous compiles can stall presentation. Let the first
+                // actual inset request its own variant via ensure_variants
+                // unless the page knows it will be needed at startup.
+                if !cfg!(target_arch = "wasm32") || self.warm_insets.contains(&self.assets.slots[slot].key) {
+                    let mut inset_needs = Variants::INSET | Variants::INSET_PERSISTENT;
+                    if needs.contains(Variants::TRANSLUCENT) {
+                        inset_needs |= Variants::INSET_BLENDED;
+                    }
+                    shader.request(jobs, slot, INSET_SAMPLES, depth_mode, inset_needs);
                 }
-                shader.request(jobs, slot, INSET_SAMPLES, depth_mode, inset_needs);
                 let staged = Staged { shader, early, samples, depth_mode, failure: None };
                 // A revision this one overtook is let go.
                 if let Some(Staged { shader, early, .. }) = self.staging.insert(slot, staged) {

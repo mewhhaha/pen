@@ -147,6 +147,21 @@ at 1600×900 and 144 Hz on the RTX 4080 SUPER, 58 of 90 brick samples fell
 below mean RGB 120 before the change and none after (15 patches of 7×7
 pixels across six frames). All three ray-tracing GPU tests passed.
 
+## Browser loading (13 December 2026)
+
+With `onDemandAssets`, pass catalog mesh material keys in `preloadMeshMaterials`
+and their preview shader keys in `preloadInsetShaders` to prepare expensive
+pipelines at startup. Meshes and textures still load on demand. The wgpu 30
+adapter in `shader/browser.rs` relies on one pipeline per loader job. Run
+`crates/pen-web/tests/pacing.mjs` after backend changes.
+
+In local 1600×900 headless runs of the Gnorp export from me@8179568, the
+longest gap between `data-frame` updates at the tutorial reveal dropped from
+776 to 60 ms in Chromium 158 and 12,371 to 67 ms in Firefox 159 with the
+NVIDIA disk cache disabled for Firefox. The first menu capture moved from
+5.7 to 7.9 s and 8.5 to 16.1 s respectively. These are individual runs with
+periodic screenshots and identical game Wasm. Startup varies with driver caches.
+
 ## Earlier rendering measurements
 
 The renderer now honours the requested MSAA count during temporal upscaling.

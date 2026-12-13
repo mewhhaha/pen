@@ -637,6 +637,18 @@ impl Renderer {
         self.state.preload(catalog);
     }
 
+    /// Warm selected mesh materials and their shaders without requesting
+    /// textures or other catalog entries. Use with on-demand loading.
+    /// List any shaders that will also draw insets before their first use.
+    pub fn preload_mesh_materials<'a>(
+        &mut self,
+        keys: impl IntoIterator<Item = &'a String>,
+        inset_shaders: impl IntoIterator<Item = String>,
+    ) {
+        self.state.warm_insets.extend(inset_shaders);
+        self.state.prefetch_materials(keys);
+    }
+
     /// Loads the assets a scene draws first at once, as frames ask for
     /// theirs, ahead of the catalog: `(kind, key)` pairs, the kinds mesh,
     /// material, shader, spriteShader and texture. `samples`, the sample

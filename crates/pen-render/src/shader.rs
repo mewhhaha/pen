@@ -94,6 +94,13 @@ pub(crate) async fn checked<T>(device: &wgpu::Device, work: impl FnOnce() -> T) 
     check.await.map(|()| value)
 }
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use browser::pipeline as checked_pipeline;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use checked as checked_pipeline;
+
 /// The check's outcome if it has settled, without waiting for it.
 pub(crate) fn settled(check: &mut Check) -> Option<Result<(), String>> {
     match check.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
@@ -105,6 +112,13 @@ pub(crate) fn settled(check: &mut Check) -> Option<Result<(), String>> {
 /// A WGSL module, or the compiler's errors.
 pub(crate) async fn compile_shader(device: &wgpu::Device, bytes: &[u8]) -> Result<(wgpu::ShaderModule, String)> {
     let code = crate::lights::shader_for_device(device, std::str::from_utf8(bytes)?.to_owned());
+    // WebGPU validates new modules in the same queue that presents frames.
+    // Wait for each validation before submitting another burst of WGSL.
+    // Pipeline compilation and asset fetches can still run concurrently.
+    #[cfg(target_arch = "wasm32")]
+    static VALIDATION: futures_util::lock::Mutex<()> = futures_util::lock::Mutex::new(());
+    #[cfg(target_arch = "wasm32")]
+    let _validation = VALIDATION.lock().await;
     let module = checked(device, || {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,

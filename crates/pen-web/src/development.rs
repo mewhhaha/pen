@@ -6,14 +6,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use anyhow::Result;
-use js_sys::Promise;
 use pen_protocol::Catalog;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::Response;
 
-use crate::fetch;
 use crate::program::error;
+use crate::{fetch, sleep};
 
 /// How often the served revision is asked for.
 const POLL_MS: i32 = 1000;
@@ -37,14 +36,6 @@ struct Mail {
 
 pub struct Development {
     mail: Rc<RefCell<Mail>>,
-}
-
-/// Resolves after `ms`.
-async fn sleep(ms: i32) {
-    let promise = Promise::new(&mut |resolve, _| {
-        let _ = web_sys::window().unwrap().set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
-    });
-    let _ = JsFuture::from(promise).await;
 }
 
 async fn catalog() -> Result<Catalog> {

@@ -436,7 +436,8 @@ impl Worker {
             }
             Job::Shadow { slot, revision, module, stage } => {
                 let clock = platform::Clock::new();
-                let result = shader::checked(device, || shader::shadow_pipeline(&self.context, &module, stage)).await;
+                let result =
+                    shader::checked_pipeline(device, || shader::shadow_pipeline(&self.context, &module, stage)).await;
                 log::debug!("shadow pipeline: slot {slot}, {stage:?}, {:.2} ms", clock.now() * 1000.0);
                 self.send(Message::Shadow { slot, revision, stage, result });
             }
@@ -473,7 +474,7 @@ impl Worker {
         variants: Variants,
     ) -> Result<Pipelines, String> {
         let clock = platform::Clock::new();
-        let result = shader::checked(&context.device, || {
+        let result = shader::checked_pipeline(&context.device, || {
             shader::pipelines(context, module, instancing, skinning, persistent, samples, variants)
         })
         .await;
@@ -580,9 +581,11 @@ impl Worker {
             }
             AssetKind::SpriteShader => {
                 let pipeline = match shader::compile_shader(device, &bytes).await {
-                    Ok((module, _)) => shader::checked(device, || shader::sprite_pipeline(&self.context, &module))
-                        .await
-                        .map_err(anyhow::Error::msg),
+                    Ok((module, _)) => {
+                        shader::checked_pipeline(device, || shader::sprite_pipeline(&self.context, &module))
+                            .await
+                            .map_err(anyhow::Error::msg)
+                    }
                     Err(error) => Err(error),
                 };
                 self.send(loaded(pipeline.map(Loaded::SpriteShader)));

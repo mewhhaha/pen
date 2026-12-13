@@ -17,7 +17,7 @@
       (f32.add (f32.load offset=4 (local.get 0)) (global.get $delta)))
     (local.get 0))
   (func (export "main") (param externref)
-    (local $reply i32) (local $op f32)
+    (local $reply i32) (local $op f32) (local $seen i32)
     (loop $next
       (local.set $op (f32.load offset=8
         (call $exchange (local.get 0) (local.get $reply))))
@@ -28,6 +28,14 @@
       (f32.store (i32.const 36) (local.get $op))
       (local.set $reply (select (i32.const 64) (i32.const 32)
         (f32.eq (local.get $op) (f32.const 2))))
+      (if (f32.eq (local.get $op) (f32.const 4)) (then (local.set $seen (i32.const 1))))
+      ;; The validation frame before the recording must carry SessionStarted.
+      (if (i32.and (i32.eqz (local.get $seen)) (f32.eq (local.get $op) (f32.const 2)))
+        (then
+          (if (f32.ne (f32.load (i32.const 32800)) (f32.const 27)) (then unreachable))
+          (local.set $reply (i32.const 16384))
+          (local.set $seen (i32.const 1))))
       br $next))
   (data (i32.const 0) "HANDSHAKE")
+  (data (i32.const 16384) "STARTUP")
   (data (i32.const 64) "FRAME"))

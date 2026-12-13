@@ -227,6 +227,13 @@ struct CaptionShowing {
 // Canonical HostServices (`root struct`)
 // =========================================================================
 
+struct StoredBindings {
+    name_start: i64,
+    name_len: i64,
+    start: i64,
+    count: i64,
+}
+
 root struct HostServices {
     calls: i64 = 0,
     log_enabled: bool = false,
@@ -243,7 +250,12 @@ root struct HostServices {
     pref_filter_strength: f32 = 1.0,
     pref_text_scale: f32 = 1.0,
     pref_reduced_motion: bool = false,
-    pref_changes: i64 = 0,
+    replay_preferences: bool = true,
+    game_preferences: f32[>..] = [],
+    engine_dirty: bool = false,
+    simulate: i64 = -1,
+    actions_dirty: bool = false,
+    displaced: StoredBindings[>..] = [],
 
     // Actions (service::INPUT)
     act_declared: bool[>..] = [],
@@ -400,7 +412,7 @@ fn services_load_captions(svcs: HostServices&, path: const u8[:]) {
 
 fn services_init(svcs: HostServices&, assets_dir: const u8[:]) {
     svcs.calls = 0;
-    svcs.pref_changes = 1;
+    svcs.replay_preferences = true;
     var env_log: u8[>..] = [];
     svcs.log_enabled = env("PEN_SERVICES_LOG", env_log);
 
@@ -493,20 +505,23 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:]) {
 }
 
 fn services_forget(svcs: HostServices&) {
-    svcs.pref_changes = 1;
+    svcs.replay_preferences = true;
     svcs.pending_answers.clear();
     svcs.cap_voice_ids.clear();
     svcs.cap_voice_clips.clear();
 }
 
 fn services_take_answers(svcs: HostServices&, out: EventRecord[>..]&) {
-    if svcs.pref_changes > 0 {
+    if svcs.replay_preferences {
+        for value, i in svcs.game_preferences {
+            out.push(ev_make(EV_PREFERENCE, i as f32, value, 0.0, 0.0));
+        }
         let values: f32[4] = [svcs.pref_color_filter as f32, svcs.pref_filter_strength,
                               svcs.pref_text_scale, if svcs.pref_reduced_motion { 1.0 } else { 0.0 }];
         for i in 4 {
             out.push(ev_make(EV_PREFERENCE, (ENGINE_PREFERENCES + i) as f32, values[i], 0.0, 0.0));
         }
-        svcs.pref_changes = 0;
+        svcs.replay_preferences = false;
     }
     for ev in svcs.pending_answers {
         out.push(ev);
@@ -613,6 +628,7 @@ fn action_bind_slot(svcs: HostServices&, idx: i64, slot: i64, b: ActionBinding) 
     svcs.act_has_custom[idx] = true;
     svcs.act_cust_start[idx] = new_s;
     svcs.act_cust_len[idx] = svcs.act_bindings.len - new_s;
+    svcs.actions_dirty = true;
     return true;
 }
 
@@ -807,6 +823,63 @@ fn services_rendered(
 // Canonical Service Request Answering (`Services::answer`)
 // =========================================================================
 
+fn set_engine_preference(s: HostServices&, p: i64, v: f32) -> f32, bool {
+    if !is_finite_f32(v) { return 0.0, false; }
+    if p == ENGINE_PREFERENCE_COLOR_FILTER {
+        let kind, ok = whole_nonneg(v);
+        if !ok || kind >= COLOR_FILTER_COUNT { return 0.0, false; }
+        s.pref_color_filter = kind;
+        return v, true;
+    }
+    if p == ENGINE_PREFERENCE_FILTER_STRENGTH {
+        s.pref_filter_strength = clamp_f32(v, 0.0, 1.0);
+        return s.pref_filter_strength, true;
+    }
+    if p == ENGINE_PREFERENCE_TEXT_SCALE {
+        s.pref_text_scale = clamp_f32(v, 1.0, 2.0);
+        return s.pref_text_scale, true;
+    }
+    if p == ENGINE_PREFERENCE_REDUCED_MOTION {
+        s.pref_reduced_motion = v >= 0.5;
+        return if s.pref_reduced_motion { 1.0 } else { 0.0 }, true;
+    }
+    return 0.0, false;
+}
+
+// Bindings follow the action name across reordering. A displaced action
+// may be declared later in the same frame at another index.
+fn action_redeclare(s: HostServices&, idx: i64, name: const u8[:]) {
+    s.actions_dirty = true;
+    let old = s.act_name_start[idx];
+    if s.act_declared[idx] && str_eq(s.act_name_pool[old..old+s.act_name_len[idx]], name) { return; }
+    if s.act_has_custom[idx] {
+        s.displaced.push(StoredBindings {
+            name_start: old, name_len: s.act_name_len[idx],
+            start: s.act_cust_start[idx], count: s.act_cust_len[idx],
+        });
+    }
+    s.act_has_custom[idx] = false;
+    for i in MAX_ACTIONS {
+        let k = s.act_name_start[i];
+        if s.act_declared[i] && str_eq(s.act_name_pool[k..k+s.act_name_len[i]], name) {
+            s.act_has_custom[idx] = s.act_has_custom[i];
+            s.act_cust_start[idx] = s.act_cust_start[i];
+            s.act_cust_len[idx] = s.act_cust_len[i];
+            return;
+        }
+    }
+    for entry, i in s.displaced {
+        let k = entry.name_start;
+        if str_eq(s.act_name_pool[k..k+entry.name_len], name) {
+            s.act_has_custom[idx] = true;
+            s.act_cust_start[idx] = entry.start;
+            s.act_cust_len[idx] = entry.count;
+            s.displaced[i].name_len = 0;
+            return;
+        }
+    }
+}
+
 fn services_answer_one(
     svcs: HostServices&,
     req: ServiceReqEntry,
@@ -843,46 +916,20 @@ fn services_answer_one(
         if req.operation == PREFERENCES_OP_SET {
             let p, okp = whole_nonneg(req.a);
             let v = req.b;
-            if !okp || !is_finite_f32(v) {
-                status = SERVICE_STATUS_FAILED;
-            } else if p == ENGINE_PREFERENCE_COLOR_FILTER {
-                let kind, okk = whole_nonneg(v);
-                if okk && kind < COLOR_FILTER_COUNT {
-                    svcs.pref_color_filter = kind;
-                    svcs.pref_changes += 1;
-                    status = SERVICE_STATUS_OK;
-                    val = kind as f32;
-                } else { status = SERVICE_STATUS_FAILED; }
-            } else if p == ENGINE_PREFERENCE_FILTER_STRENGTH {
-                var c = v;
-                if c < 0.0 { c = 0.0; }
-                if c > 1.0 { c = 1.0; }
-                svcs.pref_filter_strength = c;
-                svcs.pref_changes += 1;
+            let kept, ok = set_engine_preference(svcs, if okp { p } else { -1 }, v);
+            if ok {
+                svcs.engine_dirty = true;
                 status = SERVICE_STATUS_OK;
-                val = c;
-            } else if p == ENGINE_PREFERENCE_TEXT_SCALE {
-                var c = v;
-                if c < 1.0 { c = 1.0; }
-                if c > 2.0 { c = 2.0; }
-                svcs.pref_text_scale = c;
-                svcs.pref_changes += 1;
-                status = SERVICE_STATUS_OK;
-                val = c;
-            } else if p == ENGINE_PREFERENCE_REDUCED_MOTION {
-                svcs.pref_reduced_motion = v >= 0.5;
-                svcs.pref_changes += 1;
-                status = SERVICE_STATUS_OK;
-                val = if svcs.pref_reduced_motion { 1.0 } else { 0.0 };
-            } else {
-                status = SERVICE_STATUS_FAILED;
-            }
+                val = kept;
+            } else { status = SERVICE_STATUS_FAILED; }
         }
     } else if req.service == SERVICE_INPUT {
         let idx, oki = whole_nonneg(req.a);
         let slot, oks = whole_nonneg(req.b);
         if req.operation == INPUT_OP_RESET && oki && idx == MAX_ACTIONS {
             for k in MAX_ACTIONS { svcs.act_has_custom[k] = false; }
+            svcs.displaced.clear();
+            svcs.actions_dirty = true;
             status = SERVICE_STATUS_OK;
         } else if !oki || idx >= MAX_ACTIONS {
             status = SERVICE_STATUS_FAILED;
@@ -909,6 +956,7 @@ fn services_answer_one(
                     } else {
                         var nm: u8[>..] = [];
                         codepoints_to_utf8(vals[0..nlen], nm);
+                        action_redeclare(svcs, idx, nm);
                         let ns = svcs.act_name_pool.len;
                         svcs.act_name_pool.append(nm);
                         svcs.act_declared[idx] = true;
@@ -969,10 +1017,12 @@ fn services_answer_one(
                 svcs.act_has_custom[idx] = true;
                 svcs.act_cust_start[idx] = new_s;
                 svcs.act_cust_len[idx] = svcs.act_bindings.len - new_s;
+                svcs.actions_dirty = true;
                 status = SERVICE_STATUS_OK;
             }
         } else if req.operation == INPUT_OP_RESET {
             svcs.act_has_custom[idx] = false;
+            svcs.actions_dirty = true;
             status = SERVICE_STATUS_OK;
         } else if req.operation == INPUT_OP_BINDINGS {
             let bs = if svcs.act_has_custom[idx] { svcs.act_cust_start[idx] } else { svcs.act_def_start[idx] };

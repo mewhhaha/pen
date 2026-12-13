@@ -449,3 +449,41 @@ fn render_packet(
         }
     }
 }
+
+// Match pen-render/src/filter.rs. Work in linear light and leave the
+// overlay alpha untouched. The simulation matrices are Machado et al. 2009.
+fn filter_picture(fb: Framebuffer&, kind: i64, strength: f32, simulate: bool) {
+    if kind <= 0 || kind >= COLOR_FILTER_COUNT || strength <= 0.0 { return; }
+    let matrices: f64[36] = [
+         0.152286, 1.052583,-0.204868, 0.114503, 0.786281, 0.099216,-0.003882,-0.048116, 1.051998,
+         0.367322, 0.860646,-0.227968, 0.280085, 0.672501, 0.047413,-0.011820, 0.042940, 0.968881,
+         1.255528,-0.076749,-0.178779,-0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.303900,
+         0.2126,   0.7152,   0.0722,   0.2126,   0.7152,   0.0722,   0.2126,   0.7152,   0.0722,
+    ];
+    let base = (kind - 1) * 9;
+    var decode: f64[256] = [0.0; 256];
+    for i in 256 {
+        let c = (i as f64) / 255.0;
+        decode[i] = if c <= 0.04045 { c / 12.92 } else { pow_pure((c + 0.055) / 1.055, 2.4) };
+    }
+    for i in fb.width * fb.height {
+        let off = i * 4;
+        let r = decode[fb.rgba[off] as i64];
+        let g = decode[fb.rgba[off+1] as i64];
+        let b = decode[fb.rgba[off+2] as i64];
+        var dr = matrices[base]*r + matrices[base+1]*g + matrices[base+2]*b - r;
+        var dg = matrices[base+3]*r + matrices[base+4]*g + matrices[base+5]*b - g;
+        var db = matrices[base+6]*r + matrices[base+7]*g + matrices[base+8]*b - b;
+        if !simulate && kind != COLOR_FILTER_ACHROMATOPSIA {
+            // Shift the lost difference into the two remaining channels.
+            if kind == COLOR_FILTER_TRITANOPIA {
+                dr = -dr - 0.7*db; dg = -dg - 0.7*db; db = 0.0;
+            } else {
+                dg = -dg - 0.7*dr; db = -db - 0.7*dr; dr = 0.0;
+            }
+        }
+        fb.rgba[off] = linear_to_srgb_u8(r + dr * strength);
+        fb.rgba[off+1] = linear_to_srgb_u8(g + dg * strength);
+        fb.rgba[off+2] = linear_to_srgb_u8(b + db * strength);
+    }
+}

@@ -183,8 +183,25 @@ def main():
     print("[PASS] version & help")
 
     with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="pen-goose-suite-") as tmp:
+        os.environ["XDG_DATA_HOME"] = os.path.join(tmp, "user-data")
+        for variable in ("PEN_COLOR_FILTER", "PEN_TEXT_SCALE", "PEN_REDUCED_MOTION"):
+            os.environ.pop(variable, None)
         bundle_dir, mod_path = ensure_rust_guest_bundle(tmp)
         game_wasm = os.path.join(bundle_dir, "game.wasm")
+
+        # Rust Pen, a fresh data directory with both preference files,
+        # and a settled headless renderer. Includes the initial snapshot.
+        data = Path(tmp) / "settings"
+        data.mkdir()
+        (data / "preferences.json").write_text("[0.25,3]")
+        (data / "engine-preferences.json").write_text(json.dumps({
+            "text_scale": 1.5, "color_filter": "achromatopsia", "filter_strength": 1, "reduced_motion": True,
+        }))
+        recording = data / "live.penrec"
+        run([PEN_GOOSE, "run", bundle_dir, "--data", data, "--size", "320x240",
+             "--frames", "2", "--record-input", recording])
+        assert sha256_file(recording) == "20310531af8a7af4aa3618956f936d17775ba7def764ad131947a360847f069a"
+        print("[PASS] live recording matches settled Rust startup, preferences and asset events")
 
         # 2. Inspect Wasm & SHA-256
         r = run([PEN_GOOSE, "inspect", game_wasm])

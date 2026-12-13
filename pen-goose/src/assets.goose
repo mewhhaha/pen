@@ -72,6 +72,10 @@ root struct AssetStore {
     normals: f32[>..] = [],
     uvs: f32[>..] = [],
     indices: u32[>..] = [],
+    // Distinct shader and texture keys that the renderer preloads with
+    // the catalog. AssetReady and AssetFailed share one numeric event.
+    dependencies: StrSpan[>..] = [],
+    dependency_names: u8[>..] = [],
     meshes: MeshRec[>..] = [],
     materials: MaterialRec[>..] = [],
 }
@@ -223,6 +227,27 @@ fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: Asset
     }
 }
 
+fn material_dependencies(store: AssetStore&, obj: json::Node?) {
+    if !obj || !json_is_obj(obj) { return; }
+    var field = obj.first;
+    while field {
+        let key = field.key;
+        let name, ok = json::as_string(field);
+        if ok && name.len > 0 && (key == "shader" || key == "texture" ||
+           (key.len >= 7 && key[key.len-7..key.len] == "Texture")) {
+            var known = false;
+            for span in store.dependencies {
+                if str_eq(store.dependency_names[span.start..span.start+span.len], name) { known = true; break; }
+            }
+            if !known {
+                store.dependencies.push(StrSpan { start: store.dependency_names.len, len: name.len });
+                store.dependency_names.append(name);
+            }
+        }
+        field .= field.next;
+    }
+}
+
 fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&) {
     store.positions.clear();
     store.normals.clear();
@@ -230,6 +255,8 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
     store.indices.clear();
     store.meshes.clear();
     store.materials.clear();
+    store.dependency_names.clear();
+    store.dependencies.clear();
 
     // Reserve mesh slots (meshes load lazily on demand when a frame renders them).
     for _ in cat.meshes {
@@ -255,6 +282,8 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
             let root, _ = json::parse(raw, doc, dec);
             if root && json_is_obj(root) {
                 mat.loaded = true;
+                material_dependencies(store, root);
+                material_dependencies(store, json::member(root, "surface"));
                 let cnode = json::member(root, "color");
                 if cnode && json_is_arr(cnode) {
                     var comps: f32[>..] = [];

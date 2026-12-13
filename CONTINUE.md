@@ -397,3 +397,10 @@ each matched the same native reference for 120 Gdev frames, 10 Wchair
 frames and both snapshots. Chromium with the updated session Wasm
 `979159e88bfba634e0ece69edcf9778e9182edff827f64c56e591560b705934a`
 matched Gdev again. The earlier hashes identify the GPU and offline runs.
+
+Standalone `2511f462394edd80eb53cb6bd6ccbddc43ce8dc0abd98d496745fcacde121f77`
+matched the actual native input recordings byte for byte with a settled
+renderer. The example used shared settings and two 320×240 frames. Gdev
+and Wchair used five 640×480 frames from a clean data directory. Playing
+the Rust recordings back through Goose reproduced each live final packet
+hash. This covers startup, scene capture and the initial asset notifications.

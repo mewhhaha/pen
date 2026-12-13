@@ -39,7 +39,7 @@ fn print_usage() {
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
-    print("  --data DIR                    Directory for reports created by the report step");
+    print("  --data DIR                    Directory for preferences, bindings and reports");
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --shot FILE.png               Capture final frame PNG to FILE.png");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");

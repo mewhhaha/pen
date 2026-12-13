@@ -21,6 +21,7 @@ import render;
 import gltf;
 import codegen;
 import services;
+import settings;
 import kernels;
 
 const MOMENT_INTERVAL: i64 = 30;
@@ -182,6 +183,13 @@ fn replay_loads(
 // `pen run` / `pen --game DIR` (headless playback, scripts, shots, mods, rewind, record/replay)
 // =========================================================================
 
+fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: const AssetStore&,
+                  retained: const RetainedScene&, services: const HostServices&) {
+    render_packet(fb, packet, lay, assets, retained);
+    if services.simulate >= 0 { filter_picture(fb, services.simulate, 1.0, true); }
+    else { filter_picture(fb, services.pref_color_filter, services.pref_filter_strength, false); }
+}
+
 fn cmd_run(opts: const RunOpts&) -> i64 {
     var wasm_bytes: u8[>..] = [];
     var assets_dir: u8[>..] = [];
@@ -291,8 +299,39 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     // surviving branch, including any saves loaded between input ticks.
     let recording_active = opts.record_file.len > 0;
     var tl = Timeline {};
+    var retained = RetainedScene {};
+    var startup_loading = false;
     if !replay_mode {
+        // GameRuntime::new validates a zero-time startup frame before
+        // capturing the first moment. It never enters the input recording.
+        var starting: EventRecord[>..] = [];
+        starting.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+        var input: f32[>..] = [];
+        var output: f32[>..] = [];
+        if !encode_input_frame(0.0, opts.width, opts.height, starting, empty_f32, input) ||
+           !session_request(sess, game_mod, game_vm, OP_FRAME, input, output) {
+            write_stderr("error: startup frame failed: "); write_stderr(sess.err); write_stderr("\n");
+            return 1;
+        }
+        let first = validate_render_packet(output, sess.schema, cat, err);
+        if !first.valid || first.state_lanes > 0 {
+            write_stderr("error: invalid startup frame: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+        session_accept(sess);
+        retained_apply(retained, output, first);
+        startup_loading = output[HDR_LOADING] != 0.0;
         history.schema = sess.schema;
+        if sess.has_scenes {
+            var scene: f32[>..] = [];
+            if !session_request(sess, game_mod, game_vm, OP_SCENE, empty_f32, scene) {
+                write_stderr("error: could not read initial scene\n"); return 1;
+            }
+            session_accept(sess);
+            rec_put_u32(history.scene_header, 1);
+            rec_put_u32(history.scene_header, 1);
+            rec_put_lanes(history.scene_header, scene);
+        }
         if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, history.start_state) {
             write_stderr("error: could not snapshot initial game state\n");
             return 1;
@@ -310,9 +349,12 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         }
     }
 
-    var retained = RetainedScene {};
     var svcs = HostServices {};
     services_init(svcs, assets_dir);
+    var data_dir: u8[>..] = [];
+    if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
+    else { settings_directory(target_dir, data_dir); }
+    load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};
     kernel_init(kh, game_mod);
@@ -417,14 +459,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                     if sc.report_path.len > 0 {
                         path.append(sc.report_path);
                     } else {
-                        if opts.data_dir.len > 0 { path.append(opts.data_dir); }
-                        else {
-                            if !env("XDG_DATA_HOME", path) || path.len == 0 {
-                                if !env("HOME", path) { path.append("."); }
-                                path.append("/.local/share");
-                            }
-                            path.append("/pen");
-                        }
+                        path.append(data_dir);
                         format(path, "/reports/report-", time_ns(), ".penbug");
                     }
                     if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, last_hash) {
@@ -454,18 +489,21 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             }
 
             if !sc.paused || sc.advancing {
-                // Map live actions & deliver queued canonical service answers
-                actions_map_events(svcs, events);
-                services_take_answers(svcs, events);
-
+                // The platform queues startup preferences and completed asset
+                // loads before script input. Only loading overlays request Ready.
+                var queued: EventRecord[>..] = [];
+                services_take_answers(svcs, queued);
                 if frames_run == 0 {
-                    var prefixed: EventRecord[>..] = [];
-                    prefixed.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
-                    prefixed.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
-                    for ev in events { prefixed.push(ev); }
-                    events.clear();
-                    for ev in prefixed { events.push(ev); }
+                    let loaded = cat.meshes.len + cat.materials.len + asset_store.dependencies.len;
+                    for _ in loaded { queued.push(ev_make(EV_ASSET_CHANGED, 0.0, 0.0, 0.0, 0.0)); }
+                    if startup_loading { queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0)); }
                 }
+                if queued.len > 0 {
+                    for ev in events { queued.push(ev); }
+                    events.clear();
+                    for ev in queued { events.push(ev); }
+                }
+                actions_map_events(svcs, events);
                 if !encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt) {
                     write_stderr("error: invalid input or too many events\n");
                     return 1;
@@ -492,6 +530,8 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 retained_apply(retained, render_pkt, lay);
                 if !replay_mode {
                     services_answer_frame(svcs, render_pkt, lay, cat);
+                    let start = lay.preferences_start;
+                    if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
                     kernel_submit(kh, game_mod, k_vm, render_pkt, lay);
                 }
                 services_rendered(svcs, render_pkt, lay, cat, dt);
@@ -544,7 +584,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 fb_init(fb, opts.width, opts.height);
             }
             prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-            render_packet(fb, last_pkt, last_lay, asset_store, retained);
+            render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { print("wrote shot ", spath); }
@@ -564,7 +604,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             fb_init(fb, opts.width, opts.height);
         }
         prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-        render_packet(fb, last_pkt, last_lay, asset_store, retained);
+        render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;
         }

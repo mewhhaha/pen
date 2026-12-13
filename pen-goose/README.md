@@ -57,7 +57,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
-| `services.goose` | Live platform queries, action bindings and capture, session preferences, locale tables, captions and recorded answers |
+| `services.goose` | Live platform queries, action bindings and capture, preferences, locale tables, captions and recorded answers |
+| `settings.goose` | Game and engine preferences, persisted action mappings and environment overrides |
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
 | `packets.goose` and `protocol.goose` | Generated `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
@@ -94,7 +95,11 @@ Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen 
 
 `run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
 
-Preferences and bindings last for one session. Locale support covers a subset of plural rules and lacks bidirectional text shaping. Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+A live game validates its startup frame before recording the initial state, including the first scene for games with an editor. The first recorded input carries preferences and asset changes. The standalone host reports the catalog and its shader and texture dependencies together. A streaming platform can deliver them over multiple frames.
+
+Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, `bindings.json` and reports are kept. The Linux default is the game directory under `$XDG_DATA_HOME` or `~/.local/share`. Loading a recording leaves settings untouched. Action remaps follow names when a game reorders them. The host reads `PEN_TEXT_SCALE`, `PEN_REDUCED_MOTION` and `PEN_COLOR_FILTER`. For example, `PEN_COLOR_FILTER=deuteranopia:0.5` applies a half-strength correction to software captures and `PEN_COLOR_FILTER=simulate-deuteranopia` previews the deficiency.
+
+Locale support covers a subset of plural rules and lacks bidirectional text shaping. Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope & boundaries
 

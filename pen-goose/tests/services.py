@@ -1,4 +1,5 @@
 """Drive service requests through a real Wasm session and inspect recorded input."""
+import json
 import os
 from pathlib import Path
 import struct
@@ -17,8 +18,9 @@ def packet(lanes):
     return "".join(f"\\{b:02x}" for b in raw)
 
 
-def make_guest(game, requests, finish="i32.const 0"):
+def make_guest(game, requests, finish="i32.const 0", preferences=()):
     header = [4670534, 1] + [0] * 264
+    header[11] = len(preferences)
     body = []
     for rid, service, op, numbers, values in requests:
         body.extend([rid, service, op, *numbers, len(values), *values])
@@ -26,7 +28,8 @@ def make_guest(game, requests, finish="i32.const 0"):
     source = Path(__file__).with_suffix(".wat").read_text()
     source = source.replace("FINISH", finish)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, 0]))
-    source = source.replace("FRAME", packet([2, *header, *body]))
+    source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
+    source = source.replace("FRAME", packet([2, *header, *preferences, *body]))
     wat = game / "services.wat"
     wasm = game / "game.wasm"
     wat.write_text(source)
@@ -186,3 +189,29 @@ def check_services(pen, tmp):
                                     (5, 9, 3, zeros, [])])
     assert frames[1] == [(13, 2, 3, 0, 0), (13, 2, 4, 0, 0), (13, 3, 5, 0, 0)]
     print(f"[PASS] noise service matches native/browser digest {digest:#018x}")
+
+    # Persist a game preference, player remap and engine setting together.
+    # Reload in a fresh process with a different declaration order.
+    settings = game / "player" / "data"
+    declare = (1, 10, 0, [3, 0, 1, 0], [65, 0, 0x110101, 1])
+    bind = (2, 10, 3, [3, 0, 0, 0], [0, 32, 1])
+    make_guest(game, [declare, bind, (3, 11, 0, [2, 1.75, 0, 0], [])], preferences=[0.25, 3])
+    command = [pen, "run", game, "--data", settings]
+    subprocess.run([*command, "--frames", "1"], capture_output=True, check=True)
+    assert json.loads((settings / "preferences.json").read_text()) == [0.25, 3]
+    assert json.loads((settings / "engine-preferences.json").read_text())["text_scale"] == 1.75
+    assert json.loads((settings / "bindings.json").read_text())["actions"][0]["bindings"] == [[0, 32, 1]]
+    make_guest(game, [(1, 10, 0, [3, 0, 1, 0], [66]), (2, 10, 0, [7, 0, 1, 0], [65])])
+    env = dict(os.environ, PEN_REDUCED_MOTION="on", PEN_COLOR_FILTER="deuteranopia:0.25")
+    subprocess.run([*command, "--script", "wait=1 down=Space", "--record-input", rec],
+                   env=env, capture_output=True, check=True)
+    first, second = recorded_events(rec)
+    assert [(ev[1], ev[2]) for ev in first if ev[0] == 10] == [
+        (0, 0.25), (1, 3), (64, 2), (65, 0.25), (66, 1.75), (67, 1)]
+    assert (19, 7, 1, 0, 0) in second, second
+    actions = json.loads((settings / "bindings.json").read_text())["actions"]
+    assert "bindings" not in actions[0] and actions[1]["bindings"] == [[0, 32, 1]]
+    before = {p: p.read_bytes() for p in settings.iterdir()}
+    subprocess.run([*command, "--replay", rec], capture_output=True, check=True)
+    assert before == {p: p.read_bytes() for p in settings.iterdir()}
+    print("[PASS] saved settings, overrides, remapping by name and read-only replay")

@@ -260,3 +260,54 @@ fn mat4_mul_dir(m: const Mat4&, d: Vec3) -> Vec3 {
     let r = mat4_mul_v4(m, d.x, d.y, d.z, 0.0);
     return Vec3 { x: r.x, y: r.y, z: r.z };
 }
+
+// Invert the view or projection by pivoting on the largest remaining
+// column element. Matrices and their products use column-major order.
+fn mat4_inverse(m: const Mat4&) -> Mat4 {
+    var a = m;
+    var out = mat4_identity();
+    for col in 4 {
+        var pivot = col;
+        for row in col+1..4 {
+            if abs_f64(a.m[col*4+row]) > abs_f64(a.m[col*4+pivot]) { pivot = row; }
+        }
+        let divisor = a.m[col*4+pivot];
+        if abs_f64(divisor) < 1.0e-14 { return mat4_identity(); }
+        for j in 4 {
+            let from_idx = j*4+pivot;
+            let to_idx = j*4+col;
+            let x = a.m[from_idx];
+            let y = out.m[from_idx];
+            a.m[from_idx] = a.m[to_idx];
+            out.m[from_idx] = out.m[to_idx];
+            a.m[to_idx] = x/divisor;
+            out.m[to_idx] = y/divisor;
+        }
+        for row in 4 {
+            if row == col { continue; }
+            let scale = a.m[col*4+row];
+            for j in 4 {
+                a.m[j*4+row] -= scale*a.m[j*4+col];
+                out.m[j*4+row] -= scale*out.m[j*4+col];
+            }
+        }
+    }
+    return out;
+}
+
+fn mat4_normal(m: const Mat4&) -> Mat4 {
+    let a = v3(m.m[0],m.m[1],m.m[2]);
+    let b = v3(m.m[4],m.m[5],m.m[6]);
+    let c = v3(m.m[8],m.m[9],m.m[10]);
+    let bc = v3_cross(b,c);
+    let det = v3_dot(a,bc);
+    if abs_f64(det) < 1.0e-20 { return mat4_identity(); }
+    let columns: Vec3[3] = [bc,v3_cross(c,a),v3_cross(a,b)];
+    var out = mat4_identity();
+    for v,i in columns {
+        out.m[i*4] = v.x/det;
+        out.m[i*4+1] = v.y/det;
+        out.m[i*4+2] = v.z/det;
+    }
+    return out;
+}

@@ -117,7 +117,13 @@ python3 pen-goose/tests/test_gpu.py
 python3 pen-goose/tests/test_desktop.py --gpu
 ```
 
-Inside the extracted GPU package use `./play --gpu`. Without that flag the same package plays in software. A headless run renders requested screenshots. The WebGPU path executes sprite WGSL, including local and built-in `#include` modules, over the software 3D picture. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
+Inside the extracted GPU package use `./play --gpu`. Without that flag the same package plays in software. A headless run renders requested screenshots. The WebGPU path executes mesh and sprite WGSL, including local and built-in `#include` modules. It draws indexed meshes, retained instances and animated skins into a half-float scene with optional 4× MSAA. It uploads field patches and local lights, packs surface maps in a compute pass and applies exposure, color grading, tone mapping and scene filters before the HUD. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
+
+Use the optional Pillow-based comparison to check a prebuilt bundle against Rust Pen. Supply a new directory to keep the screenshots, absolute difference image, logs and recordings. The command checks recording equality first and reports mean absolute RGB error in 8-bit levels. Use `--max-mean 0` to require exact RGB or `--gdev` for the 105-frame gameplay sequence.
+
+```sh
+python3 pen-goose/tests/compare_render.py BUNDLE --rust-pen /path/to/pen --out /var/tmp/pen-comparison
+```
 
 ## Linux desktop
 
@@ -170,6 +176,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
 | `browser.goose`, `web.vert`, `web.frag` | Browser input, audio output and WebGL presentation |
 | `gpu.goose`, `wgsl.goose`, `gpu_wire.goose` | Material shaders, local and built-in includes, batched draws and device instructions |
+| `gpu_scene.goose`, `scene_data.goose`, `gpu_atlas.goose`, `gpu_post.goose` | 3D passes, camera and draw buffers, skinning, field patches, texture packing and display transform |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
 | `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
 | `mixer.goose`, `recipe.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
@@ -233,4 +240,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. GPU mesh shaders and post effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. GPU insets, directional and local shadows, fog, reflections, bloom, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

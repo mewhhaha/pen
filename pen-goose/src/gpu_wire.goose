@@ -30,6 +30,7 @@ const G_DISPATCH: u32 = 24;
 const G_READ: u32 = 25;
 
 const G_R8: u32 = 1;
+const G_R8UINT: u32 = 3;
 const G_R16F: u32 = 9;
 const G_RG8: u32 = 10;
 const G_R32F: u32 = 14;
@@ -62,9 +63,11 @@ const G_BIND_IMAGE: u32 = 7;
 const G_BIND_DEPTH: u32 = 8;
 const G_BIND_FLOAT: u32 = 9;
 const G_BIND_WRITE: u32 = 10;
+const G_BIND_UINT: u32 = 11;
 const G_D2: u32 = 2;
 const G_ARRAY: u32 = 3;
 const G_CUBE: u32 = 4;
+const G_CUBES: u32 = 5;
 const G_D3: u32 = 6;
 const G_REPLACE: u32 = 0;
 const G_ALPHA: u32 = 1;
@@ -75,7 +78,12 @@ const G_LEQUAL: u32 = 4;
 const G_GEQUAL: u32 = 7;
 const G_CULL_NONE: u32 = 1;
 const G_CULL_BACK: u32 = 3;
+const G_UINT16X4: u32 = 15;
 const G_FLOAT: u32 = 28;
 const G_FLOAT2: u32 = 29;
 const G_FLOAT3: u32 = 30;
 const G_FLOAT4: u32 = 31;
+// Mesh coverage lives in alpha. The clear has alpha 1, an opaque
+// surface writes zero, and transparent draws preserve it.
+const G_OPAQUE: u32 = 4;
+const G_TRANSLUCENT: u32 = 5;

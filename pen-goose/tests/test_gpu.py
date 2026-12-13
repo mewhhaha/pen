@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 
+from mesh import check_mesh
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -56,3 +57,6 @@ if __name__ == "__main__":
             "--frames", "1", "--shot", str(shot),
         ]))
         check_programs(tmp, bundle)
+        check_mesh(tmp, lambda game, *args: run([
+            PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args,
+        ]))

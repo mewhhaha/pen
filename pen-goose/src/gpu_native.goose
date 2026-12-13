@@ -35,6 +35,14 @@ extern "libwgpu_native.so" {
     fn wgpuDeviceCreateBindGroupLayout(device: u64, desc: const WGPUBindGroupLayoutDescriptor&) -> u64;
     fn wgpuDeviceCreateBindGroup(device: u64, desc: const WGPUBindGroupDescriptor&) -> u64;
     fn wgpuDeviceCreatePipelineLayout(device: u64, desc: const WGPUPipelineLayoutDescriptor&) -> u64;
+    fn wgpuDeviceCreateComputePipeline(device: u64, desc: const WGPUComputePipelineDescriptor&) -> u64;
+    fn wgpuComputePipelineRelease(pipeline: u64);
+    fn wgpuCommandEncoderBeginComputePass(enc: u64, desc: u64) -> u64;
+    fn wgpuComputePassEncoderSetPipeline(pass: u64, pipeline: u64);
+    fn wgpuComputePassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
+    fn wgpuComputePassEncoderDispatchWorkgroups(pass: u64, x: u32, y: u32, z: u32);
+    fn wgpuComputePassEncoderEnd(pass: u64);
+    fn wgpuComputePassEncoderRelease(pass: u64);
     fn wgpuDeviceCreateRenderPipeline(device: u64, desc: const WGPURenderPipelineDescriptor&) -> u64;
     fn wgpuDeviceCreateCommandEncoder(device: u64, desc: u64) -> u64;
     fn wgpuQueueWriteBuffer(queue: u64, buffer: u64, offset: u64, data: const u8&, size: u64);
@@ -144,6 +152,7 @@ fn release_resource(r: DeviceResource) {
     if r.kind == G_SHADER { wgpuShaderModuleRelease(r.handle); }
     if r.kind == G_LAYOUT { wgpuBindGroupLayoutRelease(r.handle); }
     if r.kind == G_GROUP { wgpuBindGroupRelease(r.handle); }
+    if r.kind == G_COMPUTE { wgpuComputePipelineRelease(r.handle); }
     if r.kind == G_PIPELINE { wgpuRenderPipelineRelease(r.handle); }
 }
 
@@ -300,6 +309,7 @@ fn gpu_make_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
             entry.texture.sampleType = WGPUTextureSampleType_Float;
             if kind == G_BIND_DEPTH { entry.texture.sampleType = WGPUTextureSampleType_Depth; }
             if kind == G_BIND_FLOAT { entry.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat; }
+            if kind == G_BIND_UINT { entry.texture.sampleType = WGPUTextureSampleType_Uint; }
             entry.texture.viewDimension = dim;
             entry.texture.multisampled = opts;
         }
@@ -348,8 +358,13 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
         srcFactor: WGPUBlendFactor_One,
         dstFactor: if mode == G_ADD { WGPUBlendFactor_One } else { WGPUBlendFactor_OneMinusSrcAlpha },
     };
-    let alpha = comp;
-    if mode == G_ALPHA { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
+    var alpha = comp;
+    if mode == G_ALPHA || mode == G_TRANSLUCENT { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
+    if mode == G_OPAQUE { comp.dstFactor = WGPUBlendFactor_Zero; }
+    if mode == G_OPAQUE || mode == G_TRANSLUCENT {
+        alpha.srcFactor = WGPUBlendFactor_Zero;
+        alpha.dstFactor = if mode == G_OPAQUE { WGPUBlendFactor_Zero } else { WGPUBlendFactor_One };
+    }
     return WGPUBlendState { color: comp, alpha: alpha };
 }
 
@@ -420,6 +435,36 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
     return pipeline;
 }
 
+fn gpu_make_compute(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    var desc = WGPUComputePipelineDescriptor {};
+    desc.compute.module_ = gpu_handle(d,next_word(r),G_SHADER);
+    desc.compute.entryPoint = next_string(r);
+    desc.layout = gpu_make_pipeline_layout(d,r);
+    let id = wgpuDeviceCreateComputePipeline(d.device,desc);
+    wgpuPipelineLayoutRelease(desc.layout);
+    return id;
+}
+
+fn gpu_dispatch(d: const GpuDevice&, r: GpuReader&) -> bool {
+    if d.pass != 0 { return false; }
+    let pipeline = gpu_handle(d,next_word(r),G_COMPUTE);
+    let pass = wgpuCommandEncoderBeginComputePass(d.encoder,0);
+    if pass == 0 { return false; }
+    wgpuComputePassEncoderSetPipeline(pass,pipeline);
+    let count = next_count(r,16);
+    for i in count {
+        let group = gpu_handle(d,next_word(r),G_GROUP);
+        wgpuComputePassEncoderSetBindGroup(pass,i as u32,group,0,0);
+    }
+    let x = next_word(r);
+    let y = next_word(r);
+    let z = next_word(r);
+    wgpuComputePassEncoderDispatchWorkgroups(pass,x,y,z);
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+    return true;
+}
+
 fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     let id = next_word(r);
     var obj = DeviceResource { kind: op };
@@ -434,6 +479,7 @@ fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     else if op == G_SHADER { obj.handle = gpu_make_shader(d,r); }
     else if op == G_LAYOUT { obj.handle = gpu_make_layout(d,r); }
     else if op == G_GROUP { obj.handle = gpu_make_group(d,r); }
+    else if op == G_COMPUTE { obj.handle = gpu_make_compute(d,r); }
     else if op == G_PIPELINE { obj.handle = gpu_make_pipeline(d,r); }
     else { return false; }
     gpu_resource(d,id,obj);
@@ -445,6 +491,8 @@ fn gpu_write_texels(d: const GpuDevice&, r: GpuReader&) {
     dest.texture = gpu_handle(d,next_word(r),G_TEXTURE);
     dest.mipLevel = next_word(r);
     dest.origin.z = next_word(r);
+    dest.origin.x = next_word(r);
+    dest.origin.y = next_word(r);
     var size = WGPUExtent3D { depthOrArrayLayers: 1 };
     size.width = next_word(r);
     size.height = next_word(r);
@@ -608,6 +656,8 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&) -> bool {
             if data.len > 0 { wgpuQueueWriteBuffer(d.queue,buffer,offset as u64,data[0],data.len as u64); }
         } else if op == G_TEXELS {
             gpu_write_texels(d,r);
+        } else if op == G_DISPATCH {
+            if !gpu_dispatch(d,r) { return false; }
         } else if op == G_BEGIN {
             if !gpu_begin_pass(d,r) { return false; }
         } else if op == G_COPY {

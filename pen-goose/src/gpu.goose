@@ -19,6 +19,8 @@ struct GpuImage {
 struct GpuProgram {
     shader: u32 = 0,
     sprite: u32 = 0,
+    skinned: bool = false,
+    instanced: bool = false,
 }
 
 root struct GpuFrame {
@@ -28,6 +30,7 @@ root struct GpuFrame {
     height: u32 = 0,
     target: u32 = 0,
     white: u32 = 0,
+    previous: u32 = 0,
     linear: u32 = 0,
     screen: u32 = 0,
     sprites: u32 = 0,
@@ -69,7 +72,7 @@ fn g_texture(g: GpuFrame&, w: u32, h: u32, format: u32, usage: u32) -> u32 {
 }
 
 fn g_texels(g: GpuFrame&, id: u32, level: u32, w: u32, h: u32, stride: u32, pixels: const u8[:]) {
-    g_words(g,[G_TEXELS,id,level,0,w,h,stride]);
+    g_words(g,[G_TEXELS,id,level,0,0,0,w,h,stride]);
     g_blob(g,pixels);
 }
 
@@ -86,6 +89,15 @@ fn g_shader(g: GpuFrame&, source: const u8[:]) -> u32 {
     return id;
 }
 
+fn g_compute(g: GpuFrame&, shader: u32, entry: const u8[:], layouts: const u32[:]) -> u32 {
+    let pipeline = g_id(g);
+    g_words(g,[G_COMPUTE,pipeline,shader]);
+    g_blob(g,entry);
+    g_words(g,[layouts.len as u32]);
+    g_words(g,layouts);
+    return pipeline;
+}
+
 fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64) -> u32 {
     if key < 0 || key >= g.programs.len { return 0; }
     if g.programs[key].shader == 0 {
@@ -95,6 +107,8 @@ fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64
         if !load_wgsl(dir,name,code) { return 0; }
         let shader = g_shader(g,code);
         g.programs[key].shader = shader;
+        g.programs[key].skinned = find(code,"fn vertex_skinned") >= 0;
+        g.programs[key].instanced = find(code,"fn vertex_instanced") >= 0;
     }
     return g.programs[key].shader;
 }
@@ -169,7 +183,11 @@ fn g_prepare_sprite(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, i
         g.programs[mat.shader_id].sprite = pipeline;
     }
     let image = g_image(g,assets,mat.texture_id,false,g.white);
-    let group = g_bind_group(g,g.sprite_layout,[g.screen,g.sprites,image,g.linear,g.white]);
+    if mat.scene_filter && g.previous == 0 {
+        g.previous = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_SAMPLE|G_TEX_UPLOAD);
+    }
+    let scene = if mat.scene_filter { g.previous } else { g.white };
+    let group = g_bind_group(g,g.sprite_layout,[g.screen,g.sprites,image,g.linear,scene]);
     g.sprite_groups[id] = group;
     return true;
 }
@@ -188,6 +206,18 @@ fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: 
         g_floats(g,packet[p..p+LANE_SPRITE_MATERIAL]);
         g_floats(g,packet[p+LANE_SPRITE_PARAMETERS..p+SPRITE_FLOATS]);
     }
+    // Filters see every preceding filter, even adjacent ones sharing the
+    // same material. Preserve the pixels outside each sprite's rectangle.
+    if g.previous != 0 {
+        for i in lay.sprites_count {
+            let mid = packet[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
+            let mat = assets.materials[mid];
+            if !mat.scene_filter { continue; }
+            g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,
+                G_BEGIN,1,g.target,0,1,0,0,0,0,0,G_SET_PIPELINE,g.programs[mat.shader_id].sprite,
+                G_SET_GROUP,0,g.sprite_groups[mid],0,G_DRAW,6,1,0,i as u32,G_END]);
+        }
+    }
     g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
     var first: i64 = 0;
     while first < lay.sprites_count {
@@ -195,6 +225,7 @@ fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: 
         let mid = packet[base] as! i64;
         var count: i64 = 1;
         while first+count < lay.sprites_count && packet[base+count*SPRITE_FLOATS] == packet[base] { count += 1; }
+        if assets.materials[mid].scene_filter { first += count; continue; }
         let pipe = g.programs[assets.materials[mid].shader_id].sprite;
         g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,g.sprite_groups[mid],0,
                    G_DRAW,6,count as u32,0,first as u32]);
@@ -204,12 +235,7 @@ fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: 
     return true;
 }
 
-fn gpu_present(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&,
-               width: i64, height: i64, pixels: u8[>..]&) -> bool {
-    g.bytes.clear();
-    if g.target == 0 { g_init(g,width,height,assets); }
-    g_texels(g,g.target,0,g.width,g.height,g.width*4,pixels);
-    if !g_sprites(g,dir,assets,packet,lay) { return false; }
+fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
     g_words(g,[G_READ,g.target,g.width,g.height]);
     send_word(WINDOW_GPU);
     send_word(g.bytes.len as u32);

@@ -30,10 +30,9 @@ struct RetainedInst {
     mesh: i64,
     mat: i64,
     model: Mat4,
-    has_tint: bool,
-    tint_r: f64,
-    tint_g: f64,
-    tint_b: f64,
+    order: i64,
+    override_params: bool,
+    parameters: f32[4],
     alive: bool,
 }
 
@@ -66,15 +65,16 @@ fn retained_apply(scene: RetainedScene&, packet: const f32[:], lay: const Packet
         let mat = packet[base + LANE_INSTANCE_MATERIAL] as! i64;
         let model = mat4_from_f32(packet, base + LANE_INSTANCE_TRANSFORM);
         let pcnt = packet[base + LANE_INSTANCE_PARAMETERS] as! i64;
-        let has_t = pcnt == 4;
-        let tr: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 1] } else { 1.0 };
-        let tg: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 2] } else { 1.0 };
-        let tb: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 3] } else { 1.0 };
+        let order = packet[base + LANE_INSTANCE_ORDER] as! i64;
+        var params: f32[4] = [0.0;4];
+        if pcnt == 4 {
+            for j in 4 { params[j] = packet[base+LANE_INSTANCE_PARAMETERS+1+j]; }
+        }
         var updated = false;
         for &s in scene.slots {
             if s.alive && s.id_lo == lo && s.id_hi == hi {
                 s.mesh = mesh; s.mat = mat; s.model = model;
-                s.has_tint = has_t; s.tint_r = tr; s.tint_g = tg; s.tint_b = tb;
+                s.order = order; s.override_params = pcnt == 4; s.parameters = params;
                 updated = true;
                 break;
             }
@@ -82,7 +82,7 @@ fn retained_apply(scene: RetainedScene&, packet: const f32[:], lay: const Packet
         if !updated {
             scene.slots.push(RetainedInst {
                 id_lo: lo, id_hi: hi, mesh: mesh, mat: mat, model: model,
-                has_tint: has_t, tint_r: tr, tint_g: tg, tint_b: tb, alive: true,
+                order: order, override_params: pcnt == 4, parameters: params, alive: true,
             });
         }
     }
@@ -392,7 +392,6 @@ fn render_packet(
     lay: const PacketLayout&,
     assets: const AssetStore&,
     retained: const RetainedScene&,
-    draw_sprites: bool,
 ) {
     let w = fb.width;
     let h = fb.height;
@@ -462,7 +461,7 @@ fn render_packet(
     }
 
     // 2D sprites pass
-    if draw_sprites && lay.sprites_count > 0 {
+    if lay.sprites_count > 0 {
         let decode = srgb_decode_table();
         for i in lay.sprites_count {
             let base = lay.sprites_start + i * SPRITE_FLOATS;

@@ -550,10 +550,19 @@ and 0.0011 for the Gdev opening
 Both stayed within 2/255. Wchair `4bf3d562` remained at 90.88 mean error.
 The software path recognizes sprite patterns, with no arbitrary WGSL.
 
-WebGPU sprites. The [Linux candidates](pen-goose/QUALIFICATION.md)
+WebGPU sprites. The Linux players at `36272b9`
 passed the existing suite, 150 frame pairs, the custom WGSL tests and a
 90-frame packaged GPU replay under Xvfb. With `run --gpu`, every RGB
 pixel matched Rust for the two 640×480 sprite cases above. Wchair's
 `--project` and `--game` images matched each other. The compiler reported
 `f812d0ba1ebcc3a1e8c865c9d22afd1fc038f6d13289004e436e902678b3e451`
-and produced the same `4bf3d562` guest. Its meshes still use software.
+and produced the same `4bf3d562` guest. That checkpoint still used software meshes.
+
+WebGPU meshes. The [Linux candidates](pen-goose/QUALIFICATION.md) passed
+40 checks, 150 frame pairs and final snapshots, Xvfb software and GPU
+replays, headless Chromium and a synthetic skin/atlas/field/filter scene.
+Compare `run --gpu` with Rust via `pen-goose/tests/compare_render.py`.
+At 640×480 the two opening screens above still matched every RGB pixel.
+Wchair `4bf3d562` fell from 90.86 mean RGB error to 1.08. Gdev `04ccbc1d`
+with `--gdev` measured 2.79 after 105 frames. All four input recordings
+were byte-identical across hosts. GPU insets, shadows and fog remain open.

@@ -19,6 +19,7 @@ import bugreport;
 import png;
 import render;
 import gpu;
+import gpu_scene;
 import window_wire;
 import gltf;
 import codegen;
@@ -181,11 +182,12 @@ fn replay_loads(
 // `pen run` / `pen --game DIR` (headless playback, scripts, shots, mods, rewind, record/replay)
 // =========================================================================
 
-fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: const AssetStore&,
+fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: AssetStore&,
                   retained: const RetainedScene&, services: const HostServices&,
-                  dir: const u8[:], graphics: GpuFrame&, use_gpu: bool) -> bool {
-    render_packet(fb, packet, lay, assets, retained, !use_gpu);
-    if use_gpu && !gpu_present(graphics,dir,assets,packet,lay,fb.width,fb.height,fb.rgba) {
+                  dir: const u8[:], graphics: GpuFrame&, scene: GpuScene&, use_gpu: bool) -> bool {
+    if !use_gpu {
+        render_packet(fb, packet, lay, assets, retained);
+    } else if !gpu_present(graphics,scene,dir,assets,packet,lay,retained,fb.width,fb.height,fb.rgba) {
         write_stderr("error: WebGPU frame failed\n");
         return false;
     }
@@ -316,6 +318,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     let recording_active = opts.record_file.len > 0;
     var tl = Timeline {};
     var retained = RetainedScene {};
+    var gpu_scene = GpuScene {};
+    if opts.gpu { gpu_scene.fields.resize(cat.materials.len,FieldImage {}); }
     var startup_loading = false;
     if !replay_mode {
         // GameRuntime::new validates a zero-time startup frame before
@@ -336,6 +340,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         }
         session_accept(sess);
         retained_apply(retained, output, first);
+        if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         startup_loading = output[HDR_LOADING] != 0.0;
         history.schema = sess.schema;
         if sess.has_scenes {
@@ -426,6 +431,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 services_forget(svcs);
                 kernel_fence(kh);
                 retained.slots.clear();
+                if opts.gpu { mesh_forget(gpu_scene); }
                 last_lay = empty_layout();
                 last_pkt.clear();
                 last_hash = 0;
@@ -446,6 +452,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     if rlay.valid {
                         session_accept(sess);
                         retained_apply(retained, render_pkt, rlay);
+                        if opts.gpu { mesh_updates(gpu_scene,render_pkt,rlay,inp[0]); }
                         last_pkt.clear();
                         last_pkt.append(render_pkt);
                         last_lay = rlay;
@@ -544,6 +551,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             if lay.valid {
                 session_accept(sess);
                 retained_apply(retained, render_pkt, lay);
+                if opts.gpu { mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]); }
                 if !replay_mode {
                     services_answer_frame(svcs, render_pkt, lay, cat);
                     let start = lay.preferences_start;
@@ -599,7 +607,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
         if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
             prepare_frame_assets(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
+            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
             if !Display(true,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
         }
         if sc.has_shot && last_lay.valid {
@@ -617,7 +625,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 fb_init(fb, opts.width, opts.height);
             }
             prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
+            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
@@ -637,7 +645,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             fb_init(fb, opts.width, opts.height);
         }
         prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-        if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
+        if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;
         }

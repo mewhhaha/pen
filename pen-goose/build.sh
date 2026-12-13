@@ -145,6 +145,20 @@ resolve_wtime_aot() {
 
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
+# Some of the shared shaders are literals in the reference renderer.
+# Extract these at build time so only WGSL goes into the player.
+extract_shader() {
+  local name="$1" source="$2" dest="$here/out/$3.wgsl"
+  awk -v name="$name" '
+    $0 ~ ("^(pub )?const " name ": .*r#\"$") { emit=1; next }
+    emit && /^"#;$/ { found=1; exit }
+    emit {print}
+    END {if (!found) exit 1}
+  ' "$repo_root/crates/pen-render/src/$source.rs" > "$dest"
+  test -s "$dest"
+}
+extract_shader TONEMAP_SUITE_WGSL tonemap tonemap-suite
+extract_shader PACK_WGSL surface_atlas pack-tile
 
 if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then

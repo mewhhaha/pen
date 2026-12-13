@@ -51,7 +51,7 @@ fn print_usage() {
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
-    print("  --gpu                         Use WebGPU for WGSL sprite rendering (Linux run)");
+    print("  --gpu                         Render meshes and sprites with WebGPU (Linux run)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
     print("  --frames N                    Number of frames to run");

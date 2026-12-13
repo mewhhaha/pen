@@ -1,0 +1,550 @@
+// Three-dimensional scene pass. The renderer owns all resource selection,
+// uniform packing and draw order in the AOT host.
+import std;
+import os;
+import binary;
+import packets;
+import assets;
+import protocol;
+import math_ext;
+import render;
+import gpu;
+import gpu_wire;
+import scene_data;
+import gpu_post;
+import gpu_atlas;
+
+struct MeshBuffers {
+    vertex: u32 = 0,
+    index: u32 = 0,
+    skin: u32 = 0,
+    vertices: u32 = 0,
+    indices: u32 = 0,
+}
+
+struct MeshMaterial {
+    group: u32 = 0,
+    images: DrawTextures = DrawTextures {},
+    field: u32 = 0,
+}
+
+struct FieldImage {
+    image: u32 = 0,
+    width: i64 = 0,
+    height: i64 = 0,
+    base: i64 = 0,
+    capacity: i64 = 0,
+    resized: bool = false,
+    left: i64 = MAX_FIELD,
+    top: i64 = MAX_FIELD,
+    right: i64 = 0,
+    bottom: i64 = 0,
+}
+
+struct MeshPipeline {
+    module_id: u32,
+    skinned: bool,
+    translucent: bool,
+    id: u32,
+}
+
+struct MeshDraw {
+    mesh: i64,
+    material: i64,
+    pipeline: u32,
+    skin_group: u32,
+    offset: u32,
+    translucent: bool,
+}
+
+root struct GpuScene {
+    scene_layout: u32 = 0,
+    material_layout: u32 = 0,
+    lights_layout: u32 = 0,
+    joints_layout: u32 = 0,
+    scene_group: u32 = 0,
+    lights_group: u32 = 0,
+    scene_data: u32 = 0,
+    sky_data: u32 = 0,
+    grid: u32 = 0,
+    lights: u32 = 0,
+    light_ranges: u32 = 0,
+    light_indices: u32 = 0,
+    repeat: u32 = 0,
+    comparison: u32 = 0,
+    clear: u32 = 0,
+    flat: u32 = 0,
+    blank_depth: u32 = 0,
+    blank_array: u32 = 0,
+    empty_cube: u32 = 0,
+    empty_cubes: u32 = 0,
+    empty_volume: u32 = 0,
+    empty_uniform: u32 = 0,
+    empty_storage: u32 = 0,
+    color: u32 = 0,
+    multisample: u32 = 0,
+    depth: u32 = 0,
+    samples: u32 = 0,
+    draws_buffer: u32 = 0,
+    draws_capacity: i64 = 0,
+    skin_buffer: u32 = 0,
+    skin_groups: u32[>..] = [],
+    meshes: MeshBuffers[>..] = [],
+    materials: MeshMaterial[>..] = [],
+    fields: FieldImage[>..] = [],
+    field_values: u16[>..] = [],
+    pipelines: MeshPipeline[>..] = [],
+    draws: MeshDraw[>..] = [],
+    uniforms: f32[>..] = [],
+    packer: AtlasPacker = AtlasPacker {},
+    atlases: SurfaceAtlas[>..] = [],
+    post: GpuPost = GpuPost {},
+    elapsed: f32 = 0.0,
+}
+
+fn mesh_layouts(g: GpuFrame&, s: GpuScene&) {
+    let vf = G_VS|G_FS;
+    let fc = G_FS|G_CS;
+    s.scene_layout = g_id(g);
+    g_words(g,[G_LAYOUT,s.scene_layout,18,
+        0,vf|G_CS,G_BIND_UNIFORM,0,0,
+        1,fc,G_BIND_DEPTH,G_D2,0,
+        2,fc,G_BIND_COMPARE,0,0,
+        3,fc,G_BIND_DEPTH,G_ARRAY,0,
+        4,fc,G_BIND_IMAGE,G_CUBE,0,
+        5,fc,G_BIND_IMAGE,G_D2,0,
+        6,fc,G_BIND_SAMPLER,0,0,
+        7,fc,G_BIND_UNIFORM,0,0,
+        8,fc,G_BIND_STORAGE,0,0,
+        9,fc,G_BIND_DEPTH,G_D2,0,
+        10,fc,G_BIND_IMAGE,G_CUBES,0,
+        11,fc,G_BIND_UNIFORM,0,0,
+        12,fc,G_BIND_DEPTH,G_ARRAY,0,
+        13,fc,G_BIND_IMAGE,G_D2,0,
+        14,G_FS,G_BIND_IMAGE,G_D2,0,
+        15,G_FS,G_BIND_FLOAT,G_D2,0,
+        16,G_FS,G_BIND_IMAGE,G_D3,0,
+        17,G_FS,G_BIND_UNIFORM,0,0]);
+    s.material_layout = g_id(g);
+    g_words(g,[G_LAYOUT,s.material_layout,5,
+        0,vf,G_BIND_UNIFORM,0,1,
+        1,G_FS,G_BIND_IMAGE,G_D2,0,
+        2,G_FS,G_BIND_SAMPLER,0,0,
+        3,vf,G_BIND_IMAGE,G_D2,0,
+        4,vf,G_BIND_IMAGE,G_D2,0]);
+    s.lights_layout = g_id(g);
+    g_words(g,[G_LAYOUT,s.lights_layout,8,
+        0,fc,G_BIND_UNIFORM,0,0,
+        1,fc,G_BIND_STORAGE,0,0,
+        2,fc,G_BIND_STORAGE,0,0,
+        3,fc,G_BIND_STORAGE,0,0,
+        4,fc,G_BIND_DEPTH,G_ARRAY,0,
+        5,fc,G_BIND_COMPARE,0,0,
+        6,fc,G_BIND_STORAGE,0,0,
+        7,fc,G_BIND_STORAGE,0,0]);
+    s.joints_layout = g_id(g);
+    g_words(g,[G_LAYOUT,s.joints_layout,1,0,G_VS,G_BIND_STORAGE,0,0]);
+}
+
+fn solid_image(g: GpuFrame&, rgba: const u8[:]) -> u32 {
+    let id = g_texture(g,1,1,G_RGBA8,G_TEX_SAMPLE|G_TEX_UPLOAD);
+    g_texels(g,id,0,1,1,4,rgba);
+    return id;
+}
+
+fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet: const f32[:]) {
+    mesh_layouts(g,s);
+    s.meshes.resize(assets.meshes.len,MeshBuffers {});
+    s.materials.resize(assets.materials.len,MeshMaterial {});
+    s.samples = if packet[HDR_QUALITY_MSAA] >= 4.0 { 4 } else { 1 };
+    s.color = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_DRAW|G_TEX_SAMPLE|G_TEX_READ);
+    if s.samples > 1 {
+        s.multisample = g_id(g);
+        g_words(g,[G_TEXTURE,s.multisample,g.width,g.height,1,1,s.samples,G_RGBA16F,G_TEX_DRAW,G_D2]);
+    }
+    s.depth = g_id(g);
+    g_words(g,[G_TEXTURE,s.depth,g.width,g.height,1,1,s.samples,G_DEPTH_STENCIL,G_TEX_DRAW,G_D2]);
+    s.scene_data = g_buffer(g,SCENE_LANES*4,G_BUF_UNIFORM);
+    s.sky_data = g_buffer(g,112*4,G_BUF_UNIFORM);
+    s.grid = g_buffer(g,48,G_BUF_UNIFORM);
+    s.lights = g_buffer(g,MAX_LIGHTS*64,G_BUF_STORAGE);
+    s.light_ranges = g_buffer(g,8,G_BUF_STORAGE);
+    s.light_indices = g_buffer(g,MAX_LIGHTS*4,G_BUF_STORAGE);
+    s.skin_buffer = g_buffer(g,MAX_BONE_MATRICES*64+MAX_DRAWS*256,G_BUF_STORAGE);
+
+    // Every declared binding has a compatible resource even when the
+    // scene has no probes, shadow maps or fog.
+    s.clear = solid_image(g,[0,0,0,0]);
+    s.flat = solid_image(g,[128,128,255,255]);
+    s.blank_depth = g_texture(g,1,1,G_DEPTH,G_TEX_SAMPLE);
+    s.blank_array = g_id(g);
+    g_words(g,[G_TEXTURE,s.blank_array,1,1,1,1,1,G_DEPTH,G_TEX_SAMPLE,G_ARRAY]);
+    s.empty_cube = g_id(g);
+    g_words(g,[G_TEXTURE,s.empty_cube,1,1,6,1,1,G_RGBA8,G_TEX_SAMPLE,G_CUBE]);
+    s.empty_cubes = g_id(g);
+    g_words(g,[G_TEXTURE,s.empty_cubes,1,1,6,1,1,G_RGBA8,G_TEX_SAMPLE,G_CUBES]);
+    s.empty_volume = g_id(g);
+    g_words(g,[G_TEXTURE,s.empty_volume,1,1,1,1,1,G_RGBA8,G_TEX_SAMPLE,G_D3]);
+    s.empty_uniform = g_buffer(g,4096,G_BUF_UNIFORM);
+    s.empty_storage = g_buffer(g,4096,G_BUF_STORAGE);
+    s.comparison = g_sampler(g,1,2,1,G_LEQUAL);
+    s.repeat = g_id(g);
+    let quality = clamp_f32(packet[HDR_QUALITY_FILTERING],1.0,16.0) as! u32;
+    g_words(g,[G_SAMPLER,s.repeat,2,2,2,0,quality]);
+    s.scene_group = g_bind_group(g,s.scene_layout,[
+        s.scene_data,s.blank_depth,s.comparison,s.blank_array,
+        s.empty_cube,s.clear,g.linear,s.sky_data,s.empty_storage,
+        s.blank_depth,s.empty_cubes,s.empty_uniform,s.blank_array,s.clear,
+        s.clear,s.clear,s.empty_volume,s.empty_uniform]);
+    s.lights_group = g_bind_group(g,s.lights_layout,[
+        s.grid,s.lights,s.light_ranges,s.light_indices,
+        s.blank_array,s.comparison,s.empty_storage,s.empty_storage]);
+}
+
+// One cluster covering the view keeps the same ordered lights and exact
+// per-fragment range/cone tests. Subdivision only affects work per pixel.
+fn mesh_lighting(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const PacketLayout&) {
+    let n = lay.lights_count;
+    g_words(g,[G_UPLOAD,s.grid,0,48,1,1,1,n as u32,0,0,0,0,0,0,0,0]);
+    if n == 0 { return; }
+    g_words(g,[G_UPLOAD,s.light_ranges,0,8,0,n as u32]);
+    g_words(g,[G_UPLOAD,s.light_indices,0,(n*4) as u32]);
+    for i in n { binary::write_u32le(g.bytes,i as u32); }
+    g_words(g,[G_UPLOAD,s.lights,0,(n*64) as u32]);
+    for i in n {
+        let at = lay.lights_start+i*LIGHT_FLOATS;
+        g_floats(g,p[at..at+7]);
+        g_floats(g,[p[at+LANE_LIGHT_OUTER]]);
+        g_floats(g,p[at+LANE_LIGHT_DIRECTION..at+LANE_LIGHT_INNER+1]);
+        g_floats(g,[-1.0,0.0,0.0,0.0]);
+    }
+}
+
+// Keep the field for every accepted tick. A screenshot may be the first
+// picture requested after many small patches to different rows.
+fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
+    s.elapsed += dt;
+    var at = lay.fields_start;
+    for _ in lay.fields_count {
+        let mat = p[at+LANE_FIELD_MATERIAL] as! i64;
+        let w = max(1,p[at+LANE_FIELD_WIDTH] as! i64);
+        let h = max(1,p[at+LANE_FIELD_HEIGHT] as! i64);
+        let x = p[at+LANE_FIELD_X] as! i64;
+        let y = p[at+LANE_FIELD_Z] as! i64;
+        let cols = p[at+LANE_FIELD_COLUMNS] as! i64;
+        let rows = p[at+LANE_FIELD_ROWS] as! i64;
+        at += FIELD_FLOATS;
+        var field = s.fields[mat];
+        if field.width != w || field.height != h {
+            if field.capacity < w*h {
+                // Compact the shared storage when an existing field grows.
+                if field.capacity > 0 {
+                    for i in field.base+field.capacity..s.field_values.len {
+                        s.field_values[i-field.capacity] = s.field_values[i];
+                    }
+                    s.field_values.resize(s.field_values.len-field.capacity,0);
+                    for &other in s.fields { if other.base > field.base { other.base -= field.capacity; } }
+                }
+                field.base = s.field_values.len;
+                field.capacity = w*h;
+                s.field_values.resize(field.base+w*h,0);
+            } else {
+                for i in w*h { s.field_values[field.base+i] = 0; }
+            }
+            field.width = w;
+            field.height = h;
+            field.resized = true;
+            field.left = MAX_FIELD;
+            field.top = MAX_FIELD;
+            field.right = 0;
+            field.bottom = 0;
+        }
+        for row in rows {
+            let base = field.base+(y+row)*w+x;
+            for col in cols {
+                let v = field_half(p[at+row*cols+col]);
+                if s.field_values[base+col] == v { continue; }
+                s.field_values[base+col] = v;
+                field.left = min(field.left,x+col);
+                field.right = max(field.right,x+col+1);
+                field.top = min(field.top,y+row);
+                field.bottom = max(field.bottom,y+row+1);
+            }
+        }
+        at += cols*rows;
+        s.fields[mat] = field;
+    }
+}
+
+fn mesh_forget(s: GpuScene&) {
+    s.elapsed = 0.0;
+    s.field_values.clear();
+    for &field in s.fields { field = FieldImage { image: field.image, resized: true }; }
+}
+
+fn mesh_fields(g: GpuFrame&, s: GpuScene&) {
+    for &field in s.fields {
+        if field.resized {
+            if field.image != 0 { g_words(g,[G_DROP,field.image]); }
+            field.image = 0;
+            if field.width > 0 {
+                field.image = g_texture(g,field.width as u32,field.height as u32,G_R16F,G_TEX_SAMPLE|G_TEX_UPLOAD);
+            }
+            field.resized = false;
+        }
+        if field.right <= field.left || field.bottom <= field.top { continue; }
+        let start = field.base+field.top*field.width+field.left;
+        let end = field.base+(field.bottom-1)*field.width+field.right;
+        g_words(g,[G_TEXELS,field.image,0,0,field.left as u32,field.top as u32,
+            (field.right-field.left) as u32,(field.bottom-field.top) as u32,(field.width*2) as u32]);
+        g_blob(g,bytes_of(s.field_values[start..end]));
+        field.left = MAX_FIELD;
+        field.top = MAX_FIELD;
+        field.right = 0;
+        field.bottom = 0;
+    }
+}
+
+fn g_static_buffer(g: GpuFrame&, bytes: const u8[:], usage: u32) -> u32 {
+    let id = g_buffer(g,bytes.len,usage);
+    g_upload(g,id,0,bytes);
+    return id;
+}
+
+fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64) -> bool {
+    if id < 0 || id >= s.meshes.len { return false; }
+    if s.meshes[id].vertex != 0 { return true; }
+    let mesh = assets.meshes[id];
+    if !mesh.loaded || mesh.vert_count == 0 || mesh.idx_count == 0 { return false; }
+    let indices = assets.indices[mesh.idx_start..mesh.idx_start+mesh.idx_count];
+    for index in indices { if (index as i64) >= mesh.vert_count { return false; } }
+    var data: f32[>..] = [];
+    mesh_vertices(assets,mesh,data);
+    var buffers = MeshBuffers { vertices: mesh.vert_count as u32, indices: mesh.idx_count as u32 };
+    buffers.vertex = g_static_buffer(g,bytes_of(data[..]),G_BUF_VERTEX);
+    buffers.index = g_static_buffer(g,bytes_of(indices),G_BUF_INDEX);
+    var skin: u8[>..] = [];
+    if mesh_skin(assets,mesh,skin) { buffers.skin = g_static_buffer(g,skin,G_BUF_VERTEX); }
+    s.meshes[id] = buffers;
+    return true;
+}
+
+fn mesh_material(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, id: i64) {
+    let m = assets.materials[id];
+    let field_id = if m.field_source < 0 { id } else { m.field_source };
+    let field: u32 = if field_id < s.fields.len { s.fields[field_id].image } else { 0 };
+    var binding = s.materials[id];
+    if binding.group != 0 && binding.field == field { return; }
+    for key in [m.texture_id,m.normal_id] {
+        ensure_texture_loaded(dir,assets,key);
+    }
+    var maps = DrawTextures {};
+    maps.albedo = g_image(g,assets,m.texture_id,false,g.white);
+    maps.normal = g_image(g,assets,m.normal_id,true,s.flat);
+    mesh_layers(g,s.packer,s.atlases,dir,assets,m,maps,s.clear);
+    if maps.albedo != g.white { maps.has_base = 1.0; }
+    if maps.normal != s.flat { maps.normal_mode = 1.0; }
+    if field != 0 { maps.normal = field; }
+    if binding.group == 0 { binding.group = g_id(g); }
+    g_words(g,[G_GROUP,binding.group,s.material_layout,5,
+        0,s.draws_buffer,0,(DRAW_LANES*4) as u32,1,maps.albedo,0,0,
+        2,s.repeat,0,0,3,maps.normal,0,0,4,maps.layer,0,0]);
+    binding.images = maps;
+    binding.field = field;
+    s.materials[id] = binding;
+}
+
+fn mesh_streams(g: GpuFrame&, skinned: bool) {
+    let count: u32 = if skinned { 2 } else { 1 };
+    g_words(g,[count,1,(MESH_STRIDE*4) as u32,7,
+               G_FLOAT3,0,0,G_FLOAT3,12,1,G_FLOAT2,24,2,G_FLOAT2,32,8,
+               G_FLOAT4,40,11,G_FLOAT2,56,12,G_FLOAT4,64,13]);
+    if skinned { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
+}
+
+fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, translucent: bool) -> u32 {
+    for pl in s.pipelines {
+        if pl.module_id == shader && pl.skinned == skinned && pl.translucent == translucent { return pl.id; }
+    }
+    let id = g_id(g);
+    g_words(g,[G_PIPELINE,id,shader]);
+    if skinned { g_blob(g,"vertex_skinned"); } else { g_blob(g,"vertex"); }
+    g_words(g,[shader]);
+    g_blob(g,"fragment");
+    let layouts: u32 = if skinned { 4 } else { 3 };
+    g_words(g,[layouts,s.scene_layout,s.material_layout,s.lights_layout]);
+    if skinned { g_words(g,[s.joints_layout]); }
+    mesh_streams(g,skinned);
+    let write: u32 = if translucent { 0 } else { 1 };
+    let mode = if translucent { G_TRANSLUCENT } else { G_OPAQUE };
+    g_words(g,[4,G_CULL_BACK,1,s.samples,G_DEPTH_STENCIL,G_LESS,write,0,0,0,1,G_RGBA16F,mode,15]);
+    s.pipelines.push(MeshPipeline { module_id: shader, skinned: skinned, translucent: translucent, id: id });
+    return id;
+}
+
+// A palette belongs to a packet draw, independent of the order the
+// renderer eventually chooses. Bind only the matrices of that draw.
+fn mesh_bones(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&, groups: u32[>..]&) -> bool {
+    if lay.bones_count == 0 { return true; }
+    var sizes: i64[>..] = [];
+    sizes.resize(lay.draws_count,0);
+    for i in lay.bones_count {
+        let at = lay.bones_start+i*BONE_MATRIX_FLOATS;
+        if p[at+LANE_BONE_MATRIX_INSET] != 0.0 { continue; }
+        let draw,ok = whole_nonneg(p[at+LANE_BONE_MATRIX_DRAW]);
+        let joint,valid = whole_nonneg(p[at+LANE_BONE_MATRIX_JOINT]);
+        if !ok || !valid || draw >= sizes.len || joint >= MAX_BONE_MATRICES { return false; }
+        if sizes[draw] <= joint { sizes[draw] = joint+1; }
+    }
+    var starts: i64[>..] = [];
+    groups.resize(sizes.len,0);
+    if s.skin_groups.len < sizes.len { s.skin_groups.resize(sizes.len,0); }
+    var count: i64 = 0;
+    var total: i64 = 0;
+    for n,draw in sizes {
+        starts.push(count);
+        if n == 0 { continue; }
+        total += n;
+        if total > MAX_BONE_MATRICES { return false; }
+        if s.skin_groups[draw] == 0 { s.skin_groups[draw] = g_id(g); }
+        groups[draw] = s.skin_groups[draw];
+        g_words(g,[G_GROUP,groups[draw],s.joints_layout,1,0,s.skin_buffer,(count*64) as u32,(n*64) as u32]);
+        count += ((n+3)/4)*4;
+    }
+    var bones: f32[>..] = [];
+    bones.resize(count*16,0.0);
+    for i in lay.bones_count {
+        let at = lay.bones_start+i*BONE_MATRIX_FLOATS;
+        if p[at+LANE_BONE_MATRIX_INSET] != 0.0 { continue; }
+        let draw = p[at+LANE_BONE_MATRIX_DRAW] as! i64;
+        let joint = p[at+LANE_BONE_MATRIX_JOINT] as! i64;
+        copy_lanes(bones,(starts[draw]+joint)*16,p[at+LANE_BONE_MATRIX_MATRIX..at+BONE_MATRIX_FLOATS]);
+    }
+    if count > 0 { g_upload(g,s.skin_buffer,0,bytes_of(bones[..])); }
+    return true;
+}
+
+fn mesh_add(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+            mesh: i64, mat: i64, model: const Mat4&, params: const f32[:], extra: const f32[:], bones: u32) -> bool {
+    if mat < 0 || mat >= s.materials.len || !mesh_geometry(g,s,assets,mesh) {
+        write_stderr(str("cannot prepare mesh ",mesh," with material ",mat,"\n"));
+        return false;
+    }
+    let m = assets.materials[mat];
+    let shader = g_program(g,dir,assets,m.shader_id);
+    if shader == 0 { write_stderr(str("cannot load shader for mesh material ",mat,"\n")); return false; }
+    mesh_material(g,s,dir,assets,mat);
+    let skinned = bones != 0 && s.meshes[mesh].skin != 0 && g.programs[m.shader_id].skinned;
+    let pipeline = mesh_pipeline(g,s,shader,skinned,m.blend);
+    let at = s.draws.len*DRAW_STRIDE;
+    mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
+    s.draws.push(MeshDraw { mesh: mesh, material: mat, pipeline: pipeline,
+        skin_group: if skinned { bones } else { 0 }, offset: (at*4) as u32, translucent: m.blend });
+    return true;
+}
+
+fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
+                lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
+    var order: i64[>..] = [];
+    for obj,index in retained.slots { if obj.alive { order.push(index); } }
+    sort(order) { i,j =>
+        retained.slots[i].order < retained.slots[j].order ||
+        (retained.slots[i].order == retained.slots[j].order && i < j)
+    };
+    let n = lay.draws_count+order.len;
+    if n > MAX_DRAWS+MAX_INSTANCES { return false; }
+    if n > s.draws_capacity {
+        var capacity: i64 = 64;
+        while capacity < n { capacity *= 2; }
+        s.draws_capacity = min(capacity,MAX_DRAWS+MAX_INSTANCES);
+        if s.draws_buffer == 0 { s.draws_buffer = g_id(g); }
+        g_words(g,[G_BUFFER,s.draws_buffer,(s.draws_capacity*DRAW_STRIDE*4) as u32,G_BUF_UNIFORM]);
+        // A group retains the old allocation until it is replaced.
+        for &binding in s.materials { binding.field = 0xffffffff; }
+    }
+    s.uniforms.clear();
+    s.uniforms.resize(n*DRAW_STRIDE,0.0);
+    s.draws.clear();
+    var groups: u32[>..] = [];
+    if !mesh_bones(g,s,p,lay,groups) { return false; }
+    var next = lay.extras_start;
+    for i in lay.draws_count+1 {
+        if i == lay.retained_after {
+            for id in order {
+                let obj = retained.slots[id];
+                let end: i64 = if obj.override_params { 4 } else { 0 };
+                if !mesh_add(g,s,dir,assets,obj.mesh,obj.mat,obj.model,obj.parameters[0..end],p[0..0],0) { return false; }
+            }
+        }
+        if i == lay.draws_count { break; }
+        let base = lay.draws_start+i*DRAW_FLOATS;
+        let mesh = p[base+LANE_DRAW_MESH] as! i64;
+        let mat = p[base+LANE_DRAW_MATERIAL] as! i64;
+        let model = mat4_from_f32(p,base+LANE_DRAW_TRANSFORM);
+        let params = base+LANE_DRAW_PARAMETERS;
+        let len: i64 = if p[params] == 4.0 { 4 } else { 0 };
+        let end = next+(p[base+LANE_DRAW_EXTRA] as! i64)*4;
+        let bones: u32 = if i < groups.len { groups[i] } else { 0 };
+        if !mesh_add(g,s,dir,assets,mesh,mat,model,p[params+1..params+1+len],p[next..end],bones) { return false; }
+        next = end;
+    }
+    if n > 0 { g_upload(g,s.draws_buffer,0,bytes_of(s.uniforms[..])); }
+    return true;
+}
+
+fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
+    g_words(g,[G_VERTEX,0,mesh.vertex,0,mesh.vertices*((MESH_STRIDE*4) as u32),
+               G_INDEX,2,mesh.index,0,mesh.indices*4]);
+    if draw.skin_group != 0 {
+        g_words(g,[G_SET_GROUP,3,draw.skin_group,0,G_VERTEX,1,mesh.skin,0,mesh.vertices*24]);
+    }
+    g_words(g,[G_DRAW_INDEXED,mesh.indices,1,0,0,0]);
+}
+
+fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:]) {
+    let color = if s.samples > 1 { s.multisample } else { s.color };
+    let resolve: u32 = if s.samples > 1 { s.color } else { 0 };
+    g_words(g,[G_BEGIN,1,color,resolve,2]);
+    g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
+    g_words(g,[s.depth,2,0x3f800000,2]);
+    for pass in 2 {
+        var pipeline: u32 = 0;
+        for draw in s.draws {
+            if draw.translucent != (pass == 1) { continue; }
+            if pipeline != draw.pipeline {
+                pipeline = draw.pipeline;
+                g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,s.scene_group,0,G_SET_GROUP,2,s.lights_group,0]);
+            }
+            g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
+            mesh_indexed(g,s.meshes[draw.mesh],draw);
+        }
+    }
+    g_words(g,[G_END]);
+}
+
+fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+               p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+               width: i64, height: i64, pixels: u8[>..]&) -> bool {
+    g.bytes.clear();
+    if g.target == 0 { g_init(g,width,height,assets); }
+    if lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 {
+        if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
+        mesh_fields(g,s);
+        if !mesh_prepare(g,s,dir,assets,p,lay,retained) { return false; }
+        mesh_lighting(g,s,p,lay);
+        var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
+        scene_uniform(scene,p,lay,false,s.elapsed);
+        g_upload(g,s.scene_data,0,bytes_of(scene[..]));
+        var sky: f32[112] = [0.0;112];
+        sky_uniform(sky,p);
+        g_upload(g,s.sky_data,0,bytes_of(sky[..]));
+        mesh_pass(g,s,p);
+        post_present(g,s.post,s.color,s.clear,p);
+    } else {
+        g_words(g,[G_BEGIN,1,g.target,0,2]);
+        g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
+        g_words(g,[0,G_END]);
+    }
+    if !g_sprites(g,dir,assets,p,lay) { return false; }
+    return g_finish(g,width,height,pixels);
+}

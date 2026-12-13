@@ -333,6 +333,26 @@ fn empty_layout() -> PacketLayout {
     };
 }
 
+fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, materials: i64) -> bool {
+    var at = start;
+    for _ in count {
+        if at+FIELD_FLOATS > end { return false; }
+        let _,ok0 = check_count(p,at+LANE_FIELD_MATERIAL,materials-1);
+        let w,ok1 = check_count(p,at+LANE_FIELD_WIDTH,MAX_FIELD);
+        let h,ok2 = check_count(p,at+LANE_FIELD_HEIGHT,MAX_FIELD);
+        let x,ok3 = check_count(p,at+LANE_FIELD_X,w);
+        let y,ok4 = check_count(p,at+LANE_FIELD_Z,h);
+        let cols,ok5 = check_count(p,at+LANE_FIELD_COLUMNS,w-x);
+        let rows,ok6 = check_count(p,at+LANE_FIELD_ROWS,h-y);
+        if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 { return false; }
+        at += FIELD_FLOATS;
+        if at+cols*rows > end { return false; }
+        for i in cols*rows { if !is_finite_f32(p[at+i]) { return false; } }
+        at += cols*rows;
+    }
+    return at == end;
+}
+
 // Validates a render packet against schema and catalog, matching pen_protocol::boundary::decode_raw.
 fn validate_render_packet(
     packet: const f32[:],
@@ -440,6 +460,10 @@ fn validate_render_packet(
         return lay;
     }
 
+    if !valid_field_section(packet,fields_start,ui_start,fields_count,cat.materials.len) {
+        err_out.append("game returned an invalid field patch");
+        return lay;
+    }
     if !valid_service_section(packet, services_start, buses_start, services_count) {
         err_out.append("game returned an invalid service section");
         return lay;

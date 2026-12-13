@@ -6,6 +6,7 @@ import json;
 import protocol;
 import text_util;
 import texture;
+import math_ext;
 
 fn ensure_directory(path: const u8[:]) -> bool {
     if path.len == 0 || path == "." || path == "/" { return true; }
@@ -61,6 +62,12 @@ struct MeshRec {
     has_normals: bool,
     uv_start: i64,
     has_uvs: bool,
+    attributes: i64 = -1,
+    tangents: i64 = -1,
+    joints: i64 = -1,
+    weights: i64 = -1,
+    uv1: i64 = -1,
+    colors: i64 = -1,
     idx_start: i64,
     idx_count: i64,
     loaded: bool,
@@ -80,12 +87,31 @@ struct MaterialRec {
     distance_field: bool = false,
     rounded: bool = false,
     premultiply: bool = false,
+    normal_id: i64 = -1,
+    // Two optional source maps for each of the twelve surface tiles.
+    tile_sources: i64[24] = [-1;24],
+    field_source: i64 = -1,
+    shadow: bool = true,
+    blend: bool = false,
+    indexed: bool = false,
+    scene_filter: bool = false,
+    cutoff: f32 = 0.0,
+    parameters: f32[4] = [0.0;4],
+    surface: f32[20] = [
+        0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,1.5,0.0,0.0,
+        1.0,1.0,1.0,1.0, 1.0,1.0,1.0,1.0,
+    ],
+    maps: f32[16] = [
+        0.0,0.0,1.0,1.0, 1.0,0.0,0.0,0.0,
+        0.0,0.0,0.0,0.0, 0.0,1.3,100.0,400.0,
+    ],
 }
 
 root struct AssetStore {
     positions: f32[>..] = [],
     normals: f32[>..] = [],
     uvs: f32[>..] = [],
+    attributes: f32[>..] = [],
     indices: u32[>..] = [],
     // Distinct shader and texture keys that the renderer preloads with
     // the catalog. AssetReady and AssetFailed share one numeric event.
@@ -198,6 +224,15 @@ fn stream_read_u32_arr(b: const u8[:], start: i64, out: u32[>..]&) -> bool {
     return true;
 }
 
+fn read_mesh_channel(raw: const u8[:], key: const u8[:], n: i64, data: f32[>..]&) -> i64 {
+    let at = find_json_key_array(raw,key);
+    if at < 0 { return -1; }
+    let start = data.len;
+    if stream_read_f32_arr(raw,at,data) && data.len-start == n { return start; }
+    data.resize(start,0.0);
+    return -1;
+}
+
 fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&, mesh_idx: i64) {
     if mesh_idx < 0 || mesh_idx >= store.meshes.len { return; }
     if store.meshes[mesh_idx].attempted { return; }
@@ -232,16 +267,18 @@ fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: Asset
     store.meshes[mesh_idx].idx_count = icnt;
     store.meshes[mesh_idx].loaded = true;
 
-    let norm_at = find_json_key_array(raw, "normals");
-    if norm_at >= 0 {
-        let n0 = store.normals.len;
-        if stream_read_f32_arr(raw, norm_at, store.normals) && (store.normals.len - n0) / 3 == vcnt {
-            store.meshes[mesh_idx].norm_start = n0;
-            store.meshes[mesh_idx].has_normals = true;
-        } else {
-            store.normals.resize(n0, 0.0);
-        }
-    }
+    let normal = read_mesh_channel(raw,"normals",vcnt*3,store.normals);
+    store.meshes[mesh_idx].norm_start = normal;
+    store.meshes[mesh_idx].has_normals = normal >= 0;
+    let uv = read_mesh_channel(raw,"uvs",vcnt*2,store.uvs);
+    store.meshes[mesh_idx].uv_start = uv;
+    store.meshes[mesh_idx].has_uvs = uv >= 0;
+    store.meshes[mesh_idx].attributes = read_mesh_channel(raw,"attributes",vcnt*2,store.attributes);
+    store.meshes[mesh_idx].tangents = read_mesh_channel(raw,"tangents",vcnt*4,store.attributes);
+    store.meshes[mesh_idx].joints = read_mesh_channel(raw,"joints",vcnt*4,store.attributes);
+    store.meshes[mesh_idx].weights = read_mesh_channel(raw,"weights",vcnt*4,store.attributes);
+    store.meshes[mesh_idx].uv1 = read_mesh_channel(raw,"uvs1",vcnt*2,store.attributes);
+    store.meshes[mesh_idx].colors = read_mesh_channel(raw,"colors",vcnt*4,store.attributes);
 }
 
 fn material_dependencies(store: AssetStore&, obj: json::Node?, mat: MaterialRec&) {
@@ -263,6 +300,23 @@ fn material_dependencies(store: AssetStore&, obj: json::Node?, mat: MaterialRec&
             }
             if key == "shader" { mat.shader_id = id; }
             if key == "texture" { mat.texture_id = id; }
+            if key == "normalTexture" { mat.normal_id = id; }
+            if key == "ormTexture" { mat.tile_sources[0] = id; }
+            if key == "emissiveTexture" { mat.tile_sources[2] = id; }
+            if key == "layerTexture" { mat.tile_sources[4] = id; }
+            if key == "clearcoatTexture" { mat.tile_sources[6] = id; }
+            if key == "clearcoatRoughnessTexture" { mat.tile_sources[7] = id; }
+            if key == "clearcoatNormalTexture" { mat.tile_sources[8] = id; }
+            if key == "sheenColorTexture" { mat.tile_sources[10] = id; }
+            if key == "sheenRoughnessTexture" { mat.tile_sources[11] = id; }
+            if key == "anisotropyTexture" { mat.tile_sources[12] = id; }
+            if key == "transmissionTexture" { mat.tile_sources[14] = id; }
+            if key == "thicknessTexture" { mat.tile_sources[15] = id; }
+            if key == "specularColorTexture" { mat.tile_sources[16] = id; }
+            if key == "specularTexture" { mat.tile_sources[17] = id; }
+            if key == "iridescenceTexture" { mat.tile_sources[18] = id; }
+            if key == "lightmapTexture" { mat.tile_sources[20] = id; }
+            if key == "lightmapDirTexture" { mat.tile_sources[22] = id; }
         }
         field .= field.next;
     }
@@ -304,10 +358,79 @@ fn prepare_sprite(dir: const u8[:], store: AssetStore&, id: i64) {
     store.materials[id] = m;
 }
 
+fn material_num(obj: json::Node?, key: const u8[:], default_value: f32) -> f32 {
+    let n,ok = json::as_f64(json::member(obj,key));
+    return if ok { n as! f32 } else { default_value };
+}
+
+fn material_flag(obj: json::Node?, key: const u8[:], default_value: bool) -> bool {
+    let b,ok = json::as_bool(json::member(obj,key));
+    return if ok { b } else { default_value };
+}
+
+fn material_values(obj: json::Node?, key: const u8[:], dest: f32[:]) {
+    let arr = json::member(obj,key);
+    if !arr || !json_is_arr(arr) { return; }
+    var item .= arr.first;
+    var i: i64 = 0;
+    while item && i < dest.len {
+        let v,ok = json::as_f64(item);
+        if ok { dest[i] = v as! f32; }
+        i += 1;
+        item .= item.next;
+    }
+}
+
+// Five surface vectors and four texture/iridescence vectors follow the
+// per-draw parameters and extra values in the mesh shader uniform.
+fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
+    m.shadow = material_flag(obj,"shadow",true);
+    m.blend = material_flag(obj,"blend",false);
+    m.scene_filter = material_flag(obj,"scene_filter",false);
+    m.indexed = material_flag(obj,"indexed",false);
+    m.cutoff = material_num(obj,"alphaCutoff",0.0);
+    material_values(obj,"instanceParameters",m.parameters);
+    let source,ok = json::as_string(json::member(obj,"fieldSource"));
+    if ok {
+        for span,i in cat.materials {
+            if source == catalog_str(cat,span) { m.field_source = i; break; }
+        }
+    }
+    let uv = json::member(obj,"uvTransform");
+    if uv {
+        material_values(uv,"offset",m.maps[0..2]);
+        material_values(uv,"scale",m.maps[2..4]);
+        let rotation = material_num(uv,"rotation",0.0);
+        m.maps[4] = cos_pure(rotation) as! f32;
+        m.maps[5] = sin_pure(rotation) as! f32;
+    }
+    let s = json::member(obj,"surface");
+    if !s { return; }
+    m.surface[0] = material_num(s,"clearcoat",0.0);
+    m.surface[1] = material_num(s,"clearcoatRoughness",0.0);
+    m.surface[2] = material_num(s,"sheenRoughness",0.0);
+    m.surface[3] = material_num(s,"anisotropy",0.0);
+    material_values(s,"sheenColor",m.surface[4..7]);
+    m.surface[7] = material_num(s,"anisotropyRotation",0.0);
+    m.surface[8] = material_num(s,"transmission",0.0);
+    m.surface[9] = material_num(s,"ior",1.5);
+    m.surface[10] = material_num(s,"thickness",0.0);
+    m.surface[11] = material_num(s,"attenuationDistance",0.0);
+    material_values(s,"attenuationColor",m.surface[12..15]);
+    m.surface[15] = material_num(s,"specular",1.0);
+    material_values(s,"specularColor",m.surface[16..19]);
+    m.surface[19] = material_num(s,"emissiveStrength",1.0);
+    m.maps[12] = material_num(s,"iridescence",0.0);
+    m.maps[13] = material_num(s,"iridescenceIor",1.3);
+    m.maps[14] = material_num(s,"iridescenceThicknessMin",100.0);
+    m.maps[15] = material_num(s,"iridescenceThicknessMax",400.0);
+}
+
 fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&) {
     store.positions.clear();
     store.normals.clear();
     store.uvs.clear();
+    store.attributes.clear();
     store.indices.clear();
     store.meshes.clear();
     store.materials.clear();
@@ -340,6 +463,7 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
             let root, _ = json::parse(raw, doc, dec);
             if root && json_is_obj(root) {
                 mat.loaded = true;
+                material_properties(root,cat,mat);
                 material_dependencies(store, root, mat);
                 material_dependencies(store, json::member(root, "surface"), mat);
                 let cnode = json::member(root, "color");

@@ -2,6 +2,7 @@
 import std;
 import os;
 import commands;
+import worker_package;
 import options;
 import desktop;
 import patch;
@@ -12,6 +13,11 @@ fn main() {
     if arg_count() == 3 {
         var command: u8[>..] = [];
         arg(1,command);
+        if command[..] == "check-workers" {
+            var dir: u8[>..] = [];
+            arg(2,dir);
+            exit(check_workers(dir));
+        }
         if command[..] == "apply" {
             var pipe: u8[>..] = [];
             if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" {

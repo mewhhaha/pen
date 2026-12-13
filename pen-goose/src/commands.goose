@@ -32,6 +32,7 @@ import saves;
 import edits;
 import ink_saved;
 import kernels;
+import worker_package;
 import aot_client;
 import bench;
 import extensions;
@@ -448,6 +449,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var kh = KernelHost {};
     var k_vm = WasmVm {};
     kernel_init(kh, active.code);
+    if kh.enabled {
+        let bounded,valid = worker_deadlines(path_dir(assets_dir));
+        if !valid { write_stderr("invalid worker_deadlines in game.json\n"); return 1; }
+        if bounded || developing { kh.batch_budget_ns = BATCH_DEADLINE_NS; }
+    }
 
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];

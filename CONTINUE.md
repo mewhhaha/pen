@@ -987,3 +987,11 @@ Lightmap CLI
 All four Vulkan jobs matched the Rust reference on chart UVs, utilization,
 EXR bytes and decoded PNGs. The 805×664 job covers a second readback strip
 and row padding. The renderer and baker share the instance tree builder.
+
+Worker validation CLI
+`4117621ac99df5b097afab2a154e62457cd5aab377422c2a5a6d1686abc28c9d`.
+The packaged worker fixture (temporary @copy and 266-lane header update,
+guest `e81add817ebd88de0dc0daab1a725390122588080acb068263041ab5a043afff`)
+passed timeout and recovery. Three frames matched across --aot and VM
+(fnv1a 641a755796aa8ff0). Both modes matched Rust on 130 Gdev/Wchair
+packet pairs and both snapshots. Kernel batches still run sequentially.

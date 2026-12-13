@@ -259,6 +259,10 @@ Packaging runs 60 frames in a separate guest instance at 1920×1280 to generate 
 
 With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
+Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. Workers run sequentially in the Goose interpreter using the packaged `game.wasm`.
+
+Run `pen check-workers DIR` on a native package or its game directory, or run `./play check-workers` inside the extracted package. This checks worker initialization and runs the fixture's `double_fixed` probe if present. With deadlines enabled, it also checks `spin_forever` with a 40 ms timeout and repeats `double_fixed` to verify recovery.
+
 ## WebGPU on Linux
 
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.

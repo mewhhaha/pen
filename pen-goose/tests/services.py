@@ -49,7 +49,8 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
                 b"\x03add\x01" + fixed * 2 + struct.pack("<QQQ", 0, 0, 17) +
                 context + b"\x07prepare\x05clear")
     with wasm.open("ab") as out:
-        out.write(b"\0\x0d\x09squid:abi\x08\0\0")
+        abi = b"\x09squid:abi\x08\3\3add\6\6\7prepare\6\0\5clear\0\0\0"
+        out.write(bytes([0, len(abi)]) + abi)
         out.write(b"\0\x12\x10squid:invocation\x01")
         out.write(bytes([0, len(manifest)]) + manifest)
 
@@ -314,3 +315,64 @@ def check_services(pen, tmp):
     subprocess.run([pen, "run", game, "--data", fresh, "--replay", rec], check=True, capture_output=True)
     assert not fresh.exists()
     print("[PASS] embedded scene and quicksave loads replay without player data")
+
+
+def check_worker_package(pen, tmp):
+    # The worker must stop a long batch without cancelling the session,
+    # then answer the next batch from a clean instance.
+    game = Path(tmp) / "worker-input"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    (game / "game.json").write_text('{"name":"worker-check"}')
+    req = [(i+1, 15, 3, [kid,0,1,0], [17,0,0,0,0,0,0,0,9]) for i,kid in enumerate([1,0])]
+    make_guest(game, req)
+    module = (game / "services.wat").read_text().rstrip()[:-1] + """
+      (func (export "double_fixed") (param $ptr i32) (result i32)
+        (local $i i32) (local $at i32)
+        (loop $more
+          local.get $ptr local.get $i i32.const 4 i32.mul i32.add local.tee $at
+          local.get $at i32.load offset=4 i32.const 2 i32.mul i32.store offset=4
+          local.get $i i32.const 1 i32.add local.tee $i
+          local.get $ptr i32.load i32.lt_u br_if $more)
+        local.get $ptr)
+      (func (export "spin_forever") (param i32) (result i32)
+        (loop $spin br $spin) unreachable))
+    """
+    wasm = game / "game.wasm"
+    subprocess.run(["wat2wasm", "-", "-o", wasm], input=module, text=True, check=True)
+    fixed = bytes([1,5,1,1]) + bytes(8)
+    section = b"\x0dsquid:kernels" + bytes([1,128,8,2])
+    for name in (b"double_fixed", b"spin_forever"):
+        section += bytes([len(name)]) + name + b"\0" + fixed*2 + struct.pack("<QQQ", 0,0,17)
+    with wasm.open("ab") as out:
+        abi = b"\x09squid:abi\x08\2\x0cdouble_fixed\5\5\x0cspin_forever\5\5\0"
+        out.write(bytes([0, len(abi)]) + abi)
+        out.write(b"\0\x12\x10squid:invocation\x01")
+        out.write(bytes([0, (len(section)&127)|128, len(section)>>7]) + section)
+    for bounded in (False, True):
+        package = Path(tmp) / ("bounded" if bounded else "ordinary")
+        flags = ["--worker-deadlines"] if bounded else []
+        subprocess.run([pen, "build", "--game", game, "--out", package, *flags], check=True)
+        for cmd in ([pen, "check-workers", package], [package / "play", "check-workers"]):
+            result = subprocess.run(cmd, check=True, capture_output=True, timeout=10)
+            assert f"worker_deadlines={str(bounded).lower()}, kernels=2" in result.stderr.decode()
+    rec = Path(tmp) / "deadline.penrec"
+    subprocess.run([pen, "run", package / "game", "--frames", "2", "--record-input", rec],
+                   env=dict(os.environ, PEN_KERNELS="1"), check=True, timeout=10)
+    events = list(recorded_events(rec))[1]
+    failed = events.index((13,2,0,1,3))
+    assert events[failed+1] == (14,0,2,14,1), events
+    succeeded = events.index((13,0,0,2,14))
+    assert events[succeeded+5][3] == 18, events
+    packed = package / "game/game.wasm"
+    original = packed.read_bytes()
+    # Truncate the manifest while preserving valid Wasm section framing.
+    short = original[:-len(section)-3] + bytes([0, ((len(section)-1)&127)|128, (len(section)-1)>>7]) + section[:-1]
+    for broken in (short, original.replace(b"double_fixed\5\5", b"double_fixed\5\6"),
+                   original + bytes([0, (len(section)&127)|128, len(section)>>7]) + section):
+        assert original != broken
+        packed.unlink()  # a package can use the content store
+        packed.write_bytes(broken)
+        result = subprocess.run([pen, "check-workers", package], capture_output=True, timeout=10)
+        assert result.returncode and b"invalid_abi" in result.stderr, result
+    print("[PASS] packaged workers, bounded batch timeout and isolated recovery")

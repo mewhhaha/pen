@@ -174,6 +174,9 @@ struct WasmProcessEntry {
     name_span: StrSpan,
     init_export_span: StrSpan,
     step_export_span: StrSpan,
+    config: WasmWireSchema,
+    command: WasmWireSchema,
+    reply: WasmWireSchema,
 }
 
 root struct WasmModule {
@@ -415,18 +418,27 @@ fn parse_wire_schema_sec(src: const u8[:], r: Rdr&, m: WasmModule&) -> WasmWireS
     var ws = empty_wire_schema();
     let kind = r_u8(src, r);
     let wtag = r_u8(src, r);
-    let stride = r_uleb(src, r) as! u32;
-    if r.bad || kind > 3 { return ws, false; }
+    let words = r_uleb(src, r);
+    if r.bad || kind > 3 || words > 0xffffffff { return ws, false; }
+    let stride = words as u32;
+    let array = wtag == VTYPE_ARRAY_U32 || wtag == VTYPE_ARRAY_F32;
+    if kind != WIRE_FLAT_FIXED && stride != 0 { return ws,false; }
+    if (kind == 0 && wtag != VTYPE_UNIT) || (kind == WIRE_VAR_U32 && wtag != VTYPE_ARRAY_U32) ||
+       (kind == WIRE_VAR_F32 && !array) { return ws,false; }
     ws.kind = kind;
     ws.wire_tag = wtag;
     ws.stride = stride;
     if kind == WIRE_FLAT_FIXED {
-        if stride == 0 || stride > 65536 { return ws, false; }
+        if stride == 0 || 4+words*4 > m.transport_budget as u64 || words > (r.end-r.pos) as u64 {
+            return ws,false;
+        }
         ws.word_tags_start = m.kernel_word_tags.len;
         ws.word_tags_len = stride as i64;
         for _ in (stride as i64) {
             let wt = r_u8(src, r);
-            if r.bad { return ws, false; }
+            if r.bad || wt < VTYPE_U32 || wt > VTYPE_F32 || (!array && (stride != 1 || wt != wtag)) {
+                return ws,false;
+            }
             m.kernel_word_tags.push(wt);
         }
     }
@@ -462,6 +474,84 @@ fn read_signatures(src: const u8[:], r: Rdr&, m: WasmModule&) -> bool {
         if r_u8(src,r) > 3 || r.bad { return false; }
     }
     return r.pos == r.end;
+}
+
+fn read_workers(src: const u8[:], r: Rdr&, m: WasmModule&, kernels: bool) -> bool {
+    let ver = r_uleb(src,r);
+    let budget = r_uleb(src,r);
+    let total = r_uleb(src,r);
+    if r.bad || ver != 1 || budget < 8 || budget%4 != 0 || budget > 0xffffffff || total > (r.end-r.pos) as u64 {
+        return false;
+    }
+    // The two manifests can occur in either order. The worker transport is shared.
+    for span in m.custom_names[..m.custom_names.len-1] {
+        let name = mod_str(m,span);
+        if name == "squid:kernels" || name == "squid:processes" {
+            if kernels == (name == "squid:kernels") || budget != m.transport_budget as u64 { return false; }
+        }
+    }
+    m.transport_budget = budget as u32;
+    let cnt = total as i64;
+    if kernels {
+        for kid in cnt {
+            let ksp = r_str(src, r, m);
+            let fl = r_u8(src, r);
+            if r.bad || fl > 3 { return false; }
+            for k in m.kernels { if mod_str(m,k.name_span) == mod_str(m,ksp) { return false; } }
+            let in_sc, ok_in = parse_wire_schema_sec(src, r, m);
+            if !ok_in || in_sc.kind != WIRE_FLAT_FIXED || in_sc.wire_tag < VTYPE_ARRAY_U32 { return false; }
+            let out_sc, ok_out = parse_wire_schema_sec(src, r, m);
+            if !ok_out { return false; }
+            if (fl & KERNEL_FLAG_VARIABLE_OUTPUT) != 0 {
+                if (out_sc.kind != WIRE_VAR_U32 && out_sc.kind != WIRE_VAR_F32) ||
+                   out_sc.wire_tag != VTYPE_ARRAY_U32 { return false; }
+            } else if out_sc.kind != WIRE_FLAT_FIXED || out_sc.wire_tag < VTYPE_ARRAY_U32 { return false; }
+            let io_h = r_u64_le(src, r);
+            let impl_h = r_u64_le(src, r);
+            let bind_h = r_u64_le(src, r);
+            if r.bad { return false; }
+            let has_ctx = (fl & KERNEL_FLAG_HAS_CONTEXT) != 0;
+            var ctx_sc = empty_wire_schema();
+            var ctx_exp = StrSpan { start: 0, len: 0 };
+            var clr_exp = StrSpan { start: 0, len: 0 };
+            if has_ctx {
+                let cs, ok_cs = parse_wire_schema_sec(src, r, m);
+                if !ok_cs || cs.kind == 0 { return false; }
+                ctx_sc = cs;
+                ctx_exp = r_str(src, r, m);
+                clr_exp = r_str(src, r, m);
+                if r.bad { return false; }
+            }
+            m.kernels.push(WasmKernelEntry {
+                id: kid as! u32,
+                name_span: ksp,
+                flags: fl,
+                in_schema: in_sc,
+                out_schema: out_sc,
+                io_schema_hash: io_h,
+                impl_hash: impl_h,
+                binding_hash: bind_h,
+                has_ctx: has_ctx,
+                ctx_schema: ctx_sc,
+                ctx_export_span: ctx_exp,
+                clear_export_span: clr_exp,
+            });
+        }
+    } else {
+        for _ in cnt {
+            let name = r_str(src,r,m);
+            let init = r_str(src,r,m);
+            let step = r_str(src,r,m);
+            if r.bad { return false; }
+            for process in m.processes { if mod_str(m,process.name_span) == mod_str(m,name) { return false; } }
+            let config,ok0 = parse_wire_schema_sec(src,r,m);
+            let command,ok1 = parse_wire_schema_sec(src,r,m);
+            let reply,ok2 = parse_wire_schema_sec(src,r,m);
+            if !ok0 || !ok1 || !ok2 { return false; }
+            m.processes.push(WasmProcessEntry {name,init,step,config,command,reply});
+        }
+    }
+    return !r.bad && r.pos == r.end;
 }
 
 fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmModule&) {
@@ -536,74 +626,8 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
         }
         return;
     }
-    if str_eq(name, "squid:kernels") {
-        let ver = r_uleb(src, r);
-        let budget = r_uleb(src, r) as! u32;
-        let cnt = r_uleb(src, r) as! i64;
-        if r.bad || ver != 1 || budget < 8 { return; }
-        m.transport_budget = budget;
-        for kid in cnt {
-            let ksp = r_str(src, r, m);
-            let fl = r_u8(src, r);
-            if r.bad { return; }
-            let in_sc, ok_in = parse_wire_schema_sec(src, r, m);
-            if !ok_in { return; }
-            let out_sc, ok_out = parse_wire_schema_sec(src, r, m);
-            if !ok_out { return; }
-            let io_h = r_u64_le(src, r);
-            let impl_h = r_u64_le(src, r);
-            let bind_h = r_u64_le(src, r);
-            if r.bad { return; }
-            let has_ctx = (fl & KERNEL_FLAG_HAS_CONTEXT) != 0;
-            var ctx_sc = empty_wire_schema();
-            var ctx_exp = StrSpan { start: 0, len: 0 };
-            var clr_exp = StrSpan { start: 0, len: 0 };
-            if has_ctx {
-                let cs, ok_cs = parse_wire_schema_sec(src, r, m);
-                if !ok_cs { return; }
-                ctx_sc = cs;
-                ctx_exp = r_str(src, r, m);
-                clr_exp = r_str(src, r, m);
-                if r.bad { return; }
-            }
-            m.kernels.push(WasmKernelEntry {
-                id: kid as! u32,
-                name_span: ksp,
-                flags: fl,
-                in_schema: in_sc,
-                out_schema: out_sc,
-                io_schema_hash: io_h,
-                impl_hash: impl_h,
-                binding_hash: bind_h,
-                has_ctx: has_ctx,
-                ctx_schema: ctx_sc,
-                ctx_export_span: ctx_exp,
-                clear_export_span: clr_exp,
-            });
-        }
-        return;
-    }
-    if str_eq(name, "squid:processes") {
-        let ver = r_uleb(src, r);
-        let budget = r_uleb(src, r) as! u32;
-        let cnt = r_uleb(src, r) as! i64;
-        if r.bad || ver != 1 || budget < 8 { return; }
-        m.transport_budget = budget;
-        for _ in cnt {
-            let psp = r_str(src, r, m);
-            let init_sp = r_str(src, r, m);
-            let step_sp = r_str(src, r, m);
-            if r.bad { return; }
-            let _, ok0 = parse_wire_schema_sec(src, r, m);
-            let _, ok1 = parse_wire_schema_sec(src, r, m);
-            let _, ok2 = parse_wire_schema_sec(src, r, m);
-            if !ok0 || !ok1 || !ok2 { return; }
-            m.processes.push(WasmProcessEntry {
-                name_span: psp,
-                init_export_span: init_sp,
-                step_export_span: step_sp,
-            });
-        }
+    if name == "squid:kernels" || name == "squid:processes" {
+        if !read_workers(src,r,m,name == "squid:kernels") { mod_fail(m,"invalid_abi: invalid worker manifest"); }
         return;
     }
     if str_eq(name, "name") {
@@ -1356,12 +1380,44 @@ fn hook_signature(m: const WasmModule&, idx: i64, param: bool, result: bool) -> 
     return ty.res_len == 0;
 }
 
+fn worker_signature(m: const WasmModule&, span: StrSpan, param: u8, result: u8) -> bool {
+    let name = mod_str(m,span);
+    for f in m.signatures {
+        if mod_str(m,f.name) != name { continue; }
+        if f.parameter != param || f.result != result { return false; }
+        let idx = mod_find_export(m,name,0);
+        if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
+        let ty = m.types[m.funcs[idx].type_idx];
+        // A Squid Unit crosses the Wasm boundary as an i32 placeholder.
+        let arg = if param == VTYPE_F32 { VT_F32 } else { VT_I32 };
+        let res = if result == VTYPE_F32 { VT_F32 } else { VT_I32 };
+        return ty.param_len == 1 && m.type_pool[ty.param_start] == arg &&
+               ty.res_len == 1 && m.type_pool[ty.res_start] == res;
+    }
+    return false;
+}
+
 fn check_lifecycle(m: WasmModule&) -> bool {
     let finish = mod_find_export(m, "squid:finish_invocation", 0);
     if m.has_invocation_finish != (finish >= 0) ||
        (m.has_invocation_finish && (m.abi_version != 8 || !hook_signature(m, finish, false, true))) {
         mod_fail(m, "invalid_abi: squid:finish_invocation must match squid:invocation on ABI 8");
         return false;
+    }
+    for k in m.kernels {
+        if !worker_signature(m,k.name_span,k.in_schema.wire_tag,k.out_schema.wire_tag) ||
+           (k.has_ctx && (!worker_signature(m,k.ctx_export_span,k.ctx_schema.wire_tag,VTYPE_UNIT) ||
+                          !worker_signature(m,k.clear_export_span,VTYPE_UNIT,VTYPE_UNIT))) {
+            mod_fail(m,"invalid_abi: kernel signature mismatch");
+            return false;
+        }
+    }
+    for p in m.processes {
+        if !worker_signature(m,p.init_export_span,p.config.wire_tag,VTYPE_UNIT) ||
+           !worker_signature(m,p.step_export_span,p.command.wire_tag,p.reply.wire_tag) {
+            mod_fail(m,"invalid_abi: process signature mismatch");
+            return false;
+        }
     }
     if m.abi_kind != ABI_SQUID { return true; }
     if m.abi_version == 3 &&

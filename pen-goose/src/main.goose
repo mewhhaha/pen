@@ -13,6 +13,7 @@ import binary;
 import gltf;
 import codegen;
 import commands;
+import worker_package;
 import diverge;
 import bench;
 import bugreport;
@@ -85,6 +86,8 @@ fn print_usage() {
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
+    print("  check-workers DIR             Verify a package's isolated kernel worker");
+    print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
@@ -155,6 +158,7 @@ fn cli_main() -> i64 {
     var entry_arg: u8[>..] = [];
     var web = false;
     var desktop = false;
+    var deadlines = false;
     var check_flag = false;
     var assets_only = false;
     var update_flag = false;
@@ -176,6 +180,12 @@ fn cli_main() -> i64 {
     }
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
+    if cur[..] == "check-workers" {
+        if argc != 3 { write_stderr("usage: pen check-workers DIR\n"); return 2; }
+        var dir: u8[>..] = [];
+        arg(2,dir);
+        return check_workers(dir);
+    }
     if cur[..] == "tool" { return tool_command(); }
     if cur[..] == "gltf" || cur[..] == "import-scene" { return gl_command(cur[..] == "import-scene"); }
     if cur[..] == "bake-lightmaps" { finish_compilation(); return bake_command(); }
@@ -243,6 +253,7 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--worker-deadlines" { deadlines = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
@@ -558,7 +569,7 @@ fn cli_main() -> i64 {
         if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose,store);
+        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

@@ -30,6 +30,7 @@ const KERR_CTX_MISSING: u32 = 10;
 const KERR_EXECUTION_FAILED: u32 = 11;
 const KERR_OUTPUT_TOO_LARGE: u32 = 12;
 const KERR_NONFINITE_OUTPUT: u32 = 13;
+const KERR_TIMEOUT: u32 = 14;
 const KERR_EVENT_BUDGET: u32 = 15;
 const KERR_UNAVAILABLE: u32 = 16;
 
@@ -135,6 +136,7 @@ root struct KernelHost {
     ready_vals: f32[>..] = [],
     // Isolated worker VM tracking
     worker_ready: bool = false,
+    batch_budget_ns: i64 = 0,
     alloc_func: i64 = -1,
     reset_func: i64 = -1,
     finish_func: i64 = -1,
@@ -142,7 +144,7 @@ root struct KernelHost {
     installed_rev: u64 = 0,
 }
 
-fn kernel_init(kh: KernelHost&, m: const WasmModule&) {
+fn kernel_init(kh: KernelHost&, m: const WasmModule&, checking: bool = false) {
     kh.enabled = false;
     kh.pending_cap = false;
     kh.worker_ready = false;
@@ -150,7 +152,7 @@ fn kernel_init(kh: KernelHost&, m: const WasmModule&) {
     kh.installed_rev = 0;
     if m.kernels.len == 0 { return; }
     var ev: u8[>..] = [];
-    if env("PEN_KERNELS", ev) && (str_eq(ev, "0") || str_eq(ev, "false")) {
+    if !checking && env("PEN_KERNELS", ev) && (str_eq(ev, "0") || str_eq(ev, "false")) {
         return;
     }
     kh.enabled = true;
@@ -514,12 +516,17 @@ fn kh_insert_lru(
     return KERR_NONE;
 }
 
+fn kh_failure(vm: const WasmVm&) -> u32 {
+    if vm.deadline_ns > 0 && starts_with(vm.trap_msg,"execution deadline exceeded") { return KERR_TIMEOUT; }
+    return KERR_EXECUTION_FAILED;
+}
+
 // On a failed lifecycle call discard the entire isolated VM, including
 // any context it installed. The next request must get a fresh instance.
 fn kh_hook(kh: KernelHost&, m: const WasmModule&, vm: WasmVm&, idx: i64, req_id: u32, kid: u32) -> bool {
     if vm_hook(vm, m, idx, 0) { return true; }
     kh.worker_ready = false;
-    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, kid);
+    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(vm), kid);
     return false;
 }
 
@@ -538,6 +545,12 @@ fn kh_exec_batch(
     if kh.alloc_func < 0 {
         kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
         return;
+    }
+    // Give each batch a new deadline, including any lifecycle hooks and
+    // context installation. A timeout invalidates the isolated VM.
+    if kh.batch_budget_ns > 0 {
+        kwm.deadline_ns = clock_ns()+kh.batch_budget_ns;
+        kwm.next_poll = kwm.steps+1;
     }
     if !kh.worker_ready {
         if !vm_instantiate(kwm, m) {
@@ -576,7 +589,7 @@ fn kh_exec_batch(
                 let ptr_u, okw = kh_write_u32_packet(kwm, m, kh.alloc_func, ctx_words);
                 if !okw {
                     kh.worker_ready = false;
-                    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+                    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(kwm), km.id);
                     return;
                 }
                 c_arg = ptr_u;
@@ -587,7 +600,7 @@ fn kh_exec_batch(
             let cst = vm_call_nested(kwm, m, ctx_fn, cargs, er);
             if cst != VM_DONE {
                 kh.worker_ready = false;
-                kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+                kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(kwm), km.id);
                 return;
             }
             if !kh_hook(kh, m, kwm, kh.finish_func, req_id, km.id) { return; }
@@ -612,7 +625,7 @@ fn kh_exec_batch(
     let in_ptr, okp = kh_write_u32_packet(kwm, m, kh.alloc_func, items);
     if !okp {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(kwm), km.id);
         return;
     }
     let kargs: u64[1] = [in_ptr];
@@ -620,13 +633,13 @@ fn kh_exec_batch(
     let kst = vm_call_nested(kwm, m, kfn, kargs, kres);
     if kst != VM_DONE || kres.len < 1 {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(kwm), km.id);
         return;
     }
     var raw_out: u32[>..] = [];
     if !kh_read_u32_packet(kwm, kres[0], raw_out) {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, kh_failure(kwm), km.id);
         return;
     }
     if !kh_hook(kh, m, kwm, kh.finish_func, req_id, km.id) { return; }

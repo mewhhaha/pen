@@ -36,6 +36,10 @@ else
         wait "$pid"
         exit 0
     fi
+    if [[ ${1:-} == check-workers ]]; then
+        cd "$dir"
+        exec ./pen --allow-files . -- check-workers "${2:-.}"
+    fi
     cd "$dir"
     player=(./pen --allow-files .)
     if [[ -f module.sha256 ]]; then aot=1; fi

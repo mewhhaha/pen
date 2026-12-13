@@ -36,6 +36,7 @@ root struct Package {
     entries: VersionEntry[>..] = [],
     entry_pool: u8[>..] = [],
     loose: bool = false,
+    deadlines: bool = false,
     bytes: u8[>..] = [],
     index: u8[>..] = [],
     written: i64 = 0,
@@ -135,8 +136,8 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
 }
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool,
-                checkout: bool, loose: bool, store: const u8[:]) -> bool {
-    var out = Package { web: web, loose: loose };
+                checkout: bool, loose: bool, store: const u8[:], deadlines: bool) -> bool {
+    var out = Package { web: web, loose: loose, deadlines: deadlines };
     if !web && !loose && ends_with(output,".tar") {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
         path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
@@ -234,6 +235,23 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     }
     if !web && !out.loose && (desktop || aot || out.folder.len > 0) &&
        !package_launcher(out,path_dir(exe),name) { return false; }
+    if out.deadlines {
+        var marked = str("{\"worker_deadlines\":true");
+        var reader = json::reader(metadata);
+        json::each_member(reader) {
+            let start = reader.pos;
+            json::skip(reader);
+            if it != "worker_deadlines" {
+                marked.push(',');
+                json::format_string(marked,it);
+                marked.push(':');
+                marked.append(metadata[start..reader.pos]);
+            }
+        }
+        marked.append("}\n");
+        metadata.clear();
+        metadata.append(marked);
+    }
     if !package_member(out,"game/game.json",metadata,420) { return false; }
     if reports.len > 0 && !package_member(out,"game/reports.json",reports,420) { return false; }
     let presets = str(base,"/presets.json");

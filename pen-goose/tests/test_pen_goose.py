@@ -25,7 +25,7 @@ from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
-from services import check_services
+from services import check_services, check_worker_package
 from scenarios import check_scenarios
 from visual import check_visual
 from plugins import check_plugins, check_compiler, check_checkout_tool
@@ -550,6 +550,7 @@ def main():
         print("[PASS] 80 scripted inputs match Rust, including Unicode, pointer, touch and gamepad events")
 
         check_services(PEN_GOOSE, tmp)
+        check_worker_package(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
         check_game_aot(PEN_GOOSE, bundle_dir, tmp)
         check_checkout_tool(PEN_GOOSE, tmp)

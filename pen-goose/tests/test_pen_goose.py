@@ -212,6 +212,14 @@ def check_player(tmp, bundle):
         assert set(package.getnames()) == expected
         assert package.getmember("pen").mode == 0o755
         package.extractall(dest, filter="data")
+    # Failure after a batch is written must preserve the previous archive.
+    previous = archive.read_bytes()
+    invalid = assets / ("x" * 110)
+    invalid.write_bytes(b"invalid ustar name")
+    failed = run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)], check=False)
+    assert failed.returncode and "ustar path too long" in failed.stderr, failed
+    assert archive.read_bytes() == previous and not list(archive.parent.glob(".pen-build-*"))
+    invalid.unlink()
     assert json.loads((dest / "game/game.json").read_text()) == {"name": "sample"}
     assert (dest / "game/assets" / asset.relative_to(assets)).read_bytes() == b"nested"
     assert b"pen:plugin/compiler" not in (dest / "pen").read_bytes()

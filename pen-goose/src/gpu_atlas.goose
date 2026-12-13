@@ -57,7 +57,7 @@ fn atlas_texture(g: GpuFrame&, a: AtlasPacker&, list: SurfaceAtlas[>..]&, source
     return tex;
 }
 
-fn mesh_layers(g: GpuFrame&, a: AtlasPacker&, list: SurfaceAtlas[>..]&, dir: const u8[:],
+fn mesh_layers<Flush>(g: GpuFrame&, a: AtlasPacker&, list: SurfaceAtlas[>..]&, dir: const u8[:],
                assets: AssetStore&, m: const MaterialRec&, maps: DrawTextures&, clear: u32) {
     var sources: u32[24] = [0;24];
     var mask: u32 = 0;
@@ -66,8 +66,7 @@ fn mesh_layers(g: GpuFrame&, a: AtlasPacker&, list: SurfaceAtlas[>..]&, dir: con
         // Albedo-like layers use the texture's transfer function. Factors,
         // directions and occlusion always use the linear view.
         let linear = i != 2 && i != 4 && i != 10 && i != 16;
-        ensure_texture_loaded(dir,assets,id);
-        sources[i] = g_image(g,assets,id,linear,0);
+        sources[i] = g_image<Flush>(g,dir,assets,id,linear,0);
         if sources[i] != 0 { mask |= 1 << ((i/2) as u32); }
     }
     if sources[0] != 0 { maps.orm = 1.0; }

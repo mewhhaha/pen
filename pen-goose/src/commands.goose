@@ -173,22 +173,32 @@ fn replay_loads(
 // `pen run` / `pen --game DIR` (headless playback, scripts, shots, mods, rewind, record/replay)
 // =========================================================================
 
-fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: AssetStore&,
-                  retained: const RetainedScene&, services: const HostServices&,
-                  dir: const u8[:], graphics: GpuFrame&, scene: GpuScene&, use_gpu: bool) -> bool {
-    if !use_gpu {
-        render_packet(fb, packet, lay, assets, retained);
-    } else if !gpu_present(graphics,scene,dir,assets,packet,lay,retained,fb.width,fb.height,fb.rgba) {
+// Keep independent builders separate from all borrowed slices so that the
+// device can clear its upload and readback buffers between pictures.
+fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: AssetStore&,
+                           retained: const RetainedScene&, services: const HostServices&, dir: const u8[:],
+                           graphics: GpuFrame&, renderer: GpuScene&, opts: const RunOpts&, events: EventRecord[>..]&,
+                           catalog: const Catalog&) -> bool {
+    if fb.width != opts.width || fb.height != opts.height { fb_init(fb,opts.width,opts.height); }
+    prepare_frame_assets(dir,catalog,assets,packet,lay,retained,opts.gpu);
+    if !opts.gpu { render_packet(fb,packet,lay,assets,retained); }
+    else if !Display(WINDOW_GPU,events,fb.rgba,catalog,packet,lay,dir,graphics,renderer,assets,retained) {
         write_stderr("error: WebGPU frame failed\n");
         return false;
     }
-    if services.simulate >= 0 { filter_picture(fb, services.simulate, 1.0, true); }
-    else { filter_picture(fb, services.pref_color_filter, services.pref_filter_strength, false); }
+    display_filter(fb,services);
     return true;
 }
 
+fn display_filter(fb: Framebuffer&, services: const HostServices&) {
+    if services.simulate >= 0 { filter_picture(fb, services.simulate, 1.0, true); }
+    else { filter_picture(fb, services.pref_color_filter, services.pref_filter_strength, false); }
+}
+
 fn cmd_run(opts: const RunOpts&) -> i64 {
-    return run_game(opts) { presenting, events, rgba, catalog, packet, layout, assets => true };
+    return run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+        kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba)
+    };
 }
 
 // The window adapter supplies input before the tick and receives the
@@ -399,6 +409,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var render_pkt: f32[>..]& = back;
     var last_pkt: f32[>..]& = front;
     var last_lay = empty_layout();
+    var pictured = false;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
@@ -441,6 +452,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 } else { write_stderr(str("asset reload rejected: ",why,"\n")); }
             }
             if reloaded || refreshed {
+                pictured = false;
                 load_assets(assets_dir,active.cat,asset_store);
                 services_reload_text(svcs,assets_dir);
                 if opts.gpu {
@@ -456,7 +468,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
         }
         events.clear();
-        if !opts.headless && !Display(false,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir) { break; }
+        if !opts.headless {
+            if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                         graphics,gpu_scene,asset_store,active.scene) { break; }
+        }
         var cap_strip: i64 = 0;
         let dt = if frames_run == 0 || reloaded { 0.0 } else { 1.0 / 60.0 };
 
@@ -498,6 +513,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     gpu_scene.post.effects.frame = mom.display_frame;
                 }
                 last_lay = empty_layout();
+                pictured = false;
                 last_pkt.clear();
                 if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
                 for idx in mom.frame_idx..target {
@@ -629,6 +645,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 last_pkt .= render_pkt;
                 render_pkt .= previous;
                 last_lay = lay;
+                pictured = false;
             } else {
                 // Session Protocol v2: renderer rejection sends published=0 on next request; no rollback.
                 rejected_frames += 1;
@@ -672,10 +689,13 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
         }
 
-        if !opts.headless && last_lay.valid && active.sess.published && (!sc.paused || sc.advancing) {
-            prepare_frame_assets(assets_dir,active.cat,asset_store,last_pkt,last_lay,active.scene);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
-            if !Display(true,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir) { break; }
+        let presenting = !opts.headless && active.sess.published && (!sc.paused || sc.advancing);
+        if last_lay.valid && (presenting || sc.has_shot) {
+            if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                                      graphics,gpu_scene,opts,events,active.cat) { return 1; }
+            pictured = true;
+            if presenting && !Display(WINDOW_SHOW,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                         graphics,gpu_scene,asset_store,active.scene) { break; }
         }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
@@ -688,11 +708,6 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 spath.append(sc.shot_name);
                 if !ends_with(spath, ".png") { spath.append(".png"); }
             }
-            if fb.width != opts.width || fb.height != opts.height {
-                fb_init(fb, opts.width, opts.height);
-            }
-            prepare_frame_assets(assets_dir, active.cat, asset_store, last_pkt, last_lay, active.scene);
-            if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
@@ -708,11 +723,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     }
 
     if opts.shot_file.len > 0 && last_lay.valid {
-        if fb.width != opts.width || fb.height != opts.height {
-            fb_init(fb, opts.width, opts.height);
+        if !pictured {
+            if !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                                      graphics,gpu_scene,opts,events,active.cat) { return 1; }
         }
-        prepare_frame_assets(assets_dir, active.cat, asset_store, last_pkt, last_lay, active.scene);
-        if !render_picture(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,graphics,gpu_scene,opts.gpu) { return 1; }
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;
         }

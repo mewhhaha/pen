@@ -117,7 +117,7 @@ fn check_picture(dir: const u8[:], cat: const Catalog&, scene: const RetainedSce
     if !layout.valid { return true; }
     var assets = AssetStore {};
     load_assets(dir,cat,assets);
-    prepare_frame_assets(dir,cat,assets,packet,layout,scene);
+    prepare_frame_assets(dir,cat,assets,packet,layout,scene,use_gpu);
     for mesh in assets.meshes {
         if mesh.attempted && !mesh.loaded { err.append("could not load a visible mesh"); return false; }
     }

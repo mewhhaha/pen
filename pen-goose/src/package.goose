@@ -18,19 +18,45 @@ fn package_error(s: const u8[:]) -> bool {
     return false;
 }
 
-fn package_file(out: u8[>..]&, src: const u8[:], name: const u8[:], executable: bool) -> bool {
+// Keep at most a batch of files in the writer, regardless of the total
+// size of the game. Publish the temporary archive only after its trailer.
+root struct Package {
+    temp: u8[>..] = [],
+    bytes: u8[>..] = [],
+    index: u8[>..] = [],
+    written: i64 = 0,
+    web: bool = false,
+}
+
+fn package_flush(out: Package&) -> bool {
+    if !append_file(out.temp,out.bytes) { return package_error("cannot append to archive"); }
+    out.written += out.bytes.len;
+    out.bytes.clear();
+    return true;
+}
+
+fn package_member(out: Package&, name: const u8[:], data: const u8[:], mode: i64) -> bool {
+    let offset = out.written+out.bytes.len;
+    if !tar_member(out.bytes,name,data,mode,0) { return package_error(str("ustar path too long: ",name)); }
+    if out.web {
+        if offset != 0 { out.index.push(','); }
+        out.index.push('[');
+        json::format_string(out.index,name);
+        format(out.index,",",offset+512,",",data.len,"]");
+    }
+    return out.bytes.len < 4194304 || package_flush(out);
+}
+
+fn package_file(out: Package&, src: const u8[:], name: const u8[:], executable: bool) -> bool {
     var data: u8[>..] = [];
     if !read_file(src,data) { return package_error(str("cannot read ",src)); }
     if executable && (data.len < 4 || data[0] != 127 || data[1..4] != "ELF") {
         return package_error("expected a native player executable");
     }
-    if !tar_member(out,name,data,if executable { 493 } else { 420 },0) {
-        return package_error(str("ustar path too long: ",name));
-    }
-    return true;
+    return package_member(out,name,data,if executable { 493 } else { 420 });
 }
 
-fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
+fn package_tree(out: Package&, src: const u8[:], dest: const u8[:]) -> bool {
     var names: u8[>..] = [];
     var queue: StrSpan[>..] = [];
     queue.push(StrSpan { start: 0, len: 0 });
@@ -61,7 +87,7 @@ fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
     return true;
 }
 
-fn package_aot(out: u8[>..]&, host: const u8[:], wasm: const u8[:]) -> bool {
+fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
     var session = PenSession { aot_slot: 1 };
     var module_data = WasmModule {};
     var bytes: u8[>..] = [];
@@ -71,8 +97,8 @@ fn package_aot(out: u8[>..]&, host: const u8[:], wasm: const u8[:]) -> bool {
     var digest: u8[>..] = [];
     let sha = sha256_bytes(bytes);
     append_sha256_hex(digest,sha);
-    return tar_member(out,"game/game.wasm",bytes,420,0) &&
-           tar_member(out,"module.sha256",digest,420,0) &&
+    return package_member(out,"game/game.wasm",bytes,420) &&
+           package_member(out,"module.sha256",digest,420) &&
            package_file(out,str(path_dir(session.aot_pipe),"/guest.so"),"guest.so",false) &&
            package_file(out,str(host,"/pen-guest"),"pen-guest",true) &&
            package_file(out,str(host,"/libpen-aot-callback.so"),"libpen-aot-callback.so",false) &&
@@ -80,6 +106,27 @@ fn package_aot(out: u8[>..]&, host: const u8[:], wasm: const u8[:]) -> bool {
 }
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
+    let dest = if web { str(output,"/game.tar") } else { str(output) };
+    if !ensure_directory(path_dir(dest)) { return package_error("cannot create package directory"); }
+    var out = Package { web: web };
+    path_join(path_dir(dest),str(".pen-build-",random_seed()),out.temp);
+    if file_exists(out.temp) || !write_file_atomic(out.temp,"") { return package_error("cannot create temporary archive"); }
+    out.index.push('[');
+    if !package_files(out,dir,web,desktop,gpu,aot,checkout) || !rename_file(out.temp,dest) {
+        let _ = delete_file(out.temp);
+        return package_error(str("cannot publish ",dest));
+    }
+    if web {
+        out.index.push(']');
+        var exe: u8[>..] = [];
+        arg(0,exe);
+        return export_site(str(path_dir(exe),"/browser"),output,out.index);
+    }
+    print("built ",output," (",out.written," bytes)");
+    return true;
+}
+
+fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
@@ -89,7 +136,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
     if !read_catalog_file(str(assets_dir,"/catalog.json"),catalog,err) { return package_error(err); }
     var exe: u8[>..] = [];
     arg(0,exe);
-    var out: u8[>..] = [];
+    if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
     if !web && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
     if desktop {
         if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
@@ -103,7 +150,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
     if aot && !package_aot(out,path_dir(exe),wasm) { return false; }
     if desktop || aot {
         var play: u8[>..] = [];
-        if !read_file(str(path_dir(exe),"/play"),play) || !tar_member(out,"play",play,493,0) {
+        if !read_file(str(path_dir(exe),"/play"),play) || !package_member(out,"play",play,493) {
             return package_error("cannot package desktop launcher");
         }
     }
@@ -116,7 +163,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
     } else {
         var manifest: u8[>..] = [];
         if read_file(str(dir,"/pen.json"),manifest) {
-            let _ = tar_member(out,"game/game.json",raw_field(manifest,"game"),420,0);
+            if !package_member(out,"game/game.json",raw_field(manifest,"game"),420) { return false; }
         }
     }
     if file_exists(scene) && !package_file(out,scene,"game/main.scene",false) { return false; }
@@ -137,45 +184,20 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
             if !package_file(out,str(locales,name),str("game/locales",name),false) { return false; }
         }
         index.push(']');
-        if !tar_member(out,"game/locales/index.json",index,420,0) { return false; }
+        if !package_member(out,"game/locales/index.json",index,420) { return false; }
     }
     if !package_tree(out,assets_dir,"game/assets") { return false; }
-    out.resize(out.len+1024,0);
-    if web { return export_site(str(path_dir(exe),"/browser"),output,out); }
-    if !ensure_directory(path_dir(output)) || !write_file_atomic(output,out) {
-        return package_error(str("cannot write ",output));
-    }
-    print("built ",output," (",out.len," bytes)");
-    return true;
+    out.bytes.resize(out.bytes.len+1024,0);
+    return package_flush(out);
 }
 
 // Mount the same game files in the browser's standard MemoryFS in one fetch.
-fn export_site(host: const u8[:], dest: const u8[:], archive: const u8[:]) -> bool {
+fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:]) -> bool {
     var files: u8[>..] = [];
     if !file_exists(str(host,"/player.wasm")) || !list_dir(host,files) {
         return package_error("build the browser player with just pen-goose --web first");
     }
-    var index: u8[>..] = [];
-    index.push('[');
-    var off: i64 = 0;
-    while off+512 <= archive.len && archive[off] != 0 {
-        let header = archive[off..off+512];
-        let size = octal_value(header[124..136]);
-        var end: i64 = 0;
-        while end < 100 && header[end] != 0 { end += 1; }
-        var name: u8[>..] = [];
-        for c in header[345..500] { if c == 0 { break; } name.push(c); }
-        if name.len > 0 { name.push('/'); }
-        name.append(header[..end]);
-        if off != 0 { index.push(','); }
-        index.push('[');
-        json::format_string(index,name);
-        format(index,",",off+512,",",size,"]");
-        off += 512 + (size+511)/512*512;
-    }
-    index.push(']');
-    if !ensure_directory(dest) || !write_file_atomic(str(dest,"/game.tar"),archive) ||
-       !write_file_atomic(str(dest,"/files.json"),index) { return package_error("cannot write game data"); }
+    if !write_file_atomic(str(dest,"/files.json"),index) { return package_error("cannot write game index"); }
     var start: i64 = 0;
     for i in files.len+1 {
         if i < files.len && files[i] != '\n' { continue; }

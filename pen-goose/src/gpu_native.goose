@@ -5,6 +5,7 @@ import os;
 import binary;
 import webgpu_abi;
 import gpu_wire;
+import gpu_reader;
 import window_wire;
 
 extern "libc.so.6" {
@@ -171,38 +172,10 @@ fn gpu_device_close(d: GpuDevice&) {
     gpu_exit_callbacks();
 }
 
-struct GpuReader {
-    bytes: const u8[:],
-    pos: i64 = 0,
-}
-
-fn next_word(r: GpuReader&) -> u32 {
-    if r.pos+4 > r.bytes.len { abort("truncated GPU instruction"); }
-    let v = binary::u32le(r.bytes,r.pos);
-    r.pos += 4;
-    return v;
-}
-
-fn next_float(r: GpuReader&) -> f32 { return binary::f32_of_bits(next_word(r)); }
-
-fn next_blob(r: GpuReader&) -> const u8[:] {
-    let n = next_word(r) as i64;
-    let at = r.pos;
-    if n > r.bytes.len-at { abort("truncated GPU data"); }
-    r.pos += n;
-    return r.bytes[at..at+n];
-}
-
 fn next_string(r: GpuReader&) -> WGPUStringView {
     let bytes = next_blob(r);
     if bytes.len == 0 { return WGPUStringView {}; }
     return WGPUStringView { data: gpu_address(bytes[0]), length: bytes.len as u64 };
-}
-
-fn next_count(r: GpuReader&, limit: i64) -> i64 {
-    let n = next_word(r) as i64;
-    if n > limit { abort("oversized GPU descriptor"); }
-    return n;
 }
 
 fn gpu_object(d: const GpuDevice&, id: u32) -> DeviceResource {
@@ -660,11 +633,13 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&) -> bool {
     return ok;
 }
 
-fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&) -> bool {
+fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool) -> bool {
     pixels.clear();
     var r = GpuReader { bytes: input };
-    d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
-    if d.encoder == 0 { return false; }
+    if d.encoder == 0 {
+        d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
+        if d.encoder == 0 { return false; }
+    }
     while r.pos < input.len {
         let op = next_word(r);
         if op >= G_BUFFER && op <= G_COMPUTE {
@@ -690,22 +665,39 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&) -> bool {
             size.height = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
         } else if op == G_READ {
-            if d.pass != 0 || !gpu_read_picture(d,r,pixels) { return false; }
+            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels) { return false; }
             return r.pos == input.len && d.error == 0;
         } else if !gpu_pass_op(d,r,op) { return false; }
         if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
+    }
+    return !finish;
+}
+
+// A rejected trial still consumes the rest of the message. This keeps
+// the following input poll aligned even if an early shader failed.
+fn gpu_receive(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, first: u32) -> bool {
+    var header = first;
+    var ok = true;
+    while true {
+        let n = header & 0x3fffffff;
+        let more = (header&G_MORE) != 0;
+        if n == 0 || !read_exact(input,n as i64) { return false; }
+        if ok { ok = gpu_execute(d,input,output,!more); }
+        if !more { return ok; }
+        if !read_exact(input,4) { return false; }
+        header = binary::u32le(input,0);
     }
     return false;
 }
 
 // Scratch registrations isolate failed shader and resource changes from
 // the active picture. Reuse the same adapter, callbacks and readback buffer.
-fn gpu_trial(d: GpuDevice&, input: const u8[:], output: u8[>..]&) -> bool {
+fn gpu_trial(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, size: u32) -> bool {
     var saved: DeviceResource[>..] = [];
     saved.append(d.objects);
     d.objects.clear();
     d.objects.push(DeviceResource {});
-    let ok = gpu_execute(d,input,output);
+    let ok = gpu_receive(d,input,output,size);
     if d.pass != 0 {
         wgpuRenderPassEncoderEnd(d.pass);
         wgpuRenderPassEncoderRelease(d.pass);
@@ -722,18 +714,16 @@ fn gpu_trial(d: GpuDevice&, input: const u8[:], output: u8[>..]&) -> bool {
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
     let size = binary::u32le(input,0);
-    let n = size & 0x7fffffff;
-    if n > 1073741824 || !read_exact(input,n as i64) { return false; }
     if d.device == 0 && !gpu_device_open(d) {
         write_stderr("cannot open a Vulkan WebGPU adapter\n");
         send_word(0);
         return false;
     }
     if (size & G_TRIAL) != 0 {
-        send_word(if gpu_trial(d,input,output) { 1 } else { 0 });
+        send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;
     }
-    if !gpu_execute(d,input,output) {
+    if !gpu_receive(d,input,output,size) {
         write_stderr("WebGPU command failed\n");
         send_word(0);
         return false;

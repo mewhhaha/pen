@@ -4,11 +4,12 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import wave
 
 from audio import audio_blocks, bus_frames, check_opus_streams
-from mesh import make_frames
+from mesh import make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -16,9 +17,10 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    gpu = ["--gpu"] if mode == "webgpu" else []
+    subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
     env = dict(os.environ, PEN_LOCALE="pt-BR") if mode == "locale" else None
-    subprocess.run([PEN_GOOSE, "run", game, "--data", tmp / "data", "--script", script,
+    subprocess.run([PEN_GOOSE, "run", game, *gpu, "--data", tmp / "data", "--script", script,
                     "--shot", expected], check=True, env=env)
     if mode in ("mix", "audio"):
         raw = b"".join(struct.pack("<1600f", *chunk) for chunk in audio_blocks(game, 3))
@@ -60,3 +62,9 @@ if __name__ == "__main__":
           (if (f32.ne (f32.load (i32.const 32828)) (f32.const 199)) (then unreachable))
         """)
         compare(tmp, game, "locale", "wait=2")
+
+        if "--gpu" in sys.argv:
+            mesh = tmp / "mesh"
+            prepare_mesh(mesh)
+            large_mesh_textures(mesh)
+            compare(tmp, mesh, "webgpu", "wait=2")

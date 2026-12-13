@@ -20,6 +20,7 @@
 <output></output>
 <script type="module">
 import { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } from './index.js';
+import { webGPU } from './webgpu.js';
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
 const message = document.querySelector('output');
@@ -33,7 +34,7 @@ button.addEventListener('click', async () => {
   button.hidden = true;
   canvas.focus();
   message.textContent = 'Loading…';
-  let player, audioContext;
+  let player, audioContext, gpu;
   try {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
     audioContext = new AudioContext({ sampleRate: 48000 });
@@ -90,8 +91,9 @@ button.addEventListener('click', async () => {
       node.start(next);
       next += buffer.duration;
     }
+    gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
-      imports: { env: { pen_decode_opus: decodeOpus } },
+      imports: { env: { ...gpu.imports, pen_decode_opus: decodeOpus } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),
@@ -104,6 +106,7 @@ button.addEventListener('click', async () => {
     message.textContent = error.message;
     console.error(error);
   } finally {
+    gpu?.dispose();
     await player?.dispose();
     await audioContext?.close();
   }

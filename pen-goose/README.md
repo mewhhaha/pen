@@ -130,7 +130,7 @@ cd dist/game
 ./pen --allow-files . -- --data data --replay demo.penrec
 ```
 
-The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
+The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.
 
 With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
@@ -188,9 +188,11 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 
 Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, WebGL 2 and Web Audio. The page loads the entire game archive into memory. Player data uses local storage scoped to the site path and subject to browser quotas. Use a distinct path for each game.
 
-The same Goose session and software renderer drive both players. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
+Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser reads the final frame back for color filters and WebGL presentation. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
 
-After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory.
+The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
+
+After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
 ## Shared sound support
 
@@ -212,6 +214,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `main.goose` | CLI parser and command dispatcher (`--game`, `compile`, `build`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
 | `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
 | `browser.goose`, `web.vert`, `web.frag` | Browser input, audio output and WebGL presentation |
+| `gpu_web.goose`, `gpu_reader.goose`, `../web/webgpu.js` | Browser WebGPU bindings and the command reader shared with Linux |
 | `gpu.goose`, `wgsl.goose`, `gpu_wire.goose` | Material shaders, local and built-in includes, batched draws and device instructions |
 | `gpu_scene.goose`, `scene_data.goose`, `gpu_atlas.goose`, `gpu_post.goose` | 3D passes, camera and draw buffers, skinning, field patches, texture packing and display transform |
 | `gpu_depth.goose`, `scene_lights.goose`, `gpu_opaque.goose`, `gpu_insets.goose` | Shadow cameras, depth resolves, occlusion, atmosphere, translucent backgrounds and overlay views |

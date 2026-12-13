@@ -645,7 +645,7 @@ a8b52db6f056d83350fc33d32c17db8c3274af08edb176582e9162600968ddd3  Rust reference
 751a357c179d07302aa54081487a122e1f121f8b8ddd0a100914a9f9f378f749  Goose mixer
 ```
 
-Streaming. The [Linux candidates](pen-goose/QUALIFICATION.md) use bounded
+Streaming. The players at `cdf4792` use bounded
 WAV and Opus windows. Two voices at 69.11667 s and 0.05 s in Gdev music
 matched 128,000 samples from whole-file playback in Linux and Chromium.
 Three alternating 80-frame trials under Xvfb with dummy audio and an
@@ -662,3 +662,24 @@ d97bbe36943e646bf1fb7b8e50a5c8559c89659eb7d25b0d76fb8a7219f865c1  original devic
 29ff414e21f73449d5225bbf963a4a654b2fd30d1a89792b87dc76f7871b0329  streamed player
 92495eb637b35140c01343cf73df048fa7e82b01082d2718e61c5dba706db37e  streamed device
 ```
+
+Browser graphics. The [Linux candidates](pen-goose/QUALIFICATION.md) share
+the Goose renderer with `build --web --gpu`. At 960×640 on frame one,
+headless Chromium on the NVIDIA adapter matched Linux GPU output for
+Gdev `04ccbc1d` exactly and differed by more than four levels at two pixels
+for Wchair `4bf3d562`. Setting VK_DRIVER_FILES for the browser selected
+SwiftShader, with mean Gdev RGB error 0.02136/255. The synthetic mesh
+matched on SwiftShader with 9 MiB of texels, skinning, compute and
+two chained filters. Browser input and presentation still use WebGL 2.
+Both exports passed a comparison of the tar index and asset contents
+with the loose files. Build an unpinned Vulkan browser run separately
+from tests that pin a Linux adapter.
+
+On Wchair frame one at 960×640, three alternating Linux runs produced
+identical PNGs. Median sampled peak RSS fell from 218052 to 108528 KiB
+for the AOT host and from 374788 to 317384 KiB for the GPU process.
+Total CPU was comparable at 8.269 s before and 8.301 s after. The
+`cdf4792` reference had pen-bin SHA-256
+`96fb5a9c8f013b9a801a96d4149ad64900f7ebfe55e37f67adbaf30420ef3811`
+and a separately built pen-gpu
+`b9413f25d5ef3932fa395896411ef296760120615c7a1064bc81d24af1d425e9`.

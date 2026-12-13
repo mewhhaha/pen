@@ -12,6 +12,7 @@ import wgsl;
 import window_wire;
 
 struct GpuImage {
+    failed: bool = false,
     color: u32 = 0,
     data: u32 = 0,
 }
@@ -28,6 +29,7 @@ root struct GpuFrame {
     next_id: u32 = 1,
     discard_before: u32 = 0,
     trial: bool = false,
+    streaming: bool = false,
     width: u32 = 0,
     height: u32 = 0,
     target: u32 = 0,
@@ -115,14 +117,19 @@ fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64
     return g.programs[key].shader;
 }
 
-fn g_image(g: GpuFrame&, assets: const AssetStore&, key: i64, linear: bool, fallback: u32) -> u32 {
-    if key < 0 || key >= g.images.len { return fallback; }
-    let tex = assets.textures[key];
-    if tex.levels == 0 { return fallback; }
-    let color = tex.srgb && !linear;
-    let known = if color { g.images[key].color } else { g.images[key].data };
+// A GPU texture owns its pixels after the queue upload. Decode one
+// image at a time, retaining only its device registrations. Small batches
+// keep the command buffer bounded on platforms with a small data region.
+fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64, linear: bool, fallback: u32) -> u32 {
+    if key < 0 || key >= g.images.len || g.images[key].failed { return fallback; }
+    let known = if linear { g.images[key].data } else { g.images[key].color };
     if known != 0 { return known; }
-    var fmt = if color { G_SRGBA8 } else { G_RGBA8 };
+    var raw: u8[>..] = [];
+    var pixels: u8[>..] = [];
+    if !dependency_bytes(dir,assets,key,raw) { g.images[key].failed = true; return fallback; }
+    let tex = load_texture(raw,pixels);
+    if tex.levels == 0 { g.images[key].failed = true; return fallback; }
+    var fmt = if tex.srgb && !linear { G_SRGBA8 } else { G_RGBA8 };
     if tex.channels == 1 { fmt = G_R8; }
     if tex.channels == 2 { fmt = G_RG8; }
     let id = g_id(g);
@@ -132,9 +139,17 @@ fn g_image(g: GpuFrame&, assets: const AssetStore&, key: i64, linear: bool, fall
         let h = mip_size(tex.height,level);
         let stride = w*tex.channels;
         let start = tex.offsets[level];
-        g_texels(g,id,level as u32,w as u32,h as u32,stride as u32,assets.pixels[start..start+stride*h]);
+        var row: i64 = 0;
+        while row < h {
+            let count = if (h-row)*stride > G_CHUNK { G_CHUNK/stride } else { h-row };
+            g_words(g,[G_TEXELS,id,level as u32,0,0,row as u32,w as u32,count as u32,stride as u32]);
+            g_blob(g,pixels[start+row*stride..start+(row+count)*stride]);
+            row += count;
+            if g.bytes.len >= G_CHUNK { Flush(g); }
+        }
     }
-    if color { g.images[key].color = id; } else { g.images[key].data = id; }
+    if !tex.srgb || !linear { g.images[key].color = id; }
+    if !tex.srgb || linear { g.images[key].data = id; }
     return id;
 }
 
@@ -172,7 +187,7 @@ fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
         4,G_FS,G_BIND_IMAGE,G_D2,0]);
 }
 
-fn g_prepare_sprite(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, id: i64) -> bool {
+fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, id: i64) -> bool {
     if id < 0 || id >= g.sprite_groups.len { return false; }
     if g.sprite_groups[id] != 0 { return true; }
     let mat = assets.materials[id];
@@ -188,7 +203,7 @@ fn g_prepare_sprite(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, i
         g_words(g,[1,g.sprite_layout,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_ALPHA,15]);
         g.programs[mat.shader_id].sprite = pipeline;
     }
-    let image = g_image(g,assets,mat.texture_id,false,g.white);
+    let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,g.white);
     if mat.scene_filter && g.previous == 0 {
         g.previous = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_SAMPLE|G_TEX_UPLOAD);
     }
@@ -198,11 +213,11 @@ fn g_prepare_sprite(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, i
     return true;
 }
 
-fn g_prepare_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&) -> bool {
+fn g_prepare_sprites<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&) -> bool {
     if lay.sprites_count == 0 { return true; }
     for i in lay.sprites_count {
         let mid = packet[lay.sprites_start + i*SPRITE_FLOATS + LANE_SPRITE_MATERIAL] as! i64;
-        if !g_prepare_sprite(g,dir,assets,mid) { write_stderr(str("cannot prepare sprite material ",mid,"\n")); return false; }
+        if !g_prepare_sprite<Flush>(g,dir,assets,mid) { write_stderr(str("cannot prepare sprite material ",mid,"\n")); return false; }
     }
     // The material ID selects the pipeline. The storage buffer contains
     // rect, UVs, color and parameters only, in draw order.
@@ -246,11 +261,17 @@ fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:],
     g_words(g,[G_END]);
 }
 
+fn g_chunk(g: GpuFrame&, more: bool) {
+    if !g.streaming { send_word(WINDOW_GPU); }
+    let trial = if g.trial { G_TRIAL } else { 0 };
+    send_word((g.bytes.len as u32) | trial | (if more { G_MORE } else { 0 }));
+    if g.bytes.len != 0 { write_stdout(g.bytes); }
+    g.bytes.clear();
+    g.streaming = more;
+}
+
 fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
-    g_words(g,[G_READ,g.target,g.width,g.height]);
-    send_word(WINDOW_GPU);
-    send_word((g.bytes.len as u32) | (if g.trial { G_TRIAL } else { 0 }));
-    write_stdout(g.bytes);
+    g_chunk(g,false);
     flush_stdout();
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }

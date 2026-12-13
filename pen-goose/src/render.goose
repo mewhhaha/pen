@@ -302,9 +302,12 @@ fn prepare_frame_assets(
     packet: const f32[:],
     lay: const PacketLayout&,
     retained: const RetainedScene&,
+    gpu: bool,
 ) {
-    for i in lay.sprites_count {
-        prepare_sprite(assets_dir,assets,packet[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64);
+    if !gpu {
+        for i in lay.sprites_count {
+            prepare_sprite(assets_dir,assets,packet[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64);
+        }
     }
     for i in lay.draws_count {
         let mesh_idx = packet[lay.draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;

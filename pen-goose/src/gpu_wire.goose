@@ -6,6 +6,10 @@
 // Set in the size word when checking a replacement frame. The device
 // uses temporary registrations and returns a verdict instead of pixels.
 const G_TRIAL: u32 = 0x80000000;
+// Large uploads can span several length-prefixed chunks. Each ends on
+// an instruction boundary. Only the last one submits and reads the frame.
+const G_MORE: u32 = 0x40000000;
+const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;
 const G_TEXTURE: u32 = 2;
 const G_SAMPLER: u32 = 3;

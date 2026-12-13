@@ -443,19 +443,16 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     return true;
 }
 
-fn mesh_material(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, id: i64) {
+fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, id: i64) {
     let m = assets.materials[id];
     let field_id = if m.field_source < 0 { id } else { m.field_source };
     let field: u32 = if field_id < s.fields.len { s.fields[field_id].image } else { 0 };
     var binding = s.materials[id];
     if binding.group != 0 && binding.field == field { return; }
-    for key in [m.texture_id,m.normal_id] {
-        ensure_texture_loaded(dir,assets,key);
-    }
     var maps = DrawTextures {};
-    maps.albedo = g_image(g,assets,m.texture_id,false,g.white);
-    maps.normal = g_image(g,assets,m.normal_id,true,s.flat);
-    mesh_layers(g,s.packer,s.atlases,dir,assets,m,maps,s.clear);
+    maps.albedo = g_image<Flush>(g,dir,assets,m.texture_id,false,g.white);
+    maps.normal = g_image<Flush>(g,dir,assets,m.normal_id,true,s.flat);
+    mesh_layers<Flush>(g,s.packer,s.atlases,dir,assets,m,maps,s.clear);
     if maps.albedo != g.white { maps.has_base = 1.0; }
     if maps.normal != s.flat { maps.normal_mode = 1.0; }
     if field != 0 { maps.normal = field; }
@@ -557,16 +554,17 @@ fn mesh_bones(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayo
     return true;
 }
 
-fn mesh_add(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
             mesh: i64, mat: i64, model: const Mat4&, params: const f32[:], extra: const f32[:], bones: u32, inset: bool) -> bool {
     if mat < 0 || mat >= s.materials.len || !mesh_geometry(g,s,assets,mesh) {
         write_stderr(str("cannot prepare mesh ",mesh," with material ",mat,"\n"));
         return false;
     }
+    if g.bytes.len >= G_CHUNK { Flush(g); }
     let m = assets.materials[mat];
     let shader = g_program(g,dir,assets,m.shader_id);
     if shader == 0 { write_stderr(str("cannot load shader for mesh material ",mat,"\n")); return false; }
-    mesh_material(g,s,dir,assets,mat);
+    mesh_material<Flush>(g,s,dir,assets,mat);
     let skinned = bones != 0 && s.meshes[mesh].skin != 0 && g.programs[m.shader_id].skinned;
     let overlay = m.overlay && !inset;
     let translucent = overlay || m.blend || m.a != 1.0 || m.surface[8] > 0.0;
@@ -590,7 +588,7 @@ fn mesh_add(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
     return true;
 }
 
-fn mesh_packet_draw(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+fn mesh_packet_draw<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                     p: const f32[:], base: i64, next: i64&, bones: u32, inset: bool) -> bool {
     let mesh = p[base+LANE_DRAW_MESH] as! i64;
     let mat = p[base+LANE_DRAW_MATERIAL] as! i64;
@@ -598,7 +596,7 @@ fn mesh_packet_draw(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetS
     let params = base+LANE_DRAW_PARAMETERS;
     let len: i64 = if p[params] == 4.0 { 4 } else { 0 };
     let end = next+(p[base+LANE_DRAW_EXTRA] as! i64)*4;
-    if !mesh_add(g,s,dir,assets,mesh,mat,model,p[params+1..params+1+len],p[next..end],bones,inset) { return false; }
+    if !mesh_add<Flush>(g,s,dir,assets,mesh,mat,model,p[params+1..params+1+len],p[next..end],bones,inset) { return false; }
     next = end;
     return true;
 }
@@ -618,7 +616,7 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
     return a.offset < b.offset;
 }
 
-fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
+fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
                 lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
     let n = lay.draws_count+retained.order.len+lay.inset_draws_count;
     if n > 2*MAX_DRAWS+MAX_INSTANCES { return false; }
@@ -646,13 +644,13 @@ fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore
             for id in retained.order {
                 let obj = retained.slots[id];
                 let end: i64 = if obj.override_params { 4 } else { 0 };
-                if !mesh_add(g,s,dir,assets,obj.mesh,obj.mat,obj.model,obj.parameters[0..end],p[0..0],0,false) { return false; }
+                if !mesh_add<Flush>(g,s,dir,assets,obj.mesh,obj.mat,obj.model,obj.parameters[0..end],p[0..0],0,false) { return false; }
             }
         }
         if i == lay.draws_count { break; }
         let base = lay.draws_start+i*DRAW_FLOATS;
         let bones: u32 = if i < groups.len { groups[i] } else { 0 };
-        if !mesh_packet_draw(g,s,dir,assets,p,base,next,bones,false) { return false; }
+        if !mesh_packet_draw<Flush>(g,s,dir,assets,p,base,next,bones,false) { return false; }
     }
     // The packet order breaks ties. Alpha blending depends on the view
     // depth of each object's origin, independent of the material ID.
@@ -688,7 +686,7 @@ fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore
                 let id = lay.draws_count+index;
                 let bones: u32 = if id < groups.len { groups[id] } else { 0 };
                 if visible {
-                    if !mesh_packet_draw(g,s,dir,assets,p,base,next,bones,true) { return false; }
+                    if !mesh_packet_draw<Flush>(g,s,dir,assets,p,base,next,bones,true) { return false; }
                 } else { next += (p[base+LANE_DRAW_EXTRA] as! i64)*4; }
                 index += 1;
             }
@@ -850,6 +848,21 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                width: i64, height: i64, pixels: u8[>..]&) -> bool {
+    let ok = gpu_record(g,s,dir,assets,p,lay,retained,width,height) { commands =>
+        g_chunk(commands,true);
+    };
+    if !ok {
+        // An empty final chunk cancels a partially prepared upload. Drain
+        // its acknowledgement before a live session retries on this pipe.
+        if g.streaming { g.bytes.clear(); let _ = g_finish(g,width,height,pixels); }
+        return false;
+    }
+    return g_finish(g,width,height,pixels);
+}
+
+fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                     width: i64, height: i64) -> bool {
     g.bytes.clear();
     while g.discard_before > 1 {
         g.discard_before -= 1;
@@ -870,7 +883,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
-        if !mesh_prepare(g,s,dir,assets,p,lay,retained) { return false; }
+        if !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
         mesh_lighting(g,s,p,lay);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
@@ -889,7 +902,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
         g_words(g,[0,G_END]);
     }
-    if !g_prepare_sprites(g,dir,assets,p,lay) { return false; }
+    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
     if filters { post_filtered(g,s.post,p); }
     if fx {
         var depth = s.clear;
@@ -901,5 +914,6 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         effects_finish(g,s.post.effects,source,depth,p);
     }
     mesh_overlay(g,s,p,lay,assets);
-    return g_finish(g,width,height,pixels);
+    g_words(g,[G_READ,g.target,g.width,g.height]);
+    return true;
 }

@@ -215,7 +215,7 @@ if [[ "$entry" == browser ]]; then
   mkdir -p "$dest"
   "$GOOSEW" "$here/src/browser.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
     --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player.wasm"
-  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$dest/"
+  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
 fi

@@ -130,9 +130,21 @@ def prepare_mesh(game):
     make_frames(game, frame(False), frame(True))
 
 
+def large_mesh_textures(game):
+    # A single level larger than the GPU upload batch must be split by
+    # row. Both chunks are needed when the mesh shader samples this map.
+    width, height = 1536, 1536
+    row = bytes([0]) + bytes([30, 100, 50, 255]) * width
+    (game / "assets/orm.png").write_bytes(png(width, height, 8, 6, row * height))
+    (game / "assets/mesh.wgsl").write_text(MESH.replace(
+        "textureLoad(layers,vec2i(64,64),0).g",
+        "0.5 * (textureLoad(layers,vec2i(64,64),0).g + textureLoad(layers,vec2i(64,124),0).g)"))
+
+
 def check_mesh(tmp, run):
     game = tmp / "mesh"
     prepare_mesh(game)
+    large_mesh_textures(game)
     run(game, "--script", "shot=a shot=b", "--shots", str(game))
     run(game, "--frames", "2", "--shot", str(game / "late.png"))
     for name, red in [("a", 64), ("b", 191), ("late", 191)]:

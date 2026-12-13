@@ -7,6 +7,7 @@ import commands;
 import protocol;
 import window_wire;
 import mixer;
+import gpu_scene;
 
 fn desktop_run(opts: const RunOpts&) -> i64 {
     send_word(opts.width as u32);
@@ -14,9 +15,11 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
     var mix = Mixer {};
     var bytes: u8[>..] = [];
     var failed = false;
-    let status = run_game(opts) { presenting, events, rgba, catalog, packet, layout, assets =>
+    let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
-        if presenting {
+        if kind == WINDOW_GPU {
+            running = gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
+        } else if kind == WINDOW_SHOW {
             mix_frame(mix,assets,catalog,packet,layout,bytes);
             send_word(WINDOW_SHOW);
             write_stdout(rgba);

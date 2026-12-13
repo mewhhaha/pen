@@ -53,6 +53,12 @@ jobs:
           /usr/bin/python3 pen-goose/tests/test_desktop.py
           /usr/bin/python3 pen-goose/tests/test_gpu.py
           /usr/bin/python3 pen-goose/tests/test_desktop.py --gpu
+      - name: Test the static browser player with Chromium and SwiftShader
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pen-web" --ignore-scripts --no-audit --no-fund playwright-core@1.63.0
+          client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
+          node "$client/cli.js" install --only-shell chromium
+          PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
 
   linux:
     name: Linux build, clippy and tests

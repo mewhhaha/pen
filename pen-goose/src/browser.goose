@@ -5,6 +5,9 @@ import os;
 import commands;
 import gfx;
 import mixer;
+import gpu_web;
+import gpu_scene;
+import window_wire;
 import vec;
 import protocol;
 import packets;
@@ -45,18 +48,28 @@ fn main() {
     opts.data_dir.append("data");
     opts.headless = false;
     opts.browser = true;
+    opts.gpu = file_exists("webgpu");
+    if opts.gpu && !wgpu_open() { abort("WebGPU is unavailable"); }
     opts.frames = 2147483647;
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
     gfx::text_input(true);
+    var gpu_device = WebDevice {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
     let image = gfx::texture2d(opts.width,opts.height);
     let filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
     let pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
     if pipe.id == 0 { abort(gfx::error()); }
-    let status = run_game(opts) { presenting, events, rgba, catalog, packet, layout, assets =>
+    let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
-        if presenting {
+        if kind == WINDOW_GPU {
+            w_encoder();
+            running = gpu_record(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height) { commands =>
+                if !web_execute(gpu_device,commands.bytes,rgba,false) { abort("WebGPU upload failed"); }
+                commands.bytes.clear();
+            };
+            if running { running = web_execute(gpu_device,graphics.bytes,rgba,true); }
+        } else if kind == WINDOW_SHOW {
             mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
                 browser_opus(raw,start,dst)
             };

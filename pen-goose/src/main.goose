@@ -47,7 +47,7 @@ fn print_usage() {
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
-    print("  build --web --game DIR --out SITE  Export a static browser player");
+    print("  build --web [--gpu] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("    --watch                     Rebuild on changes to plugin-reported paths");
@@ -397,7 +397,7 @@ fn cli_main() -> i64 {
         if opts.game_dir.len == 0 || out_path.len == 0 {
             write_stderr("error: build requires --game DIR or --project DIR and --out PATH\n"); return 2;
         }
-        if opts.gpu && !desktop { write_stderr("error: --gpu packaging requires --desktop\n"); return 2; }
+        if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
         if web && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !prepare_game(opts) { return 1; }

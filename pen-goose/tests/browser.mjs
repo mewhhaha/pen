@@ -18,7 +18,7 @@ const server = http.createServer(async (req, res) => {
 });
 const browser = await chromium.launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
-  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+  args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
 });
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -29,6 +29,14 @@ try {
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
+    window.dispatches = 0;
+    if (mode === 'webgpu') {
+      const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
+      GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
+        window.dispatches++;
+        return dispatch.apply(this, args);
+      };
+    }
     const play = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
       if (this.buffer && window.samples.length < 4800) {
@@ -45,7 +53,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : mode === 'locale' ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : ['locale', 'webgpu'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -54,6 +62,7 @@ try {
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
   assert.deepEqual(errors, []);
+  if (mode === 'webgpu') assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);

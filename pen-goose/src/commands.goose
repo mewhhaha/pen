@@ -511,7 +511,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             if exit_requested || next != DRIVE_TICK { break; }
         }
-        // Advance the meter and camera history on skipped headless frames.
+        // Advance the meter, probe captures and camera history on skipped headless frames.
         // A shot of the final packet will already do this when it is drawn.
         if pending_history && !pictured && last_lay.valid {
             prepare_frame_assets(assets_dir,active.cat,asset_store,last_pkt,last_lay,active.scene,true);
@@ -704,7 +704,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 session_accept(active.sess);
                 if opts.gpu {
                     mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
-                    pending_history = need_render && (needs_history(render_pkt) || (render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
+                    pending_history = need_render && (needs_history(render_pkt) || gpu_scene.reflections.planned > 0 ||
+                        (render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
                         (render_pkt[HDR_EXPOSURE_DT] > 0.0 || render_pkt[HDR_EXPOSURE_CUT] > 0.0 ||
                          gpu_scene.post.meter.reset || gpu_scene.post.exposure == 0)));
                 }

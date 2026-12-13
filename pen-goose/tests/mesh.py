@@ -944,3 +944,76 @@ def check_animation(tmp, run):
     assert pixel(160)[1] == 0, pixel(160)
     assert [shot_pixels(game / f"{name}.png") for name in "ef"] == [images[0], images[2]]
     print("[PASS] hierarchical clips, negative time, layer blending, overrides and morph normals")
+
+
+def reflection_fixture(game, budget=2, samples=1):
+    picture = scale_fixture(game)
+    (game/"assets"/"mesh.wgsl").write_text("""
+        @group(0) @binding(0) var<uniform> scene: array<vec4f,43>;
+        @group(0) @binding(6) var linear_sampler: sampler;
+        @group(0) @binding(10) var cubes: texture_cube_array<f32>;
+        @group(0) @binding(11) var<uniform> probes: array<vec4f,41>;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p,1.0);
+        }
+        @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+          if scene[7].w == 0.0 {
+            let rgb = abs(vec3f(scene[2].z,scene[1].z,scene[0].z));
+            return vec4f(select(rgb,rgb.bgr,scene[19].x > 0.5),0.0);
+          }
+          if probes[0].x == 0.0 { return vec4f(0,0,0,1); }
+          let ray = select(vec3f(0,0,-1),vec3f(0,1,0),pixel.x > 160.0);
+          let value = textureSampleLevel(cubes, linear_sampler, ray, i32(probes[1].w), select(0.0,4.0,pixel.y > 120.0));
+          return vec4f(value.rgb,1.0);
+        }
+    """)
+    def probe(revision=1, flag=0, faces=budget, position=0):
+        frame = picture(1,samples,0)
+        frame[59] = frame[127] = frame[229] = frame[70] = 1
+        frame[183:193] = [-6,6,3,1,.1,.9,0,-10,6,.18]
+        frame[199],frame[214],frame[216],frame[238],frame[239],frame[243] = .18,1,.5,.05,8,.025
+        frame[171] = 1
+        frame[218] = faces
+        return frame + [2,revision,10,flag, position,0,0, 0,0,0, 4,4,4, 1, 0,0,0, 2,2,2, 20]
+    make_frames(game, probe(),probe(),probe(),startup=probe(faces=0),save_clock=True)
+    return probe
+
+def check_reflections(tmp, run):
+    game = tmp / "local-reflections"
+    probe = reflection_fixture(game)
+
+    def capture():
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        return [shot_pixels(game / (name+".png")) for name in "abc"]
+
+    def pixel(frame, x=80, y=60):
+        start = (y*320+x)*4
+        return tuple(frame[start:start+3])
+
+    a, b, c = capture()
+    assert a == b and pixel(a) == (0, 0, 0)
+    red = pixel(c)
+    assert red[0] > 220 and red[1:] == (0, 0)
+    assert pixel(c, 240) == (0, red[0], 0)
+    rough = pixel(c, 80, 180)
+    assert 145 < rough[0] < 180 and all(30 < v < 60 for v in rough[1:]), rough
+    run(game, "--frames", "3", "--shot", game / "skip.png")
+    assert shot_pixels(game / "skip.png") == c
+
+    # Start with a completed cube. Retain it until a revision change
+    # or explicit capture request has replaced all six faces.
+    for cause in (dict(revision=2), dict(flag=1)):
+        replacement = probe(faces=3, position=1, **cause)
+        make_frames(game, probe(faces=6), replacement, replacement)
+        first, half, complete = capture()
+        assert first == half == c
+        assert pixel(complete) == red[::-1]
+    make_frames(game, probe(faces=6), probe(faces=6, position=1), probe(revision=2, faces=0, position=1))
+    assert all(image == c for image in capture())
+    # A revision change during the initial capture must discard stale faces.
+    changed = probe(revision=2, faces=3, position=1)
+    make_frames(game, probe(faces=3), changed, changed)
+    first, half, complete = capture()
+    assert pixel(first) == pixel(half) == (0, 0, 0)
+    assert pixel(complete) == red[::-1]
+    print("[PASS] local reflections, GGX filtering, capture budgets, skipped frames and cube replacement")

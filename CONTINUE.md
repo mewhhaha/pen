@@ -923,3 +923,10 @@ CLI
 also matched all 35 JSON files with normal maps and all 35 without.
 Checked skin, morph and color replication across tangent seams,
 sparse accessor overrides and rejection of duplicate indices.
+
+Local reflections. CLI
+`22f89961d5d925ce345964184e4d04102b28584072a824beb9708fcf22eecd89`
+matched three Rust probe captures exactly. Checked interrupted captures,
+replacement, filtering and skipped frames on Vulkan and compared a
+4× MSAA capture with Chromium. Wchair mean RGB error 0.25163/255,
+Gdev gameplay 0.10834. The opening and Rust example matched exactly.

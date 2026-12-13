@@ -329,6 +329,10 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## Local reflections
+
+The native and browser WebGPU players keep up to eight local reflection probes. The renderer ranks probes by priority and distance from the camera, with a bias toward resident probes. Each frame captures up to the requested face budget. A new revision or a rising capture flag starts a fresh cube. Materials continue sampling the last complete cube until all six faces and their filtered mip levels are ready. Headless runs advance this work between screenshots.
+
 ## Mesh assets
 
 Use `pen gltf model.glb --out src/assets` to import the default scene's triangle meshes, materials, textures and lights. Both commands also accept JSON glTF, external buffers and base64 data. Use `--name` to choose a stable file prefix and `--shader` to select the material shader. The importer keeps skinned meshes and GPU instances in local space. It bakes the node transforms into ordinary static meshes.
@@ -486,4 +490,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Local reflection probes, ray-traced global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Ray-traced global illumination, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

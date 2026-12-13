@@ -18,6 +18,7 @@ import scene_data;
 import gpu_post;
 import gpu_effects;
 import gpu_environment;
+import gpu_reflections;
 import gpu_volume;
 import gpu_atlas;
 import gpu_insets;
@@ -70,6 +71,7 @@ root struct GpuScene {
     lights_layout: u32 = 0,
     joints_layout: u32 = 0,
     scene_group: u32 = 0,
+    reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
     opaque: OpaqueScene = OpaqueScene {},
     outdoors: OutdoorScene = OutdoorScene {},
@@ -378,6 +380,17 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
     s.elapsed += dt;
     s.post.effects.frame += 1;
+    // Keep capture requests and revisions even on frames without a readback.
+    // Once all chosen cubes are current they require no work on skipped frames.
+    if p[HDR_REFLECTION_PROBE_COUNT] > 0.0 {
+        let view = mat4_from_f32(p,HDR_VIEW);
+        let inverse = mat4_inverse(view);
+        let eye: f32[3] = [inverse.m[12] as! f32,inverse.m[13] as! f32,inverse.m[14] as! f32];
+        s.reflections.planned = probe_plan(s.reflections.memory,p,lay.reflections_start,eye);
+    } else {
+        s.reflections.memory = ProbeMemory {};
+        s.reflections.planned = 0;
+    }
     if lay.reflections_start > lay.probes_start {
         s.probe_values.clear();
         s.probe_values.append(p[lay.probes_start..lay.reflections_start]);
@@ -469,6 +482,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.local = DepthMaps {};
     s.contact = DepthMaps {};
     s.environment = GpuEnvironment {};
+    s.reflections = ReflectionMaps {};
     s.samples = 0;
     s.draws_buffer = 0;
     s.draws_capacity = 0;
@@ -491,6 +505,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
 
 fn mesh_forget(s: GpuScene&) {
     temporal_cut(s.temporal);
+    s.reflections.memory = ProbeMemory {};
+    s.reflections.planned = 0;
     s.elapsed = 0.0;
     s.post.effects.frame = 0;
     s.opaque.volume.remembered = false;
@@ -830,6 +846,12 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     let perspective = p[HDR_PROJECTION+11] < -0.5;
     let contact = perspective && ((count > 0 && p[HDR_SHADOW_CONTACT] > 0.0) || p[HDR_QUALITY_SSR] > 0.0);
     var changed = s.sun_count != count || s.contact_enabled != contact;
+    if s.reflections.cubes == 0 && p[HDR_REFLECTION_PROBE_COUNT] > 0.0 && p[HDR_REFLECTION_BUDGET] > 0.0 {
+        probe_init(g,s.reflections,s.scene_layout);
+        changed = true;
+    }
+    let cubes = if s.reflections.cubes != 0 { s.reflections.cubes } else { s.empty_cubes };
+    let table = if s.reflections.table != 0 { s.reflections.table } else { s.empty_uniform };
     var far = s.blank_depth;
     var sun = s.blank_array;
     var z = s.blank_depth;
@@ -885,12 +907,12 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         s.contact_enabled = contact;
         g_bind(g,s.scene_group,s.scene_layout,[
             s.scene_data,far,s.comparison,sun,s.environment.cube,s.environment.table_image,g.linear,s.sky_data,s.environment.probes,
-            z,s.empty_cubes,s.empty_uniform,screen,reflected,s.clear,s.clear,s.empty_volume,s.empty_uniform]);
+            z,cubes,table,screen,reflected,s.clear,s.clear,s.empty_volume,s.empty_uniform]);
         if s.opaque.color != 0 {
             let volume = if s.opaque.volume.level > 0 { s.opaque.volume.integrated } else { s.empty_volume };
             g_bind(g,s.opaque.scene_group,s.scene_layout,[
                 s.scene_data,far,s.comparison,sun,s.environment.cube,s.environment.table_image,g.linear,s.sky_data,s.environment.probes,
-                z,s.empty_cubes,s.empty_uniform,screen,reflected,s.opaque.color,s.opaque.nearest,volume,s.opaque.fog]);
+                z,cubes,table,screen,reflected,s.opaque.color,s.opaque.nearest,volume,s.opaque.fog]);
         }
     }
 }
@@ -1012,7 +1034,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     let sharp = post_sharpness(p);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
-    let scene_needed = temporal || outdoors_present(p,lay) || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
+    let scene_needed = temporal || p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
     if scene_needed {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
@@ -1033,6 +1055,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         sky_uniform(sky,p);
         environment_light(g,s.environment,s.probe_values,sky,p);
         shadow_passes(g,s,p,lay);
+        mesh_reflections(g,s,p,scene,sky);
         screen_light(sky,s.temporal,p,s.post.effects.frame);
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
@@ -1084,4 +1107,66 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     mesh_overlay(g,s,p,lay,assets);
     g_words(g,[G_READ,g.target,g.width,g.height]);
     return true;
+}
+
+// Render with the normal opaque mesh pipelines, but give each cube face a
+// separate camera and no screen-space or local reflection feedback.
+fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:],
+                    scene: f32[:], sky: const f32[:]) {
+    if s.reflections.cubes == 0 { return; }
+    let count = s.reflections.planned;
+    s.reflections.planned = 0;
+    if count > 0 && !g.loading_assets {
+        let slot = s.reflections.memory.current;
+        let at = s.reflections.memory.slots[slot].packet;
+        let position = p[at+LANE_REFLECTION_PROBE_POSITION..at+LANE_REFLECTION_PROBE_POSITION+3];
+        let far = p[at+LANE_REFLECTION_PROBE_FAR];
+        probe_targets(g,s.reflections,s.samples);
+        g_upload(g,s.reflections.sky,0,bytes_of(sky));
+        let color = if s.samples == 1 { s.reflections.resolved } else { s.reflections.multi };
+        let resolve: u32 = if s.samples == 1 { 0 } else { s.reflections.resolved };
+        let shadow = if s.sun_count > 0 { s.sun.layers[s.sun_count-1].view } else { s.blank_depth };
+        let sun = if s.sun_count > 0 { s.sun.array } else { s.blank_array };
+        for _ in count {
+            let face = s.reflections.memory.done;
+            if s.reflections.views[face] == 0 {
+                s.reflections.views[face] = g_buffer(g,SCENE_LANES*4,G_BUF_UNIFORM);
+                s.reflections.cameras[face] = g_id(g);
+            }
+            let camera = s.reflections.cameras[face];
+            let uniform = s.reflections.views[face];
+            probe_camera(scene,face,position,far);
+            g_upload(g,uniform,0,bytes_of(scene));
+            g_bind(g,camera,s.scene_layout,[
+                uniform,shadow,s.comparison,sun,s.environment.cube,s.environment.table_image,g.linear,
+                s.reflections.sky,s.environment.probes,s.blank_depth,s.empty_cubes,s.empty_uniform,
+                s.blank_array,s.clear,s.clear,s.clear,s.empty_volume,s.empty_uniform]);
+            g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0x3f800000,s.reflections.depth,2,0x3f800000,2]);
+            var pipeline: u32 = 0;
+            var marks: u32 = 0;
+            for draw in s.draws[..s.main_count] {
+                if draw.translucent { continue; }
+                if marks != draw.marks {
+                    marks = draw.marks;
+                    g_words(g,[G_STENCIL_REFERENCE,marks]);
+                }
+                if pipeline != draw.pipeline {
+                    pipeline = draw.pipeline;
+                    g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,camera,0,G_SET_GROUP,2,s.lights_group,0]);
+                }
+                g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
+                mesh_indexed(g,s.meshes[draw.mesh],draw);
+            }
+            g_words(g,[G_END]);
+            probe_finish(g,s.reflections,face,position);
+            s.reflections.memory.done += 1;
+        }
+        if s.reflections.memory.done == 6 {
+            probe_filter(g,s.reflections,slot);
+            s.reflections.memory.slots[slot].revision = s.reflections.memory.revision;
+            s.reflections.memory.slots[slot].dirty = false;
+            s.reflections.memory.current = -1;
+        }
+    }
+    probe_table(g,s.reflections,p);
 }

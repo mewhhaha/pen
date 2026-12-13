@@ -117,8 +117,9 @@ def check_compiler(pen, tmp, game):
         code = "(loop br 0) unreachable" if trap else "i32.const 16"
         wat = f'''(module (memory 1) (data (i32.const 16) "{raw}")
                     (func (export "spec_trial") (param i32) (result i32) {code}))'''
-        module = subprocess.run(["wat2wasm", "-", "-o", "-"], input=wat.encode(),
-                                capture_output=True, check=True).stdout
+        # Ubuntu 24.04's WABT requires a real output path.
+        subprocess.run(["wat2wasm", "-", "-o", source], input=wat.encode(), check=True)
+        module = source.read_bytes()
         def custom(payload):
             return bytes([0, len(payload)]) + payload
         module += custom(b"\x09squid:abi\x08\x01\x0aspec_trial\x00" + bytes([tag, 0]))

@@ -25,16 +25,19 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets) ;;
-    test-guest|test-squid|run|bench|packets|test|diverge|-*)
-      project=0
-      for arg in "$@"; do
-        if [[ $arg == --project || ( $arg == --game && ( $1 == test-guest || $1 == test-squid ) ) ]]; then project=1; fi
-      done
-      if [[ $project == 0 && $gpu == 0 && $aot == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
+    compile|build|export|assets|tool|check|test-guest|test-squid) ;;
+    run|bench|packets|test|diverge|-*)
+      # A checkout can be inferred from the current directory. Only an
+      # explicit bundle can bypass compiler setup without consulting Pen.
+      if (( !gpu && !aot )); then
+        for arg in "$@"; do
+          if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
+        done
+      fi ;;
     *) exec "${pen[@]}" "$@" ;;
   esac
   for arg in "$@"; do
+    if [[ $1 == tool && $arg == -- ]]; then break; fi
     case "$arg" in --help|-h|-V|--version) exec "${pen[@]}" "$@";; esac
   done
   # Keep each granted process on its own pipes. A plugin can leave its main
@@ -100,6 +103,18 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      cargo)
+        # A checkout-owned command, with the original standard streams.
+        # It is separate from the compiler plugin's process grants.
+        [[ $1 == tool ]] || exit 1
+        field cwd && field output && field value && field count || exit 1
+        [[ $cwd == /* && $output == "$cwd/"* && $count =~ ^[0-9]+$ ]] || exit 1
+        argv=()
+        for ((i=0;i<count;i++)); do field arg; argv+=("$arg"); done
+        status=0
+        (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" \
+          exec cargo run --quiet --locked --manifest-path "$output" --bin "$value" -- "${argv[@]}") 3<&- 4>&- || status=$?
+        reply "$status" ;;
       metadata)
         field count && [[ $count =~ ^[0-9]+$ ]] || exit 1
         roots=()

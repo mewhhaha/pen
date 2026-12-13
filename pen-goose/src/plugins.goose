@@ -275,7 +275,10 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var bytes: u8[>..] = [];
     if !read_file(path,bytes) { return plugin_error(str("cannot read ", path)); }
     var schema: u8[>..] = [];
-    if !compile && !read_file(schema_path,schema) { return plugin_error(str("cannot read ", schema_path)); }
+    if !compile {
+        if schema_path.len == 0 { schema.append(embed_file("../../protocol/schema.json")); }
+        else if !read_file(schema_path,schema) { return plugin_error(str("cannot read ",schema_path)); }
+    }
     var m = WasmModule {};
     var vm = WasmVm {};
     let iface = if tests_request.enabled { "pen:plugin/tests@0.4.0" } else if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
@@ -292,9 +295,21 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     vm.deadline_ns = clock_ns() + timeout*1000000000;
     vm.next_poll = 1;
     if compile {
-        let entry, has_entry = json::as_string(json::member(json::member(root,"compiler"),"entry"));
-        return compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
-            raw_field(raw_field(manifest,"compiler"),"settings"),raw_field(raw_field(manifest,"plugins"),name),output,timeout);
+        let choice = json::member(root,"compiler");
+        let entry_node = json::member(choice,"entry");
+        let entry,has_entry = json::as_string(entry_node);
+        if entry_node && !has_entry { return plugin_error("invalid compiler.entry"); }
+        let settings = raw_field(raw_field(manifest,"compiler"),"settings");
+        if !compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
+            settings,raw_field(raw_field(manifest,"plugins"),name),output,timeout) { return false; }
+        let tools = json::member(choice,"devtools");
+        if compiler.check_devtools && tools {
+            let path,ok = json::as_string(tools);
+            if !ok || !safe_relative(path) { return plugin_error("invalid compiler.devtools"); }
+            path_join(compiler.root_dir,path,compiler.entry);
+            return compile_once(vm,m,settings,str(dir,"/.pen/runtime/devtools.wasm"));
+        }
+        return true;
     }
     var args: u64[>..] = [];
     if !plugin_string(vm,m,schema,args) ||
@@ -316,6 +331,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
 root struct Compiler {
     enabled: bool = false,
     watch: bool = false,
+    check_devtools: bool = false,
     children: bool[>..] = [],
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
@@ -617,6 +633,10 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     if tests_request.enabled { return project_tests(vm,m,settings); }
     var path: u8[>..] = [];
     if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
+    return compile_once(vm,m,settings,path);
+}
+
+fn compile_once(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], path: const u8[:]) -> bool {
     let handle = open_compiler(vm,m,settings);
     if handle < 0 { return false; }
     if compiler.watch {
@@ -705,7 +725,8 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
     var art_changed = false;
     var art_revision: i64 = 0;
     var build_revision: i64 = 0;
-    if live && (!watch_path(art,str(compiler.root_dir,"/src/assets")) ||
+    if live && (!write_file_atomic(str(dev,"/project"),compiler.root_dir) ||
+                !watch_path(art,str(compiler.root_dir,"/src/assets")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/locales")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/text.json")) ||
                 !watch_snapshot(art,path,art_previous)) {

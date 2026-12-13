@@ -52,6 +52,7 @@ def check_plugins(pen, tmp):
     invoke()
     assert not (output / "old").exists()
     invoke("--check")
+    subprocess.run([pen, "codegen", "--check"], cwd=output, check=True, timeout=15)
     (output / "schema").write_bytes(b"keep")
     compile_wat(wat.replace("gen/settings", "../escape-me"))
     invoke(failure="invalid generated file path")
@@ -158,6 +159,26 @@ def check_compiler(pen, tmp, game):
     invoke(failure="custom.wasm")
     plugin.rename(project / "custom.wasm")
     invoke()
+    # Discovery from a subdirectory, with separate game and tools entries.
+    nested = project / "src/assets"
+    config["compiler"]["devtools"] = "src/tools.bin"
+    manifest.write_text(json.dumps(config))
+    tools = project / "src/tools.bin"
+    tools.write_bytes(expected)
+    result = subprocess.run([pen, "check"], cwd=nested, text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0 and "0 error(s)" in result.stdout, result
+    assert output.with_name("devtools.wasm").read_bytes() == expected
+    tools.write_bytes(b"bad")
+    assert subprocess.run([pen, "check", "--project", nested], capture_output=True, timeout=15).returncode != 0
+    assert output.with_name("devtools.wasm").read_bytes() == expected
+    result = subprocess.run([pen, "check", "--assets-only"], cwd=nested, text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0 and "compiled" not in result.stderr, result
+    del config["compiler"]["devtools"]
+    manifest.write_text(json.dumps(config))
+    result = subprocess.run([pen, "run", "--frames", "1", "--data", project / "data"], cwd=nested,
+                            text=True, capture_output=True, timeout=15)
+    assert result.returncode == 0 and "compiled" in result.stderr and result.stdout.startswith("frames=1 "), result
+    print("[PASS] implicit checkout, compiler entry, separate dev tools and assets-only check")
     # Explicit project commands must use the new module, even with an old
     # published bundle in the same directory. Exercise ordinary stdout after
     # a compiler that never starts a process.
@@ -320,3 +341,51 @@ def check_compiler(pen, tmp, game):
         invoke(failure="compiler call exceeded")
         assert output.read_bytes() == expected
         print("[PASS] Squid compiler grant denial, early process exit and stalled child")
+
+
+def check_checkout_tool(pen, tmp):
+    """The checkout owns the program. Pen selects it and forwards the streams."""
+    root = Path(tmp) / "library with tools"
+    source = root / "tool project/src"
+    source.mkdir(parents=True)
+    (source.parent / "Cargo.toml").write_text(
+        '[package]\nname = "echo-test"\nversion = "0.1.0"\nedition = "2021"\n'
+    )
+    (source / "main.rs").write_text(r'''
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.is_empty() { std::process::exit(7); }
+    let project = std::env::current_dir().unwrap();
+    assert_eq!(project.as_os_str(), std::env::var_os("PEN_PROJECT").unwrap());
+    assert!(project.join("pen.json").is_file());
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    println!("{} {}", args.join("|"), line.trim_end());
+    let status = std::process::Command::new(std::env::var_os("PEN_EXECUTABLE").unwrap())
+        .arg("--version").status().unwrap();
+    assert!(status.success());
+}
+''')
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=source, check=True)
+    manifest = root / "pen.json"
+    config = {"tools": {"echo": {"manifest": "tool project/Cargo.toml", "bin": "echo-test"}}}
+    manifest.write_text(json.dumps(config))
+
+    def tool(*args):
+        env = dict(os.environ, CARGO_TARGET_DIR=str(root / ".pen/target"), CARGO_NET_OFFLINE="true")
+        return subprocess.run([pen, "tool", *args], cwd=source, env=env, input="with input\n",
+                              text=True, capture_output=True, timeout=60)
+
+    args = ["a b", "à", "", "--help", "--project", "$(false)"]
+    ran = tool("echo", "--", *args)
+    assert ran.returncode == 0 and ran.stdout.startswith("|".join(args) + " with input\npen-goose "), ran
+    assert tool("echo", "--project", root).returncode == 1
+    assert "no tool other" in tool("other").stderr
+    assert tool("echo", "--unexpected").returncode == 2
+    alias = root / "outside"
+    alias.symlink_to(Path(tmp), target_is_directory=True)
+    (Path(tmp) / "other.toml").write_text("outside")
+    config["tools"]["echo"]["manifest"] = "outside/other.toml"
+    manifest.write_text(json.dumps(config))
+    assert "inside the checkout" in tool("echo").stderr
+    print("[PASS] library tool from nested cwd, arguments, stdin, Pen callback, status and manifest boundary")

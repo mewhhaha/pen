@@ -15,6 +15,7 @@ import plugins;
 import options;
 import package;
 import pipeline;
+import checkout;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -44,8 +45,10 @@ fn print_usage() {
     print("  diverge RECORDING [OPTIONS]   Replay recording and check/bisect determinism");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
-    print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
+    print("  check [--project DIR]         Build the game and dev tools and lint the assets");
+    print("    --assets-only               Check assets without running a language plugin");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  tool NAME [-- ARGS...]       Run a checkout tool declared in pen.json");
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
@@ -87,7 +90,7 @@ fn print_usage() {
 // Run once per command, even for a suite with many visual scenarios.
 fn prepare_game(opts: const RunOpts&) -> bool {
     if !opts.checkout {
-        if opts.gpu || opts.aot { finish_compilation(); }
+        finish_compilation();
         return true;
     }
     let built = run_plugin(opts.game_dir,"","",false,true);
@@ -115,6 +118,7 @@ fn cli_main() -> i64 {
     var web = false;
     var desktop = false;
     var check_flag = false;
+    var assets_only = false;
     var update_flag = false;
     var size_set = false;
 
@@ -131,6 +135,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
+    if cur[..] == "tool" { return tool_command(); }
     if cur[..] == "assets" { return assets_command(); }
     if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
@@ -177,6 +182,7 @@ fn cli_main() -> i64 {
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
         if cmd[..] == "compile" && cur[..] == "--watch" { compiler.watch = true; i += 1; continue; }
+        if cmd[..] == "check" && cur[..] == "--assets-only" { assets_only = true; i += 1; continue; }
         if str_eq(cur, "--check") {
             check_flag = true;
             i += 1;
@@ -280,6 +286,27 @@ fn cli_main() -> i64 {
         i += 1;
     }
 
+    // A named game or positional bundle is already built. An implicit
+    // checkout uses the nearest manifest, including in a subdirectory.
+    let project_tests = cmd[..] == "test-guest" || cmd[..] == "test-squid";
+    let resolve = opts.checkout || (opts.game_dir.len == 0 && (
+        cmd[..] == "build" || cmd[..] == "export" || cmd[..] == "compile" ||
+        cmd[..] == "packets" || cmd[..] == "test" || cmd[..] == "diverge" ||
+        (cmd[..] == "codegen" && schema_path.len == 0 && out_path.len == 0) ||
+        ((cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "check") && pos_args.len == 0) ||
+        (project_tests && (pos_args.len == 0 || !ends_with(pos_pool,".wasm")))));
+    if resolve {
+        var root: u8[>..] = [];
+        if find_checkout(opts.game_dir,root) {
+            opts.game_dir.clear();
+            opts.game_dir.append(root);
+            opts.checkout = true;
+        } else if opts.checkout || cmd[..] == "compile" || cmd[..] == "export" || cmd[..] == "build" {
+            write_stderr("error: cannot find pen.json, pass --project DIR or --game DIR\n");
+            return 1;
+        }
+    }
+
     if str_eq(cmd, "run") {
         if opts.game_dir.len == 0 && pos_args.len > 0 {
             let p0 = pos_args[0];
@@ -334,6 +361,7 @@ fn cli_main() -> i64 {
             for span in pos_args { tests_request.paths.push(span); }
             return if run_plugin(opts.game_dir,"","",false,true) { 0 } else { 1 };
         }
+        finish_compilation();
         if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 2; }
         var total_pass: i64 = 0;
         var total_fail: i64 = 0;
@@ -382,6 +410,11 @@ fn cli_main() -> i64 {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] }
                   else if pos_args.len > 0 { pos_pool[pos_args[0].start..pos_args[0].start + pos_args[0].len] }
                   else { "." };
+        if opts.checkout && !assets_only && checkout_compiler(dir) {
+            compiler.check_devtools = true;
+            if !run_plugin(dir,"","",false,true) { return 1; }
+        }
+        finish_compilation();
         let w, e = lint_project(dir);
         print("check ", dir, ": ", e, " error(s), ", w, " warning(s)");
         return if e == 0 { 0 } else { 1 };
@@ -400,7 +433,6 @@ fn cli_main() -> i64 {
     }
     if cmd[..] == "build" || cmd[..] == "export" {
         let loose = cmd[..] == "export";
-        if opts.game_dir.len == 0 { opts.game_dir.push('.'); opts.checkout = true; }
         if out_path.len == 0 {
             if loose { write_stderr("error: export requires --out DIR\n"); return 2; }
             let root = if file_exists(opts.game_dir) { path_dir(opts.game_dir) } else { opts.game_dir[..] };
@@ -425,7 +457,7 @@ fn cli_main() -> i64 {
         let sp = if schema_path.len > 0 { schema_path[..] } else { "protocol/schema.json" };
         if opts.game_dir.len > 0 {
             if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 2; }
-            return if run_plugin(opts.game_dir,sp,"",check_flag,false) { 0 } else { 1 };
+            return if run_plugin(opts.game_dir,schema_path,"",check_flag,false) { 0 } else { 1 };
         }
         return run_codegen(sp, out_path, check_flag);
     }

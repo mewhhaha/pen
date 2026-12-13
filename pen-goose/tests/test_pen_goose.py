@@ -20,7 +20,7 @@ from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
 from services import check_services
-from plugins import check_plugins, check_compiler
+from plugins import check_plugins, check_compiler, check_checkout_tool
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PEN_GOOSE_DIR = os.path.join(REPO_ROOT, "pen-goose")
@@ -389,7 +389,7 @@ def main():
         run([PEN_GOOSE, "new", new_dir, "--name", "demo"])
         rc1 = run([PEN_GOOSE, "check", "--project", new_dir])
         assert "0 error(s)" in rc1.stdout
-        rc2 = run([PEN_GOOSE, "check", "--project", os.path.join(REPO_ROOT, "examples", "bounce")])
+        rc2 = run([PEN_GOOSE, "check", "--assets-only", "--project", os.path.join(REPO_ROOT, "examples", "bounce")])
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
         check_packed(tmp, run, PEN_GOOSE)
@@ -534,6 +534,7 @@ def main():
         check_services(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
         check_game_aot(PEN_GOOSE, bundle_dir, tmp)
+        check_checkout_tool(PEN_GOOSE, tmp)
         check_plugins(PEN_GOOSE, tmp)
         check_compiler(PEN_GOOSE, tmp, game_wasm)
         check_dev(PEN_GOOSE, tmp)

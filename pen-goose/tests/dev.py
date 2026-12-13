@@ -76,7 +76,7 @@ def check_dev(pen, tmp, window=False, gpu=False):
         modes.append(["--aot"])
     for mode in modes:
         source.write_bytes(counter(tmp))
-        args = [pen, "dev", "--project", project, "--size", "128x96", "--record-input", rec, *mode]
+        args = [pen, "dev", "--project", project / "src", "--size", "128x96", "--record-input", rec, *mode]
         live_recipe = not window and not mode
         if not window:
             args.append("--headless")

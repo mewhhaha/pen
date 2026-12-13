@@ -44,15 +44,19 @@ stop_dev() {
 trap stop_dev EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if ((pipeline)) && [[ -f $game/pipeline.json ]]; then
-    "$dir/pen" assets --watch --project "$game" >&2 &
-    recipes=$!
-fi
 PEN_DEV_WORK="$work" "$dir/pen" compile --watch --project "$game" &
 watcher=$!
 # A previous build may be present even if the checkout no longer builds.
 # Wait until this session has compiled and published the current source.
-while [[ ! -s $work/build ]]; do
+while :; do
+    if [[ -s $work/project && -z $recipes ]]; then
+        game="$(<"$work/project")"
+        if ((pipeline)) && [[ -f $game/pipeline.json ]]; then
+            "$dir/pen" assets --watch --project "$game" >&2 &
+            recipes=$!
+        fi
+    fi
+    if [[ -s $work/project && -s $work/build ]]; then break; fi
     if ! kill -0 "$watcher" 2>/dev/null; then
         wait "$watcher" || true
         watcher=""

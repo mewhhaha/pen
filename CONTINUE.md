@@ -729,3 +729,14 @@ took median 6.37 s before sharing digests and using 32-bit rotations,
 sprites and 56 pages. The decoded pixels, JSON, Squid declarations and
 cache keys matched. PNG compression differs. The current Linux binary
 hashes are in `pen-goose/QUALIFICATION.md`.
+
+Checkout discovery. CLI
+`2dac52158c17b3892d0d40c6c77ea0b76ec5516a714553690ed96d79cefd4d7f`
+ran Ink's external pack tool
+`5431fb72afb4f027818e34d54051d59f1aa59f0f736b605f0e958f603c9e8ce2`.
+Both CLIs exported identical trees of 262 files. With plugin `3e7dc1f0`
+and current squidc-goose
+`2ec0161c0108d4e2b1e8056ea7ec35a002daed6e8dc07b8de30d7fce186d8c7e`
+a nested `check` reproduced Wchair `4bf3d562` and Gdev `04ccbc1d`.
+The previous Goose CLI built the same Gdev bytes with that compiler.
+The older `708c0876` compiler combination is recorded separately above.

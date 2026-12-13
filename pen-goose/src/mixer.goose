@@ -19,56 +19,7 @@ import convolution;
 import synth;
 import spatial_audio;
 
-fn wav(raw: const u8[:], samples: f32[>..]&) -> SoundClip {
-    let bad = SoundClip { rate: -1 };
-    if raw.len < 12 || raw[..4] != "RIFF" || raw[8..12] != "WAVE" { return bad; }
-    var off: i64 = 12;
-    var clip = SoundClip { offset: samples.len };
-    var bits: i64 = 0;
-    var encoding: i64 = 0;
-    while off+8 <= raw.len {
-        let tag = raw[off..off+4];
-        let n = binary::u32le(raw,off+4) as i64;
-        off += 8;
-        if off+n > raw.len { return bad; }
-        if tag == "fmt " && n >= 16 {
-            encoding = binary::u16le(raw,off) as i64;
-            clip.channels = binary::u16le(raw,off+2) as i64;
-            clip.rate = binary::u32le(raw,off+4) as i64;
-            bits = binary::u16le(raw,off+14) as i64;
-        }
-        if tag == "data" && clip.rate > 0 && n > 0 {
-            if clip.channels < 1 || clip.channels > 2 { return bad; }
-            if !(encoding == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) &&
-               !(encoding == 3 && bits == 32) { return bad; }
-            let size = bits/8;
-            if n%(size*clip.channels) != 0 { return bad; }
-            clip.frames = n/size/clip.channels;
-            for i in n/size {
-                let p = off+i*size;
-                var value: f32 = 0.0;
-                if encoding == 3 {
-                    value = binary::f32_of_bits(binary::u32le(raw,p));
-                    if !is_finite_f32(value) { samples.resize(clip.offset,0.0); return bad; }
-                } else if bits == 16 {
-                    value = ((binary::u16le(raw,p) as! i16) as f32)/32768.0;
-                } else if bits == 8 {
-                    value = ((raw[p] as f32)-128.0)/128.0;
-                } else {
-                    let word = if bits == 32 { binary::u32le(raw,p) } else {
-                        (binary::u16le(raw,p) as u32 << 8) | (raw[p+2] as u32 << 24)
-                    };
-                    value = ((word as! i32) as f32)/2147483648.0;
-                }
-                if clip.channels == 2 && i%2 == 1 && samples[samples.len-1] != value { clip.mono = false; }
-                samples.push(value);
-            }
-            return clip;
-        }
-        off += n+n%2;
-    }
-    return bad;
-}
+import audio_source;
 
 struct Fade {
     initial: f64 = 1.0, goal: f64 = 1.0,
@@ -91,6 +42,7 @@ struct Playback {
     fade: Fade = Fade {}, release: f64 = 0.03,
     filter: Lowpass = Lowpass {},
     // Pitch modulation often reads the last interpolant again.
+    stream: AudioStream = AudioStream {},
     cached: i64 = -1, sample: Stereo = Stereo {},
 }
 
@@ -99,6 +51,9 @@ root struct Mixer {
     web: bool = false,
     clips: SoundClip[>..] = [],
     samples: f32[>..] = [],
+    encoded: u8[>..] = [],
+    windows: f32[>..] = [],
+    claimed: bool[STREAM_SLOTS] = [false; STREAM_SLOTS],
     kernels: f32[>..] = [],
     playing: Playback[>..] = [],
     synths: Synth[>..] = [],
@@ -109,31 +64,7 @@ root struct Mixer {
     taken: i64 = MIX_QUANTUM,
 }
 
-fn opus_clip(web: bool, raw: u8[>..]&, samples: f32[>..]&) -> SoundClip {
-    let bad = SoundClip { rate: -1 };
-    if !web {
-        if raw.len < 4 || raw.len > MAX_OPUS_BYTES || raw[..4] != "OggS" { return bad; }
-        send_word(WINDOW_OPUS);
-        send_word(raw.len as u32);
-        write_stdout(raw);
-        flush_stdout();
-        if !read_exact(raw,4) { return bad; }
-        let frames = binary::u32le(raw,0) as i64;
-        if frames == 0 || frames > MAX_OPUS_FRAMES || !read_exact(raw,frames*8) { return bad; }
-    }
-    if raw.len == 0 || raw.len%8 != 0 || raw.len/8 > MAX_OPUS_FRAMES { return bad; }
-    var clip = SoundClip { offset: samples.len, frames: raw.len/8, rate: 48000, channels: 2 };
-    for i in clip.frames {
-        let l = binary::f32_of_bits(binary::u32le(raw,i*8));
-        let r = binary::f32_of_bits(binary::u32le(raw,i*8+4));
-        if l != r { clip.mono = false; }
-        samples.push(l);
-        samples.push(r);
-    }
-    return clip;
-}
-
-fn load_sound(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i64) -> bool {
+fn load_sound<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i64) -> bool {
     if m.clips[id].rate == 0 {
         let file = catalog_str(cat,cat.sounds[id]);
         var raw: u8[>..] = [];
@@ -144,8 +75,8 @@ fn load_sound(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i64) -> b
                 let rate = render_recipe(raw,m.samples);
                 m.clips[id] = SoundClip { offset: base, frames: m.samples.len-base, rate: rate };
             } else if ends_with(file,".ogg") {
-                m.clips[id] = opus_clip(m.web,raw,m.samples);
-            } else { m.clips[id] = wav(raw,m.samples); }
+                m.clips[id] = opus_clip<Decode>(m.web,raw,m.samples,m.encoded);
+            } else { m.clips[id] = wav(raw,m.samples,m.encoded); }
         }
         prepare_rate(m.clips[id],m.kernels);
         if m.clips[id].rate < 0 { write_stderr(str("cannot decode sound ",file,"\n")); }
@@ -163,14 +94,14 @@ fn ensure_bus(m: Mixer&, index: i64) {
 
 // A voice with the same id, clip and bus keeps its cursor between packets.
 // An absent id fades out. A sound is a new playback on each published frame.
-fn schedule_clip(m: Mixer&, assets: const u8[:], cat: const Catalog&, frame: const f32[:],
+fn schedule_clip<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, frame: const f32[:],
                  lay: const PacketLayout&, space: const Acoustics&, i: i64, persistent: bool) {
     let at = if persistent { lay.voices_start+i*VOICE_FLOATS } else { lay.sounds_start+i*SOUND_FLOATS };
     let p = frame[at..];
     let base: i64 = if persistent { 1 } else { 0 };
     let clip = p[base+LANE_SOUND_CLIP] as i64;
     let bus = p[base+LANE_SOUND_BUS] as i64;
-    if !load_sound(m,assets,cat,clip) { return; }
+    if !load_sound<Decode>(m,assets,cat,clip) { return; }
     ensure_bus(m,bus);
     let id: i64 = if persistent { p[LANE_VOICE_ID] as i64 } else { -1 };
     let placement = find_panner(frame,lay,id,if persistent { -1 } else { i });
@@ -197,6 +128,10 @@ fn schedule_clip(m: Mixer&, assets: const u8[:], cat: const Catalog&, frame: con
     }
     let v: Playback& = m.playing[idx];
     v.seen = true;
+    if fresh && (m.clips[clip].opus >= 0 || m.clips[clip].sample_width > 0 || m.clips[clip].ogg_size > 0) {
+        v.stream.slot = claim_stream(m.claimed,m.windows);
+        v.ended = v.stream.slot < 0;
+    }
     glide_to(v.gain,p[base+LANE_SOUND_GAIN],fresh);
     glide_to(v.pitch,max_f64(0.0,p[base+LANE_SOUND_PITCH]),fresh);
     glide_to(v.pan,clamp_f64(p[base+LANE_SOUND_PAN],-1.0,1.0),fresh);
@@ -223,19 +158,19 @@ fn schedule_clip(m: Mixer&, assets: const u8[:], cat: const Catalog&, frame: con
     }
 }
 
-fn read_playhead(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels: const f32[:]) -> Stereo {
+fn read_playhead<Decode>(v: Playback&, clip: const SoundClip&, src: AudioSource&) -> Stereo {
     let index = v.position as! i64;
     let frac = v.position-index;
-    let a = if v.cached == index { v.sample } else { sample_at(clip,data,kernels,index) };
+    let a = if v.cached == index { v.sample } else { stream_sample<Decode>(v.stream,clip,src,index) };
     if frac == 0.0 { return a; }
     let next = if index+1 < clip.frames { index+1 } else if v.looping { 0 } else { index };
-    let b = sample_at(clip,data,kernels,next);
+    let b = stream_sample<Decode>(v.stream,clip,src,next);
     v.cached = next;
     v.sample = b;
     return Stereo { (a.l*(1.0-frac)+b.l*frac) as! f32, (a.r*(1.0-frac)+b.r*frac) as! f32 };
 }
 
-fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels: const f32[:],
+fn play_block<Decode>(v: Playback&, clip: const SoundClip&, src: AudioSource&,
               out: MixBus&, now: i64, glide: f64, quantum_glide: f64) {
     if v.ended { return; }
     let placed = v.spatial.enabled;
@@ -247,7 +182,8 @@ fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels:
             v.position -= floor(v.position/clip.frames)*clip.frames;
         }
         if v.position < 0.0 || v.position >= clip.frames { v.position = 0.0; }
-        let x = read_playhead(v,clip,data,kernels);
+        let x = read_playhead<Decode>(v,clip,src);
+        if v.stream.failed { v.ended = true; return; }
         v.position += step;
         lowpass_step(v.filter,glide);
         let fade = fade_value(v.fade,now+i) as! f32;
@@ -292,7 +228,7 @@ fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels:
     }
 }
 
-fn mix_quantum(m: Mixer&) {
+fn mix_quantum<Decode>(m: Mixer&) {
     let glide = 1.0-exp_pure(-1.0/(48.0*AUDIO_GLIDE_MS));
     let quantum_glide = 1.0-exp_pure(-MIX_QUANTUM/(48.0*AUDIO_GLIDE_MS));
     var rms: f64[MAX_BUSES] = [0.0; MAX_BUSES];
@@ -300,8 +236,9 @@ fn mix_quantum(m: Mixer&) {
         rms[i] = bus.rms;
         for j in MIX_STEREO { bus.dry[j] = 0.0; bus.send[j] = 0.0; }
     }
+    var src = AudioSource { m.samples,m.kernels,m.encoded,m.windows };
     for &v in m.playing {
-        play_block(v,m.clips[v.clip],m.samples,m.kernels,m.buses[v.bus],m.now,glide,quantum_glide);
+        play_block<Decode>(v,m.clips[v.clip],src,m.buses[v.bus],m.now,glide,quantum_glide);
     }
     if m.synths.len > 0 { synth_block(m.synths,m.buses); }
     m.now += MIX_QUANTUM;
@@ -309,6 +246,10 @@ fn mix_quantum(m: Mixer&) {
     while at < m.playing.len {
         let v: Playback& = m.playing[at];
         let leaving = v.fade.goal == 0.0;
+        if v.stream.slot >= 0 && (v.ended || (leaving && m.now-v.fade.start >= v.fade.samples)) {
+            m.claimed[v.stream.slot] = false;
+            v.stream.slot = -1;
+        }
         if (leaving && m.now-v.fade.start >= v.fade.samples) || (v.ended && (leaving || v.id < 0)) {
             m.playing[at] = m.playing[m.playing.len-1];
             m.playing.resize(m.playing.len-1,Playback {});
@@ -330,8 +271,15 @@ fn mix_quantum(m: Mixer&) {
 }
 
 fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
+    mix_using(m,assets,cat,p,lay,pcm) { raw, start, dst => false };
+}
+
+fn mix_using<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
     if m.revision != cat.revision {
         m.revision = cat.revision;
+        for clip in m.clips { if clip.opus >= 0 { send_word(WINDOW_OPUS_RESET); break; } }
+        for i in STREAM_SLOTS { m.claimed[i] = false; }
+        m.encoded.clear();
         m.clips.clear();
         m.samples.clear();
         m.kernels.clear();
@@ -350,17 +298,17 @@ fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:
         } else { bus_settings(bus,p[..0],i == 0,false); }
     }
     for &v in m.playing { v.seen = false; }
-    for i in lay.voices_count { schedule_clip(m,assets,cat,p,lay,space,i,true); }
+    for i in lay.voices_count { schedule_clip<Decode>(m,assets,cat,p,lay,space,i,true); }
     for &v in m.playing {
         if v.id >= 0 && !v.seen && v.fade.goal != 0.0 { fade_out(v,m.now); }
     }
-    for i in lay.sounds_count { schedule_clip(m,assets,cat,p,lay,space,i,false); }
+    for i in lay.sounds_count { schedule_clip<Decode>(m,assets,cat,p,lay,space,i,false); }
 
     let last_bus = synth_apply(m.synths,p[lay.synth_start..],p[HDR_SYNTH_COUNT] as i64);
     ensure_bus(m,last_bus);
     pcm.clear();
     for i in WINDOW_SAMPLES {
-        if m.taken == MIX_QUANTUM { mix_quantum(m); }
+        if m.taken == MIX_QUANTUM { mix_quantum<Decode>(m); }
         for ch in 2 {
             binary::write_f32le(pcm,clamp_f32(m.buses[0].dry[m.taken*2+ch],-1.0,1.0));
         }

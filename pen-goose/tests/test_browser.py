@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import wave
 
-from audio import audio_blocks, bus_frames
+from audio import audio_blocks, bus_frames, check_opus_streams
 from mesh import make_frames
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -44,6 +44,10 @@ if __name__ == "__main__":
 
         make_frames(game, *bus_frames())
         compare(tmp, game, "mix", "wait=3")
+
+        opus, pcm = check_opus_streams(tmp)
+        (tmp / "stream.f32").write_bytes(pcm[:3*6400])
+        compare(tmp, opus, "stream", "wait=3")
 
         # Require the second frame to receive the translation as service data.
         # The base and fallback both differ from the regional translation.

@@ -1,5 +1,6 @@
 """Reference audio from the Rust mixer and actual player device streams."""
 import math
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -112,3 +113,127 @@ def check_audio_reference(tmp):
     verify("oneshot", 6, [-0.05860469, -0.01151970, -0.08459552, -0.06665257, 0.00722893, 0.00191662, 0.07626288],
            *(spatial(x, True) for x in (3, 4, 0)))
     print("[PASS] Rust audio references for six synths, buses, spatial voices and room responses")
+
+
+def check_pcm_streams(tmp):
+    # The long file needs independent resampler windows, with taps that
+    # straddle a window boundary. The short copy provides whole-clip PCM.
+    game = tmp / "pcm"
+    assets = game / "assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["loop.wav"]}')
+    period = struct.pack("<400h", *(int(8000*math.sin(2*math.pi*i/400)) for i in range(400)))
+
+    def play(long):
+        with wave.open(str(assets / "loop.wav"), "wb") as stream:
+            stream.setparams((1, 2, 32000, 0, "NONE", "PCM"))
+            stream.writeframes(period*(14 if long else 2)*80)
+        voices = [[1, 0, 0, 0.8, -1, 1, 24000, 0, 1, 12.125 if long else 0.125, 0, 0],
+                  [2, 0, 0, 0.6, 1, 1.075, 24000, 0, 1, 0.25, 0, 0]]
+        packet = frame(voices=voices)
+        make_frames(game, packet, packet)
+        return [v for chunk in audio_blocks(game, 90) for v in chunk]
+
+    short, long = play(False), play(True)
+    assert max(short) > 0.1
+    assert max(abs(x-y) for x, y in zip(short, long, strict=True)) < 1e-6
+    print("[PASS] independent WAV streams and sinc taps across window boundaries")
+
+
+def long_opus(raw):
+    # Give each chained logical stream its own serial. The checked-in
+    # quarter-second tone has separate identification, tags and audio pages.
+    tracks = []
+    for serial in range(52):
+        data = bytearray(raw)
+        pos = 0
+        while pos < len(data):
+            assert data[pos:pos+4] == b"OggS"
+            segments = data[pos+26]
+            end = pos+27+segments+sum(data[pos+27:pos+27+segments])
+            struct.pack_into("<I", data, pos+14, serial)
+            struct.pack_into("<I", data, pos+22, 0)
+            crc = 0
+            for byte in data[pos:end]:
+                crc ^= byte << 24
+                for _ in range(8):
+                    crc = ((crc << 1) & 0xFFFFFFFF) ^ (0x04C11DB7 if crc & 0x80000000 else 0)
+            struct.pack_into("<I", data, pos+22, crc)
+            pos = end
+        tracks.append(data)
+    return b"".join(tracks)
+
+
+def check_opus_streams(tmp):
+    # Relay codec messages through the actual device in isolation.
+    # Return its interleaved audio for the browser to compare against.
+    device_env = dict(os.environ, SDL_AUDIODRIVER="dummy", SDL_RENDER_DRIVER="software", SDL_VIDEODRIVER="dummy")
+    game = tmp / "opus"
+    assets = game / "assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["tone.ogg"]}')
+    tone = (Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus").read_bytes()
+    voices = [[1, 0, 0, 0.45, -0.5, 1, 24000, 0, 1, 12.75, 0, 0],
+              [2, 0, 0, 0.33, 0.25, 1.125, 24000, 0, 1, 0.234375, 0, 0]]
+    packet = frame(voices=voices)
+    make_frames(game, packet, packet)
+
+    def transfer(src, dest, n):
+        data = src.stdout.read(n)
+        assert len(data) == n
+        dest.stdin.write(data)
+        dest.stdin.flush()
+        return data
+
+    def play(ogg):
+        (assets / "tone.ogg").write_bytes(ogg)
+        cmd = [PLAYER, "--allow-files", str(game), "--", "--window", "--game", game,
+               "--data", game / "data", "--size", "8x8", "--frames", "48"]
+        pcm = bytearray()
+        slots = set()
+        with (subprocess.Popen([PLAYER.with_name("pen-window")], env=device_env,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as dev,
+              subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as player):
+            try:
+                transfer(player, dev, 8)
+                while True:
+                    request = player.stdout.read(4)
+                    kind, = struct.unpack("<I", request)
+                    if kind == 0:
+                        dev.stdin.write(request)
+                        dev.stdin.flush()
+                        break
+                    if kind == 1:
+                        player.stdin.write(bytes(4))
+                        player.stdin.flush()
+                    elif kind == 2:
+                        assert len(player.stdout.read(8*8*4)) == 8*8*4
+                        pcm.extend(player.stdout.read(6400))
+                    elif kind == 3:
+                        dev.stdin.write(request)
+                        n, = struct.unpack("<I", transfer(player, dev, 4))
+                        transfer(player, dev, n)
+                        frames, = struct.unpack("<I", transfer(dev, player, 4))
+                        assert frames == (12000 if ogg == tone else 624000)
+                        transfer(dev, player, 8 if frames > 576000 else 8*frames)
+                    else:
+                        assert kind == 7
+                        dev.stdin.write(request)
+                        _, slot, _, n = struct.unpack("<4I", transfer(player, dev, 16))
+                        slots.add(slot)
+                        got, = struct.unpack("<I", transfer(dev, player, 4))
+                        assert 0 < got == n <= 16384
+                        transfer(dev, player, 8*n)
+                assert dev.wait(timeout=10) == player.wait(timeout=10) == 0
+            finally:
+                for proc in (player, dev):
+                    if proc.poll() is None:
+                        proc.kill()
+        assert len(pcm) == 48*6400 and any(pcm)
+        assert len(slots) == (0 if ogg == tone else 2)
+        return pcm
+
+    pcm = play(tone)
+    assert pcm == play(long_opus(tone))
+    print("[PASS] streamed Opus with separate cursors, seeking, looping and whole-clip sample equality")
+    return game, pcm

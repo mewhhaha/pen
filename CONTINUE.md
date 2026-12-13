@@ -630,7 +630,7 @@ One rejected edit and a successful replacement at frame 133 left 587 recorded
 frames. The current CLI replayed these with the compiled guest `4bf3d562`
 and WebGPU. The final hash `340ae0c89f1067b9` and 320×240 PNG matched live.
 
-Audio. The [Linux candidates](pen-goose/QUALIFICATION.md) passed stereo
+Audio. The players at `2016ccf` passed stereo
 device tests against Rust mixer samples. Chromium matched 4,800 Linux
 samples each for a WAV and a synth mix. An offline comparison used the
 Rust mixer sources at `a4c2cb5`, 48 kHz, 800 stereo frames per packet.
@@ -643,4 +643,22 @@ fixtures matched byte for byte. Offline runner SHA-256 digests
 ```text
 a8b52db6f056d83350fc33d32c17db8c3274af08edb176582e9162600968ddd3  Rust reference
 751a357c179d07302aa54081487a122e1f121f8b8ddd0a100914a9f9f378f749  Goose mixer
+```
+
+Streaming. The [Linux candidates](pen-goose/QUALIFICATION.md) use bounded
+WAV and Opus windows. Two voices at 69.11667 s and 0.05 s in Gdev music
+matched 128,000 samples from whole-file playback in Linux and Chromium.
+Three alternating 80-frame trials under Xvfb with dummy audio and an
+8×8 frame reduced median time from the first device poll to first output
+from 652 ms to 28 ms. The player still mixes synchronously with frames.
+The timing experiment used these SHA-256 digests before the final
+browser integration and multi-link channel check.
+
+```text
+7489739b9d37d5c97c071ac3bbe8003929441d9cb87b8f10e89d849778166d65  music.ogg
+a8761af79272d9d4d29cc97668ec1c84f087fe992ce8d6c63527df7bbd8aa6f8  two-voice guest
+bdc19e996bc604938707ce5bf66f44e677d3678d17c31e6948a3caf64addc742  original player
+d97bbe36943e646bf1fb7b8e50a5c8559c89659eb7d25b0d76fb8a7219f865c1  original device
+29ff414e21f73449d5225bbf963a4a654b2fd30d1a89792b87dc76f7871b0329  streamed player
+92495eb637b35140c01343cf73df048fa7e82b01082d2718e61c5dba706db37e  streamed device
 ```

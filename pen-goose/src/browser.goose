@@ -10,6 +10,8 @@ import protocol;
 import packets;
 import window_keys;
 
+extern fn browser_opus(data: const u8[:], skip: i64, pcm: f32[:]) -> bool = "pen_decode_opus";
+
 fn read_window(events: EventRecord[>..]&) -> bool {
     if !gfx::frame() { return false; }
     for ev in gfx::events() {
@@ -55,7 +57,9 @@ fn main() {
     let status = run_game(opts) { presenting, events, rgba, catalog, packet, layout, assets =>
         var running = true;
         if presenting {
-            mix_frame(mix,assets,catalog,packet,layout,pcm);
+            mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
+                browser_opus(raw,start,dst)
+            };
             write_stdout(pcm);
             if !gfx::update_texture(image,rgba) || !gfx::begin_screen(float4 {0.0,0.0,0.0,1.0}) { abort(gfx::error()); }
             gfx::bind(pipe);

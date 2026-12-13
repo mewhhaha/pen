@@ -43,23 +43,25 @@ button.addEventListener('click', async () => {
       asset('game.tar').then(r => r.arrayBuffer()),
     ]);
     const files = new Map(index.map(([name, start, size]) => [name, new Uint8Array(bytes, start, size)]));
-    // The device codec supplies stereo float samples at the mixer rate.
-    for (const [name, data] of files) {
-      if (!name.endsWith('.ogg')) continue;
+    // Decode the self-contained Opus segment requested by the Goose mixer.
+    const decodeOpus = new WebAssembly.Suspending(async (ptr, size, skip, out, lanes) => {
       try {
-        const clip = await audioContext.decodeAudioData(data.slice().buffer);
-        if (clip.length > 48000 * 300) throw new Error('Clip exceeds five minutes');
-        const pcm = new Float32Array(2 * clip.length);
+        const memory = player.instance.exports.memory;
+        const segment = new Uint8Array(memory.buffer, Number(ptr), Number(size)).slice();
+        const clip = await audioContext.decodeAudioData(segment.buffer);
+        const offset = Number(skip);
+        if (offset + Number(lanes) / 2 > clip.length) return 0;
+        const pcm = new Float32Array(memory.buffer, Number(out), Number(lanes));
         for (let ch = 0; ch < 2; ch++) {
-          const values = clip.getChannelData(Math.min(ch, clip.numberOfChannels - 1));
-          for (let i = 0; i < values.length; i++) pcm[i * 2 + ch] = values[i];
+          const samples = clip.getChannelData(Math.min(ch, clip.numberOfChannels - 1));
+          for (let i = 0; i < pcm.length / 2; i++) pcm[i * 2 + ch] = samples[offset + i];
         }
-        files.set(name, new Uint8Array(pcm.buffer));
+        return 1;
       } catch (error) {
-        console.warn(name, error);
-        files.set(name, new Uint8Array());
+        console.warn(error);
+        return 0;
       }
-    }
+    });
     const bundle = new MemoryFS({ files });
     // The browser persists writes only. Never copy the bundle into localStorage.
     class PlayerFS extends LocalStorageFS {
@@ -89,6 +91,7 @@ button.addEventListener('click', async () => {
       next += buffer.duration;
     }
     player = await loadGoose('./player.wasm', {
+      imports: { env: { pen_decode_opus: decodeOpus } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),

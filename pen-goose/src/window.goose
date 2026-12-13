@@ -7,6 +7,7 @@ import packets;
 import protocol;
 import devices;
 import window_wire;
+import opus_device;
 import window_keys;
 
 extern "libSDL2-2.0.so.0" {
@@ -42,33 +43,6 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_GetQueuedAudioSize(device: u32) -> u32;
     fn SDL_QueueAudio(device: u32, data: const u8&, len: u32) -> i32;
     fn SDL_CloseAudioDevice(device: u32);
-}
-
-// Decode from the supplied bytes only. No path or file handle leaves the AOT host.
-extern "libopusfile.so.0" {
-    fn op_open_memory(data: const u8&, len: u64, err: u64) -> u64;
-    fn op_pcm_total(file: u64, link: i32) -> i64;
-    fn op_read_float_stereo(file: u64, pcm: f32&, size: i32) -> i32;
-    fn op_free(file: u64);
-}
-
-fn decode_opus(data: const u8[:]) {
-    let file = op_open_memory(data[0],data.len as u64,0);
-    if file == 0 { send_word(0); return; }
-    let frames = op_pcm_total(file,-1);
-    var samples: f32[>..] = [];
-    if frames > 0 && frames <= MAX_OPUS_FRAMES {
-        samples.resize(frames*2,0.0);
-        var pos: i64 = 0;
-        while pos < frames {
-            let n = op_read_float_stereo(file,samples[pos*2],((frames-pos)*2) as i32);
-            if n <= 0 { samples.clear(); break; }
-            pos += n;
-        }
-    }
-    op_free(file);
-    send_word((samples.len/2) as u32);
-    if samples.len > 0 { write_stdout(bytes_of(samples[..])); flush_stdout(); }
 }
 
 fn device_error() {
@@ -201,6 +175,7 @@ fn window_loop<Render>() {
     let texture = SDL_CreateTexture(renderer,0x16762004,1,w,h);
     if texture == 0 { device_error(); }
     SDL_StartTextInput();
+    var opus = OpusDevice {};
     let audio_id = open_audio();
     if audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
     var controller: u64 = 0;
@@ -229,7 +204,12 @@ fn window_loop<Render>() {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;
             if n <= 0 || n > MAX_OPUS_BYTES || !read_exact(bytes,n) { break; }
-            decode_opus(bytes);
+            decode_opus(opus,bytes);
+        } else if kind == WINDOW_OPUS_READ {
+            if !read_exact(bytes,16) { break; }
+            read_opus(opus,bytes);
+        } else if kind == WINDOW_OPUS_RESET {
+            close_tracks(opus);
         } else if kind == WINDOW_GPU {
             if !Render(bytes) { break; }
         } else if kind == WINDOW_SHOW {
@@ -244,6 +224,7 @@ fn window_loop<Render>() {
         } else { break; }
     }
     if controller != 0 { SDL_GameControllerClose(controller); }
+    close_tracks(opus);
     if audio_id != 0 { SDL_CloseAudioDevice(audio_id); }
     SDL_DestroyTexture(texture);
     SDL_DestroyRenderer(renderer);

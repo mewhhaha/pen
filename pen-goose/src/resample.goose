@@ -18,6 +18,10 @@ struct SoundClip {
     source_frames: i64 = 0,
     ratio: f64 = 1.0,
     kernel: i64 = 0,
+    // Short sounds use the session sample pool. A longer file stores
+    // either a device track number or a span in the encoded audio.
+    opus: i64 = -1, ogg_size: i64 = 0,
+    encoded_at: i64 = 0, sample_width: i64 = 0, float_pcm: bool = false,
 }
 
 fn prepare_rate(clip: SoundClip&, kernels: f32[>..]&) {

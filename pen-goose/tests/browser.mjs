@@ -51,10 +51,10 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
   await page.click('button');
   await page.waitForFunction(mode =>
-    (window.frame && (!['audio', 'mix'].includes(mode) || window.samples.length >= 4800)) ||
+    (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
   assert.deepEqual(errors, []);
-  if (mode === 'audio' || mode === 'mix') {
+  if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);
     assert.equal(samples.length, pcm.length / 4);

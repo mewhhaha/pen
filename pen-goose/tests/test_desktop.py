@@ -11,7 +11,7 @@ import time
 import wave
 
 from services import make_guest, recorded_events
-from audio import PLAYER, audio_blocks, check_audio_reference
+from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
 from dev import check_dev_shaders
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -157,11 +157,13 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
             check_clipboard(Path(tmp))
+            check_opus_streams(Path(tmp))
         else:
             gpu = sys.argv[1:] == ["--gpu"]
             if not gpu:
                 check_mixer(Path(tmp))
                 check_audio_reference(Path(tmp))
+                check_pcm_streams(Path(tmp))
             mode = "--virtual-gpu" if gpu else "--virtual-display"
             subprocess.run(["xvfb-run", "-a", sys.executable, __file__, mode],
                            env={**os.environ, "SDL_VIDEODRIVER": "x11", "SDL_AUDIODRIVER": "dummy",

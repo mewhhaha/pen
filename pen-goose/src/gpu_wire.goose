@@ -39,6 +39,7 @@ const G_RGBA8: u32 = 22;
 const G_SRGBA8: u32 = 23;
 const G_RGBA16F: u32 = 40;
 const G_RGBA32F: u32 = 41;
+const G_DEPTH24: u32 = 46;
 const G_DEPTH_STENCIL: u32 = 47;
 const G_DEPTH: u32 = 48;
 const G_TEX_READ: u32 = 1;

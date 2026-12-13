@@ -20,25 +20,45 @@ fn copy_lanes(out: f32[:], at: i64, values: const f32[:]) {
     for v,i in values { out[at+i] = v; }
 }
 
-fn scene_uniform(out: f32[:], packet: const f32[:], lay: const PacketLayout&, shadows: bool, clock_s: f32) {
-    copy_lanes(out,0,packet[HDR_VIEW..HDR_VIEW+16]);
-    copy_lanes(out,16,packet[HDR_PROJECTION..HDR_PROJECTION+16]);
+fn camera_uniform(out: f32[:], packet: const f32[:], lay: const PacketLayout&, view_at: i64, light_at: i64) {
+    copy_lanes(out,0,packet[view_at..view_at+16]);
+    copy_lanes(out,16,packet[view_at+16..view_at+32]);
     for i in 3 {
-        copy_lanes(out,32+i*4,packet[HDR_AMBIENT+i*3..HDR_AMBIENT+i*3+3]);
+        copy_lanes(out,32+i*4,packet[light_at+i*3..light_at+i*3+3]);
         copy_lanes(out,64+i*4,packet[HDR_SKY_ZENITH+i*3..HDR_SKY_ZENITH+i*3+3]);
     }
-    let view = mat4_from_f32(packet,HDR_VIEW);
+    let view = mat4_from_f32(packet,view_at);
     let inverse = mat4_inverse(view);
     for i in 3 { out[76+i] = inverse.m[12+i] as! f32; }
     out[79] = 1.0;
     let identity = mat4_identity();
     write_matrix(out,44,identity);
+    let end = 84+20*MAX_CASCADES;
+    var at = lay.extras_end+2;
+    for _ in lay.extensions_count {
+        let n = packet[at+1] as! i64;
+        if packet[at] == 65011.0 {
+            for i in 4 {
+                out[end+4+i] = if i < n && is_finite_f32(packet[at+2+i]) { packet[at+2+i] } else { 0.0 };
+            }
+        }
+        at += 2+n;
+    }
+}
+
+fn flat_ambient(out: f32[:], ambient: const f32[:]) {
+    for i in 3 { out[i] = ambient[i]*(1.0/0.2820948); }
+}
+
+fn scene_uniform(out: f32[:], packet: const f32[:], lay: const PacketLayout&, shadows: bool, clock_s: f32) {
+    camera_uniform(out,packet,lay,HDR_VIEW,HDR_AMBIENT);
     let n: i64 = if shadows && packet[HDR_SHADOW_TEXELS] > 0.0 { packet[HDR_CASCADE_COUNT] as! i64 } else { 0 };
     let texel: f32 = if packet[HDR_SHADOW_TEXELS] > 0.0 { 1.0/packet[HDR_SHADOW_TEXELS] } else { 1.0 };
     out[61] = texel;
     out[80] = n as f32;
     out[81] = 0.15;
     out[82] = packet[HDR_SHADOW_FILTER];
+    if n > 0 && packet[HDR_PROJECTION+11] < -0.5 { out[83] = packet[HDR_SHADOW_CONTACT]; }
     let shadow_view = mat4_from_f32(packet,HDR_SHADOW_VIEW);
     let start = lay.lights_start + lay.lights_count*LIGHT_FLOATS;
     for i in n {
@@ -61,22 +81,14 @@ fn scene_uniform(out: f32[:], packet: const f32[:], lay: const PacketLayout&, sh
     out[end] = packet[HDR_SHADOW_SOFTNESS];
     out[end+1] = packet[HDR_SHADOW_CONTACT_LENGTH];
     out[end+2] = clock_s;
-    var at = lay.extras_end+2;
-    for _ in lay.extensions_count {
-        let n = packet[at+1] as! i64;
-        if packet[at] == 65011.0 {
-            for i in 4 {
-                out[end+4+i] = if i < n && is_finite_f32(packet[at+2+i]) { packet[at+2+i] } else { 0.0 };
-            }
-        }
-        at += 2+n;
-    }
 }
 
 fn sky_uniform(out: f32[:], packet: const f32[:]) {
     for i in 9 { copy_lanes(out,i*4,packet[HDR_SKY_SH0+3*i..HDR_SKY_SH0+3*i+3]); }
     copy_lanes(out,36,packet[HDR_SKY_TINT..HDR_SKY_TINT+3]);
-    out[39] = 0.0; // No environment cube bound.
+    var has_sky = false;
+    for v in out[0..39] { if v != 0.0 { has_sky = true; break; } }
+    if !has_sky { flat_ambient(out,packet[HDR_AMBIENT..HDR_AMBIENT+3]); }
     out[60] = packet[HDR_PROJECTION+10];
     out[61] = packet[HDR_PROJECTION+14];
     let view = mat4_from_f32(packet,HDR_VIEW);

@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile
 
-from mesh import check_mesh
+from mesh import check_depth_and_insets, check_mesh, check_transmission
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -48,15 +48,16 @@ def check_programs(tmp, bundle):
     print("[PASS] custom WGSL, shared modules, bad includes, shader diagnostics and padded rows")
 
 
+def draw_scene(game, *args):
+    return run([PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args])
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
-        check_images(tmp, bundle, lambda game, shot: run([
-            PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240",
-            "--frames", "1", "--shot", str(shot),
-        ]))
+        check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)))
         check_programs(tmp, bundle)
-        check_mesh(tmp, lambda game, *args: run([
-            PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args,
-        ]))
+        check_mesh(tmp, draw_scene)
+        check_depth_and_insets(tmp, draw_scene)
+        check_transmission(tmp, draw_scene)

@@ -68,20 +68,33 @@ def frame(second):
 def make_frames(game, first, second):
     # The validation frame is empty. The next two calls each send a
     # different packet. The host can skip rendering the first real frame.
-    src = Path(__file__).with_name("services.wat").read_text()
-    src = src.replace("FINISH", "i32.const 0")
-    src = src.replace("SECOND_LIVE_FRAME", "(local.set $reply (i32.const 8192))")
-    src = src.replace("HANDSHAKE", packet([4670544, 2, 1, 0]))
-    src = src.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
-    src = src.replace("FRAME", packet([2, *first]))
-    src = src.rstrip()[:-1] + f'\n  (data (i32.const 8192) "{packet([2, *second])}"))\n'
+    src = f"""(module
+      (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
+      (memory (export "memory") 2)
+      (func (export "pen:allocate") (param i32) (result i32) i32.const 32768)
+      (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
+      (data (i32.const 64) "{packet([2, *first])}")
+      (data (i32.const 8192) "{packet([2, *second])}")
+      (data (i32.const 16384) "{packet([2, 4670534, 1] + [0] * 264)}")
+      (func (export "pen:main")
+        (local $reply i32) (local $op f32) (local $frames i32)
+        (local.set $reply (i32.const 4))
+        (loop $next
+          (local.set $op (f32.load offset=8 (call $exchange (local.get $reply))))
+          (if (f32.eq (local.get $op) (f32.const 0)) (then return))
+          (i32.store (i32.const 32) (i32.const 1))
+          (f32.store (i32.const 36) (local.get $op))
+          (local.set $reply (i32.const 32))
+          (if (f32.eq (local.get $op) (f32.const 2)) (then
+            (local.set $reply (select (i32.const 8192) (i32.const 64)
+              (i32.gt_u (local.get $frames) (i32.const 1))))
+            (if (i32.eqz (local.get $frames)) (then (local.set $reply (i32.const 16384))))
+            (local.set $frames (i32.add (local.get $frames) (i32.const 1)))))
+          br $next)))"""
     wat = game / "mesh.wat"
     wasm = game / "game.wasm"
     wat.write_text(src)
     subprocess.run(["wat2wasm", wat, "-o", wasm], check=True)
-    with wasm.open("ab") as out:
-        out.write(b"\0\x0d\x09squid:abi\x08\0\0")
-        out.write(b"\0\x12\x10squid:invocation\x01")
 
 
 def prepare_mesh(game):
@@ -131,3 +144,104 @@ def check_mesh(tmp, run):
     assert "rejected=1" in result.stdout, result
     assert shot_pixels(game / "rejected.png") == shot_pixels(game / "a.png")
     print("[PASS] mesh, skinning, uniforms, compute atlas, field history and stacked scene filters")
+
+
+def check_depth_and_insets(tmp, run):
+    game = tmp / "maps"
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text("""
+        @group(0) @binding(0) var<uniform> camera: array<vec4f,43>;
+        @group(0) @binding(1) var far_map: texture_depth_2d;
+        @group(0) @binding(3) var sun: texture_depth_2d_array;
+        @group(2) @binding(4) var local_maps: texture_depth_2d_array;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return mat4x4f(camera[4],camera[5],camera[6],camera[7]) *
+                 mat4x4f(camera[0],camera[1],camera[2],camera[3]) * vec4f(p,1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f {
+          if (camera[20].x == 0.0) { return vec4f(camera[8].rgb,1); }
+          let near = textureLoad(sun,vec2i(16),0,0);
+          let far = textureLoad(far_map,vec2i(16),0);
+          let spot = textureLoad(local_maps,vec2i(16),0,0);
+          return vec4f(near,far,select(0.0,0.75,spot > 0.9 && spot < 1.0),1.0);
+        }
+    """)
+    one = frame(False)[:266]
+    one[8:11] = [1, 1, 1]
+    one[128:144] = IDENTITY
+    one[144] = 32
+    one[149:151] = [1, 32]
+    one[157:159] = [0, 0]
+    one[168:170] = [1, 2]
+    one[235] = 0
+    draw = [0, 0, *IDENTITY, 0, 0, 0, 0, 0, 0]
+    # The scene-filter sprite samples the depth results before composition.
+    sprite = [0, 0, 80, 240, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]
+    inset = [16, 32, 96, 96, *IDENTITY, *IDENTITY, 0.125, 0.375, 0.625, *([0]*6), 1, 0, 0]
+    light = [0, 0, 1.5, 4, 1, 1, 1, 0, 0, -1, 0.8, 0.6, 1, 7]
+    far = IDENTITY.copy()
+    far[10] = 0.5
+    cascades = [*IDENTITY, 0.1, 2, *far, 0.2, 5]
+    first = [*one, *draw, *sprite, *inset, *draw, *light, *cascades]
+    inset[0], inset[2], inset[-2] = 175, 56, 4
+    second = [*one, *draw, *sprite, *inset, *draw, *light, *cascades]
+    make_frames(game, first, second)
+    run(game, "--script", "shot=a shot=b", "--shots", str(game))
+    for name, icon in [("a", 48), ("b", 200)]:
+        data = shot_pixels(game / f"{name}.png")
+        for x, expected in [(icon, (32, 96, 159)), (135, (128, 64, 191)), (8, (64, 191, 128))]:
+            i = (64*320+x)*4
+            rgb = tuple(data[i:i+3])
+            assert all(abs(a-b) <= 1 for a, b in zip(rgb, expected)), (name, x, rgb, expected)
+    print("[PASS] sun and spot depth maps, farthest cascade, independent smooth and pixelated insets")
+
+
+def check_transmission(tmp, run):
+    game = tmp / "water"
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["stone.json", "water.json"], "sounds": [],
+    }))
+    (assets / "stone.json").write_text('{"shader":"stone.wgsl"}')
+    (assets / "water.json").write_text('{"shader":"water.wgsl", "blend":true}')
+    vertex = """
+        @group(1) @binding(0) var<uniform> model: mat4x4f;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return model * vec4f(p, 1.0);
+        }
+    """
+    (assets / "stone.wgsl").write_text(vertex + """
+        @fragment fn fragment() -> @location(0) vec4f { return vec4f(0.25, 0.75, 0.0, 1.0); }
+    """)
+    (assets / "water.wgsl").write_text(vertex + """
+        @group(0) @binding(14) var background: texture_2d<f32>;
+        @group(0) @binding(15) var nearest: texture_2d<f32>;
+        @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+          let diffused = textureLoad(background, vec2i(p.xy)/8, 3).g;
+          let depth = textureLoad(nearest, vec2i(p.xy), 0).r;
+          return vec4f(diffused, depth, 1.0, 0.5);
+        }
+    """)
+    header = frame(False)[:266]
+    header[3], header[8], header[235] = 2, 0, 0
+    header[157:159] = [0, 0]
+    water = IDENTITY.copy()
+    water[0], water[14] = 0.5, -0.25
+    draws = [0, 1, *water, *([0]*6), 0, 0, *IDENTITY, *([0]*6)]
+    for samples in (1, 4):
+        header[67] = samples
+        first = [*header, *draws]
+        # Ambient occlusion on a flat surface leaves this patch unchanged.
+        first[71] = 1
+        make_frames(game, first, [*header, *draws])
+        run(game, "--script", "shot=a shot=b", "--shots", str(game))
+        for name in ("a", "b"):
+            data = shot_pixels(game / f"{name}.png")
+            for x, expected in [(40, (64, 191, 0)), (160, (128, 159, 128))]:
+                i = (120*320+x)*4
+                rgb = tuple(data[i:i+3])
+                assert all(abs(a-b) <= 1 for a, b in zip(rgb, expected)), (name, samples, x, rgb, expected)
+    print("[PASS] translucent materials sample nearest depth and opaque color mips at 1× and 4× MSAA")

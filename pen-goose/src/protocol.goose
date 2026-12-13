@@ -333,6 +333,34 @@ fn empty_layout() -> PacketLayout {
     };
 }
 
+fn valid_lighting(p: const f32[:], first: i64, lights: i64, cascades: i64) -> bool {
+    for i in lights {
+        let at = first+i*LIGHT_FLOATS;
+        if !(p[at+LANE_LIGHT_RADIUS] > 0.0) { return false; }
+        for j in LANE_LIGHT_INNER..LANE_LIGHT_OUTER+1 {
+            if !(p[at+j] >= -1.0 && p[at+j] <= 1.0) { return false; }
+        }
+    }
+    let texels,a = check_count(p,HDR_SHADOW_TEXELS,8192);
+    let _,b = check_count(p,HDR_SHADOW_FILTER,2);
+    let _,c = check_count(p,HDR_SHADOW_CONTACT,64);
+    let _,d = check_count(p,HDR_SHADOW_LOCAL,16);
+    let _,e = check_count(p,HDR_SHADOW_LOCAL_TEXELS,4096);
+    if !a || !b || !c || !d || !e || (texels > 0 && cascades == 0) { return false; }
+    for i in 16 { if !is_finite_f32(p[HDR_SHADOW_VIEW+i]) { return false; } }
+    var previous: f32 = 0.0;
+    for i in cascades {
+        let at = first+lights*LIGHT_FLOATS+i*CASCADE_FLOATS;
+        for j in CASCADE_FLOATS { if !is_finite_f32(p[at+j]) { return false; } }
+        for j in [1,2,3,4,6,7,8,9,11] { if p[at+j] != 0.0 { return false; } }
+        let far = p[at+LANE_CASCADE_FAR];
+        if p[at] <= 0.0 || p[at+5] <= 0.0 || p[at+15] != 1.0 ||
+           p[at+LANE_CASCADE_TEXEL] <= 0.0 || far <= previous { return false; }
+        previous = far;
+    }
+    return true;
+}
+
 fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, materials: i64) -> bool {
     var at = start;
     for _ in count {
@@ -460,6 +488,10 @@ fn validate_render_packet(
         return lay;
     }
 
+    if !valid_lighting(packet,lights_start,lights_count,cascades_count) {
+        err_out.append("game returned invalid lights or shadow maps");
+        return lay;
+    }
     if !valid_field_section(packet,fields_start,ui_start,fields_count,cat.materials.len) {
         err_out.append("game returned an invalid field patch");
         return lay;
@@ -496,8 +528,35 @@ fn validate_render_packet(
         }
         extras_lanes += ex * 4;
     }
+    var inset_total: i64 = 0;
+    for i in insets_count {
+        let base = insets_start+i*INSET_FLOATS;
+        let n,ok = check_count(packet,base+LANE_INSET_DRAWS,MAX_DRAWS);
+        let _,valid = check_count(packet,base+LANE_INSET_AFTER_SPRITES,MAX_SPRITES);
+        if !ok || !valid || !is_finite_f32(packet[base+LANE_INSET_PIXEL_SIZE]) {
+            err_out.append("game returned an invalid inset");
+            return lay;
+        }
+        for lane in LANE_INSET_DRAWS {
+            if !is_finite_f32(packet[base+lane]) {
+                err_out.append("game returned nonfinite inset values");
+                return lay;
+            }
+        }
+        inset_total += n;
+    }
+    if inset_total != inset_draws_count {
+        err_out.append("game returned inset draws that do not match");
+        return lay;
+    }
     for i in inset_draws_count {
         let base = inset_draws_start + i * DRAW_FLOATS;
+        let _,mesh_ok = check_count(packet,base+LANE_DRAW_MESH,cat.meshes.len-1);
+        let _,mat_ok = check_count(packet,base+LANE_DRAW_MATERIAL,cat.materials.len-1);
+        if !mesh_ok || !mat_ok {
+            err_out.append("inset mesh or material index out of catalog range");
+            return lay;
+        }
         let ex, ex_ok = check_count(packet, base + LANE_DRAW_EXTRA, MAX_DRAW_EXTRA);
         if !ex_ok {
             err_out.append("invalid inset draw extra count");

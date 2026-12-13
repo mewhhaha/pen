@@ -1,0 +1,224 @@
+// Opaque color and nearest depth available while shading translucent surfaces.
+import std;
+import math_ext;
+import packets;
+import scene_data;
+import gpu;
+import gpu_wire;
+
+struct OpaqueScene {
+    scene_group: u32 = 0,
+    depth_view: u32 = 0,
+    depth_pipeline: u32 = 0,
+    depth_group: u32 = 0,
+    mip_pipeline: u32 = 0,
+    levels: i64 = 0,
+    colors: u32[16] = [0;16],
+    groups: u32[16] = [0;16],
+    color: u32 = 0,
+    nearest: u32 = 0,
+    fog: u32 = 0,
+    ao: u32 = 0,
+    ao_uniform: u32 = 0,
+    ao_group: u32 = 0,
+    ao_pipeline: u32 = 0,
+    atmosphere: u32 = 0,
+    atmosphere_layout: u32 = 0,
+    atmosphere_group: u32 = 0,
+    atmosphere_pipeline: u32 = 0,
+    backdrop_group: u32 = 0,
+    backdrop_pipeline: u32 = 0,
+}
+
+fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
+    var pos: i64 = 0;
+    while pos < source.len {
+        let start = find(source[pos..],"${");
+        if start < 0 { code.append(source[pos..]); break; }
+        code.append(source[pos..pos+start]);
+        pos += start+2;
+        let end = find(source[pos..],"}");
+        if end < 0 { abort("unterminated depth shader replacement"); }
+        let key = source[pos..pos+end];
+        if key == "depth_texture" {
+            if samples == 4 { code.append("texture_depth_multisampled_2d"); }
+            else { code.append("texture_depth_2d"); }
+        } else if key == "fullscreen" { code.append(embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl")); }
+        else if key == "samples" { code.append(str(samples)); }
+        else if key == "depth_clear" { code.append("1.0"); }
+        else if key == "nearer_op" { code.append("min"); }
+        else if key == "empty_cond" { code.append("depth >= 1.0"); }
+        else if key == "share" { code.append(if samples == 4 { "0.25" } else { "1.0" }); }
+        else if key == "common" { code.append(embed_file("../../crates/pen-render/src/shaders/atmosphere_common.wgsl")); }
+        else if key == "volume" { code.append(embed_file("../../crates/pen-render/src/shaders/volume_common.wgsl")); }
+        else { abort("unknown depth shader replacement"); }
+        pos += end+1;
+    }
+}
+
+fn g_screen_pipeline(g: GpuFrame&, program: u32, layout: u32, format: u32, samples: u32, blend: u32) -> u32 {
+    let pipeline = g_id(g);
+    g_words(g,[G_PIPELINE,pipeline,program]);
+    g_blob(g,"vertex");
+    g_words(g,[program]);
+    g_blob(g,"fragment");
+    g_words(g,[1,layout,0,4,G_CULL_NONE,1,samples,0,1,format,blend,15]);
+    return pipeline;
+}
+
+fn g_fullscreen(g: GpuFrame&, target: u32, pipeline: u32, group: u32) {
+    g_words(g,[G_BEGIN,1,target,0,2,0,0,0,0,0,G_SET_PIPELINE,pipeline,
+               G_SET_GROUP,0,group,0,G_DRAW,3,1,0,0,G_END]);
+}
+
+fn atmosphere_enabled(p: const f32[:]) -> bool {
+    return p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
+           p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0;
+}
+
+fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
+               source: u32, volume: u32, blank: u32) {
+    var code: u8[>..] = [];
+    sampled_shader(embed_file("../../crates/pen-render/src/shaders/opaque_depth.wgsl"),samples,code);
+    let fs = g_shader(g,code);
+    let layout = g_id(g);
+    let ms: u32 = if samples > 1 { 1 } else { 0 };
+    g_words(g,[G_LAYOUT,layout,1,0,G_FS,G_BIND_DEPTH,G_D2,ms]);
+    o.depth_view = g_id(g);
+    g_words(g,[G_VIEW,o.depth_view,depth,G_DEPTH24,G_D2,3,0,1,0,1]);
+    o.depth_pipeline = g_screen_pipeline(g,fs,layout,G_R32F,1,G_REPLACE);
+    o.depth_group = g_bind_group(g,layout,[o.depth_view]);
+    o.nearest = g_texture(g,g.width,g.height,G_R32F,G_TEX_DRAW|G_TEX_SAMPLE);
+    o.scene_group = g_id(g);
+    o.fog = g_buffer(g,512,G_BUF_UNIFORM);
+
+    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/opaque_mip.wgsl"));
+    let mip = g_id(g);
+    g_words(g,[G_LAYOUT,mip,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0]);
+    o.mip_pipeline = g_screen_pipeline(g,shader,mip,G_RGBA16F,1,G_REPLACE);
+    var size = max(g.width,g.height);
+    while size > 0 { o.levels += 1; size >>= 1; }
+    o.color = g_id(g);
+    g_words(g,[G_TEXTURE,o.color,g.width,g.height,1,o.levels as u32,1,G_RGBA16F,
+               G_TEX_UPLOAD|G_TEX_SAMPLE|G_TEX_DRAW|G_TEX_READ,G_D2]);
+    for i in o.levels {
+        o.colors[i] = g_id(g);
+        g_words(g,[G_VIEW,o.colors[i],o.color,G_RGBA16F,G_D2,1,i as u32,1,0,1]);
+        if i > 0 { o.groups[i] = g_bind_group(g,mip,[o.colors[i-1],g.linear]); }
+    }
+    code.clear();
+    sampled_shader(embed_file("../../crates/pen-render/src/shaders/occlusion.wgsl"),samples,code);
+    let occ_shader = g_shader(g,code);
+    let occ = g_id(g);
+    g_words(g,[G_LAYOUT,occ,2,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_DEPTH,G_D2,ms]);
+    o.ao = g_texture(g,(g.width+1)/2,(g.height+1)/2,G_R8,G_TEX_DRAW|G_TEX_SAMPLE);
+    o.ao_uniform = g_buffer(g,160,G_BUF_UNIFORM);
+    o.ao_group = g_bind_group(g,occ,[o.ao_uniform,o.depth_view]);
+    o.ao_pipeline = g_screen_pipeline(g,occ_shader,occ,G_R8,1,G_REPLACE);
+
+    code.clear();
+    sampled_shader(embed_file("../../crates/pen-render/src/shaders/atmosphere.wgsl"),samples,code);
+    let air_shader = g_shader(g,code);
+    o.atmosphere_layout = g_id(g);
+    g_words(g,[G_LAYOUT,o.atmosphere_layout,10,
+        0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
+        2,G_FS,G_BIND_DEPTH,G_D2,ms,3,G_FS,G_BIND_IMAGE,G_D2,0,
+        4,G_FS,G_BIND_SAMPLER,0,0,5,G_FS,G_BIND_UNIFORM,0,0,
+        6,G_FS,G_BIND_IMAGE,G_D3,0,7,G_FS,G_BIND_IMAGE,G_D2,0,
+        8,G_FS,G_BIND_IMAGE,G_D2,0,9,G_FS,G_BIND_IMAGE,G_D2,0]);
+    o.atmosphere = g_buffer(g,224,G_BUF_UNIFORM);
+    o.atmosphere_group = g_bind_group(g,o.atmosphere_layout,[
+        o.atmosphere,source,o.depth_view,o.ao,g.linear,o.fog,volume,blank,blank,blank]);
+    o.atmosphere_pipeline = g_screen_pipeline(g,air_shader,o.atmosphere_layout,G_RGBA16F,1,G_REPLACE);
+
+    code.clear();
+    sampled_shader(embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),samples,code);
+    let back_shader = g_shader(g,code);
+    let back = g_id(g);
+    g_words(g,[G_LAYOUT,back,1,0,G_FS,G_BIND_IMAGE,G_D2,0]);
+    o.backdrop_group = g_bind_group(g,back,[o.colors[0]]);
+    o.backdrop_pipeline = g_screen_pipeline(g,back_shader,back,G_RGBA16F,samples,G_REPLACE);
+}
+
+fn atmosphere_uniform(data: f32[:], p: const f32[:], width: u32, height: u32) {
+    let view = mat4_from_f32(p,HDR_VIEW);
+    let proj = mat4_from_f32(p,HDR_PROJECTION);
+    let vp = mat4_mul(proj,view);
+    let unproject = mat4_inverse(vp);
+    write_matrix(data,0,unproject);
+    let camera = mat4_inverse(view);
+    for i in 3 { data[16+i] = camera.m[12+i] as! f32; }
+    data[19] = p[HDR_QUALITY_SKY];
+    for i in 4 { copy_lanes(data,20+4*i,p[HDR_SKY_ZENITH+i*3..HDR_SKY_ZENITH+i*3+3]); }
+    data[23] = p[HDR_SKY_NIGHT];
+    copy_lanes(data,36,p[HDR_LIGHT_COLOR..HDR_LIGHT_COLOR+3]);
+    copy_lanes(data,40,p[HDR_CLEAR..HDR_CLEAR+3]);
+    data[43] = 1.0;
+    copy_lanes(data,44,p[HDR_FOG_RADIUS..HDR_FOG_HEIGHT+1]);
+    if p[HDR_QUALITY_OCCLUSION] > 0.0 { data[47] = 0.8; }
+    data[48] = width as f32;
+    data[49] = height as f32;
+    copy_lanes(data,52,p[HDR_CLOUDS_COVER..HDR_CLOUDS_DRIFT+2]);
+}
+
+fn fog_uniform(data: f32[:], p: const f32[:], a: const f32[:]) {
+    copy_lanes(data,0,p[HDR_VIEW..HDR_VIEW+16]);
+    for i in 3 {
+        data[48+i] = max(p[HDR_FOG_ALBEDO+i],0.0);
+        data[64+i] = p[HDR_SKY_SH0+i]*0.2820948;
+    }
+    data[51] = clamp_f32(p[HDR_FOG_ANISOTROPY],-0.95,0.95);
+    copy_lanes(data,52,p[HDR_FOG_SUN..HDR_FOG_SKY+1]);
+    data[55] = p[HDR_FOG_EDGE];
+    copy_lanes(data,56,p[HDR_FOG_NOISE..HDR_FOG_NOISE_SCALE+1]);
+    copy_lanes(data,60,p[HDR_FOG_DRIFT..HDR_FOG_DRIFT+3]);
+    let view = mat4_from_f32(p,HDR_VIEW);
+    let proj = mat4_from_f32(p,HDR_PROJECTION);
+    let vp = mat4_mul(proj,view);
+    write_matrix(data,68,vp);
+    copy_lanes(data,84,[p[HDR_PROJECTION+10],p[HDR_PROJECTION+14],p[HDR_PROJECTION+11],p[HDR_PROJECTION+15]]);
+    data[88] = 1.0;
+    if p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0 { data[89] = 1.0; }
+    copy_lanes(data,92,a[16..44]);
+    copy_lanes(data,120,a[44..47]);
+    copy_lanes(data,124,a[52..56]);
+}
+
+fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
+    var data: f32[40] = [0.0;40];
+    let proj = mat4_from_f32(p,HDR_PROJECTION);
+    let inverse = mat4_inverse(proj);
+    write_matrix(data,0,proj);
+    write_matrix(data,16,inverse);
+    let w = g.width as f32;
+    let h = g.height as f32;
+    copy_lanes(data,32,[0.95,1.5,0.04,0.0,w,h,w/(((g.width+1)/2) as f32),h/(((g.height+1)/2) as f32)]);
+    g_upload(g,o.ao_uniform,0,bytes_of(data[..]));
+    g_fullscreen(g,o.ao,o.ao_pipeline,o.ao_group);
+}
+
+fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
+                  translucent: bool, p: const f32[:]) {
+    var a: f32[56] = [0.0;56];
+    atmosphere_uniform(a,p,g.width,g.height);
+    var fog: f32[128] = [0.0;128];
+    fog_uniform(fog,p,a);
+    g_upload(g,o.fog,0,bytes_of(fog[..]));
+    if atmosphere_enabled(p) {
+        if a[47] > 0.0 { opaque_occlusion(g,o,p); }
+        g_upload(g,o.atmosphere,0,bytes_of(a[..]));
+        g_fullscreen(g,o.colors[0],o.atmosphere_pipeline,o.atmosphere_group);
+        if !translucent {
+            g_words(g,[G_COPY,o.color,source,g.width,g.height]);
+            return;
+        }
+        // Overwrite every sample with the same misted picture. Depth and
+        // stencil stay intact until the translucent geometry has drawn.
+        g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,o.backdrop_pipeline,
+                   G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
+    } else {
+        g_words(g,[G_COPY,source,o.color,g.width,g.height]);
+    }
+    g_fullscreen(g,o.nearest,o.depth_pipeline,o.depth_group);
+    for i in 1..o.levels { g_fullscreen(g,o.colors[i],o.mip_pipeline,o.groups[i]); }
+}

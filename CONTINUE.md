@@ -558,11 +558,18 @@ pixel matched Rust for the two 640×480 sprite cases above. Wchair's
 `f812d0ba1ebcc3a1e8c865c9d22afd1fc038f6d13289004e436e902678b3e451`
 and produced the same `4bf3d562` guest. That checkpoint still used software meshes.
 
-WebGPU meshes. The [Linux candidates](pen-goose/QUALIFICATION.md) passed
+WebGPU meshes. The Linux players at `bef757b` passed
 40 checks, 150 frame pairs and final snapshots, Xvfb software and GPU
 replays, headless Chromium and a synthetic skin/atlas/field/filter scene.
 Compare `run --gpu` with Rust via `pen-goose/tests/compare_render.py`.
 At 640×480 the two opening screens above still matched every RGB pixel.
 Wchair `4bf3d562` fell from 90.86 mean RGB error to 1.08. Gdev `04ccbc1d`
 with `--gdev` measured 2.79 after 105 frames. All four input recordings
-were byte-identical across hosts. GPU insets, shadows and fog remain open.
+were byte-identical across hosts.
+
+WebGPU scene passes. The [Linux candidates](pen-goose/QUALIFICATION.md)
+add sun and local shadow maps, insets, analytic fog, sky, occlusion and
+translucency. The same 640×480 comparisons measured 0.463 for Wchair and
+0.666 for Gdev gameplay. Tests read back depth across two cascades and
+a spotlight, and verify mipmapped scene color and nearest depth at 1×
+and 4× MSAA. Volumetric fog, probes and further post-processing remain open.

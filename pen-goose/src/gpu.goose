@@ -138,9 +138,13 @@ fn g_image(g: GpuFrame&, assets: const AssetStore&, key: i64, linear: bool, fall
 
 fn g_bind_group(g: GpuFrame&, layout: u32, ids: const u32[:]) -> u32 {
     let group = g_id(g);
+    g_bind(g,group,layout,ids);
+    return group;
+}
+
+fn g_bind(g: GpuFrame&, group: u32, layout: u32, ids: const u32[:]) {
     g_words(g,[G_GROUP,group,layout,ids.len as u32]);
     for id,i in ids { g_words(g,[i as u32,id,0,0]); }
-    return group;
 }
 
 fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
@@ -192,7 +196,7 @@ fn g_prepare_sprite(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, i
     return true;
 }
 
-fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&) -> bool {
+fn g_prepare_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&) -> bool {
     if lay.sprites_count == 0 { return true; }
     for i in lay.sprites_count {
         let mid = packet[lay.sprites_start + i*SPRITE_FLOATS + LANE_SPRITE_MATERIAL] as! i64;
@@ -218,13 +222,19 @@ fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: 
                 G_SET_GROUP,0,g.sprite_groups[mid],0,G_DRAW,6,1,0,i as u32,G_END]);
         }
     }
+    return true;
+}
+
+fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&,
+                  start: i64, end: i64) {
+    if end <= start { return; }
     g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
-    var first: i64 = 0;
-    while first < lay.sprites_count {
+    var first = start;
+    while first < end {
         let base = lay.sprites_start+first*SPRITE_FLOATS+LANE_SPRITE_MATERIAL;
         let mid = packet[base] as! i64;
         var count: i64 = 1;
-        while first+count < lay.sprites_count && packet[base+count*SPRITE_FLOATS] == packet[base] { count += 1; }
+        while first+count < end && packet[base+count*SPRITE_FLOATS] == packet[base] { count += 1; }
         if assets.materials[mid].scene_filter { first += count; continue; }
         let pipe = g.programs[assets.materials[mid].shader_id].sprite;
         g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,g.sprite_groups[mid],0,
@@ -232,7 +242,6 @@ fn g_sprites(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: 
         first += count;
     }
     g_words(g,[G_END]);
-    return true;
 }
 
 fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {

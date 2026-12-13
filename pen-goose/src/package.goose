@@ -2,6 +2,7 @@
 // player preferences and project sources out of the shipping tree.
 import std;
 import os;
+import json;
 import assets;
 import protocol;
 import bugreport;
@@ -55,7 +56,7 @@ fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
     return true;
 }
 
-fn package_game(dir: const u8[:], output: const u8[:]) -> bool {
+fn package_game(dir: const u8[:], output: const u8[:], web: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
@@ -66,8 +67,8 @@ fn package_game(dir: const u8[:], output: const u8[:]) -> bool {
     var exe: u8[>..] = [];
     arg(0,exe);
     var out: u8[>..] = [];
-    if !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) ||
-       !package_file(out,wasm,"game/game.wasm",false) { return false; }
+    if !web && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
+    if !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     let base = path_dir(assets_dir);
     let meta = str(dir,"/game.json");
@@ -86,9 +87,52 @@ fn package_game(dir: const u8[:], output: const u8[:]) -> bool {
     if is_dir(locales) && !package_tree(out,locales,"game/locales") { return false; }
     if !package_tree(out,assets_dir,"game/assets") { return false; }
     out.resize(out.len+1024,0);
+    if web { return export_site(str(path_dir(exe),"/browser"),output,out); }
     if !ensure_directory(path_dir(output)) || !write_file_atomic(output,out) {
         return package_error(str("cannot write ",output));
     }
     print("built ",output," (",out.len," bytes)");
+    return true;
+}
+
+// Mount the same game files in the browser's standard MemoryFS in one fetch.
+fn export_site(host: const u8[:], dest: const u8[:], archive: const u8[:]) -> bool {
+    var files: u8[>..] = [];
+    if !file_exists(str(host,"/player.wasm")) || !list_dir(host,files) {
+        return package_error("build the browser player with just pen-goose --web first");
+    }
+    var index: u8[>..] = [];
+    index.push('[');
+    var off: i64 = 0;
+    while off+512 <= archive.len && archive[off] != 0 {
+        let header = archive[off..off+512];
+        let size = octal_value(header[124..136]);
+        var end: i64 = 0;
+        while end < 100 && header[end] != 0 { end += 1; }
+        var name: u8[>..] = [];
+        for c in header[345..500] { if c == 0 { break; } name.push(c); }
+        if name.len > 0 { name.push('/'); }
+        name.append(header[..end]);
+        if off != 0 { index.push(','); }
+        index.push('[');
+        json::format_string(index,name);
+        format(index,",",off+512,",",size,"]");
+        off += 512 + (size+511)/512*512;
+    }
+    index.push(']');
+    if !ensure_directory(dest) || !write_file_atomic(str(dest,"/game.tar"),archive) ||
+       !write_file_atomic(str(dest,"/files.json"),index) { return package_error("cannot write game data"); }
+    var start: i64 = 0;
+    for i in files.len+1 {
+        if i < files.len && files[i] != '\n' { continue; }
+        let name = files[start..i];
+        start = i+1;
+        if name.len == 0 || !(name == "index.html" || name == "LICENSE" || name == "player.wasm" || ends_with(name,".js")) { continue; }
+        var bytes: u8[>..] = [];
+        if !read_file(str(host,"/",name),bytes) || !write_file_atomic(str(dest,"/",name),bytes) {
+            return package_error(str("cannot export ",name));
+        }
+    }
+    print("built browser player in ",dest);
     return true;
 }

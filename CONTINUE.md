@@ -413,3 +413,14 @@ produced the same game modules. The CLI matched Rust on all 130 frames
 and both snapshots. Each extracted Linux player matched the previous
 Goose CLI's five-frame recording and 640×480 PNG and replayed the same
 packet hash. The archive comparison does not establish GPU parity.
+
+CLI `2a840085ff9a6db3ac14f991e16bc56c24e02be425a4c93fb27fada847dabb99`
+and Linux player `14f896dd9bb29d4f331a5f3f044f9de816a27c8ce74a056bad4e0bb4542a36b3`
+passed the standalone suite. All 150 frame pairs and three snapshots
+matched Rust Pen. Browser player
+`051039a47b2dd5a5408552f3bc0437bbf52161325880bd0b8e2c6e1cadfb90e2`
+matched the native Goose first frame for Gdev and Wchair in headless
+Chromium at 960×640. The Rust example matched frame five with keyboard
+input. A WAV fixture produced nonzero Web Audio samples and persisted
+preferences. Use `just pen-goose --web` and the browser test in
+[pen-goose/README.md](pen-goose/README.md#shipping-a-browser-game).

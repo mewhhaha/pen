@@ -32,6 +32,7 @@ fn print_usage() {
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  build --web --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
@@ -73,6 +74,7 @@ fn cli_main() -> i64 {
     var schema_path: u8[>..] = [];
     var out_path: u8[>..] = [];
     var name_arg: u8[>..] = [];
+    var web = false;
     var check_flag = false;
     var update_flag = false;
     var size_set = false;
@@ -121,6 +123,7 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
         if str_eq(cur, "--check") {
             check_flag = true;
             i += 1;
@@ -280,7 +283,7 @@ fn cli_main() -> i64 {
         if opts.game_dir.len == 0 || out_path.len == 0 {
             write_stderr("error: build requires --game DIR --out GAME.tar\n"); return 2;
         }
-        return if package_game(opts.game_dir,out_path) { 0 } else { 1 };
+        return if package_game(opts.game_dir,out_path,web) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

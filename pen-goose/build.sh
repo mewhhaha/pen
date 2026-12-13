@@ -7,6 +7,7 @@
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
+#   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
 
@@ -31,6 +32,7 @@ for arg in "$@"; do
     --check) check_only=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
+    --web) entry=browser; output=browser; max_pages=262144 ;;
     --player) entry=player; output=player ;;
     --session) entry=session; output=session; max_pages=262144 ;;
     --sync-protocol) entry=generate; output=generate ;;
@@ -134,6 +136,25 @@ resolve_wtime_aot() {
 
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
+
+if [[ "$entry" == browser ]]; then
+  root="$(cd "$(dirname "$(readlink -f "$GOOSEW")")/.." && pwd)"
+  if [[ ! -d "$root/stdlib-web" ]]; then root="$(dirname "$root")"; fi
+  if [[ ! -f "$root/host/web/index.js" || ! -d "$root/stdlib-web" ]]; then
+    echo "pen-goose: --web needs a goosew release with stdlib-web and host/web" >&2
+    exit 1
+  fi
+  if [[ "$check_only" == 1 ]]; then
+    exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
+  fi
+  dest="$here/out/browser"
+  mkdir -p "$dest"
+  "$GOOSEW" "$here/src/browser.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
+    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player.wasm"
+  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$dest/"
+  echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
+  exit 0
+fi
 
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"

@@ -410,17 +410,18 @@ fn services_load_captions(svcs: HostServices&, path: const u8[:]) {
     svcs.has_captions = svcs.cap_defs.len > 0;
 }
 
-fn services_init(svcs: HostServices&, assets_dir: const u8[:]) {
+fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     svcs.calls = 0;
     svcs.replay_preferences = true;
     var env_log: u8[>..] = [];
     svcs.log_enabled = env("PEN_SERVICES_LOG", env_log);
 
     svcs.os_name.clear();
-    svcs.os_name.append("linux");
+    svcs.os_name.append(if browser { "web" } else { "linux" });
     var deck: u8[>..] = [];
     svcs.handheld = env("SteamDeck", deck) && str_eq(deck, "1");
-    if svcs.handheld { svcs.device_name.append("Steam Deck"); }
+    if browser { svcs.device_name.append("browser"); }
+    else if svcs.handheld { svcs.device_name.append("Steam Deck"); }
     else { svcs.device_name.append("desktop"); }
 
     // PLATFORM reports the system locale. PEN_LOCALE only selects translations.

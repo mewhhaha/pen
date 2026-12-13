@@ -1,0 +1,76 @@
+// Run a static export in isolation and compare actual WebGL pixels with
+// a native Goose capture. No test hooks are needed in the player.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const [site, expected, mode] = process.argv.slice(2);
+const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
+const server = http.createServer(async (req, res) => {
+  const name = req.url === '/' ? 'index.html' : path.basename(req.url);
+  try {
+    const data = await fs.readFile(path.join(site, name));
+    res.setHeader('Content-type', types[name.split('.').at(-1)] || 'application/octet-stream');
+    res.end(data);
+  } catch { res.writeHead(404).end(); }
+});
+const browser = await chromium.launch({
+  executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
+  args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+});
+try {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const page = await browser.newPage({ viewport: {width: 960, height: 640} });
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  await page.addInitScript(mode => {
+    window.draws = 0;
+    window.heard = false;
+    const play = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer?.getChannelData(0).some(sample => Math.abs(sample) > 0.001)) window.heard = true;
+      return play.apply(this, args);
+    };
+    const draw = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
+      draw.apply(this, args);
+      window.draws++;
+      if (window.draws === 1 && mode === 'keyboard') {
+        this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
+      }
+      if (window.draws === (mode === 'keyboard' ? 5 : 1)) window.frame = this.canvas.toDataURL();
+    };
+  }, mode);
+  await page.goto('http://127.0.0.1:' + server.address().port + '/');
+  await page.click('button');
+  await page.waitForFunction(mode =>
+    (window.frame && (mode !== 'audio' || window.heard)) ||
+    document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
+  assert.deepEqual(errors, []);
+  if (mode === 'audio') {
+    const stored = await page.evaluate(() => JSON.stringify(localStorage));
+    assert.ok(stored.includes('preferences.json') && !stored.includes('game.wasm'), stored.slice(0, 256));
+  }
+  const difference = await page.evaluate(async reference => {
+    async function pixels(src) {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const context = new OffscreenCanvas(img.width, img.height).getContext('2d');
+      context.drawImage(img, 0, 0);
+      return context.getImageData(0, 0, img.width, img.height).data;
+    }
+    const a = await pixels(window.frame);
+    const b = await pixels(reference);
+    if (a.length !== b.length) throw Error('different framebuffer dimensions');
+    return a.findIndex((v,i) => i % 4 !== 3 && v !== b[i]);
+  }, 'data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'));
+  assert.equal(difference, -1, 'first differing color byte ' + difference);
+  console.log('[PASS] browser', mode || 'first frame', 'matched native Goose RGB');
+} finally {
+  await browser.close();
+  server.close();
+}

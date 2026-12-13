@@ -48,6 +48,7 @@ jobs:
         run: |
           bash pen-goose/build.sh
           bash pen-goose/build.sh --session
+          bash pen-goose/build.sh --web
           python3 pen-goose/tests/test_pen_goose.py --sessions
 
   linux:

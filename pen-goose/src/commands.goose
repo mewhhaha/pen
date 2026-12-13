@@ -84,6 +84,7 @@ root struct RunOpts {
     height: i64 = 640,
     frames: i64 = -1,
     headless: bool = true,
+    browser: bool = false,
     verbose: bool = false,
 }
 
@@ -182,6 +183,12 @@ fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayou
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
+    return run_game(opts) { presenting, events, rgba, catalog, packet, layout => true };
+}
+
+// The window adapter supplies input before the tick and receives the
+// published picture after it. Both players share the session and services.
+fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var wasm_bytes: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene_path: u8[>..] = [];
@@ -336,7 +343,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
 
     var fb = Framebuffer {};
-    let need_render = opts.shots_dir.len > 0 || opts.shot_file.len > 0;
+    let need_render = !opts.headless || opts.shots_dir.len > 0 || opts.shot_file.len > 0;
     if need_render {
         fb_init(fb, opts.width, opts.height);
         if opts.shots_dir.len > 0 {
@@ -345,7 +352,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
 
     var svcs = HostServices {};
-    services_init(svcs, assets_dir);
+    services_init(svcs, assets_dir, opts.browser);
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};
@@ -368,6 +375,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             break;
         }
         events.clear();
+        if !opts.headless && !Display(false,events,fb.rgba,cat,last_pkt,last_lay) { break; }
         var cap_strip: i64 = 0;
         let dt = if frames_run == 0 { 0.0 } else { 1.0 / 60.0 };
 
@@ -557,7 +565,11 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                         kernel_fence(kh);
                     }
                 }
-                if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
+                if !opts.headless && !has_script && !recording_active {
+                    // A continuous live player without rewind need not keep
+                    // past input or snapshots for the life of the tab.
+                    rec_truncate(history,0);
+                } else if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
                     var msnap: f32[>..] = [];
                     if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {
                         write_stderr("error: checkpoint failed\n");
@@ -569,6 +581,11 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             }
         }
 
+        if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
+            prepare_frame_meshes(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
+            render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs);
+            if !Display(true,events,fb.rgba,cat,last_pkt,last_lay) { break; }
+        }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
             if opts.shots_dir.len > 0 {

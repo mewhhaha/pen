@@ -63,6 +63,23 @@ cd dist/game
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
 
+## Shipping a browser game
+
+Build the CLI and the browser player, then export a compiled game into a static site.
+
+```sh
+just pen-goose
+just pen-goose --web
+pen-goose/out/pen build --web --game "$GAME" --out dist/site
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
+```
+
+Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, WebGL 2 and Web Audio. The page loads the entire game archive into memory. Player data uses local storage scoped to the site path and subject to browser quotas. Use a distinct path for each game.
+
+The same Goose session and software renderer drive both players. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and plays one-shot mono or stereo PCM16 WAV clips. The player advances one fixed simulation step per browser frame.
+
+After building both targets, run `python3 pen-goose/tests/test_browser.py` with the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, checks nonzero audio samples and verifies that preferences reach local storage while game files stay in memory.
+
 ## Regenerating the Goose protocol
 
 Run `just sync-protocol goose` after a change to `protocol/schema.json`. It builds the Goose generator independently of the host, so it works even when `src/packets.goose` is missing. To check the committed constants without writing them, run `pen-goose/out/pen codegen --out pen-goose/src/packets.goose --check` from the repository root. The default `just sync-protocol` continues to run the Rust and Squid generator.
@@ -71,8 +88,9 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 
 | Module | Responsibility |
 | --- | --- |
-| `main.goose` | CLI parser and command dispatcher (`--game`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
-| `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux game packaging |
+| `main.goose` | CLI parser and command dispatcher (`--game`, `compile`, `build`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
+| `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
+| `browser.goose`, `web.vert`, `web.frag` | Live input, PCM16 sound and WebGL presentation through the Goose web standard library |
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
@@ -128,6 +146,6 @@ Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, 
 
 Locale support covers a subset of plural rules and lacks bidirectional text shaping. Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
-## Scope & boundaries
+## Scope and limitations
 
-`pen-goose` targets headless execution, verification, packet/replay determinism, asset tooling, and software-rendered PNG captures as a self-contained static ELF with zero external libraries. Interactive desktop windowing (`winit`), hardware GPU rendering (`wgpu` / Vulkan / Metal / DX12), live audio output (`cpal`), Steam SDK, and the browser host (`pen-web`) remain in the Rust workspace crates.
+The native AOT player runs headlessly. The pinned Linux AOT runtime lacks the window, audio and process APIs needed for interactive desktop play and direct compiler launch. The web player presents a software framebuffer. GPU effects, compressed audio, persistent voices, audio buses, Steam integration and other desktop targets remain open. Neither player links the Rust Pen crates.

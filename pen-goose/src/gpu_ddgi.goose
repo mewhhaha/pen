@@ -212,9 +212,14 @@ fn grid_buffers(g: GpuFrame&, grid: ProbeGrid&, d: const IndirectLight&, probes:
 }
 
 fn indirect_lights(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&) {
-    let count = p[HDR_AREA_LIGHT_COUNT] as i64;
+    ray_local_lights(p,lay,out,false);
+}
+
+fn ray_local_lights(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&, points: bool) {
+    let count = if points { 0 } else { p[HDR_AREA_LIGHT_COUNT] as i64 };
+    let limit = if points { 256 } else { 64 };
     for i in lay.lights_count+count {
-        if out.len >= 64*12 { break; }
+        if out.len >= limit*12 { break; }
         var light: f32[12] = [0.0;12];
         var dir: f32[3] = [0.0;3];
         light[7] = -1.0; light[11] = -1.0;

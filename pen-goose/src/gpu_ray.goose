@@ -4,6 +4,7 @@ import packets;
 import protocol;
 import gpu;
 import gpu_wire;
+import gpu_reservoir;
 import gpu_velocity;
 import gpu_ddgi;
 import math_ext;
@@ -19,6 +20,7 @@ struct VarianceFilter {
     temporal: LightingStage = LightingStage {},
     wavelet: LightingStage[3] = [LightingStage {};3],
     colors: u32[3] = [0;3], moments: u32[2] = [0;2],
+    direct: u32[3] = [0;3],
     shadows: u32[3] = [0;3], bounce: u32[3] = [0;3],
     history: i64 = 0,
 }
@@ -31,6 +33,8 @@ struct RayLighting {
     depth: u32 = 0, normal: u32 = 0, diffuse: u32 = 0,
     visibility: u32 = 0, reflection: u32 = 0, indirect: u32 = 0,
     z: u32[2] = [0;2], normals: u32[2] = [0;2], motion: u32 = 0,
+    reservoirs: Reservoirs = Reservoirs {},
+    direct: bool = false, previous_direct: bool = false,
     filter: VarianceFilter = VarianceFilter {}, gloss: VarianceFilter = VarianceFilter {},
     shader: u32 = 0, side: i64 = 0,
     active: bool = false, remembered: bool = false, probes: bool = false,
@@ -76,6 +80,8 @@ fn filter_init(g: GpuFrame&, f: VarianceFilter&, shader: u32, w: u32, h: u32, mu
         f.colors[i] = ray_image(g,w,h,multi);
         if i < 2 { f.moments[i] = ray_image(g,w,h,multi); }
         if multi {
+            f.direct[i] = g_id(g);
+            g_words(g,[G_VIEW,f.direct[i],f.colors[i],G_RGBA16F,G_D2,1,0,1,2,1]);
             f.shadows[i] = g_id(g);
             f.bounce[i] = g_id(g);
             g_words(g,[G_VIEW,f.shadows[i],f.colors[i],G_RGBA16F,G_D2,1,0,1,0,1,
@@ -141,7 +147,7 @@ fn ray_init(g: GpuFrame&, r: RayLighting&) {
         r.normals[i] = ray_image(g,w,h,false);
     }
     r.lights = g_buffer(g,64*48,G_BUF_STORAGE);
-    r.empty_cache = g_buffer(g,16,G_BUF_STORAGE);
+    r.empty_cache = g_buffer(g,64,G_BUF_STORAGE|G_BUF_UNIFORM);
     r.cache_params = g_buffer(g,64,G_BUF_UNIFORM);
     let sync = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gbuf_sync.wgsl"));
     r.sync = ray_stage(g,sync,"sync_gbuf",96,[u,t,z,t,t,o,o,G_R32F],0);
@@ -174,17 +180,26 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
     let next = (hist+2)%3;
     let w = r.w;
     let h = r.h;
+    let reuse = r.tier >= 3;
+    let direct = if reuse { r.reservoirs.direct } else { r.indirect };
+    let indirect = if reuse { r.reservoirs.indirect } else { r.indirect };
+    let glossy = if reuse { r.reservoirs.reflection } else { r.reflection };
+    let motion = if reuse { r.reservoirs.motion } else { r.motion };
     var flags: u32 = if reset { 3 } else { 2 };
+    if reuse { flags |= 4; }
     let alpha: f32 = if stable { 0.025 } else { 0.05 };
     let limit: f32 = if stable { 48.0 } else { 32.0 };
     if multi {
-        let mask: u32 = if r.tier >= 2 && !r.probes { 3 } else { 1 };
+        var mask: u32 = if r.tier >= 2 && !r.probes { 3 } else { 1 };
+        if r.direct { mask |= 4; }
         flags = mask << 4;
-        if reset { flags |= mask; }
+        if r.direct && !r.previous_direct { flags |= 4; }
+        if reset { flags |= mask & 3; }
     }
     for i in 4 {
         var stage = f.temporal;
         var step: u32 = 1;
+        if multi && i == 3 { flags &= 0xffffffbf; }
         if i > 0 { stage = f.wavelet[i-1]; step = 1 << ((i-1) as u32); }
         if multi {
             g_words(g,[G_UPLOAD,stage.uniform,0,80,w,h,step,flags]);
@@ -195,11 +210,11 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
         }
         if i == 0 {
             if multi {
-                ray_dispatch(g,stage,w,h,[stage.uniform,r.visibility,r.indirect,r.indirect,f.colors[hist],f.moments[b],
+                ray_dispatch(g,stage,w,h,[stage.uniform,r.visibility,indirect,direct,f.colors[hist],f.moments[b],
                                           r.z[a],r.z[b],r.normals[a],r.normals[b],r.motion,f.colors[first],f.moments[a]]);
             } else {
-                ray_dispatch(g,stage,w,h,[stage.uniform,r.reflection,f.colors[hist],f.moments[b],
-                                          r.z[a],r.z[b],r.normals[a],r.normals[b],r.motion,f.colors[first],f.moments[a]]);
+                ray_dispatch(g,stage,w,h,[stage.uniform,glossy,f.colors[hist],f.moments[b],
+                                          r.z[a],r.z[b],r.normals[a],r.normals[b],motion,f.colors[first],f.moments[a]]);
             }
         } else {
             // Keep the first wavelet output as history. Reuse the old history
@@ -207,7 +222,7 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
             let src = if i == 2 { next } else { first };
             var dst = if i == 1 { next } else { first };
             if i == 3 { dst = hist; }
-            let ids = [stage.uniform,f.colors[src],r.z[a],r.normals[a],f.colors[dst],r.reflection];
+            let ids = [stage.uniform,f.colors[src],r.z[a],r.normals[a],f.colors[dst],f.moments[a]];
             ray_dispatch(g,stage,w,h,ids[..if multi { 5 } else { 6 }]);
         }
     }
@@ -260,20 +275,42 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     data[35] = 64.0;
     data[36] = 1.0;
     if ao { data[37] = 4.0; }
-    if bounce && !probes { data[38] = 1.0; }
+    let reuse = tier >= 3;
+    if bounce && !reuse && !probes { data[38] = 1.0; }
     data[39] = ((frame%4096) as f32)*0.618034;
     data[40] = 0.015;
-    if bounce { data[41] = 2.0; }
+    if bounce && !reuse { data[41] = 2.0; }
     data[42] = 1.0;
     let flags: u32 = if probes { 7 } else { 5 };
     g_words(g,[G_UPLOAD,r.trace.uniform,0,208]);
     g_floats(g,data[..44]);
     g_words(g,[pool.node_count as u32,pool.count as u32,pool.tri_count as u32,0xffffffff,(lights.len/12) as u32,w,h,flags]);
+    var keys = r.empty_cache;
+    var values = r.empty_cache;
+    var params = r.cache_params;
+    if reuse && !probes {
+        cache_prepare(g,r.reservoirs.cache,data[16..19],frame,!r.remembered);
+        keys = r.reservoirs.cache.keys;
+        values = r.reservoirs.cache.values;
+        params = r.reservoirs.cache.params;
+    }
     ray_dispatch(g,r.trace,w,h,[r.trace.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
                                r.depth,r.visibility,r.reflection,r.indirect,r.lights,probe_data,r.normal,r.diffuse,
-                               r.empty_cache,r.empty_cache,r.cache_params]);
+                               keys,values,params]);
 
     let i = r.side;
+    r.previous_direct = valid && r.direct;
+    r.direct = r.reservoirs.has_direct;
+    if reuse {
+        var points: f32[>..] = [];
+        ray_local_lights(p,lay,points,true);
+        var jitter: f32[2] = [0.0;2];
+        if valid { jitter = [offset[0]-r.offset[0],offset[1]-r.offset[1]]; }
+        let packed = if probes { probe_data } else { r.empty_cache };
+        reservoir_run(g,r.reservoirs,w,h,i,pool,data,vp,r.previous,jitter,frame,valid,probes,
+                      r.depth,r.normal,r.diffuse,velocity,packed,lights,points,r.empty_cache);
+    }
+    let specular = if reuse { r.reservoirs.reflection } else { r.reflection };
     g_words(g,[G_UPLOAD,r.prep.uniform,0,176]);
     g_floats(g,data[..16]);
     if valid { g_floats(g,r.previous); } else { g_floats(g,vp); }
@@ -281,7 +318,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     if valid { g_floats(g,[offset[0]-r.offset[0],offset[1]-r.offset[1],0.0,0.0]); }
     else { g_words(g,[0,0,0,0]); }
     g_words(g,[w,h,if valid { 1 } else { 0 },3]);
-    ray_dispatch(g,r.prep,w,h,[r.prep.uniform,r.depth,r.z[i],r.normals[i],r.motion,velocity,r.visibility,r.reflection,r.normal]);
+    ray_dispatch(g,r.prep,w,h,[r.prep.uniform,r.depth,r.z[i],r.normals[i],r.motion,velocity,r.visibility,specular,r.normal]);
     r.probes = probes;
     r.tier = tier;
     r.occlusion = ao;
@@ -295,9 +332,11 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;
     g_words(g,[G_UPLOAD,r.composite.uniform,0,32]);
     g_floats(g,[1.0,if bounce { 1.0 } else { 0.0 },if bounce && !probes { 0.85 } else { 0.0 },
-                if csm { 0.84 } else { 0.25 },0.0,0.0,1.0,0.0]);
+                if csm { 0.84 } else { 0.25 },if reuse && !probes { 1.0 } else { 0.0 },
+                if r.direct { 3.14159265 } else { 0.0 },1.0,0.0]);
+    let direct = r.filter.direct[(index+1)%3];
     g_bind(g,r.composite.group,r.composite.layout,[depth,reflection,r.filter.bounce[index],r.filter.shadows[index],
-                                                  r.composite.uniform,v.albedo,r.indirect,v.depth]);
+                                                  r.composite.uniform,v.albedo,direct,v.depth]);
     g_words(g,[G_BEGIN,1,color,0,1,0,0,0,0,0,G_SET_PIPELINE,r.composite.pipeline,
                G_SET_GROUP,0,r.composite.group,0,G_DRAW,3,1,0,0,G_END]);
     r.side = 1-i;

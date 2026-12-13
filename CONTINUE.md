@@ -967,3 +967,11 @@ count. Browser shadows averaged 0.0043 levels of error vs Vulkan. The
 session suite passed with extra time for the external plugin codegen.
 Both guest modes matched Rust's 130 packet pairs and both snapshots.
 Replay and rewind restored lighting exactly in the test fixture.
+
+Tier 3. CLI
+`a285be7b52b5ffa67cf3ffae33e3e8a608a40fa5d034cce49f5b3243f360b0db`.
+Same comparison with ray tier 3 forced. ReSTIR reduced mean RGB errors
+from 0.974 to 0.350 on Showcase and 1.549 to 0.423 on Citadel. After
+matching Rust warmup draws, probe-lit captures matched at 1× and 4×.
+Cache-lit ones differed by up to 5 levels. Chromium vs native Vulkan
+peaked at 3 with mean 0.0416. See pen-goose/QUALIFICATION.md for builds.

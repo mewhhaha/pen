@@ -20,7 +20,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "animation") else []
+    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "animation") else []
     subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
     with tarfile.open(site / "game.tar") as archive:
         saved = archive.extractfile("game/assets/saved.json")
@@ -111,6 +111,8 @@ if __name__ == "__main__":
             traced = tmp / "traced"
             ray_fixture(traced)
             compare(tmp, traced, "rays", "wait=2")
+            ray_fixture(tmp / "reuse", reservoirs=True)
+            compare(tmp, tmp / "reuse", "reservoirs", "wait=2")
             spray = tmp / "spray"
             particle_fixture(spray, samples=4)
             compare(tmp, spray, "particles", "wait=2")

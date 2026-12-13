@@ -1006,6 +1006,8 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         }
         if pass > 0 { group = s.opaque.scene_group; }
         var pipeline: u32 = 0;
+        var illumination = s.lights_group;
+        if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.tracing.reservoirs.area_group; }
         for draw in s.draws[0..s.main_count] {
             if draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
                ((pass >= 3) != (draw.visible != 0)) { continue; }
@@ -1016,7 +1018,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             }
             if pipeline != target {
                 pipeline = target;
-                g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,group,0,G_SET_GROUP,2,s.lights_group,0]);
+                g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,group,0,G_SET_GROUP,2,illumination,0]);
             }
             g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
             mesh_indexed(g,s.meshes[draw.mesh],draw);
@@ -1139,6 +1141,28 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
         g.sized = true;
+        // Opaque point and spot contributions are added by ReSTIR DI.
+        // Transmission, captures and fog retain the full light list.
+        s.tracing.reservoirs.has_direct = false;
+        if s.tracing.active && p[HDR_QUALITY_RAY_TRACING] >= 3.0 {
+            for i in lay.lights_count {
+                if p[lay.lights_start+i*LIGHT_FLOATS+LANE_LIGHT_RADIUS] > 0.0001 {
+                    s.tracing.reservoirs.has_direct = true;
+                    break;
+                }
+            }
+            if s.tracing.reservoirs.has_direct {
+                if s.tracing.reservoirs.area_header == 0 {
+                    let header = g_buffer(g,48,G_BUF_UNIFORM);
+                    s.tracing.reservoirs.area_header = header;
+                    s.tracing.reservoirs.area_group = g_bind_group(g,s.lights_layout,[
+                        header,s.empty_storage,s.empty_storage,s.empty_storage,
+                        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
+                }
+                g_words(g,[G_UPLOAD,s.tracing.reservoirs.area_header,0,48,1,1,1,0,0,0,0,0,0]);
+                g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
+            }
+        }
         outdoor_prepare(g,s.outdoors,s.samples,p,lay);
         var batches: DecalBatch[>..] = [];
         decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);

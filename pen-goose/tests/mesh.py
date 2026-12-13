@@ -1220,7 +1220,7 @@ def check_indirect(tmp, run):
     print("[PASS] diffuse probe lighting, exposure cuts, disable and automatic near/far grids")
 
 
-def ray_fixture(game, samples=1):
+def ray_fixture(game, samples=1, reservoirs=False):
     picture = scale_fixture(game)
     assets = game / "assets"
     (assets / "mesh.wgsl").write_text("""
@@ -1243,10 +1243,17 @@ def ray_fixture(game, samples=1):
     block[0], block[5], block[12], block[14] = 0.2, 0.55, 0.35, -0.3
     a += [0, 0, *block, *([0]*6)]
     b = a.copy()
-    b[260] = 1
     c = a.copy()
-    c[260] = 2
-    make_frames(game, a, b, c, startup=b, save_clock=True)
+    if reservoirs:
+        a[260] = b[260] = c[260] = 3
+        for packet in (b, c):
+            packet[168] = 1
+            packet.extend([-0.5, 0.3, -0.5, 3, 0, 3.0, 0, 0, 0, 0, 0, 0, 0, 1])
+        c[261] = 1
+    else:
+        b[260] = 1
+        c[260] = 2
+    make_frames(game, a, b, c, startup=a if reservoirs else b, save_clock=True)
     return a, b, c
 
 
@@ -1282,4 +1289,17 @@ def check_rays(tmp, run):
         both = shot_pixels(game / "both.png")
         assert both != shot_pixels(game / "one.png") and both[center] < 30
         assert shot_pixels(game / "off.png") == a
-    print("[PASS] ray-traced shadows, ambient visibility and sky bounce, probe switch, rewind and replay")
+
+        # Tier three adds a green point light, then switches from the
+        # radiance cache to probes. Shading the point twice saturates green.
+        game = tmp / f"resampled-{samples}"
+        ray_fixture(game, samples, reservoirs=True)
+        run(game, "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game)
+        a, b, c, d = [shot_pixels(game / (name+".png")) for name in "abcd"]
+        assert a[center+1] == 22
+        for image in (b, c, d):
+            assert abs(image[center+1]-247) <= 4 and image[center] == 22
+            assert image[(120*320+40)*4+1] > image[(120*320+240)*4+1]
+        run(game, "--script", "wait=14", "--shot", game / "final.png")
+        assert shot_pixels(game / "final.png") == d
+    print("[PASS] ray-traced shadows, ambient visibility, sky bounce, reservoirs, probe switch, rewind and replay")

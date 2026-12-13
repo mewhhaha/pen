@@ -32,5 +32,5 @@ if __name__ == "__main__":
             stream.setparams((1, 2, 22050, 0, "NONE", "PCM"))
             samples = [int(5000 * math.sin(i * 2 * math.pi * 440 / 22050)) for i in range(2205)]
             stream.writeframes(struct.pack("<2205h", *samples))
-        make_guest(game, [], preferences=(0.5,), sounds=[(0, 0, 0.5, 0, 1, 0, 0)])
+        make_guest(game, [], preferences=(0.5,), sounds=[(0, 0, 0.5, 0, 1, 24000, 0)])
         compare(tmp, game, "audio", "wait=1")

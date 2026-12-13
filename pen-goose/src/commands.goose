@@ -183,7 +183,7 @@ fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayou
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
-    return run_game(opts) { presenting, events, rgba, catalog, packet, layout => true };
+    return run_game(opts) { presenting, events, rgba, catalog, packet, layout, assets => true };
 }
 
 // The window adapter supplies input before the tick and receives the
@@ -291,6 +291,8 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         history.frames.len
     } else if opts.frames >= 0 {
         opts.frames
+    } else if !opts.headless {
+        2147483647
     } else if has_script {
         1000000
     } else {
@@ -375,7 +377,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             break;
         }
         events.clear();
-        if !opts.headless && !Display(false,events,fb.rgba,cat,last_pkt,last_lay) { break; }
+        if !opts.headless && !Display(false,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
         var cap_strip: i64 = 0;
         let dt = if frames_run == 0 { 0.0 } else { 1.0 / 60.0 };
 
@@ -465,7 +467,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, last_hash) {
                         write_stderr("error: could not write bug report\n"); return 1;
                     }
-                    print("bug report written to ", path);
+                    write_stderr(str("bug report written to ", path,"\n"));
                 } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
             }
 
@@ -584,7 +586,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
             prepare_frame_meshes(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
             render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs);
-            if !Display(true,events,fb.rgba,cat,last_pkt,last_lay) { break; }
+            if !Display(true,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
         }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
@@ -604,7 +606,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
             if save_fb_png(fb, spath) {
                 shots_written += 1;
-                if opts.verbose { print("wrote shot ", spath); }
+                if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
             }
         }
 
@@ -644,9 +646,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
     var hhex: u8[>..] = [];
     append_hex_u64(hhex, last_hash);
-    print("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
+    let summary = str("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
+    if opts.headless { print(summary); } else { write_stderr(str(summary,"\n")); }
     return 0;
 }
 

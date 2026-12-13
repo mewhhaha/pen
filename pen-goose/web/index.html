@@ -43,6 +43,23 @@ button.addEventListener('click', async () => {
       asset('game.tar').then(r => r.arrayBuffer()),
     ]);
     const files = new Map(index.map(([name, start, size]) => [name, new Uint8Array(bytes, start, size)]));
+    // The device codec supplies stereo float samples at the mixer rate.
+    for (const [name, data] of files) {
+      if (!name.endsWith('.ogg')) continue;
+      try {
+        const clip = await audioContext.decodeAudioData(data.slice().buffer);
+        if (clip.length > 48000 * 300) throw new Error('Clip exceeds five minutes');
+        const pcm = new Float32Array(2 * clip.length);
+        for (let ch = 0; ch < 2; ch++) {
+          const values = clip.getChannelData(Math.min(ch, clip.numberOfChannels - 1));
+          for (let i = 0; i < values.length; i++) pcm[i * 2 + ch] = values[i];
+        }
+        files.set(name, new Uint8Array(pcm.buffer));
+      } catch (error) {
+        console.warn(name, error);
+        files.set(name, new Uint8Array());
+      }
+    }
     const bundle = new MemoryFS({ files });
     // The browser persists writes only. Never copy the bundle into localStorage.
     class PlayerFS extends LocalStorageFS {
@@ -51,8 +68,28 @@ button.addEventListener('click', async () => {
       fileExists(path) { return bundle.fileExists(path) || super.fileExists(path); }
     }
     const fs = new PlayerFS({ prefix: new URL('.', location.href).pathname });
+    // The Goose player writes a block of interleaved stereo floats per
+    // published frame. Bound the queue if the display runs ahead of audio.
+    let next = 0;
+    function playPCM(bytes) {
+      const now = audioContext.currentTime;
+      if (next > now + 0.1) return;
+      const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+      const buffer = audioContext.createBuffer(2, pcm.length / 2, 48000);
+      for (let channel = 0; channel < 2; channel++) {
+        const samples = buffer.getChannelData(channel);
+        for (let i = 0; i < samples.length; i++) samples[i] = pcm[2 * i + channel];
+      }
+      const node = audioContext.createBufferSource();
+      node.buffer = buffer;
+      node.connect(audioContext.destination);
+      next = Math.max(now, next);
+      node.start(next);
+      next += buffer.duration;
+    }
     player = await loadGoose('./player.wasm', {
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
+      captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),
       onFrame: () => { message.textContent = ''; },
     });

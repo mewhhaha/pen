@@ -1,6 +1,6 @@
 # Pen in Goose (`pen-goose`)
 
-A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)) — zero Clang, zero LLVM, zero Rust runtime, and zero `libc` dependencies.
+A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)) for Linux. The CLI and standalone player are static ELF executables. The optional desktop device and web host use the platform dependencies below.
 
 ## Compilation pipeline
 
@@ -75,6 +75,22 @@ cd dist/game
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
 
+## Linux desktop
+
+Run `just pen-goose --desktop` to build the AOT host and the optional device executable. The latter uses `goosew`’s native FFI backend, a system C compiler (`CC`), SDL2 and libopusfile. On Debian or Ubuntu the runtime packages are `libsdl2-2.0-0` and `libopusfile0`. Use a compiled checkout or a bundle.
+
+```sh
+pen-goose/out/pen desktop "$GAME" --size 960x640
+pen-goose/out/pen build --desktop --game "$GAME" --out desktop.tar
+mkdir -p dist/desktop
+tar xf desktop.tar -C dist/desktop
+dist/desktop/play
+```
+
+The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, one standard gamepad and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
+
+Run `python3 pen-goose/tests/test_desktop.py` with Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
+
 ## Shipping a browser game
 
 Build the CLI and the browser player, then export a compiled game into a static site.
@@ -88,9 +104,13 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 
 Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, WebGL 2 and Web Audio. The page loads the entire game archive into memory. Player data uses local storage scoped to the site path and subject to browser quotas. Use a distinct path for each game.
 
-The same Goose session and software renderer drive both players. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and plays one-shot mono or stereo PCM16 WAV clips. The player advances one fixed simulation step per browser frame.
+The same Goose session and software renderer drive both players. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, checks nonzero audio samples and verifies that preferences reach local storage while game files stay in memory.
+
+## Shared sound support
+
+Desktop and web use the same 48 kHz Goose mixer. It plays one-shots and persistent voices with start offsets, looping, gain, pitch, pan, fades, lowpass filters and bus gain. It reads mono or stereo integer and float WAV, evaluates bounded `.sound` recipes and accepts decoded Ogg Opus from the device. Compressed clips are decoded whole, up to five minutes per clip. The browser decodes at startup and Linux decodes on first use. Both retain PCM in memory. Slow frames can interrupt audio because each tick supplies 800 samples per channel.
 
 ## Regenerating the Goose protocol
 
@@ -102,7 +122,9 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | --- | --- |
 | `main.goose` | CLI parser and command dispatcher (`--game`, `compile`, `build`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
 | `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
-| `browser.goose`, `web.vert`, `web.frag` | Live input, PCM16 sound and WebGL presentation through the Goose web standard library |
+| `browser.goose`, `web.vert`, `web.frag` | Browser input, audio output and WebGL presentation |
+| `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
+| `mixer.goose`, `recipe.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
@@ -160,4 +182,4 @@ Locale support covers a subset of plural rules and lacks bidirectional text shap
 
 ## Scope and limitations
 
-The native AOT player runs headlessly. The pinned Linux AOT runtime lacks the window, audio and process APIs needed for interactive desktop play and direct compiler launch. The web player presents a software framebuffer. GPU effects, compressed audio, persistent voices, audio buses, Steam integration and other desktop targets remain open. Neither player links the Rust Pen crates.
+Both players use software rendering. GPU effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

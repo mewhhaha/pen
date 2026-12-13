@@ -18,10 +18,11 @@ def packet(lanes):
     return "".join(f"\\{b:02x}" for b in raw)
 
 
-def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=()):
+def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=()):
     header = [4670534, 1] + [0] * 264
     header[7] = len(sounds)
     header[11] = len(preferences)
+    header[163:165] = [len(buses), len(voices)]
     for flag in flags:
         header[flag] = 1
     body = []
@@ -33,7 +34,8 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
     source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
     clips = [lane for sound in sounds for lane in sound]
-    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *body]))
+    mix = [lane for item in (*buses, *voices) for lane in item]
+    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *body, *mix]))
     wat = game / "services.wat"
     wasm = game / "game.wasm"
     wat.write_text(source)

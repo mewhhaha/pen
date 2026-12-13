@@ -21,6 +21,7 @@ fn print_usage() {
     print("");
     print("Commands:");
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
+    print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
     print("  bench [OPTIONS]               Benchmark guest frame time without rendering");
     print("  packets DIR [OPTIONS]         Dump per-frame input/output .f32 packets and hashes");
     print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");
@@ -33,6 +34,7 @@ fn print_usage() {
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  build --web --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
@@ -42,7 +44,7 @@ fn print_usage() {
     print("Common options:");
     print("  --game DIR | --project DIR    Game bundle (game.wasm + assets/) or checkout directory");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
-    print("  --headless                    Headless execution (always headless in pen-goose)");
+    print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
@@ -78,6 +80,7 @@ fn cli_main() -> i64 {
     var plugin_arg: u8[>..] = [];
     var entry_arg: u8[>..] = [];
     var web = false;
+    var desktop = false;
     var check_flag = false;
     var update_flag = false;
     var size_set = false;
@@ -126,6 +129,7 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
         if str_eq(cur, "--check") {
             check_flag = true;
@@ -293,7 +297,8 @@ fn cli_main() -> i64 {
         if opts.game_dir.len == 0 || out_path.len == 0 {
             write_stderr("error: build requires --game DIR --out GAME.tar\n"); return 2;
         }
-        return if package_game(opts.game_dir,out_path,web) { 0 } else { 1 };
+        if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
+        return if package_game(opts.game_dir,out_path,web,desktop) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

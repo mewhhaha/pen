@@ -266,6 +266,8 @@ struct PacketLayout {
     services_start: i64,
     services_count: i64,
     services_lanes: i64,
+    buses_start: i64,
+    buses_count: i64,
     voices_start: i64,
     voices_count: i64,
     emitters_start: i64,
@@ -313,6 +315,7 @@ fn empty_layout() -> PacketLayout {
         fields_start: 0, fields_count: 0, fields_lanes: 0,
         ui_start: 0, ui_count: 0, ui_lanes: 0,
         services_start: 0, services_count: 0, services_lanes: 0,
+        buses_start: 0, buses_count: 0,
         voices_start: 0, voices_count: 0,
         emitters_start: 0, emitters_count: 0,
         lights_start: 0, lights_count: 0,
@@ -501,6 +504,23 @@ fn validate_render_packet(
             err_out.append("sound clip index out of catalog range");
             return lay;
         }
+        let _, bus_ok = check_count(packet,base+LANE_SOUND_BUS,MAX_BUSES-1);
+        if !bus_ok { err_out.append("invalid sound bus"); return lay; }
+    }
+    for i in buses_count {
+        let _, ok = check_count(packet,buses_start+i*BUS_FLOATS+LANE_BUS_DUCK_BUS,MAX_BUSES-1);
+        if !ok { err_out.append("invalid duck bus"); return lay; }
+    }
+    for i in voices_count {
+        let base = voices_start+i*VOICE_FLOATS;
+        let _, id_ok = check_count(packet,base+LANE_VOICE_ID,MAX_VOICE_ID);
+        let _, bus_ok = check_count(packet,base+LANE_VOICE_BUS,MAX_BUSES-1);
+        let _, clip_ok = check_count(packet,base+LANE_VOICE_CLIP,cat.sounds.len-1);
+        let _, loop_ok = check_count(packet,base+LANE_VOICE_LOOPING,1);
+        if !id_ok || !bus_ok || cat.sounds.len == 0 || !clip_ok || !loop_ok {
+            err_out.append("invalid voice");
+            return lay;
+        }
     }
     for i in instances_count {
         let base = instances_start + i * INSTANCE_FLOATS;
@@ -602,6 +622,8 @@ fn validate_render_packet(
     lay.services_start = services_start;
     lay.services_count = services_count;
     lay.services_lanes = services_lanes;
+    lay.buses_start = buses_start;
+    lay.buses_count = buses_count;
     lay.voices_start = voices_start;
     lay.voices_count = voices_count;
     lay.emitters_start = emitters_start;

@@ -3,6 +3,7 @@ import std;
 import os;
 import commands;
 import options;
+import desktop;
 
 fn main() {
     var opts = RunOpts {};
@@ -12,7 +13,14 @@ fn main() {
     while i < arg_count() {
         var flag: u8[>..] = [];
         arg(i,flag);
-        if flag[..] == "--headless" { i += 1; continue; }
+        if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
+        if flag[..] == "--game" && i+1 < arg_count() {
+            opts.game_dir.clear();
+            arg(i+1,opts.game_dir);
+            i += 2;
+            continue;
+        }
+        if flag[..] == "--headless" && opts.headless { i += 1; continue; }
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--shot FILE] [--script STEPS] [--data DIR] [--record-input FILE | --replay FILE]");
             return;
@@ -22,5 +30,6 @@ fn main() {
         if consumed <= 0 { exit(2); }
         i += consumed;
     }
-    exit(cmd_run(opts));
+    if opts.headless { exit(cmd_run(opts)); }
+    exit(desktop_run(opts));
 }

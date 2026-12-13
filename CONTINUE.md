@@ -435,3 +435,15 @@ all 130 frame pairs and snapshots. The local component is external to
 this PR. The PR base component `ed03cec4` emits `panic` where this compiler
 expects `@panic`. The older installed component `4742376d` lacks the render
 stream bindings required by the tested Ink checkout.
+
+Desktop and web audio checkpoint. CLI
+`46637e5f7fdc85000961f15d5bc30163fbdc599db75360c76c5b16e2c0f3464f`
+matched all 150 frame pairs and final snapshots. AOT player
+`87fcb389573db83f408658e65ee04d0298e18b64a8366fdd2bbb42c0491f93b1`
+and device `8d2cdba5ca8fdf43f9d9e81df2fbb72e7315c652b805b4dd6b8a14149dcfb19e`
+passed Xvfb RGB and 90-frame input replay checks. Gdev produced 19,198
+nonzero float samples in 12 frames on the SDL disk driver. Browser
+`015019debf7e153de09dcc54b46c099d4ba43d61d9bf812da1ca5e48584b411c`
+matched the desktop software captures for Gdev and Wchair on frame one
+and the Rust example after keyboard input. See the [desktop build and
+limits](pen-goose/README.md#linux-desktop). GPU and sample parity remain open.

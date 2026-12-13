@@ -1129,7 +1129,7 @@ fn services_answer_one(
     }
 
     if svcs.log_enabled {
-        print("service=", req.service, " op=", req.operation, " request=", req.request_id, " status=", status);
+        write_stderr(str("service=", req.service, " op=", req.operation, " request=", req.request_id, " status=", status,"\n"));
     }
     push_service_answer_events(req.request_id, status, val, ans_vals, svcs.pending_answers);
 }

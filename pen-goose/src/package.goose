@@ -56,7 +56,7 @@ fn package_tree(out: u8[>..]&, src: const u8[:], dest: const u8[:]) -> bool {
     return true;
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool) -> bool {
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
@@ -68,6 +68,13 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool) -> bool {
     arg(0,exe);
     var out: u8[>..] = [];
     if !web && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
+    if desktop {
+        if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
+        var play: u8[>..] = [];
+        if !read_file(str(path_dir(exe),"/play"),play) || !tar_member(out,"play",play,493,0) {
+            return package_error("cannot package desktop launcher");
+        }
+    }
     if !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     let base = path_dir(assets_dir);

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Build Pen rewritten in Goose using goosew (Direct Wasm) and wtime-aot (x86-64/aarch64 AOT).
-# Zero Clang / zero LLVM / zero libc runtime dependency.
+# The AOT executable needs no libc. The optional SDL2 device uses native Goose FFI.
 #
 # Usage:
 #   bash pen-goose/build.sh              # optimized (-O2) native build
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
+#   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
@@ -20,6 +21,7 @@ grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$paren
 opt_flag="-O2"
 aot_extra=()
 check_only=0
+desktop=0
 max_pages=524288
 entry=main
 output=pen
@@ -30,6 +32,7 @@ for arg in "$@"; do
     --O2|-O2) opt_flag="-O2" ;;
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
+    --desktop) desktop=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
     --web) entry=browser; output=browser; max_pages=262144 ;;
@@ -137,6 +140,17 @@ resolve_wtime_aot() {
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
 
+if [[ "$desktop" == 1 && "$entry" == main ]]; then
+  if [[ "$check_only" == 1 ]]; then
+    "$GOOSEW" --check "$here/src/window.goose"
+  else
+    echo "pen-goose: building the Goose SDL2 device via native FFI"
+    "$GOOSEW" "$here/src/window.goose" --target c "$opt_flag" -o "$here/out/window.c"
+    "${CC:-cc}" "$opt_flag" "$here/out/window.c" -lm -ldl -pthread -o "$here/out/pen-window.new"
+    mv "$here/out/pen-window.new" "$here/out/pen-window"
+  fi
+fi
+
 if [[ "$entry" == browser ]]; then
   root="$(cd "$(dirname "$(readlink -f "$GOOSEW")")/.." && pwd)"
   if [[ ! -d "$root/stdlib-web" ]]; then root="$(dirname "$root")"; fi
@@ -203,6 +217,7 @@ bash "$here/build.sh" "$@" --player
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
 cp "$here/launch.sh" "$here/out/pen"
-chmod +x "$here/out/pen"
+cp "$here/play.sh" "$here/out/play"
+chmod +x "$here/out/pen" "$here/out/play"
 
 echo "pen-goose: built $here/out/${output}.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"

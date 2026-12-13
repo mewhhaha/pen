@@ -4,6 +4,7 @@
 # resolved the grant and sends a NUL-delimited argument vector, never shell text.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 if [[ ${1:-} != compile ]]; then exec "${pen[@]}" "$@"; fi
 for arg in "$@"; do

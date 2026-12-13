@@ -36,6 +36,7 @@ for arg in "$@"; do
 done
 
 resolve_goosew() {
+  set -e  # Bash clears errexit in command substitutions.
   if [[ -n "${GOOSEW_BIN:-}" && -x "$GOOSEW_BIN" ]]; then
     printf '%s\n' "$GOOSEW_BIN"
     return 0
@@ -71,6 +72,9 @@ resolve_goosew() {
   mkdir -p "$here/toolchain"
   local tmp="$here/toolchain/$asset"
   curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
+  if [[ "$asset" == goose-to-wasm-v2026.6-2-linux-x64.tar.gz ]]; then
+    echo "657e8b1a0c5cda9d3ee6511df7162bd46efd991dbfda9a17d563f0ebea4c1228  $tmp" | sha256sum --check --quiet >&2
+  fi
   mkdir -p "$here/toolchain/goosew"
   tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"
   rm -f "$tmp"
@@ -78,6 +82,7 @@ resolve_goosew() {
 }
 
 resolve_wtime_aot() {
+  set -e  # Bash clears errexit in command substitutions.
   if [[ -n "${WTIME_AOT_BIN:-}" && -x "$WTIME_AOT_BIN" ]]; then
     printf '%s\n' "$WTIME_AOT_BIN"
     return 0
@@ -112,6 +117,9 @@ resolve_wtime_aot() {
   local archive="wtime-aot-${ver}-${target}.tar.gz"
   local tmp="$here/toolchain/$archive"
   curl -fsSL "https://github.com/mewhhaha/wtime/releases/download/${ver}/${archive}" -o "$tmp"
+  if [[ "$archive" == wtime-aot-v0.10.0-x86_64-unknown-linux-gnu.tar.gz ]]; then
+    echo "085de9038736631d64c9b58b6f9d6cec562a97a117105e2a29dfbc0181784232  $tmp" | sha256sum --check --quiet >&2
+  fi
   tar -xzf "$tmp" -C "$here/toolchain/wtime" wtime-aot
   rm -f "$tmp"
   chmod +x "$here/toolchain/wtime/wtime-aot"

@@ -28,6 +28,24 @@ env:
   MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
 
 jobs:
+  goose:
+    name: Goose headless host (goosew and wtime-aot)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Example guest and service fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wabt
+          rustup toolchain install --profile minimal
+          rustup target add wasm32-unknown-unknown
+      - name: Build with the pinned Linux releases and test
+        run: |
+          bash pen-goose/build.sh
+          python3 pen-goose/tests/test_pen_goose.py
+
   linux:
     name: Linux build, clippy and tests
     runs-on: ubuntu-24.04

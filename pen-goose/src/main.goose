@@ -9,6 +9,7 @@ import gltf;
 import codegen;
 import commands;
 import bugreport;
+import plugins;
 
 const PEN_GOOSE_VERSION: const u8[:] = "pen-goose 0.1.8 (Goose + wtime-aot)";
 
@@ -29,6 +30,7 @@ fn print_usage() {
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
     print("Common options:");
@@ -360,6 +362,10 @@ fn cli_main() -> i64 {
     }
     if str_eq(cmd, "codegen") {
         let sp = if schema_path.len > 0 { schema_path[..] } else { "protocol/schema.json" };
+        if opts.game_dir.len > 0 {
+            if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 2; }
+            return if plugin_codegen(opts.game_dir,sp,check_flag) { 0 } else { 1 };
+        }
         return run_codegen(sp, out_path, check_flag);
     }
 

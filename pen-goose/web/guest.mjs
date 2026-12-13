@@ -27,6 +27,7 @@ export async function openSession(module, bytes) {
       abort(p, n, line) { trace(p, n); error(`Goose aborted on line ${line}`); },
     },
     env: {
+      gs_os_clock_ns: () => BigInt(Math.floor(performance.now() * 1e6)),
       gs_os_arg_count: () => 1n,
       gs_os_read_stdin_max(control, limit) {
         const n = Math.min(input.length - cursor, Number(limit));

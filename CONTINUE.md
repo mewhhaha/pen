@@ -388,3 +388,11 @@ hash. This covers startup, scene capture and the initial asset notifications.
 The stamped-save build `3b998828bdc1e2c2d54957c662d0020380ee7cfd101c654d12d6722998c9be2b`
 matched the three live recordings again. Rust decoded and re-encoded both
 Goose v2 files byte for byte.
+
+Goose `6cc739893793c9cd7798fd02bf11a8731db71809de0c9596d516616a2b882860`
+ran the unmodified Squid component
+`ed03cec436b0429ed6861aa196354f1059a98bc9d4dce2d21f0aacdfd18f236a`.
+The matching Rust Pen from the platform build accepted all nine generated
+files with `codegen --check` in a temporary project with Gdev's protocol.
+The independent reactor tests also cover stale files, post-return, invalid
+paths, interface versions and a deadline.

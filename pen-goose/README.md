@@ -29,6 +29,14 @@ It produces:
 
 `bash pen-goose/build.sh --session` builds an independent Goose session as both a native executable and a Wasm64 module. The native worker reads length-prefixed messages from standard input with no filesystem or environment grants. The first message contains the game Wasm. Subsequent messages carry Session Protocol 2 requests. Replies include the guest memory usage. The JavaScript adapter in `web/guest.mjs` exposes the same interface in a memory64 browser or Node.js. See `tests/test_sessions.mjs` for a complete exchange including shutdown.
 
+## Language plugins
+
+`pen-goose/out/pen codegen --project DIR [--check]` selects `compiler.plugin` in the checkout’s `pen.json`. Set `plugins.NAME.wasm` to an absolute path or a path relative to the project. The default is `DIR/plugins/NAME.wasm`. Run from the Pen repository root or pass `--schema PATH`.
+
+The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. The host checks relative paths but cannot resolve filesystem links itself.
+
+This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The generator gets logging and an insecure random seed, with no file or process imports. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
+
 ## Regenerating the Goose protocol
 
 Run `just sync-protocol goose` after a change to `protocol/schema.json`. It builds the Goose generator independently of the host, so it works even when `src/packets.goose` is missing. To check the committed constants without writing them, run `pen-goose/out/pen codegen --out pen-goose/src/packets.goose --check` from the repository root. The default `just sync-protocol` continues to run the Rust and Squid generator.

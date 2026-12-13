@@ -759,3 +759,12 @@ frame comparisons in each guest mode. Offline and WebGPU checks both
 matched all 12 Rust severity/category/key findings on a broken checkout
 and accepted the 656 Gdev and 363 Wchair files. Full WGSL module
 validation requires `check --gpu`. Offline validation is structural.
+
+State adapter. CLI
+`c0afff4208fd0885eb467c9db4205faf490b85c5b95c5bd7b9f405deeb8faa2e`
+passed 58 standalone checks plus desktop, browser, packet and picture
+comparisons. With `ink-persist-v1`, all 100 generated migrations
+(43,332 float lanes) and reports matched the Rust pen-ink reference
+`4fec25891dd4e233cc541e709ffd72a425b573cbe1b6da12f92d3ffc5e3e5423`.
+Divergence checks now use each bundle's catalog and state declaration.
+Checkpoint, undo and redo need validation with an editing workload.

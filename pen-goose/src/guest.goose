@@ -250,6 +250,10 @@ fn session_request(
         sess.err.append("game refused state or operation");
         return false;
     }
+    if op != OP_FRAME && (sess.raw_resp.len-1 > MAX_STATE_FLOATS || !all_f32_finite(sess.raw_resp[1..])) {
+        sess.err.append("invalid state returned by guest");
+        return false;
+    }
     out_lanes.append(sess.raw_resp[1..]);
     return true;
 }

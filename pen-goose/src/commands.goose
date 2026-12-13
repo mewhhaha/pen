@@ -29,6 +29,7 @@ import codegen;
 import services;
 import settings;
 import saves;
+import ink_saved;
 import kernels;
 import aot_client;
 import bench;
@@ -68,7 +69,7 @@ root struct RunOpts {
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
     packets_dir: u8[>..] = [],
-    other_wasm: u8[>..] = [],
+    against: u8[>..] = [],
     width: i64 = 960,
     height: i64 = 640,
     frames: i64 = -1,
@@ -141,17 +142,17 @@ fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> 
     return true;
 }
 
-fn replay_prepare(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: RecFrameSpan) -> bool {
+fn replay_prepare(adapter: const StateAdapter&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: RecFrameSpan) -> bool {
     if !frame.restored { return true; }
     var empty: f32[>..] = [];
     var state: f32[>..] = [];
     if !session_request(sess, m, vm, OP_SNAPSHOT, empty, state) { return false; }
     session_accept(sess);
-    return restore_game(sess, m, vm, state);
+    return restore_game(adapter,sess,m,vm,state);
 }
 
 fn replay_loads(
-    retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
+    adapter: const StateAdapter&, retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
 ) -> bool {
     let frame = rec.frames[idx];
     for i in frame.load_count {
@@ -159,12 +160,10 @@ fn replay_loads(
         if (item.schema as i64) != sess.schema { return false; }
         let state = rec.load_states[item.start..item.start + item.len];
         if item.kind == 0 {
-            if !restore_game(sess, m, vm, state) { return false; }
+            if !restore_game(adapter,sess,m,vm,state) { return false; }
             retained.started = false;
         } else {
-            var response: f32[>..] = [];
-            if !session_request(sess, m, vm, OP_LOAD_SCENE, state, response) { return false; }
-            session_accept(sess);
+            if !load_scene_state(adapter,sess,m,vm,state) { return false; }
         }
     }
     return true;
@@ -224,8 +223,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var cat_b = Catalog {};
     var scene_a = RetainedScene {};
     var scene_b = RetainedScene {};
-    var slot_a = LiveGame { session_a,module_a,vm_a,bytes_a,cat_a,scene_a };
-    var slot_b = LiveGame { session_b,module_b,vm_b,bytes_b,cat_b,scene_b };
+    var adapter_a = StateAdapter {};
+    var adapter_b = StateAdapter {};
+    var slot_a = LiveGame { session_a,module_a,vm_a,bytes_a,cat_a,scene_a,adapter_a };
+    var slot_b = LiveGame { session_b,module_b,vm_b,bytes_b,cat_b,scene_b,adapter_b };
     var active: LiveGame& = slot_a;
     var spare: LiveGame& = slot_b;
     var assets_dir: u8[>..] = [];
@@ -238,6 +239,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
         return 1;
     }
 
+    if !read_adapter(active.adapter,assets_dir,false) { return 1; }
     var asset_store = AssetStore {};
     load_assets(assets_dir, active.cat, asset_store);
 
@@ -276,19 +278,19 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     var response: f32[>..] = [];
     let resumed = opts.replay_file.len == 0 && read_saved(quicksave, active.sess.schema, initial);
     if opts.replay_file.len == 0 {
-        let op = if resumed { OP_RESTORE } else { OP_CREATE };
-        if !session_request(active.sess, active.code, active.vm, op, initial, response) {
+        let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
+                    else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
+        if !ready {
             write_stderr("error: could not initialize game: "); write_stderr(active.sess.err); write_stderr("\n");
             return 1;
         }
-        session_accept(active.sess);
+        if !resumed { session_accept(active.sess); }
         if !resumed && active.sess.has_scenes {
             let path = if file_exists(edited) { edited[..] } else { scene_path[..] };
             if read_saved(path, active.sess.schema, initial) {
-                if !session_request(active.sess, active.code, active.vm, OP_LOAD_SCENE, initial, response) {
+                if !load_scene_state(active.adapter,active.sess,active.code,active.vm,initial) {
                     write_stderr("error: startup scene refused\n"); return 1;
                 }
-                session_accept(active.sess);
             }
         }
     }
@@ -310,11 +312,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             write_stderr("error: recording schema mismatch\n");
             return 1;
         }
-        if !session_request(active.sess, active.code, active.vm, OP_RESTORE, history.start_state, response) {
+        if !restore_fresh(active.adapter,active.sess,active.code,active.vm,history.start_state) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
-        session_accept(active.sess);
         replay_mode = true;
     }
 
@@ -446,6 +447,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 }
             }
             if art && !reloaded {
+                let _ = read_adapter(active.adapter,assets_dir,false);
                 var why: u8[>..] = [];
                 if replace_assets(active,spare.cat,assets_dir,opts.width,opts.height,last_pkt,last_lay,opts.gpu,why) {
                     refreshed = true;
@@ -478,7 +480,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
         if replay_mode {
             let rf = history.frames[fidx];
-            if fidx > 0 && !replay_prepare(active.sess, active.code, active.vm, rf) {
+            if fidx > 0 && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
@@ -501,7 +503,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     if tl.moments[mi].frame_idx < target { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
-                if !restore_game(active.sess, active.code, active.vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
+                if !restore_game(active.adapter,active.sess, active.code, active.vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
                     write_stderr("error: could not restore rewind checkpoint\n");
                     return 1;
                 }
@@ -519,7 +521,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
                 for idx in mom.frame_idx..target {
                     let rf = history.frames[idx];
-                    if idx > mom.frame_idx && !replay_prepare(active.sess, active.code, active.vm, rf) {
+                    if idx > mom.frame_idx && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
@@ -539,7 +541,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         render_pkt .= previous;
                         last_lay = rlay;
                     }
-                    if !replay_loads(active.scene,active.sess, active.code, active.vm, history, idx) {
+                    if !replay_loads(active.adapter,active.scene,active.sess, active.code, active.vm, history, idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
@@ -578,7 +580,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 if !read_file(sc.load_path, bytes) { write_stderr("error: cannot read save\n"); return 1; }
                 var state: f32[>..] = [];
                 let schema, ok = decode_save_file(bytes, state, err);
-                if !ok || schema != active.sess.schema || !restore_game(active.sess, active.code, active.vm, state) {
+                if !ok || schema != active.sess.schema || !restore_game(active.adapter,active.sess, active.code, active.vm, state) {
                     write_stderr("error: invalid or incompatible save\n");
                     return 1;
                 }
@@ -659,14 +661,14 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
             frames_run += 1;
             if replay_mode {
-                if !replay_loads(active.scene,active.sess, active.code, active.vm, history, fidx) {
+                if !replay_loads(active.adapter,active.scene,active.sess, active.code, active.vm, history, fidx) {
                     write_stderr("error: could not apply recorded load\n");
                     return 1;
                 }
             } else {
                 rec_push_frame(history, input_pkt);
                 if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) {
-                    let ok, loaded = player_requests(active.scene, active.sess, active.code, active.vm, history, lay,
+                    let ok, loaded = player_requests(active.adapter,active.scene, active.sess, active.code, active.vm, history, lay,
                                                       quicksave, edited, scene_path);
                     if !ok { return 1; }
                     if loaded {
@@ -1064,101 +1066,6 @@ fn cmd_inspect(path: const u8[:]) -> i64 {
     }
     write_stderr("error: unrecognized file format: "); write_stderr(path); write_stderr("\n");
     return 1;
-}
-
-// =========================================================================
-// `pen diverge RECORDING` (determinism check / divergence bisection)
-// =========================================================================
-
-fn cmd_diverge(opts: const RunOpts&) -> i64 {
-    var rraw: u8[>..] = [];
-    if !read_file(opts.replay_file, rraw) {
-        write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
-        return 1;
-    }
-    var rec = RecordingData {};
-    var err: u8[>..] = [];
-    if !read_replay(rraw, rec, err) {
-        write_stderr("error: "); write_stderr(err); write_stderr("\n");
-        return 1;
-    }
-
-    var wasm_a: u8[>..] = [];
-    var assets_dir: u8[>..] = [];
-    var scene_path: u8[>..] = [];
-    var cat = Catalog {};
-    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, wasm_a, assets_dir, scene_path, cat, err, opts.checkout) {
-        write_stderr("error: "); write_stderr(err); write_stderr("\n");
-        return 1;
-    }
-    var wasm_b: u8[>..] = [];
-    if opts.other_wasm.len > 0 {
-        if !read_file(opts.other_wasm, wasm_b) {
-            write_stderr("error: cannot read --other "); write_stderr(opts.other_wasm); write_stderr("\n");
-            return 1;
-        }
-    } else {
-        wasm_b.append(wasm_a);
-    }
-
-    var mod_a = WasmModule {}; var vm_a = WasmVm {}; var sess_a = PenSession {};
-    var mod_b = WasmModule {}; var vm_b = WasmVm {}; var sess_b = PenSession {};
-    if opts.aot { sess_a.aot_slot = 1; sess_b.aot_slot = 2; }
-    if !session_start(sess_a, mod_a, vm_a, wasm_a) || !session_start(sess_b, mod_b, vm_b, wasm_b) {
-        write_stderr("error: failed to start sessions for diverge\n");
-        return 1;
-    }
-    if rec.schema != sess_a.schema || rec.schema != sess_b.schema ||
-       !restore_game(sess_a, mod_a, vm_a, rec.start_state) || !restore_game(sess_b, mod_b, vm_b, rec.start_state) {
-        write_stderr("error: could not restore recording in both guests\n");
-        return 1;
-    }
-
-    var inp: f32[>..] = [];
-    var out_a: f32[>..] = [];
-    var out_b: f32[>..] = [];
-    var retained_a = RetainedScene {};
-    var retained_b = RetainedScene {};
-    for i in rec.frames.len {
-        let rf = rec.frames[i];
-        if i > 0 && (!replay_prepare(sess_a, mod_a, vm_a, rf) || !replay_prepare(sess_b, mod_b, vm_b, rf)) {
-            write_stderr("error: could not restore recording checkpoint in both guests\n");
-            return 1;
-        }
-        inp.clear();
-        for k in rf.input_len { inp.push(rec.inputs_pool[rf.input_start + k]); }
-        if !session_request(sess_a, mod_a, vm_a, OP_FRAME, inp, out_a) || !session_request(sess_b, mod_b, vm_b, OP_FRAME, inp, out_b) {
-            write_stderr("error: diverge frame failed\n");
-            return 1;
-        }
-        var err_a: u8[>..] = [];
-        var err_b: u8[>..] = [];
-        if rf.restored { retained_a.started = false; retained_b.started = false; }
-        let layout_a = validate_scene(retained_a,out_a, sess_a.schema, cat, err_a);
-        let layout_b = validate_scene(retained_b,out_b, sess_b.schema, cat, err_b);
-        if layout_a.valid { session_accept(sess_a); }
-        if layout_b.valid { session_accept(sess_b); }
-        let ha = if layout_a.valid { hash_published_frame(out_a,layout_a,retained_a) } else { 0 as u64 };
-        let hb = if layout_b.valid { hash_published_frame(out_b,layout_b,retained_b) } else { 0 as u64 };
-        if !replay_loads(retained_a,sess_a, mod_a, vm_a, rec, i) || !replay_loads(retained_b,sess_b, mod_b, vm_b, rec, i) {
-            write_stderr("error: could not apply recorded loads in both guests\n");
-            return 1;
-        }
-        if layout_a.valid != layout_b.valid || ha != hb {
-            var ah: u8[>..] = []; var bh: u8[>..] = [];
-            append_hex_u64(ah, ha); append_hex_u64(bh, hb);
-            print("DIVERGED at frame ", i, ": a=", ah, " b=", bh);
-            let _ = session_stop(sess_a, mod_a, vm_a);
-            let _ = session_stop(sess_b, mod_b, vm_b);
-            return 1;
-        }
-    }
-    let done_a = session_stop(sess_a, mod_a, vm_a);
-    let done_b = session_stop(sess_b, mod_b, vm_b);
-    if !done_a || !done_b { return 1; }
-    print("IDENTICAL across all ", rec.frames.len, " frames");
-    return 0;
 }
 
 // =========================================================================

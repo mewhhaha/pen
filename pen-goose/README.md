@@ -150,6 +150,16 @@ The game must expose the normal Pen session over one `pen:guest/1` or Squid ABI 
 
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 
+## Comparing saves and replays
+
+```sh
+pen-goose/out/pen diverge demo.penrec --game "$CANDIDATE" --against "$REFERENCE"
+```
+
+Pass two bundle directories to compare the published packet and the resulting snapshot at each frame. Each side uses its own game module, catalog and state adapter. The report stops at the first difference and gives the reference values first. Omit `--against` to check two independent instances of the same bundle. Add `--aot` to run compiled guests.
+
+The default save payload is opaque. Select `{"format":"ink-persist-v1"}` in `assets/saved.json` to enable Ink section reports and optional [declared migrations](../docs/saved-types.md). The guest gets the original state first. When a restore report identifies reset sections with declared conversions, the host converts only those sections and retries once in a fresh guest. Scene loads use the guest’s own scene operation. A missing file or `{"format":"opaque"}` leaves every lane under the guest’s control. The Web export includes an explicit default when necessary.
+
 ## Exporting and shipping a game
 
 Run these commands from the Pen repository. `--project` compiles the checkout through its language plugin. Use `--game` to package an existing bundle directly.

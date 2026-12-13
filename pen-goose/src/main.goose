@@ -7,11 +7,13 @@ import text_util;
 import guest;
 import assets;
 import asset_lint;
+import ink_saved;
 import window_wire;
 import binary;
 import gltf;
 import codegen;
 import commands;
+import diverge;
 import bench;
 import bugreport;
 import plugins;
@@ -45,7 +47,7 @@ fn print_usage() {
     print("    --aot                       Compile guest tests with wtime-aot on Linux");
     print("  test-squid                    Alias for test-guest");
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
-    print("  diverge RECORDING [OPTIONS]   Replay recording and check/bisect determinism");
+    print("  diverge RECORDING [OPTIONS]   Compare each packet and resulting state");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Build the game and dev tools and lint the assets");
@@ -81,7 +83,7 @@ fn print_usage() {
     print("  --shot FILE.png               Capture final frame PNG to FILE.png");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
     print("  --replay FILE.penrec          Replay inputs from a .penrec file");
-    print("  --other FILE.wasm             Compare against another guest Wasm in diverge");
+    print("  --against DIR                 Compare with a reference bundle in diverge");
     print("  --schema FILE                 Schema JSON path for codegen (default protocol/schema.json)");
     print("  --out PATH                    Output file/directory for codegen or gltf");
     print("  --check                       Verify generated output freshness in codegen");
@@ -241,10 +243,10 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
-        if str_eq(cur, "--other") {
-            if i + 1 >= argc { write_stderr("error: missing value for --other\n"); return 2; }
-            opts.other_wasm.clear();
-            arg(i + 1, opts.other_wasm);
+        if cmd[..] == "diverge" && cur[..] == "--against" {
+            if i + 1 >= argc { write_stderr("error: missing value for --against\n"); return 2; }
+            opts.against.clear();
+            arg(i + 1, opts.against);
             i += 2;
             continue;
         }
@@ -413,9 +415,13 @@ fn cli_main() -> i64 {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] }
                   else if pos_args.len > 0 { pos_pool[pos_args[0].start..pos_args[0].start + pos_args[0].len] }
                   else { "." };
-        if opts.checkout && !assets_only && checkout_compiler(dir) {
-            compiler.check_devtools = true;
-            if !run_plugin(dir,"","",false,true) { return 1; }
+        if opts.checkout && !assets_only {
+            if checkout_compiler(dir) {
+                compiler.check_devtools = true;
+                if !run_plugin(dir,"","",false,true) { return 1; }
+            }
+            var adapter = StateAdapter {};
+            if !read_adapter(adapter,str(dir,"/src/assets"),true) { return 1; }
         }
         finish_compilation();
         let w, e = lint_project(dir,opts.gpu);

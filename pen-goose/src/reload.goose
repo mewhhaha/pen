@@ -7,6 +7,8 @@ import os;
 import protocol;
 import packets;
 import guest;
+import ink_saved;
+import saves;
 import session_state;
 import wasm_dec;
 import wasm_vm;
@@ -24,6 +26,7 @@ struct LiveGame {
     bytes: u8[>..]&,
     cat: Catalog&,
     scene: RetainedScene&,
+    adapter: StateAdapter&,
 }
 
 struct Development {
@@ -68,9 +71,6 @@ fn reload_state(game: LiveGame&, op: i64, data: const f32[:], result: f32[>..]&,
         err.append(game.sess.err);
         return false;
     }
-    if result.len > MAX_STATE_FLOATS || !all_f32_finite(result) {
-        err.append("invalid state returned by guest"); return false;
-    }
     session_accept(game.sess);
     return true;
 }
@@ -92,9 +92,13 @@ fn prepare_reload(active: LiveGame&, spare: LiveGame&, root_dir: const u8[:], wi
     }
     var empty: f32[>..] = [];
     var state: f32[>..] = [];
-    var response: f32[>..] = [];
-    if !reload_state(active,OP_SNAPSHOT,empty,state,err) ||
-       !reload_state(spare,OP_RESTORE,state,response,err) { return false; }
+    if !read_adapter(spare.adapter,str(root_dir,"/src/assets"),false) {
+        err.append("invalid saved.json"); return false;
+    }
+    if !reload_state(active,OP_SNAPSHOT,empty,state,err) { return false; }
+    if !restore_fresh(spare.adapter,spare.sess,spare.code,spare.vm,state) {
+        err.append(spare.sess.err); return false;
+    }
 
     // One zero-time validation frame, with no synthetic session or input
     // events. A successful frame becomes the candidate's published scene.

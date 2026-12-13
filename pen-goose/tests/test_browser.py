@@ -1,10 +1,12 @@
 """WebGL presentation, live keyboard input and Web Audio in exported games."""
+import json
 import math
 import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 import wave
 
@@ -19,6 +21,9 @@ def compare(tmp, game, mode, script):
     expected = tmp / f"{mode}.png"
     gpu = ["--gpu"] if mode == "webgpu" else []
     subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
+    with tarfile.open(site / "game.tar") as archive:
+        saved = archive.extractfile("game/assets/saved.json")
+        assert saved and json.load(saved) == {"format": "ink-persist-v1" if mode == "audio" else "opaque"}
     env = dict(os.environ, PEN_LOCALE="pt-BR") if mode == "locale" else None
     subprocess.run([PEN_GOOSE, "run", game, *gpu, "--data", tmp / "data", "--script", script,
                     "--shot", expected], check=True, env=env)
@@ -42,7 +47,10 @@ if __name__ == "__main__":
             samples = [int(5000 * math.sin(i * 2 * math.pi * 440 / 22050)) for i in range(2205)]
             stream.writeframes(struct.pack("<2205h", *samples))
         make_guest(game, [], preferences=(0.5,), sounds=[(0, 0, 0.5, 0, 1, 24000, 0)])
+        saved = assets / "saved.json"
+        saved.write_text('{"format":"ink-persist-v1"}')
         compare(tmp, game, "audio", "wait=1")
+        saved.unlink()
 
         make_frames(game, *bus_frames())
         compare(tmp, game, "mix", "wait=3")

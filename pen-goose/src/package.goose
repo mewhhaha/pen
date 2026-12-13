@@ -8,6 +8,7 @@ import game_identity;
 import staging;
 import plugins;
 import asset_graph;
+import ink_saved;
 import scene_assets;
 import mesh_pack;
 import locale;
@@ -178,6 +179,8 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
     if !resolve_game_paths(dir,wasm,assets_dir,scene,err,checkout) { return package_error(err); }
     var catalog = Catalog {};
     if !read_catalog_file(str(assets_dir,"/catalog.json"),catalog,err) { return package_error(err); }
+    var adapter = StateAdapter {};
+    if !read_adapter(adapter,assets_dir,false) { return false; }
     var exe: u8[>..] = [];
     arg(0,exe);
     if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
@@ -236,6 +239,8 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
         write_stderr(str("build: skipping prefetch hints for this bundle (",err,")\n"));
     }
     if !package_assets(out,assets_dir,wasm) { return false; }
+    if web && !file_exists(str(assets_dir,"/saved.json")) &&
+       !package_member(out,"game/assets/saved.json","{\"format\":\"opaque\"}\n",420) { return false; }
     if scanned && !package_member(out,"game/assets/scenes.json",hints,420) { return false; }
     if out.folder.len > 0 { return true; }
     out.bytes.resize(out.bytes.len+1024,0);

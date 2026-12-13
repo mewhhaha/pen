@@ -4,6 +4,8 @@ import binary;
 import os;
 import assets;
 import guest;
+import ink_saved;
+import ink_restore;
 import protocol;
 import retained_scene;
 import wasm_dec;
@@ -90,20 +92,53 @@ fn write_kept(path: const u8[:], schema: i64, state: const f32[:]) -> bool {
     return write_file_atomic(path, out) && keep_backup(path, out);
 }
 
-fn restore_game(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, state: const f32[:]) -> bool {
+fn restart_program(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     let schema = sess.schema;
-    if !session_stop(sess, m, vm) { return false; }
-    if !session_open(sess, m, vm) || sess.schema != schema { return false; }
-    var response: f32[>..] = [];
-    if !session_request(sess, m, vm, OP_RESTORE, state, response) { return false; }
+    if !session_stop(sess,m,vm) || !session_open(sess,m,vm) { return false; }
+    if sess.schema != schema { sess.err.append("state schema changed on restart"); return false; }
+    return true;
+}
+
+// The caller starts with a fresh instance. Give the guest first refusal,
+// then retry at most once if it reported a reset we can migrate.
+fn restore_fresh(adapter: const StateAdapter&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&,
+                 state: const f32[:]) -> bool {
+    if !adapter.valid { sess.err.append("invalid saved.json"); return false; }
+    var answer: f32[>..] = [];
+    if !session_request(sess,m,vm,OP_RESTORE,state,answer) { return false; }
     session_accept(sess);
+    var before: SectionResult[>..] = [];
+    if !read_outcomes(adapter,answer,before) { return true; }
+    var converted: f32[>..] = [];
+    var keys: i64[>..] = [];
+    if !migrate_resets(adapter,state,before,converted,keys,sess.err) { return false; }
+    var after: SectionResult[>..] = [];
+    if keys.len == 0 { describe_restore(before,after,keys); return true; }
+    if !restart_program(sess,m,vm) || !session_request(sess,m,vm,OP_RESTORE,converted,answer) { return false; }
+    session_accept(sess);
+    if read_outcomes(adapter,answer,after) { describe_restore(after,before,keys); }
+    return true;
+}
+
+fn restore_game(adapter: const StateAdapter&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&,
+                state: const f32[:]) -> bool {
+    return adapter.valid && restart_program(sess,m,vm) && restore_fresh(adapter,sess,m,vm,state);
+}
+
+fn load_scene_state(adapter: const StateAdapter&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&,
+                    state: const f32[:]) -> bool {
+    if !adapter.valid { sess.err.append("invalid saved.json"); return false; }
+    var answer: f32[>..] = [];
+    if !session_request(sess,m,vm,OP_LOAD_SCENE,state,answer) { return false; }
+    session_accept(sess);
+    describe_scene(adapter,answer);
     return true;
 }
 
 // Apply accepted live requests in Pen order. Embed each successful load
 // in the recording so replay can proceed without accessing player files.
 fn player_requests(
-    retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, history: RecordingData&,
+    adapter: const StateAdapter&, retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, history: RecordingData&,
     lay: const PacketLayout&, quicksave: const u8[:], edited: const u8[:], bundled: const u8[:],
 ) -> bool, bool {
     var loaded = false;
@@ -130,14 +165,12 @@ fn player_requests(
         let path = if scene && !file_exists(dest) { bundled } else { dest };
         if !read_saved(path, sess.schema, state) { continue; }
         if scene {
-            var response: f32[>..] = [];
-            if !session_request(sess, m, vm, OP_LOAD_SCENE, state, response) {
+            if !load_scene_state(adapter,sess,m,vm,state) {
                 write_stderr("error: scene load failed\n"); return false, loaded;
             }
-            session_accept(sess);
             rec_push_load(history, state, 1);
         } else {
-            if !restore_game(sess, m, vm, state) {
+            if !restore_game(adapter,sess,m,vm,state) {
                 write_stderr("error: quicksave load failed\n"); return false, loaded;
             }
             retained.started = false;

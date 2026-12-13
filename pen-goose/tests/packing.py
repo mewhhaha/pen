@@ -29,7 +29,7 @@ def check_packing(tmp, run, pen):
     (assets / "catalog.json").write_text(json.dumps(catalog))
     (assets / "draft.mesh.json").write_text("unfinished geometry")
     (assets / "draft.png").write_bytes(b"unused")
-    (assets / "saved.json").write_text("{}")
+    (assets / "saved.json").write_text('{"format":"opaque"}')
     (assets / "captions.json").write_text("{}")
     (assets / "sketch.bin").write_bytes(b"custom file")
     (assets / "parts").mkdir()

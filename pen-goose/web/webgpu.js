@@ -69,6 +69,7 @@ export function webGPU(memory) {
     wgpu_blend: (...rgba) => pass.setBlendConstant(rgba),
     wgpu_stencil: ref => pass.setStencilReference(ref),
     wgpu_dispatch: (x, y, z) => pass.dispatchWorkgroups(x, y, z),
+    wgpu_submit: () => device.queue.submit([encoder.finish()]),
     wgpu_read: new WebAssembly.Suspending(async (id, w, h, p, n) => {
       const stride = Math.ceil(w / 64) * 256, size = h * stride;
       if (Number(n) !== w * h * 4 || stack.length) throw Error('Invalid WebGPU frame');

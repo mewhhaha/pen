@@ -683,6 +683,8 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
             size.width = next_word(r);
             size.height = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
+        } else if op == G_SUBMIT {
+            return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);
         } else if op == G_READ {
             if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels) { return false; }
             return r.pos == input.len && d.error == 0;
@@ -760,6 +762,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if output.len == 0 { send_word(1); return true; }
     send_word(output.len as u32);
     write_stdout(output);
     flush_stdout();

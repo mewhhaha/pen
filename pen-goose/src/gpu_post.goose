@@ -8,6 +8,7 @@ import gpu_bloom;
 import gpu_effects;
 
 struct GpuPost {
+    meter: Metering = Metering {},
     bloom: GpuBloom = GpuBloom {},
     effects: GpuEffects = GpuEffects {},
     layout: u32 = 0,
@@ -146,8 +147,7 @@ fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
         g_floats(g,[0.0]);
     }
     g_floats(g,[0.0,0.0,0.0,grade_active(p),p[HDR_GRADE_VIGNETTE],p[HDR_GRADE_VIGNETTE_RADIUS],p[HDR_GRADE_TONEMAP],1.0]);
-    g_words(g,[G_UPLOAD,post.exposure,0,16]);
-    g_floats(g,[p[HDR_EXPOSURE_COMPENSATION],0.0,0.0,0.0]);
+    meter_picture(g,post.meter,source,post.exposure,p);
     if share > 0.0 { bloom_pass(g,post.bloom); }
     var group = post.group;
     if p[HDR_QUALITY_FXAA] > 0.0 {
@@ -177,4 +177,60 @@ fn post_filtered(g: GpuFrame&, post: GpuPost&, p: const f32[:]) {
     g_words(g,[G_COPY,g.target,post.filtered_source,g.width,g.height,
                G_BEGIN,1,g.target,0,2,0,0,0,0,0,G_SET_PIPELINE,post.pipeline,
                G_SET_GROUP,0,post.filtered_group,0,G_SET_GROUP,1,post.tables,0,G_DRAW,3,1,0,0,G_END]);
+}
+
+// Exposure is shared by bloom and presentation. Meter the resolved scene
+// on the device and carry the previous stops across pictures, never on a
+// CPU readback path.
+struct Metering {
+    histogram: u32 = 0,
+    parameters: u32 = 0,
+    rates: u32 = 0,
+    bins: u32 = 0,
+    adapt: u32 = 0,
+    counting: u32 = 0,
+    adapting: u32 = 0,
+    reset: bool = false,
+}
+
+fn init_meter(g: GpuFrame&, m: Metering&, image: u32, state: u32) {
+    var code: u8[>..] = [];
+    display_shader(embed_file("../../crates/pen-render/src/shaders/meter.wgsl"),1,code);
+    let measure = g_shader(g,code);
+    let adapt = g_shader(g,embed_file("../../crates/pen-render/src/shaders/adapt.wgsl"));
+    m.histogram = g_buffer(g,256*4,G_BUF_STORAGE);
+    m.parameters = g_buffer(g,16,G_BUF_UNIFORM);
+    m.rates = g_buffer(g,48,G_BUF_UNIFORM);
+    let l = g_id(g);
+    let a = g_id(g);
+    g_words(g,[G_LAYOUT,l,3,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_IMAGE,G_D2,0,2,G_CS,G_BIND_MUTABLE,0,0,
+               G_LAYOUT,a,3,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_STORAGE,0,0,2,G_CS,G_BIND_MUTABLE,0,0]);
+    m.bins = g_compute(g,measure,"bins",[l]);
+    m.adapt = g_compute(g,adapt,"exposure_step",[a]);
+    m.counting = g_bind_group(g,l,[m.parameters,image,m.histogram]);
+    m.adapting = g_bind_group(g,a,[m.rates,m.histogram,state]);
+}
+
+fn meter_picture(g: GpuFrame&, m: Metering&, image: u32, state: u32, p: const f32[:]) {
+    let stops = p[HDR_EXPOSURE_COMPENSATION];
+    if p[HDR_EXPOSURE_AUTO] == 0.0 {
+        g_words(g,[G_UPLOAD,state,0,16]);
+        g_floats(g,[stops,0.0,1.0,stops]);
+        return;
+    }
+    if m.bins == 0 { init_meter(g,m,image,state); }
+    let low = p[HDR_EXPOSURE_RANGE_LOW];
+    let high = p[HDR_EXPOSURE_RANGE_HIGH];
+    let cut: f32 = if m.reset || p[HDR_EXPOSURE_CUT] > 0.0 { 1.0 } else { 0.0 };
+    m.reset = false;
+    g_words(g,[G_UPLOAD,m.parameters,0,16]);
+    g_floats(g,[low,256.0/(high-low),p[HDR_EXPOSURE_CENTRE],0.0]);
+    g_words(g,[G_UPLOAD,m.rates,0,48]);
+    g_floats(g,[low,high,p[HDR_EXPOSURE_LOW],p[HDR_EXPOSURE_HIGH],
+                stops,p[HDR_EXPOSURE_MIN],p[HDR_EXPOSURE_MAX],p[HDR_EXPOSURE_TARGET],
+                p[HDR_EXPOSURE_BRIGHTEN],p[HDR_EXPOSURE_DARKEN],p[HDR_EXPOSURE_DT],cut]);
+    let empty: u32[256] = [0;256];
+    g_upload(g,m.histogram,0,bytes_of(empty[..]));
+    g_words(g,[G_DISPATCH,m.bins,1,m.counting,(g.width+15)/16,(g.height+15)/16,1,
+               G_DISPATCH,m.adapt,1,m.adapting,1,1,1]);
 }

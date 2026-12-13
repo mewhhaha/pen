@@ -6,9 +6,13 @@ import scene_data;
 import gpu;
 import gpu_wire;
 import gpu_volume;
+import gpu_sky;
 import protocol;
 
 struct OpaqueScene {
+    sky: PhysicalSky = PhysicalSky {},
+    samples: u32 = 1,
+    volume_image: u32 = 0,
     scene_group: u32 = 0,
     volume: GpuVolume = GpuVolume {},
     depth_view: u32 = 0,
@@ -60,7 +64,7 @@ fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
 }
 
 fn atmosphere_enabled(p: const f32[:]) -> bool {
-    return p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
+    return p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 || p[HDR_QUALITY_OCCLUSION] > 0.0 || p[HDR_QUALITY_SKY] > 0.0 ||
            p[HDR_FOG_DENSITY] > 0.0 || p[HDR_CLOUDS_COVER] > 0.0 || fog_level(p) != 0;
 }
 
@@ -72,6 +76,8 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     let layout = g_id(g);
     let ms: u32 = if samples > 1 { 1 } else { 0 };
     g_words(g,[G_LAYOUT,layout,1,0,G_FS,G_BIND_DEPTH,G_D2,ms]);
+    o.samples = samples;
+    o.volume_image = volume;
     o.depth_view = g_id(g);
     g_words(g,[G_VIEW,o.depth_view,depth,G_DEPTH24,G_D2,3,0,1,0,1]);
     o.depth_pipeline = g_screen_pipeline(g,fs,layout,G_R32F,1,G_REPLACE);
@@ -139,6 +145,7 @@ fn atmosphere_uniform(data: f32[:], p: const f32[:], width: u32, height: u32) {
     data[19] = p[HDR_QUALITY_SKY];
     for i in 4 { copy_lanes(data,20+4*i,p[HDR_SKY_ZENITH+i*3..HDR_SKY_ZENITH+i*3+3]); }
     data[23] = p[HDR_SKY_NIGHT];
+    if p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 { physical_observer(data,p); }
     copy_lanes(data,36,p[HDR_LIGHT_COLOR..HDR_LIGHT_COLOR+3]);
     copy_lanes(data,40,p[HDR_CLEAR..HDR_CLEAR+3]);
     data[43] = 1.0;
@@ -186,12 +193,25 @@ fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const Pac
         if o.volume.inject == 0 { volume_init(g,o.volume,scene_layout,light_layout); }
         if level != o.volume.level {
             volume_grid(g,o.volume,level,o.fog,o.atmosphere);
-            g_bind(g,o.atmosphere_group,o.atmosphere_layout,[
-                o.atmosphere,source,o.depth_view,o.ao,g.linear,o.fog,o.volume.integrated,blank,blank,blank]);
+            o.volume_image = o.volume.integrated;
             rebound = true;
         }
         volume_uniform(g,o.volume,fog,a,p,lay);
     } else { o.volume.remembered = false; }
+    if a[19] >= 2.0 {
+        if sky_tables(g,o.sky,a,blank) { rebound = true; }
+        if a[19] == 3.0 {
+            if o.sky.clouds == 0 { cloud_init(g,o.sky,o.depth_view,o.samples); rebound = true; }
+            cloud_parameters(g,o.sky,a);
+        }
+    }
+    if rebound {
+        let view = if o.sky.lut[2] == 0 { blank } else { o.sky.lut[2] };
+        let clouds = if o.sky.clouds == 0 { blank } else { o.sky.clouds };
+        let trans = if o.sky.lut[0] == 0 { blank } else { o.sky.lut[0] };
+        g_bind(g,o.atmosphere_group,o.atmosphere_layout,[
+            o.atmosphere,source,o.depth_view,o.ao,g.linear,o.fog,o.volume_image,view,clouds,trans]);
+    }
     g_upload(g,o.atmosphere,0,bytes_of(a[..]));
     g_upload(g,o.fog,0,bytes_of(fog[..]));
     return rebound;
@@ -213,6 +233,7 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
 fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, resolve: u32,
                   translucent: bool, p: const f32[:]) {
     if atmosphere_enabled(p) {
+        if p[HDR_QUALITY_PHYSICAL_SKY] > 0.0 && p[HDR_CLOUDS_COVER] > 0.001 { cloud_march(g,o.sky); }
         if p[HDR_QUALITY_OCCLUSION] > 0.0 { opaque_occlusion(g,o,p); }
         g_fullscreen(g,o.colors[0],o.atmosphere_pipeline,o.atmosphere_group);
         if !translucent {

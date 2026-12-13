@@ -282,25 +282,6 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var empty_f32: f32[>..] = [];
     var initial: f32[>..] = [];
     var response: f32[>..] = [];
-    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, active.sess.schema, initial);
-    if opts.replay_file.len == 0 {
-        let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
-                    else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
-        if !ready {
-            write_stderr("error: could not initialize game: "); write_stderr(active.sess.err); write_stderr("\n");
-            return 1;
-        }
-        if !resumed { session_accept(active.sess); }
-        if !resumed && active.sess.has_scenes {
-            let path = if file_exists(edited) { edited[..] } else { scene_path[..] };
-            if read_saved(path, active.sess.schema, initial) {
-                if !load_scene_state(active.adapter,active.sess,active.code,active.vm,initial) {
-                    write_stderr("error: startup scene refused\n"); return 1;
-                }
-            }
-        }
-    }
-
     // Optional replay mode
     var replay_mode = false;
     var history = RecordingData {};
@@ -316,10 +297,6 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
         if history.schema != active.sess.schema {
             write_stderr("error: recording schema mismatch\n");
-            return 1;
-        }
-        if !restore_fresh(active.adapter,active.sess,active.code,active.vm,history.start_state) {
-            write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
         replay_mode = true;
@@ -349,17 +326,40 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
     replacement.assets.append(assets_dir);
     if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
+    var fb = Framebuffer {};
+    var graphics = GpuFrame {};
+    var need_render = !opts.headless || driven || opts.shots_dir.len > 0 || opts.shot_file.len > 0;
+    for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
         gpu_scene.fields.resize(active.cat.materials.len,FieldImage {});
-        // The initial snapshot follows an accepted validation frame. Its
-        // simulation has already run, but it advanced the display clock.
-        if replay_mode { gpu_scene.post.effects.frame = 1; }
     }
+    // A replay starts at the snapshot *after* validation. Recover the
+    // opening display history in an independent invocation when drawing.
+    let start_display = !replay_mode || (opts.gpu && need_render);
+    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, active.sess.schema, initial);
+    if start_display {
+        let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
+                    else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
+        if !ready {
+            write_stderr("error: could not initialize game: "); write_stderr(active.sess.err); write_stderr("\n");
+            return 1;
+        }
+        if !resumed { session_accept(active.sess); }
+        if !resumed && active.sess.has_scenes {
+            let path = if !replay_mode && file_exists(edited) { edited[..] } else { scene_path[..] };
+            if read_saved(path, active.sess.schema, initial) {
+                if !load_scene_state(active.adapter,active.sess,active.code,active.vm,initial) {
+                    write_stderr("error: startup scene refused\n"); return 1;
+                }
+            }
+        }
+    }
+
     var front: f32[>..] = [];
     var last_lay = empty_layout();
     var startup_loading = false;
-    if !replay_mode {
+    if start_display {
         // GameRuntime::new validates a zero-time startup frame before
         // capturing the first moment. It never enters the input recording.
         var starting: EventRecord[>..] = [];
@@ -378,8 +378,33 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
         session_accept(active.sess);
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
+        // A newly opened game starts with catalog geometry pending. The
+        // engine's own sky, terrain and water already contribute light.
+        // Preserve that meter reading even when adaptation dt stays zero.
+        if opts.gpu && need_render && output[HDR_EXPOSURE_AUTO] != 0.0 {
+            graphics.loading_assets = true;
+            graphics.history_only = true;
+            if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
+                        graphics,gpu_scene,asset_store,active.scene) { return 1; }
+            graphics.history_only = false;
+            graphics.loading_assets = false;
+        }
         if driven { front.append(output); last_lay = first; }
         startup_loading = output[HDR_LOADING] != 0.0;
+    }
+    if replay_mode {
+        if start_display {
+            retained_clear(active.scene);
+            if !restart_program(active.sess,active.code,active.vm) {
+                write_stderr("error: could not reopen recording guest\n");
+                return 1;
+            }
+        }
+        if !restore_fresh(active.adapter,active.sess,active.code,active.vm,history.start_state) {
+            write_stderr("error: failed to restore recording start state\n");
+            return 1;
+        }
+    } else {
         history.schema = active.sess.schema;
         if !checkpoint_scene(active,edits) { write_stderr("error: could not read initial scene\n"); return 1; }
         write_edits(edits,history.scene_header);
@@ -391,10 +416,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         timeline_push_moment(tl,edits,0, history.start_state,1,0.0);
     }
 
-    var fb = Framebuffer {};
-    var graphics = GpuFrame {};
-    let need_render = !opts.headless || opts.shots_dir.len > 0 || opts.shot_file.len > 0;
-    if need_render {
+    if need_render && !driven {
         fb_init(fb, opts.width, opts.height);
         if opts.shots_dir.len > 0 {
             let _ = make_dir(opts.shots_dir);
@@ -415,6 +437,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var render_pkt: f32[>..]& = back;
     var last_pkt: f32[>..]& = front;
     var pictured = false;
+    var pending_meter = false;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
@@ -445,6 +468,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     last_lay = layout;
                     startup_loading = last_pkt[HDR_LOADING] != 0.0;
                     services_forget(svcs);
+                    gpu_scene.post.meter.reset = true;
                     kernel_fence(kh);
                     kernel_init(kh,active.code);
                     reloaded = true;
@@ -487,6 +511,16 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             if exit_requested || next != DRIVE_TICK { break; }
         }
+        // Meter a skipped headless frame only when another tick follows.
+        // A shot of the final packet will already do this when it is drawn.
+        if pending_meter && !pictured && last_lay.valid {
+            prepare_frame_assets(assets_dir,active.cat,asset_store,last_pkt,last_lay,active.scene,true);
+            graphics.history_only = true;
+            if !Display(WINDOW_GPU,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                        graphics,gpu_scene,asset_store,active.scene) { return 1; }
+            graphics.history_only = false;
+        }
+        pending_meter = false;
         if !opts.headless {
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
@@ -500,7 +534,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
-            if rf.restored { active.scene.started = false; }
+            if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; }
             input_pkt.clear();
             for i in rf.input_len {
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
@@ -525,6 +559,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     return 1;
                 }
                 services_forget(svcs);
+                gpu_scene.post.meter.reset = true;
                 kernel_fence(kh);
                 retained_clear(active.scene);
                 if opts.gpu {
@@ -542,7 +577,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
-                    if rf.restored { active.scene.started = false; }
+                    if rf.restored { active.scene.started = false; gpu_scene.post.meter.reset = true; }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
                     if !session_request(active.sess, active.code, active.vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
@@ -622,6 +657,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
                     pictured = false;
                     services_forget(svcs);
+                    gpu_scene.post.meter.reset = true;
                     kernel_fence(kh);
                     reset_time = true;
                 }
@@ -666,7 +702,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             let lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
             if lay.valid {
                 session_accept(active.sess);
-                if opts.gpu { mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]); }
+                if opts.gpu {
+                    mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
+                    pending_meter = need_render && render_pkt[HDR_EXPOSURE_AUTO] != 0.0 &&
+                        (render_pkt[HDR_EXPOSURE_DT] > 0.0 || render_pkt[HDR_EXPOSURE_CUT] > 0.0 ||
+                         gpu_scene.post.meter.reset || gpu_scene.post.exposure == 0);
+                }
                 if !replay_mode {
                     services_answer_frame(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
@@ -719,6 +760,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             reset_time = replacement.changed;
             if replacement.changed {
                 services_forget(svcs);
+                gpu_scene.post.meter.reset = true;
                 kernel_fence(kh);
                 last_pkt.clear();
                 last_pkt.append(replacement.packet);

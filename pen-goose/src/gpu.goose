@@ -27,6 +27,8 @@ struct GpuProgram {
 }
 
 root struct GpuFrame {
+    history_only: bool = false,
+    loading_assets: bool = false,
     bytes: u8[>..] = [],
     next_id: u32 = 1,
     texture_families: u32 = 0,
@@ -343,7 +345,7 @@ fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
     flush_stdout();
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }
-    if g.trial { return binary::u32le(header,0) == 1; }
+    if g.trial || g.history_only { return binary::u32le(header,0) == 1; }
     if binary::u32le(header,0) as i64 != width*height*4 { return false; }
     return read_exact(pixels,width*height*4);
 }

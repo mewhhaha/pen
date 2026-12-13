@@ -5,7 +5,7 @@ import struct
 import subprocess
 import tempfile
 
-from mesh import check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers
+from mesh import check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -79,3 +79,4 @@ if __name__ == "__main__":
         check_transmission(tmp, draw_scene)
         check_post(tmp, draw_scene)
         check_lighting_layers(tmp, draw_scene)
+        check_outdoors(tmp, draw_scene)

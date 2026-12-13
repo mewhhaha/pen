@@ -32,6 +32,7 @@ extern fn w_pipeline(id: u32) = "wgpu_pipeline";
 extern fn w_compute(id: u32) = "wgpu_compute";
 extern fn w_view(id: u32, parent: u32) = "wgpu_view";
 extern fn w_drop(id: u32) = "wgpu_drop";
+extern fn w_submit() = "wgpu_submit";
 extern fn w_encoder() = "wgpu_encoder";
 extern fn w_write(id: u32, offset: u32, bytes: const u8[:]) = "wgpu_write";
 extern fn w_texels(id: u32, mip: u32, x: u32, y: u32, z: u32, w: u32, h: u32, stride: u32, bytes: const u8[:]) = "wgpu_texels";
@@ -468,6 +469,10 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -
             w_viewport(next_float(r),next_float(r),next_float(r),next_float(r));
         } else if op == G_SCISSOR {
             w_scissor(next_word(r),next_word(r),next_word(r),next_word(r));
+        } else if op == G_SUBMIT {
+            if !finish || r.pos != bytes.len { return false; }
+            w_submit();
+            return true;
         } else if op == G_READ {
             let id = next_word(r);
             let width = next_word(r);

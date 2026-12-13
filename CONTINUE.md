@@ -814,12 +814,23 @@ passed 64 checks. The browser, Xvfb players and both guest modes passed
 the packet and replay checks. On isolated copies of the updated example
 sources, Bounce matched Rust's three images and offline review page.
 Citadel and Showcase matched the opening input recordings and six
-failure statuses against existing goldens. Their rendered pixels still
-differ substantially. Fixed-packet probes identify automatic exposure
-and physical sky as the first large contributors.
+failure statuses against existing goldens. The game hashes for
+these scenarios are below.
 
 ```text
 70b5c04cad53ea27faa609e2583769e304ee844cd080fdfb2b88cdef6e0ed613  Bounce
 6490b8d1f5793a750464debff788b0ae2cdf06d9fa5a7f87d429c3cbffcae102  Citadel
 f0b3b9ee8f683c707f1d8afe39f8e62b3c627d00e7771e38136d264d7a43b986  Showcase
 ```
+
+
+On those three games, CLI
+`403f025776691177636d4309ab2b5bba135df4d65798d9d707ac201b6a185871`
+matched all nine Goose shots between the interpreter and AOT. Metering,
+sky, terrain, water and foliage lowered mean RGB error on the opening
+Citadel and Showcase shots to 4.04 and 7.21 out of 255 against fresh Rust
+images. CLI
+`7cc3700fc85f063eb8d7e1601ab77c66dae73179b97c8b253b54ef3a16851e5c`
+also restores the initial exposure on playback. Both opening shots now
+match live Goose pixels exactly from the recorded inputs. The largest
+remaining outliers include ground decals.

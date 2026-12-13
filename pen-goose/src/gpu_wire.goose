@@ -40,6 +40,7 @@ const G_DISPATCH: u32 = 24;
 const G_READ: u32 = 25;
 const G_STENCIL_REFERENCE: u32 = 26;
 const G_BLEND_COLOR: u32 = 27;
+const G_SUBMIT: u32 = 28;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;

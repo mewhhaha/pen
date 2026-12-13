@@ -407,6 +407,22 @@ fn valid_draw_target(p: const f32[:], insets: i64, inset_at: i64, draw_at: i64) 
     return valid;
 }
 
+fn valid_exposure(p: const f32[:]) -> bool {
+    if abs(p[HDR_EXPOSURE_COMPENSATION]) > 16.0 { return false; }
+    if p[HDR_EXPOSURE_AUTO] == 0.0 { return true; }
+    let low = p[HDR_EXPOSURE_RANGE_LOW];
+    let high = p[HDR_EXPOSURE_RANGE_HIGH];
+    return p[HDR_EXPOSURE_MIN] >= -16.0 && p[HDR_EXPOSURE_MAX] <= 16.0 &&
+           p[HDR_EXPOSURE_MIN] <= p[HDR_EXPOSURE_MAX] &&
+           p[HDR_EXPOSURE_LOW] >= 0.0 && p[HDR_EXPOSURE_LOW] < p[HDR_EXPOSURE_HIGH] &&
+           p[HDR_EXPOSURE_HIGH] <= 1.0 && p[HDR_EXPOSURE_CENTRE] >= 0.0 && p[HDR_EXPOSURE_CENTRE] <= 1.0 &&
+           low >= -64.0 && high <= 64.0 && low < high && high-low <= 32.0 &&
+           p[HDR_EXPOSURE_BRIGHTEN] >= 0.0 && p[HDR_EXPOSURE_BRIGHTEN] <= 1000.0 &&
+           p[HDR_EXPOSURE_DARKEN] >= 0.0 && p[HDR_EXPOSURE_DARKEN] <= 1000.0 &&
+           p[HDR_EXPOSURE_TARGET] > 0.0 && p[HDR_EXPOSURE_TARGET] <= 10000.0 &&
+           p[HDR_EXPOSURE_DT] >= 0.0 && p[HDR_EXPOSURE_DT] <= 1000000.0;
+}
+
 fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, end: i64) -> bool {
     var total: i64 = 1;
     for i in 3 { total *= p[HDR_PROBE_VOLUME_NX+i] as! i64; }
@@ -625,6 +641,7 @@ fn validate_render_packet(
     if !valid_ui_section(packet,ui_start,services_start,ui_count,cat) {
         err_out.append("game returned invalid interface nodes"); return lay;
     }
+    if !valid_exposure(packet) { err_out.append("game returned invalid exposure settings"); return lay; }
     if !valid_environment(packet,probes_start,refl_probes_start,fog_vol_start,listener_start) {
         err_out.append("game returned invalid sky, probes or fog");
         return lay;

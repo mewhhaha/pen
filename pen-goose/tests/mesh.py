@@ -1,5 +1,6 @@
 """Small independent mesh, material and field inputs for the GPU player."""
 import json
+import math
 from pathlib import Path
 import subprocess
 
@@ -65,9 +66,17 @@ def frame(second):
     return [*header, *draw, *filters, *patch, 0, 0, 0, *bone, 16, 0, 0, 0, *style]
 
 
-def make_frames(game, first, second, third=None):
-    # The validation frame is empty. The next two calls each send a
+def make_frames(game, first, second, third=None, *, startup=None, save_clock=False):
+    # The validation frame defaults to empty. The next two calls each send a
     # different packet. The host can skip rendering the first real frame.
+    startup = [4670534, 1] + [0] * 264 if startup is None else startup
+    clock = """
+          (if (f32.eq (local.get $op) (f32.const 3)) (then
+            (i32.store (i32.const 32) (i32.const 2))
+            (f32.store (i32.const 40) (f32.convert_i32_u (local.get $frames)))))
+          (if (f32.eq (local.get $op) (f32.const 4)) (then
+            (local.set $frames (i32.trunc_f32_u (f32.load (i32.const 32780))))))
+    """ if save_clock else ""
     third_data = ""
     if third is not None:
         third_data = f'(data (i32.const 24576) "{packet([2, *third])}")'
@@ -78,7 +87,7 @@ def make_frames(game, first, second, third=None):
       (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
       (data (i32.const 64) "{packet([2, *first])}")
       (data (i32.const 8192) "{packet([2, *second])}")
-      (data (i32.const 16384) "{packet([2, 4670534, 1] + [0] * 264)}")
+      (data (i32.const 16384) "{packet([2, *startup])}")
       {third_data}
       (func (export "pen:main")
         (local $reply i32) (local $op f32) (local $frames i32)
@@ -89,6 +98,7 @@ def make_frames(game, first, second, third=None):
           (i32.store (i32.const 32) (i32.const 1))
           (f32.store (i32.const 36) (local.get $op))
           (local.set $reply (i32.const 32))
+          {clock}
           (if (f32.eq (local.get $op) (f32.const 2)) (then
             (local.set $reply (select (i32.const 8192) (i32.const 64)
               (i32.gt_u (local.get $frames) (i32.const 1))))
@@ -326,6 +336,54 @@ def check_post(tmp, run):
         assert shot_pixels(game / "live.png") == shot_pixels(game / "playback.png"), script
     print("[PASS] per-surface color shifts, FXAA, bloom, sharpening, grain, flare, outlines and replay")
 
+    # A trimmed histogram meters only the colored half of the frame.
+    # An uncut frame with dt = 0 keeps the previous exposure, a cut jumps
+    # to the new target. Repeat the same sequence with a nonzero delta.
+    header[68], header[152] = 0, 0
+    header[181:195] = [1, 0, -6, 6, 3, 1, 0.6, 0.9, 0, -10, 6, 0.18, 0, 0]
+    first = [*header, *draw]
+    second = first.copy()
+    second[192] = 0.045
+    third = second.copy()
+    third[194] = 1
+
+    def grey_at(stops):
+        light = ((0.5 + 0.055) / 1.055)**2.4 * 2**stops
+        return round(255 * (1.055 * light**(1 / 2.4) - 0.055))
+
+    lum = sum(w * ((v + 0.055) / 1.055)**2.4
+              for w, v in zip((0.2126, 0.7152, 0.0722), (0.75, 0.5, 0.25)))
+    start = math.log2(0.18) - (math.floor(math.log2(lum)*16) + 0.5)/16
+    for dt in (0, 0.5):
+        second[193] = dt
+        make_frames(game, first, second, third)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        values = [shot_pixels(game / f"{name}.png")[i+1] for name in "abc"]
+        expected = [grey_at(start), grey_at(start - 2*(1 - math.exp(-dt))), grey_at(start - 2)]
+        assert all(abs(v-e) <= 2 for v, e in zip(values, expected)), (dt, values, expected)
+    # Skipping readback for the middle frame must preserve the exposure
+    # state used for the last frame. Invalid percentile pairs are rejected.
+    third[194] = 0
+    make_frames(game, first, second, third)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    run(game, "--script", "shot=begin wait=1 shot=end", "--shots", str(game))
+    assert shot_pixels(game / "end.png") == shot_pixels(game / "c.png")
+    # The validation frame is not recorded. Its bright sky should affect
+    # a subsequent zero-delta frame equally live and on replay.
+    opening = first.copy()
+    opening[52:55] = [1, 1, 1]
+    make_frames(game, first, first, startup=opening, save_clock=True)
+    run(game, "--frames", "1", "--record-input", game / "meter.penrec", "--shot", game / "live.png")
+    run(game, "--replay", game / "meter.penrec", "--shot", game / "playback.png")
+    live = shot_pixels(game / "live.png")
+    assert live[i+1] < grey_at(start) - 25
+    assert live == shot_pixels(game / "playback.png")
+    second[187] = 0.91
+    make_frames(game, first, second)
+    result = run(game, "--frames", "2")
+    assert "rejected=1" in result.stdout, result
+    print("[PASS] metered exposure, trimmed luminance, dark adaptation and camera cuts")
+
 
 def check_lighting_layers(tmp, run):
     game = tmp / "layers"
@@ -405,3 +463,57 @@ def check_lighting_layers(tmp, run):
     a, b = render(first, header+solid+fog)
     assert a[0] > 45 and b[2] > 45 and a[2] == b[0] == 0 and a[1] < 125, (a, b)
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
+
+
+def check_outdoors(tmp, run):
+    game = tmp / "landscape"
+    prepare_mesh(game)
+    header = [4670534, 1] + [0] * 264
+    header[20:52] = 2 * IDENTITY
+    header[59:65] = [0.2, -1, 0.1, 1, 0.98, 0.93]
+    header[67] = 1
+    header[198] = header[200] = 1
+    header[205:211] = [1] * 6
+    # Look straight down with the camera one metre above the heightmap.
+    header[20:36] = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -1, 1]
+    header[46] = -1
+
+    def patch(x, h):
+        return [65001, 12, 2, 2, 1, 1, x, -0.5, 1, 5, h, h, h, h]
+
+    water = [65002, 17, 0.3, -0.1, 0, 8, 0, 1, 0.2, 0.04, 0, 0.2, 0.5, 0, 0.1, 0.3, 0.4, 0, 2]
+    first = header + [5260632, 4, 0, 1, 10] + patch(-1, 0.2) + patch(0, 0.9) + water
+    second = header + [5260632, 3] + patch(-1, 0.9) + patch(0, 0.2) + water
+    third = header + [5260632, 2] + patch(-1, 0.2) + patch(0, 0.9)
+    make_frames(game, first, second, third)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+
+    def pixel(image, x, y):
+        at = (320*y + x) * 4
+        return image[at:at+3]
+
+    # The higher patch remains visible above the water, the lower one is submerged.
+    assert pixel(a, 80, 120) != pixel(c, 80, 120)
+    assert pixel(b, 240, 120) != pixel(a, 240, 120)
+    assert pixel(a, 80, 15) == pixel(b, 80, 15) != bytes(3)
+    assert pixel(a, 240, 120) == pixel(c, 240, 120)
+    assert pixel(c, 80, 15) == bytes(3)
+    print("[PASS] terrain patch updates, depth-tested water and multiple extension draws")
+
+    # A clear sky, a cloudy frame and a return to the same clear sky.
+    # Run both versions of the depth shader at the same camera pose.
+    header[20:36] = IDENTITY
+    header[36:52] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1.01, -1, 0, 0, -0.101, 0]
+    header[258] = 1
+    for samples in (1, 4):
+        header[67] = samples
+        cloudy = header.copy()
+        cloudy[153:156] = [0.85, 0.15, 0.05]
+        make_frames(game, header, cloudy, header)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+        assert a == c and a != b, samples
+        assert pixel(a, 160, 10) != pixel(a, 160, 210)
+        assert sum(abs(x-y) > 3 for x, y in zip(a, b)) > 500, samples
+    print("[PASS] physical atmosphere, cloud noise and depth at 1× and 4× MSAA")

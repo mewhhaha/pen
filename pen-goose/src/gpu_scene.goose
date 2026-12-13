@@ -22,6 +22,7 @@ import gpu_atlas;
 import gpu_insets;
 import gpu_depth;
 import gpu_opaque;
+import gpu_outdoors;
 import scene_lights;
 
 struct MeshBuffers {
@@ -85,6 +86,7 @@ root struct GpuScene {
     joints_layout: u32 = 0,
     scene_group: u32 = 0,
     opaque: OpaqueScene = OpaqueScene {},
+    outdoors: OutdoorScene = OutdoorScene {},
     translucent: bool = false,
     overlays: bool = false,
     empty_lights: u32 = 0,
@@ -372,6 +374,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.scene_layout = 0;
     s.scene_group = 0;
     s.opaque = OpaqueScene {};
+    s.outdoors = OutdoorScene {};
     s.sun = DepthMaps {};
     s.local = DepthMaps {};
     s.contact = DepthMaps {};
@@ -824,6 +827,7 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:]) {
     for pass in passes {
         var group = s.scene_group;
         if pass == 1 {
+            outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
             if s.translucent || atmosphere_enabled(p) {
                 opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p);
@@ -914,13 +918,13 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     }
     let sharp = post_sharpness(p);
     let fx = post_has_fx(p);
-    let scene_needed = lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
-                       lay.insets_count > 0 || p[HDR_QUALITY_SKY] > 0.0 || filters || fx || sharp > 0.0;
+    let scene_needed = outdoors_present(p,lay) || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
+                       lay.insets_count > 0 || atmosphere_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
     if scene_needed {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
-        if !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
+        if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
         mesh_lighting(g,s,p,lay);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
@@ -931,7 +935,14 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
         shadow_passes(g,s,p,lay);
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
+        outdoor_prepare(g,s.outdoors,s.samples,p,lay);
         mesh_pass(g,s,p);
+        if g.history_only {
+            if s.post.pipeline == 0 { display_init(g,s.post,s.color,s.clear,s.depth,s.samples); }
+            meter_picture(g,s.post.meter,s.color,s.post.exposure,p);
+            g_words(g,[G_SUBMIT]);
+            return true;
+        }
         post_present(g,s.post,s.color,s.clear,s.depth,s.samples,filters,p);
         if sharp > 0.0 { effects_sharpen(g,s.post.effects,sharp,filters || !fx); }
     } else {

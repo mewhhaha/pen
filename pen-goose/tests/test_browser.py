@@ -11,7 +11,7 @@ import tempfile
 import wave
 
 from audio import audio_blocks, bus_frames, check_opus_streams
-from mesh import make_frames, large_mesh_textures, prepare_mesh
+from mesh import frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -75,4 +75,12 @@ if __name__ == "__main__":
             mesh = tmp / "mesh"
             prepare_mesh(mesh)
             large_mesh_textures(mesh)
+            # Startup submits a histogram pass with no readback. The
+            # zero-time game frames retain those stops on both devices.
+            startup = [4670534, 1] + [0] * 264
+            a, b = frame(False), frame(True)
+            for view in (startup, a, b):
+                view[67] = 4
+                view[181:195] = [1, 0, -6, 0, 3, 1, 0.1, 0.9, 0, -10, 6, 0.18, 0, 0]
+            make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")

@@ -375,6 +375,25 @@ def main():
                 ), "native.snapshot parity mismatch"
                 print(f"[PASS] bit-exact 20/20 packet + snapshot parity vs Rust pen ({rust_pen})")
 
+        # Rust Pen 35a95eee at 1280x720. Keep the input oracle available without Rust Pen.
+        mixed = (
+            "key=F2 wait=2 key=PageDown key=KeyA down=Digit1 up=Digit1 type=hé🐙 "
+            "click=21,51 move=83,83 drag=75,12,212,87 glide=10,14,7 wheel=-1.25,4,98 "
+            "key=Space key=Backquote motion=1.5,-4 compose=猫狗,1 commit=🐈 tune=demo=0.25 key=é"
+        )
+        dump = os.path.join(tmp, "mixed")
+        args = ["packets", dump, "--game", bundle_dir]
+        run([PEN_GOOSE, *args, "--frames", "40", "--script", mixed])
+        digest = hashlib.sha256()
+        for i in range(40):
+            with open(os.path.join(dump, "input", f"{i:05d}.f32"), "rb") as packet:
+                digest.update(packet.read())
+        assert digest.hexdigest() == "0bf62c5bc27f24a228c74f55a07d692dcd661f5f22ac7cd3228b876b3febaae1"
+        assert "frames=2 " in run([PEN_GOOSE, "run", bundle_dir, "--script", "key=F2"]).stdout
+        for bad in (["--script", "key=F2 bad=step"], ["--script-file", dump + ".missing"], ["--record", "x"]):
+            assert run([PEN_GOOSE, *args, *bad], check=False).returncode != 0
+        print("[PASS] 40 scripted input frames match Rust, including Unicode, drags and releases")
+
         check_services(PEN_GOOSE, tmp)
 
         # 13. Host services & kernel metadata inspection

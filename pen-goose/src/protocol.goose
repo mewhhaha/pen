@@ -66,14 +66,6 @@ fn key_code(key: const u8[:]) -> f32 {
     if str_eq(key, "Control") { return KEY_CONTROL as f32; }
     if str_eq(key, "Alt") { return KEY_ALT as f32; }
     if str_eq(key, "Meta") { return KEY_META as f32; }
-    if str_eq(key, "Space") { return 32.0; }
-    if key.len == 1 {
-        let c: i64 = key[0];
-        if c >= 97 && c <= 122 {
-            return (c - 32) as f32;
-        }
-        return c as f32;
-    }
     return 0.0;
 }
 

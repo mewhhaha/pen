@@ -1,18 +1,16 @@
 // Scripted input parser and frame stepper (matching crates/pen/src/script.rs).
-// Supports: wait, key, down, up, type, move, glide, click, press, release,
-// drag, wheel, shot, save, load, pause, resume, step, rewind, console, tune, ui, game, quit.
 import std;
 import protocol;
 import text_util;
 import packets;
 
-const PAGE_WIDTH: f64 = 960.0;
+const PAGE_WIDTH: f32 = 960.0;
 
 const STEP_WAIT: i64 = 1;
 const STEP_KEY: i64 = 2;
 const STEP_DOWN: i64 = 3;
 const STEP_UP: i64 = 4;
-const STEP_TYPE: i64 = 5;
+const STEP_DRAG: i64 = 5;
 const STEP_MOVE: i64 = 6;
 const STEP_GLIDE: i64 = 7;
 const STEP_CLICK: i64 = 8;
@@ -31,6 +29,11 @@ const STEP_TUNE: i64 = 20;
 const STEP_UI: i64 = 21;
 const STEP_GAME: i64 = 22;
 
+const STEP_MOTION: i64 = 23;
+const STEP_COMPOSE: i64 = 24;
+const STEP_COMMIT: i64 = 25;
+const DRAG_FRAMES: i64 = 8;
+
 struct ScriptStep {
     kind: i64,
     text_span: StrSpan,
@@ -46,10 +49,13 @@ root struct ScriptRunner {
     steps: ScriptStep[>..] = [],
     pos: i64 = 0,
     sub_frame: i64 = 0,
-    cur_x: f64 = 0.0,
-    cur_y: f64 = 0.0,
-    glide_x0: f64 = 0.0,
-    glide_y0: f64 = 0.0,
+    cur_x: f32 = 0.0,
+    cur_y: f32 = 0.0,
+    glide_x0: f32 = 0.0,
+    glide_y0: f32 = 0.0,
+    release_tag: i64 = 0,
+    release_code: f32 = 0.0,
+    composing: bool = false,
     paused: bool = false,
     quit_hit: bool = false,
     // Per-frame side actions produced by script_tick
@@ -121,6 +127,39 @@ fn parse_ui_action(s: const u8[:]) -> f64 {
     return 0.0;
 }
 
+fn printable(cp: f32) -> bool {
+    return cp >= 32.0 && (cp < 127.0 || cp > 159.0);
+}
+
+// A key identifier occupies one UTF-16 unit. TextInput carries the full scalar.
+fn add_character(sc: ScriptRunner&, kind: i64, cp: f32) {
+    var code = cp;
+    if cp > 65535.0 { code = 0.0; }
+    if cp >= 97.0 && cp <= 122.0 { code -= 32.0; }
+    sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 },
+        a: code, b: cp, c: 0.0, d: 0.0, count: 0 });
+}
+
+fn add_key(sc: ScriptRunner&, kind: i64, key: const u8[:]) {
+    if str_eq(key, "Space") { add_character(sc, kind, 32.0); return; }
+    if str_eq(key, "Backquote") { add_character(sc, kind, 96.0); return; }
+    if key.len == 4 && str_eq(key[0..3], "Key") {
+        var cp = key[3] as f32;
+        if cp >= 65.0 && cp <= 90.0 { cp += 32.0; }
+        add_character(sc, kind, cp);
+        return;
+    }
+    if key.len == 6 && str_eq(key[0..5], "Digit") {
+        add_character(sc, kind, key[5] as f32);
+        return;
+    }
+    var chars: f32[>..] = [];
+    utf8_to_codepoints(key, chars);
+    if chars.len == 1 { add_character(sc, kind, chars[0]); return; }
+    sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 },
+        a: key_code(key), b: 0.0, c: 0.0, d: 0.0, count: 0 });
+}
+
 fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> bool {
     if tok.len == 0 { return true; }
     if str_eq(tok, "quit") {
@@ -154,24 +193,46 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
         sc.steps.push(ScriptStep { kind: STEP_WAIT, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: n });
         return true;
     }
-    if str_eq(key, "key") {
-        let sp = sc_push_str(sc, val);
-        sc.steps.push(ScriptStep { kind: STEP_KEY, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
-        return true;
-    }
-    if str_eq(key, "down") {
-        let sp = sc_push_str(sc, val);
-        sc.steps.push(ScriptStep { kind: STEP_DOWN, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
-        return true;
-    }
-    if str_eq(key, "up") {
-        let sp = sc_push_str(sc, val);
-        sc.steps.push(ScriptStep { kind: STEP_UP, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
-        return true;
-    }
+    if str_eq(key, "key") { add_key(sc, STEP_KEY, val); return true; }
+    if str_eq(key, "down") { add_key(sc, STEP_DOWN, val); return true; }
+    if str_eq(key, "up") { add_key(sc, STEP_UP, val); return true; }
     if str_eq(key, "type") {
-        let sp = sc_push_str(sc, val);
-        sc.steps.push(ScriptStep { kind: STEP_TYPE, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        var chars: f32[>..] = [];
+        utf8_to_codepoints(val, chars);
+        for cp in chars { add_character(sc, STEP_KEY, cp); }
+        if chars.len == 0 {
+            sc.steps.push(ScriptStep { kind: STEP_WAIT, text_span: StrSpan { start: 0, len: 0 },
+                a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 1 });
+        }
+        return true;
+    }
+    if str_eq(key, "compose") || str_eq(key, "commit") {
+        let kind = if str_eq(key, "compose") { STEP_COMPOSE } else { STEP_COMMIT };
+        var cursor: i64 = -1;
+        var end = val.len;
+        if kind == STEP_COMPOSE {
+            for i in val.len {
+                if val[i] == ',' {
+                    let n, ok = parse_i64_simple(val[i+1..val.len]);
+                    if ok && n >= 0 { cursor = n; end = i; }
+                }
+            }
+        }
+        let sp = sc_push_str(sc, val[0..end]);
+        sc.steps.push(ScriptStep { kind: kind, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: cursor });
+        return true;
+    }
+    if str_eq(key, "tune") {
+        var sep: i64 = -1;
+        for i in val.len { if val[i] == '=' { sep = i; } }
+        if sep <= 0 { err_out.append("expected tune=NAME=VALUE"); return false; }
+        let value, ok = parse_f64_simple(val[sep+1..val.len]);
+        if !ok || !is_finite_f32(value as! f32) { err_out.append("invalid tune value"); return false; }
+        var hash: u32 = 0x811c9dc5;
+        for b in val[0..sep] { hash = ((hash ^ (b as u32)) as u64 * 16777619) as! u32; }
+        let id = (hash ^ (hash >> 24)) & 0x00ffffff;
+        sc.steps.push(ScriptStep { kind: STEP_TUNE, text_span: StrSpan { start: 0, len: 0 },
+            a: id as f64, b: value, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
     if str_eq(key, "shot") || str_eq(key, "overlay-shot") {
@@ -207,17 +268,17 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
     var parts: StrSpan[>..] = [];
     split_comma(val, parts, 0);
 
-    if str_eq(key, "move") || str_eq(key, "click") {
-        if parts.len < 2 { err_out.append("expected X,Y"); return false; }
+    if str_eq(key, "move") || str_eq(key, "click") || str_eq(key, "motion") {
+        if parts.len != 2 { err_out.append("expected X,Y"); return false; }
         let x, okx = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         let y, oky = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
         if !okx || !oky { err_out.append("invalid X,Y"); return false; }
-        let k = if str_eq(key, "move") { STEP_MOVE } else { STEP_CLICK };
+        let k = if str_eq(key, "move") { STEP_MOVE } else if str_eq(key, "motion") { STEP_MOTION } else { STEP_CLICK };
         sc.steps.push(ScriptStep { kind: k, text_span: StrSpan { start: 0, len: 0 }, a: x, b: y, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
     if str_eq(key, "glide") {
-        if parts.len < 3 { err_out.append("expected glide=X,Y,FRAMES"); return false; }
+        if parts.len != 3 { err_out.append("expected glide=X,Y,FRAMES"); return false; }
         let x, okx = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         let y, oky = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
         let n, okn = parse_i64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
@@ -226,16 +287,14 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
         return true;
     }
     if str_eq(key, "drag") {
-        if parts.len < 4 { err_out.append("expected drag=X1,Y1,X2,Y2"); return false; }
+        if parts.len != 4 { err_out.append("expected drag=X1,Y1,X2,Y2"); return false; }
         let x1, ok1 = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         let y1, ok2 = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
         let x2, ok3 = parse_f64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
         let y2, ok4 = parse_f64_simple(val[parts[3].start..parts[3].start + parts[3].len]);
         if !ok1 || !ok2 || !ok3 || !ok4 { err_out.append("invalid drag coords"); return false; }
-        sc.steps.push(ScriptStep { kind: STEP_MOVE, text_span: StrSpan { start: 0, len: 0 }, a: x1, b: y1, c: 0.0, d: 0.0, count: 0 });
-        sc.steps.push(ScriptStep { kind: STEP_PRESS, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
-        sc.steps.push(ScriptStep { kind: STEP_GLIDE, text_span: StrSpan { start: 0, len: 0 }, a: x2, b: y2, c: 0.0, d: 0.0, count: 8 });
-        sc.steps.push(ScriptStep { kind: STEP_RELEASE, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        sc.steps.push(ScriptStep { kind: STEP_DRAG, text_span: StrSpan { start: 0, len: 0 },
+            a: x1, b: y1, c: x2, d: y2, count: DRAG_FRAMES });
         return true;
     }
     if str_eq(key, "wheel") {
@@ -263,7 +322,7 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
         return true;
     }
     if str_eq(key, "ui") {
-        if parts.len < 2 { err_out.append("expected ui=ID,ACTION[,VALUE]"); return false; }
+        if parts.len < 2 || parts.len > 3 { err_out.append("expected ui=ID,ACTION[,VALUE]"); return false; }
         let nid, okn = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         let act = parse_ui_action(val[parts[1].start..parts[1].start + parts[1].len]);
         var uval = 0.0;
@@ -316,7 +375,7 @@ fn script_parse(sc: ScriptRunner&, text: const u8[:], err_out: u8[>..]&) -> bool
 }
 
 fn script_done(sc: const ScriptRunner&) -> bool {
-    return sc.quit_hit || sc.pos >= sc.steps.len;
+    return sc.quit_hit || (sc.pos >= sc.steps.len && sc.release_tag == 0);
 }
 
 // Advances the script by one frame, appending generated GameEvents into `events`.
@@ -329,8 +388,15 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.load_path.clear();
     sc.rewind_frames = 0;
 
+    // A queued release precedes the next step on the same tick.
+    if sc.release_tag == EV_KEY_UP {
+        events.push(ev_make(EV_KEY_UP, sc.release_code, 0.0, 0.0, 0.0));
+    } else if sc.release_tag == EV_POINTER_UP {
+        events.push(ev_make(EV_POINTER_UP, 0.0, sc.cur_x, sc.cur_y, 0.0));
+    }
+    sc.release_tag = 0;
     if sc.quit_hit || sc.pos >= sc.steps.len { return; }
-    let scale = (vp_width as f64) / PAGE_WIDTH;
+    let scale = (vp_width as f32) / PAGE_WIDTH;
 
     let step = sc.steps[sc.pos];
     if step.kind == STEP_WAIT {
@@ -346,55 +412,70 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         }
         return;
     }
-    if step.kind == STEP_DOWN {
-        let code = key_code(sc_str(sc, step.text_span));
-        events.push(ev_make(EV_KEY_DOWN, code, 0.0, 0.0, 0.0));
+    if step.kind == STEP_DOWN || step.kind == STEP_KEY || step.kind == STEP_UP {
+        let tag = if step.kind == STEP_UP { EV_KEY_UP } else { EV_KEY_DOWN };
+        events.push(ev_make(tag, step.a as! f32, 0.0, 0.0, 0.0));
+        if tag == EV_KEY_DOWN && printable(step.b as! f32) {
+            events.push(ev_make(EV_TEXT_INPUT, step.b as! f32, 0.0, 0.0, 0.0));
+        }
+        if step.kind == STEP_KEY {
+            sc.release_tag = EV_KEY_UP;
+            sc.release_code = step.a as! f32;
+        }
         sc.pos += 1;
         return;
     }
-    if step.kind == STEP_UP {
-        let code = key_code(sc_str(sc, step.text_span));
-        events.push(ev_make(EV_KEY_UP, code, 0.0, 0.0, 0.0));
+    if step.kind == STEP_COMPOSE || step.kind == STEP_COMMIT {
+        var chars: f32[>..] = [];
+        utf8_to_codepoints(sc_str(sc, step.text_span), chars);
+        let composing = step.kind == STEP_COMPOSE;
+        if composing {
+            var n: i64 = 0;
+            for cp in chars { if printable(cp) { n += 1; } }
+            let cursor = if step.count < 0 || step.count > n { n } else { step.count };
+            events.push(ev_make(EV_COMPOSITION, n as f32, cursor as f32, 0.0, 0.0));
+        } else if sc.composing {
+            events.push(ev_make(EV_COMPOSITION, 0.0, 0.0, 0.0, 0.0));
+        }
+        sc.composing = composing && chars.len > 0;
+        let flag: f32 = if composing { 1.0 } else { 0.0 };
+        for cp in chars {
+            if printable(cp) { events.push(ev_make(EV_TEXT_INPUT, cp, flag, 0.0, 0.0)); }
+        }
         sc.pos += 1;
         return;
     }
-    if step.kind == STEP_KEY {
-        let ks = sc_str(sc, step.text_span);
-        let code = key_code(ks);
+    if step.kind == STEP_MOTION {
+        events.push(ev_make(EV_MOUSE_MOTION, 0.0, step.a as! f32, step.b as! f32, 0.0));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_TUNE {
+        events.push(ev_make(EV_TUNE, step.a as! f32, step.b as! f32, 0.0, 0.0));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_MOVE || step.kind == STEP_CLICK || step.kind == STEP_DRAG {
+        let x = (step.a as! f32) * scale;
+        let y = (step.b as! f32) * scale;
         if sc.sub_frame == 0 {
-            events.push(ev_make(EV_KEY_DOWN, code, 0.0, 0.0, 0.0));
-            if ks.len == 1 && ks[0] >= 32 && ks[0] < 127 {
-                events.push(ev_make(EV_TEXT_INPUT, (ks[0] as i64) as f32, 0.0, 0.0, 0.0));
+            sc.cur_x = x;
+            sc.cur_y = y;
+            events.push(ev_make(EV_POINTER_MOVE, 0.0, x, y, 0.0));
+            if step.kind != STEP_MOVE {
+                events.push(ev_make(EV_POINTER_DOWN, 0.0, x, y, 0.0));
+                if step.kind == STEP_DRAG { sc.sub_frame = 1; return; }
+                sc.release_tag = EV_POINTER_UP;
             }
-            sc.sub_frame = 1;
         } else {
-            events.push(ev_make(EV_KEY_UP, code, 0.0, 0.0, 0.0));
+            let t = (sc.sub_frame as f32) / (step.count as f32);
+            sc.cur_x = (step.c as! f32) * scale;
+            sc.cur_y = (step.d as! f32) * scale;
+            events.push(ev_make(EV_POINTER_MOVE, 0.0, x + (sc.cur_x - x) * t, y + (sc.cur_y - y) * t, 0.0));
+            if sc.sub_frame < step.count { sc.sub_frame += 1; return; }
+            sc.release_tag = EV_POINTER_UP;
             sc.sub_frame = 0;
-            sc.pos += 1;
         }
-        return;
-    }
-    if step.kind == STEP_TYPE {
-        let ts = sc_str(sc, step.text_span);
-        if sc.sub_frame < ts.len {
-            let ch = ts[sc.sub_frame];
-            let s1 = ts[sc.sub_frame..sc.sub_frame + 1];
-            let code = key_code(s1);
-            events.push(ev_make(EV_KEY_DOWN, code, 0.0, 0.0, 0.0));
-            events.push(ev_make(EV_TEXT_INPUT, (ch as i64) as f32, 0.0, 0.0, 0.0));
-            events.push(ev_make(EV_KEY_UP, code, 0.0, 0.0, 0.0));
-            sc.sub_frame += 1;
-        }
-        if sc.sub_frame >= ts.len {
-            sc.sub_frame = 0;
-            sc.pos += 1;
-        }
-        return;
-    }
-    if step.kind == STEP_MOVE {
-        sc.cur_x = step.a * scale;
-        sc.cur_y = step.b * scale;
-        events.push(ev_make(EV_POINTER_MOVE, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
         sc.pos += 1;
         return;
     }
@@ -404,49 +485,37 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
             sc.glide_y0 = sc.cur_y;
         }
         sc.sub_frame += 1;
-        let t = (sc.sub_frame as f64) / (step.count as f64);
-        let smooth = t * t * (3.0 - 2.0 * t);
-        let tx = step.a * scale;
-        let ty = step.b * scale;
-        sc.cur_x = sc.glide_x0 + (tx - sc.glide_x0) * smooth;
-        sc.cur_y = sc.glide_y0 + (ty - sc.glide_y0) * smooth;
-        events.push(ev_make(EV_POINTER_MOVE, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
+        let t = (sc.sub_frame as f32) / (step.count as f32);
+        let smooth: f32 = t * t * (3.0 - 2.0 * t);
+        let tx = (step.a as! f32) * scale;
+        let ty = (step.b as! f32) * scale;
+        sc.cur_x = sc.glide_x0 * (1.0 - smooth) + tx * smooth;
+        sc.cur_y = sc.glide_y0 * (1.0 - smooth) + ty * smooth;
         if sc.sub_frame >= step.count {
+            sc.cur_x = tx;
+            sc.cur_y = ty;
             sc.sub_frame = 0;
             sc.pos += 1;
         }
-        return;
-    }
-    if step.kind == STEP_CLICK {
-        sc.cur_x = step.a * scale;
-        sc.cur_y = step.b * scale;
-        if sc.sub_frame == 0 {
-            events.push(ev_make(EV_POINTER_MOVE, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
-            events.push(ev_make(EV_POINTER_DOWN, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
-            sc.sub_frame = 1;
-        } else {
-            events.push(ev_make(EV_POINTER_UP, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
-            sc.sub_frame = 0;
-            sc.pos += 1;
-        }
+        events.push(ev_make(EV_POINTER_MOVE, 0.0, sc.cur_x, sc.cur_y, 0.0));
         return;
     }
     if step.kind == STEP_PRESS {
-        events.push(ev_make(EV_POINTER_DOWN, step.a as! f32, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
+        events.push(ev_make(EV_POINTER_DOWN, step.a as! f32, sc.cur_x, sc.cur_y, 0.0));
         sc.pos += 1;
         return;
     }
     if step.kind == STEP_RELEASE {
-        events.push(ev_make(EV_POINTER_UP, step.a as! f32, sc.cur_x as! f32, sc.cur_y as! f32, 0.0));
+        events.push(ev_make(EV_POINTER_UP, step.a as! f32, sc.cur_x, sc.cur_y, 0.0));
         sc.pos += 1;
         return;
     }
     if step.kind == STEP_WHEEL {
         if step.count != 0 {
-            sc.cur_x = step.b * scale;
-            sc.cur_y = step.c * scale;
+            sc.cur_x = (step.b as! f32) * scale;
+            sc.cur_y = (step.c as! f32) * scale;
         }
-        events.push(ev_make(EV_WHEEL, 0.0, sc.cur_x as! f32, sc.cur_y as! f32, step.a as! f32));
+        events.push(ev_make(EV_WHEEL, 0.0, sc.cur_x, sc.cur_y, step.a as! f32));
         sc.pos += 1;
         return;
     }

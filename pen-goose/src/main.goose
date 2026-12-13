@@ -242,6 +242,12 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if cur.len > 1 && cur[0] == '-' {
+            write_stderr("error: unknown option ");
+            write_stderr(cur);
+            write_stderr("\n");
+            return 2;
+        }
         // Positional argument
         let st = pos_pool.len;
         pos_pool.append(cur);

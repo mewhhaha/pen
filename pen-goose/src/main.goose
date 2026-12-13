@@ -22,6 +22,7 @@ fn print_usage() {
     print("Commands:");
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
+    print("    --clipboard                 Allow desktop copy and paste, including recorded input");
     print("  bench [OPTIONS]               Benchmark guest frame time without rendering");
     print("  packets DIR [OPTIONS]         Dump per-frame input/output .f32 packets and hashes");
     print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");

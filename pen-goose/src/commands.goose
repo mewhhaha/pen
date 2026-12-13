@@ -86,6 +86,7 @@ root struct RunOpts {
     frames: i64 = -1,
     headless: bool = true,
     browser: bool = false,
+    clipboard: bool = false,
     verbose: bool = false,
 }
 
@@ -357,6 +358,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
     var svcs = HostServices {};
     services_init(svcs, assets_dir, opts.browser);
+    svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};

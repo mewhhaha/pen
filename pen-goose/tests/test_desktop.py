@@ -65,6 +65,35 @@ def check_mixer(tmp):
     print("[PASS] stereo device samples, voice continuity, looping, bus gain, rejection and seeded recipes")
 
 
+def check_clipboard(tmp):
+    # Only called from the private Xvfb session. Copy before any paste.
+    game = tmp / "clipboard"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    chars = list(map(ord, "λ🙂語A"))
+    zeros = [0] * 4
+    make_guest(game, [(31, 1, 0, zeros, chars), (32, 1, 1, zeros, []),
+                      (33, 1, 9, zeros, []), (34, 1, 0, zeros, [65, 0, 66])])
+    rec = tmp / "clipboard.penrec"
+    cmd = [PEN_GOOSE, "desktop", game, "--size", "64x64", "--frames", "2",
+           "--data", tmp / "device-data", "--record-input", rec]
+    for enabled in (False, True):
+        run = subprocess.run(cmd + (["--clipboard"] if enabled else []), capture_output=True,
+                             text=True, timeout=15)
+        assert run.returncode == 0 and "rejected=0" in run.stderr, run.stderr
+        replies = [e for e in list(recorded_events(rec))[1] if e[0] in (13, 14)]
+        if enabled:
+            assert replies == [(13, 0, 31, 4, 0), (13, 0, 32, 0, 4),
+                               (14, 32, *chars[:3]), (14, 32, chars[3], 0, 0),
+                               (13, 3, 33, 0, 0), (13, 2, 34, 0, 0)], replies
+        else:
+            assert replies == [(13, 1, 31, 0, 0), (13, 1, 32, 0, 0),
+                               (13, 3, 33, 0, 0), (13, 1, 34, 0, 0)], replies
+    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
+                   timeout=15, check=True)
+    print("[PASS] opt-in Unicode clipboard, recorded replies and headless replay")
+
+
 def check_device(tmp):
     # Run inside an isolated X server. No interaction with the user's desktop.
     from PIL import Image, ImageChops, ImageGrab
@@ -80,16 +109,26 @@ def check_device(tmp):
            "--record-input", rec.name]
     with subprocess.Popen(cmd, cwd=target, stderr=subprocess.PIPE, text=True) as proc:
         try:
-            window = subprocess.check_output(["xdotool", "search", "--sync", "--name", "^Pen$"],
-                                             timeout=10, text=True).splitlines()[0]
+            # SDL may replace the initial X window while creating a renderer.
+            # Resolve the window id only after a frame has actually been painted.
+            deadline = time.monotonic() + 15
+            while True:
+                assert proc.poll() is None, proc.stderr.read()
+                live = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+                colors = live.getcolors(1 << 20)
+                if colors is None or len(colors) > 2:
+                    break
+                assert time.monotonic() < deadline, "no frame presented"
+                time.sleep(0.03)
+            window = subprocess.check_output(
+                ["xdotool", "search", "--onlyvisible", "--name", "^Pen$"], text=True
+            ).splitlines()[0]
             subprocess.run(["xdotool", "windowfocus", window, "keydown", "Right",
                             "mousemove", "--window", window, "40", "60"], check=True)
             time.sleep(0.25)
             subprocess.run(["xdotool", "keyup", "Right"], check=True)
-            live = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
             _, log = proc.communicate(timeout=30)
             assert proc.returncode == 0 and "rejected=0" in log, log
-            assert len(live.getcolors(1 << 20)) > 2
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -125,6 +164,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         if sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
+            check_clipboard(Path(tmp))
         else:
             check_mixer(Path(tmp))
             subprocess.run(["xvfb-run", "-a", sys.executable, __file__, "--virtual-display"],

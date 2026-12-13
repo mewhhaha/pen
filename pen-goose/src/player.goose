@@ -14,6 +14,7 @@ fn main() {
         var flag: u8[>..] = [];
         arg(i,flag);
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
+        if flag[..] == "--clipboard" && !opts.headless { opts.clipboard = true; i += 1; continue; }
         if flag[..] == "--game" && i+1 < arg_count() {
             opts.game_dir.clear();
             arg(i+1,opts.game_dir);
@@ -23,6 +24,7 @@ fn main() {
         if flag[..] == "--headless" && opts.headless { i += 1; continue; }
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--shot FILE] [--script STEPS] [--data DIR] [--record-input FILE | --replay FILE]");
+            if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }
             return;
         }
         let consumed = run_option(opts,flag,i,size_set);

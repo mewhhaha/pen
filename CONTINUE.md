@@ -520,3 +520,16 @@ plugin and compiler, `compile --watch --project DIR` opened a single
 session. The WGSL example returned 10, 37 and 42 across edits. A separate
 slow compiler fixture caught a second edit during the first rebuild.
 Watch uses metadata polling. It does not reload running players.
+
+Desktop clipboard. CLI
+`34c21a76c450e3d2ebafe4fb1b68f73c2b5dc455b972fb37a1d445aa145cefb5`
+passed 39 standalone checks and matched all 150 frame pairs and final
+snapshots. Player
+`5129c471314ec5901b7132defc200b36a16ec43228675774f8dc42e3dd62b60d`
+and device
+`eb23289cbe139ae36e223a808d5cdf798b83fe79b0897110209e30dbdbb9664a`
+passed Xvfb after the test waited for a painted frame before focusing.
+Use `--clipboard` only with trusted desktop games. Pasted text enters
+recordings. Browser
+`c9f939543152ba777861748fde45988f68cba9b1e457c227a14cf19b483acefa`
+passed keyboard, audio and translation checks in Chromium.

@@ -13,6 +13,12 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_Init(flags: u32) -> i32;
     fn SDL_InitSubSystem(flags: u32) -> i32;
     fn SDL_Quit();
+    fn SDL_SetClipboardText(text: const u8&) -> i32;
+    fn SDL_HasClipboardText() -> i32;
+    fn SDL_GetClipboardText() -> u64;
+    fn SDL_free(ptr: u64);
+    fn SDL_strlen(ptr: u64) -> u64;
+    fn SDL_memcpy(dst: u8&, src: u64, n: u64) -> u64;
     fn SDL_CreateWindow(title: const u8&, x: i32, y: i32, w: i32, h: i32, flags: u32) -> u64;
     fn SDL_CreateRenderer(window: u64, index: i32, flags: u32) -> u64;
     fn SDL_RenderSetLogicalSize(renderer: u64, w: i32, h: i32) -> i32;
@@ -166,6 +172,19 @@ fn open_audio() -> u32 {
     return id;
 }
 
+fn paste_text(bytes: u8[>..]&) {
+    if SDL_HasClipboardText() == 0 { send_word(WINDOW_CLIPBOARD_FAILED); return; }
+    let text = SDL_GetClipboardText();
+    if text == 0 { send_word(WINDOW_CLIPBOARD_FAILED); return; }
+    let n = min(SDL_strlen(text),WINDOW_CLIPBOARD_BYTES as u64);
+    bytes.resize(n as i64,0);
+    if n > 0 { let _ = SDL_memcpy(bytes[0],text,n); }
+    SDL_free(text);
+    send_word(n as u32);
+    write_stdout(bytes);
+    flush_stdout();
+}
+
 fn main() {
     var bytes: u8[>..] = [];
     if !read_exact(bytes,8) { exit(1); }
@@ -198,6 +217,14 @@ fn main() {
             if now > target+16666667 { target = now; }
             target += 16666667;
             if !poll_input(w,h,controller,state,touches) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_COPY {
+            if !read_exact(bytes,4) { break; }
+            let n = binary::u32le(bytes,0) as i64;
+            if n > WINDOW_CLIPBOARD_BYTES || !read_exact(bytes,n) { break; }
+            bytes.push(0);
+            send_word(if SDL_SetClipboardText(bytes[0]) == 0 { 0 } else { WINDOW_CLIPBOARD_FAILED });
+        } else if kind == WINDOW_PASTE {
+            paste_text(bytes);
         } else if kind == WINDOW_OPUS {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;

@@ -118,6 +118,8 @@ dist/desktop/play
 
 The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, one standard gamepad and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
 
+Clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
+
 Run `python3 pen-goose/tests/test_desktop.py` with Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
 
 ## Shipping a browser game
@@ -209,7 +211,7 @@ Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, 
 
 Locale lookup tries successively shorter tags and uses the language of the selected string for counts. Translation files support strings, lists and plural objects. A malformed translation leaves the base table intact. Both players use Unicode 16 display tables, Arabic presentation forms and bidirectional ordering. The service returns logical text for speech after a zero separator when display order differs. The display checks cover mixed numbers, marks, brackets and isolates. Full Unicode bidirectional conformance remains unverified. Regenerate the checked-in tables with `python3.14 pen-goose/tools/unicode_tables.py`. The Unicode data license is in [LICENSE-UNICODE](LICENSE-UNICODE).
 
-Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+Steam, URL and reporting requests return unavailable. Clipboard requests require an opted-in desktop session. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope and limitations
 

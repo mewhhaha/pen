@@ -1,11 +1,16 @@
 // Desktop transport. The AOT player owns game files, timing and simulation.
-// The device process receives only pixel and sample data and returns input.
+// Device messages carry pixels, audio, input and optional clipboard text.
 import os;
 import binary;
+import packets;
 
 const WINDOW_POLL: u32 = 1;
 const WINDOW_SHOW: u32 = 2;
 const WINDOW_OPUS: u32 = 3;
+const WINDOW_COPY: u32 = 4;
+const WINDOW_PASTE: u32 = 5;
+const WINDOW_CLIPBOARD_FAILED: u32 = 0xffffffff;
+const WINDOW_CLIPBOARD_BYTES: i64 = 4*MAX_SERVICE_DATA;
 const MAX_OPUS_BYTES: i64 = 67108864;
 const MAX_OPUS_FRAMES: i64 = 48000*300;
 const WINDOW_CLOSE: u32 = 0xffffffff;

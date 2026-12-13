@@ -10,6 +10,8 @@ import assets;
 import noise;
 import locale;
 import display;
+import window_wire;
+import binary;
 
 // =========================================================================
 // Helper: ASCII / case / string utilities
@@ -84,6 +86,7 @@ struct StoredBindings {
 }
 
 root struct HostServices {
+    clipboard: bool = false,
     calls: i64 = 0,
     log_enabled: bool = false,
 
@@ -635,6 +638,30 @@ fn action_redeclare(s: HostServices&, idx: i64, name: const u8[:]) {
     }
 }
 
+// Only live, opted-in desktop sessions issue device requests. Replay already
+// carries the answer and any pasted code points in the recorded events.
+fn clipboard_answer(enabled: bool, op: i64, vals: const f32[:], out: f32[>..]&) -> i64 {
+    if op != CLIPBOARD_OP_COPY && op != CLIPBOARD_OP_PASTE { return SERVICE_STATUS_UNKNOWN; }
+    if !enabled { return SERVICE_STATUS_UNAVAILABLE; }
+    var bytes: u8[>..] = [];
+    if op == CLIPBOARD_OP_COPY {
+        codepoints_to_utf8(vals,bytes);
+        if contains(bytes,0) || bytes.len > WINDOW_CLIPBOARD_BYTES { return SERVICE_STATUS_FAILED; }
+        send_word(WINDOW_COPY);
+        send_word(bytes.len as u32);
+        write_stdout(bytes);
+        flush_stdout();
+    } else { send_word(WINDOW_PASTE); }
+    if !read_exact(bytes,4) { return SERVICE_STATUS_FAILED; }
+    let n = binary::u32le(bytes,0) as i64;
+    if n > WINDOW_CLIPBOARD_BYTES { return SERVICE_STATUS_FAILED; }
+    if op == CLIPBOARD_OP_PASTE {
+        if !read_exact(bytes,n) { return SERVICE_STATUS_FAILED; }
+        utf8_to_codepoints(bytes,out);
+    }
+    return SERVICE_STATUS_OK;
+}
+
 fn services_answer_one(
     svcs: HostServices&,
     req: ServiceReqEntry,
@@ -645,7 +672,10 @@ fn services_answer_one(
     var status = SERVICE_STATUS_UNKNOWN;
     var val: f32 = 0.0;
 
-    if req.service == SERVICE_STEAM || req.service == SERVICE_CLIPBOARD ||
+    if req.service == SERVICE_CLIPBOARD {
+        status = clipboard_answer(svcs.clipboard,req.operation,vals,ans_vals);
+        if status == SERVICE_STATUS_OK && req.operation == CLIPBOARD_OP_COPY { val = vals.len as f32; }
+    } else if req.service == SERVICE_STEAM ||
        req.service == SERVICE_URL || req.service == SERVICE_REPORTS {
         status = SERVICE_STATUS_UNAVAILABLE;
     } else if req.service == SERVICE_NOISE {

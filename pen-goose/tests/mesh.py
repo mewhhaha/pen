@@ -116,6 +116,9 @@ def prepare_mesh(game):
     (assets / "quad.mesh.json").write_text(json.dumps({
         "positions": [-1, -1, 0.5, 1, -1, 0.5, 1, 1, 0.5, -1, 1, 0.5],
         "normals": [0, 0, 1] * 4, "indices": [0, 1, 2, 2, 3, 0],
+        "uvs": [0, 0, 1, 0, 1, 1, 0, 1],
+        "skeleton": [{"name": "root", "translation": [0]*3, "rotation": [0, 0, 0, 1], "scale": [1]*3}],
+        "skin": [{"node": 0, "inverseBind": IDENTITY}],
         "joints": [0] * 16, "weights": [1, 0, 0, 0] * 4,
     }))
     (assets / "mesh.material.json").write_text(json.dumps({

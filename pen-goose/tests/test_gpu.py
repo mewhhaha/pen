@@ -1,5 +1,6 @@
 """Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
 from pathlib import Path
+from packed import check_instances
 import tempfile
 
 from mesh import check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers
@@ -59,6 +60,7 @@ if __name__ == "__main__":
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)))
         check_programs(tmp, bundle)
         check_mesh(tmp, draw_scene)
+        check_instances(tmp, draw_scene)
         check_depth_and_insets(tmp, draw_scene)
         check_transmission(tmp, draw_scene)
         check_post(tmp, draw_scene)

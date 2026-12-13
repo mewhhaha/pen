@@ -150,3 +150,57 @@ fn load_wgsl(dir: const u8[:], key: const u8[:], out: u8[>..]&) -> bool {
     }
     return true;
 }
+
+// Scan declarations rather than matching substrings in names or comments.
+// A stage annotation can be separated from fn by other WGSL attributes.
+struct VertexStages {
+    skinned: bool = false,
+    instanced: bool = false,
+    persistent: bool = false,
+}
+
+fn shader_word(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128;
+}
+
+fn vertex_stages(code: const u8[:]) -> VertexStages {
+    var stages = VertexStages {};
+    var i: i64 = 0;
+    var depth: i64 = 0;
+    var annotated = false;
+    var vertex = false;
+    var declaration = false;
+    while i < code.len {
+        if i+1 < code.len && code[i..i+2] == "/*" { depth += 1; i += 2; continue; }
+        if depth > 0 {
+            if i+1 < code.len && code[i..i+2] == "*/" { depth -= 1; i += 2; }
+            else { i += 1; }
+            continue;
+        }
+        if i+1 < code.len && code[i..i+2] == "//" {
+            while i < code.len && code[i] != '\n' && code[i] != '\r' { i += 1; }
+            continue;
+        }
+        if code[i] <= 32 { i += 1; continue; }
+        if !shader_word(code[i]) {
+            if code[i] == ';' || code[i] == '{' { vertex = false; declaration = false; }
+            annotated = code[i] == '@';
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < code.len && shader_word(code[i]) { i += 1; }
+        let word = code[start..i];
+        if annotated && word == "vertex" { vertex = true; }
+        else if vertex && word == "fn" { declaration = true; }
+        else if declaration {
+            if word == "vertex_skinned" { stages.skinned = true; }
+            if word == "vertex_instanced" { stages.instanced = true; }
+            if word == "vertex_persistent" { stages.persistent = true; }
+            vertex = false;
+            declaration = false;
+        }
+        annotated = false;
+    }
+    return stages;
+}

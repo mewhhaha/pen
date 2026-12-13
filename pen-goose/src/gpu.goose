@@ -1,5 +1,6 @@
 // The renderer records a frame as ordinary WebGPU operations. Only the
 // device consumes these instructions. No guest receives a resource ID.
+import asset_data;
 import std;
 import os;
 import binary;
@@ -20,8 +21,7 @@ struct GpuImage {
 struct GpuProgram {
     shader: u32 = 0,
     sprite: u32 = 0,
-    skinned: bool = false,
-    instanced: bool = false,
+    stages: VertexStages = VertexStages {},
 }
 
 root struct GpuFrame {
@@ -111,8 +111,7 @@ fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64
         if !load_wgsl(dir,name,code) { return 0; }
         let shader = g_shader(g,code);
         g.programs[key].shader = shader;
-        g.programs[key].skinned = find(code,"fn vertex_skinned") >= 0;
-        g.programs[key].instanced = find(code,"fn vertex_instanced") >= 0;
+        g.programs[key].stages = vertex_stages(code);
     }
     return g.programs[key].shader;
 }

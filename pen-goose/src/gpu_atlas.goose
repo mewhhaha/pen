@@ -1,5 +1,6 @@
 // Pack auxiliary surface maps into the 4 by 3 texture used by the
 // standard material shaders. Each tile has a one-texel gutter.
+import asset_data;
 import std;
 import assets;
 import scene_data;

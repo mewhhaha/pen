@@ -12,6 +12,7 @@ import tempfile
 import tarfile
 from pathlib import Path
 from images import check_images
+from packed import check_packed
 from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
@@ -389,6 +390,7 @@ def main():
         rc2 = run([PEN_GOOSE, "check", "--project", os.path.join(REPO_ROOT, "examples", "bounce")])
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
+        check_packed(tmp, run, PEN_GOOSE)
 
         # 9. glTF / GLB import
         glb_path = os.path.join(tmp, "tri.glb")

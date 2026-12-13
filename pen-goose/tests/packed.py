@@ -1,0 +1,133 @@
+"""Cross-format geometry checks with independent Python encoders."""
+import json
+from pathlib import Path
+import random
+import struct
+import zlib
+
+from images import shot_pixels
+from mesh import IDENTITY, frame, make_frames, prepare_mesh
+
+
+def packed_mesh(quad, compressed, instances=None):
+    """Emit the byte planes from the documented record widths, including a LOD."""
+    def records(fmt, values):
+        rows = [struct.pack("<" + fmt, *v) for v in values]
+        if compressed:
+            return b"".join(bytes(plane) for plane in zip(*rows))
+        return b"".join(rows)
+
+    def index_bytes(indices):
+        return records("H", [(n,) for n in indices])
+
+    flags = 2 | 8 | (16 if instances else 4)
+    header = struct.pack("<4sBBHII", b"PMSH", 1, flags, 0, 4, 6)
+    vertices = [quad["positions"][3*i:3*i+3] + quad["normals"][3*i:3*i+3] +
+                quad["uvs"][2*i:2*i+2] for i in range(4)]
+    raw = header + records("8f", vertices) + index_bytes(quad["indices"])
+    raw += struct.pack("<IIf", 1, 3, 0.0001) + index_bytes([0, 1, 2])
+    if instances:
+        raw += struct.pack("<I6f", len(instances), -1, -1, 0, 1, 1, 1)
+        raw += records("20f", instances)
+    else:
+        raw += records("4H4f", [[0, 0, 0, 0, 1, 0, 0, 0]] * 4)
+        raw += struct.pack("<IH4sI10f", 1, 4, b"root", 0xffffffff, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1)
+        raw += struct.pack("<II16fI", 1, 0, *IDENTITY, 0)
+    if not compressed:
+        return raw
+    return struct.pack("<4sBBHII", b"PMSH", 2, flags, 0, len(raw), 0) + zlib.compress(raw)
+
+
+def instance_recipe(quad):
+    nodes = [{"op": "input", "lane": k} for k in range(3)]
+    nodes += [{"op": "random", "index": 2}, {"op": "constant", "value": 0}]
+    spec = {"version": 1, "stride": 3, "seed": 7, "random_draws": 2,
+            "inputs": [-0.5, 0.25, 0, 0.5, 0.75, 1], "tables": [], "nodes": nodes,
+            "output": [0, 1] + [4]*17 + [3]}
+    return {**quad, "instances": {"recipe": spec, "min": [-1, -1, 0], "max": [1, 1, 1]}}
+
+
+def pack_recipe(mesh):
+    text = json.dumps(mesh).encode()
+    return b"PMRP" + struct.pack("<I", len(text)) + zlib.compress(text)
+
+
+def check_packed(tmp, run, pen):
+    game = Path(tmp) / "packed"
+    prepare_mesh(game)
+    path = game / "assets/quad.mesh.json"
+    quad = json.loads(path.read_text())
+    reference = game / "plain.png"
+
+    def capture(name):
+        shot = game / f"{name}.png"
+        run([pen, "run", str(game), "--frames", "2", "--size", "320x240", "--shot", str(shot)])
+        return shot_pixels(shot)
+
+    plain = capture("plain")
+    assert reference.is_file() and len(set(plain)) > 2
+    raw = packed_mesh(quad, False)
+    packed = packed_mesh(quad, True)
+    for i, data in enumerate((raw, packed)):
+        path.write_bytes(data)
+        run([pen, "check", str(game)])
+        assert capture(str(i)) == plain
+    bad_triangle = bytearray(raw)
+    struct.pack_into("<H", bad_triangle, 16+4*32, 4)
+    bad_joint = bytearray(raw)
+    struct.pack_into("<H", bad_joint, 16+4*32+12+12+6, 1)
+    static = {k: quad[k] for k in ("positions", "normals", "uvs", "indices")}
+    recipe = instance_recipe(static)
+    wrong = pack_recipe(recipe)
+    recipe["instances"]["recipe"]["nodes"][0] = {"op": "sin", "input": 1}
+    for data in (raw[:-1], raw + b"x", packed[:-1], packed + b"x", packed[:5] + b"\x00" + packed[6:],
+                 packed[:8] + struct.pack("<I", len(raw)-1) + packed[12:], bad_triangle, bad_joint,
+                 wrong + b"x", pack_recipe(recipe), json.dumps({**quad, "weights": [0]*16}).encode(),
+                 json.dumps({**quad, "lods": [{"indices": [0, 1, 2], "error": -1}]}).encode(),
+                 json.dumps({**quad, "morphs": [{"positions": [0]}]}).encode()):
+        path.write_bytes(data)
+        result = run([pen, "check", str(game)], check=False)
+        assert result.returncode == 1 and "invalid mesh" in result.stdout, (data[:20], result)
+    print("[PASS] PMSH v1/v2 vertex planes, LODs, skin, rig and damaged mesh rejection")
+
+
+def check_instances(tmp, draw):
+    game = Path(tmp) / "instances"
+    prepare_mesh(game)
+    header = frame(False)[:266]
+    header[8] = header[235] = 0
+    header[157:159] = [0, 0]
+    packet = [*header, 0, 0, *IDENTITY, *([0]*6)]
+    make_frames(game, packet, packet)
+    path = game / "assets/quad.mesh.json"
+    source = json.loads(path.read_text())
+    quad = {k: source[k] for k in ("positions", "normals", "uvs", "indices")}
+    shader = game / "assets/mesh.wgsl"
+    shader.write_text("""
+        struct V { @builtin(position) pos: vec4f, @location(0) color: vec3f };
+        @vertex fn vertex(@location(0) p: vec3f) -> V { return V(vec4f(p,1), vec3f(0)); }
+        @vertex /* separate the tokens */ fn
+        vertex_persistent(@location(0) p: vec3f, @location(3) a: vec4f, @location(7) e: vec4f) -> V {
+            return V(vec4f(p.x*0.25+a.x, p.y, p.z, 1), vec3f(a.y, e.w, 0.5));
+        }
+        @fragment fn fragment(v: V) -> @location(0) vec4f { return vec4f(v.color,1); }
+    """)
+    rng = random.Random(7)
+    values = [[x, x/2+0.5] + [0]*17 + [rng.random()] for x in (-0.5, 0.5)]
+    recipe = instance_recipe(quad)
+    fixed = {**quad, "instances": {"data": [x*2 for record in values for x in record], "scale": 0.5,
+                                    "min": [-1, -1, 0], "max": [1, 1, 1]}}
+    expected = None
+    for data in (packed_mesh(quad, True, values), pack_recipe(recipe),
+                 json.dumps(fixed).encode(), json.dumps(recipe).encode()):
+        path.write_bytes(data)
+        draw(game, "--frames", "1", "--shot", str(game / "frame.png"))
+        pixels = shot_pixels(game / "frame.png")
+        for x, color in [(80, (64, 83, 128)), (240, (191, 38, 128)), (160, (0, 0, 0))]:
+            i = (120*320+x)*4
+            rgb = tuple(pixels[i:i+3])
+            assert all(abs(a-b) <= 1 for a, b in zip(rgb, color)), (x, rgb, color)
+        if expected is not None:
+            assert pixels == expected
+        expected = pixels
+    print("[PASS] persistent WGSL draws from fixed point, PMSH, JSON graph and compressed PMRP")

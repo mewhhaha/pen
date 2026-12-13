@@ -683,3 +683,15 @@ Total CPU was comparable at 8.269 s before and 8.301 s after. The
 `96fb5a9c8f013b9a801a96d4149ad64900f7ebfe55e37f67adbaf30420ef3811`
 and a separately built pen-gpu
 `b9413f25d5ef3932fa395896411ef296760120615c7a1064bc81d24af1d425e9`.
+
+Packed mesh reader. The Linux x64 CLI
+`ba5f662069d64cf5e857df1157885a2ca6759470778ccad3d589f7d0772853a6`
+passed 49 standalone checks, native and browser GPU tests, Xvfb package
+replays, and 130 pairs of real gameplay packets with snapshots in each
+execution mode. Rust-packed Gdev and Wchair passed `pen check` with 459
+meshes. All 1,784,340 float lanes from the six seeded instance recipes
+matched `pen-render/src/asset_store/recipe.rs` bit for bit. On the same
+640×480 Vulkan comparison the packed title matched exactly. Wchair had
+mean RGB error 0.308/255 and Gdev gameplay 0.253/255. The loader checks baked clusters and animation
+data. Selecting geometry by screen-space error and sampling pose and morph
+tracks in the renderer remain separate work.

@@ -1,6 +1,7 @@
 // A development session has two independent guest slots. All inspection,
 // restore and frame work happens in the spare slot. The live slot and its
 // last published frame stay intact until the caller exchanges the slots.
+import asset_data;
 import std;
 import os;
 import protocol;

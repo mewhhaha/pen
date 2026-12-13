@@ -1,6 +1,7 @@
 // Pure-Goose headless 2D & 3D software renderer for Pen render packets.
 // Renders sky/clear background, 3D Z-buffered meshes (draws + retained instances +
 // insets) with directional/ambient/point lighting & fog, and anti-aliased SDF 2D sprites.
+import asset_data;
 import std;
 import math;
 import math_ext;
@@ -132,20 +133,9 @@ fn draw_mesh_3d(
         let sz2 = c2.z / c2.w;
 
         // Compute world normals & vertex lighting
-        var n0 = v3(0.0, 1.0, 0.0);
-        var n1 = v3(0.0, 1.0, 0.0);
-        var n2 = v3(0.0, 1.0, 0.0);
-        if mesh.has_normals {
-            n0 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i0 * 3], assets.normals[mesh.norm_start + i0 * 3 + 1], assets.normals[mesh.norm_start + i0 * 3 + 2])));
-            n1 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i1 * 3], assets.normals[mesh.norm_start + i1 * 3 + 1], assets.normals[mesh.norm_start + i1 * 3 + 2])));
-            n2 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i2 * 3], assets.normals[mesh.norm_start + i2 * 3 + 1], assets.normals[mesh.norm_start + i2 * 3 + 2])));
-        } else {
-            let wp0 = mat4_mul_point(model, p0);
-            let wp1 = mat4_mul_point(model, p1);
-            let wp2 = mat4_mul_point(model, p2);
-            let fn_ = v3_norm(v3_cross(v3_sub(wp1, wp0), v3_sub(wp2, wp0)));
-            n0 = fn_; n1 = fn_; n2 = fn_;
-        }
+        let n0 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i0 * 3], assets.normals[mesh.norm_start + i0 * 3 + 1], assets.normals[mesh.norm_start + i0 * 3 + 2])));
+        let n1 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i1 * 3], assets.normals[mesh.norm_start + i1 * 3 + 1], assets.normals[mesh.norm_start + i1 * 3 + 2])));
+        let n2 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i2 * 3], assets.normals[mesh.norm_start + i2 * 3 + 1], assets.normals[mesh.norm_start + i2 * 3 + 2])));
 
         var r0 = mat.r; var g0 = mat.g; var b0 = mat.b;
         var r1 = mat.r; var g1 = mat.g; var b1 = mat.b;

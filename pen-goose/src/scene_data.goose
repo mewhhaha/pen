@@ -1,5 +1,6 @@
 // Buffers consumed by Pen's mesh shaders. The scene, light and draw
 // layouts are shared by all language plugins and are independent of meshes.
+import asset_data;
 import std;
 import binary;
 import packets;
@@ -169,14 +170,11 @@ fn mesh_vertices(assets: const AssetStore&, mesh: const MeshRec&, data: f32[>..]
         let norm = mesh.norm_start+i*3;
         let uv = mesh.uv_start+i*2;
         for j in 3 { data[p+j] = assets.positions[pos+j]; }
-        if mesh.has_normals { for j in 3 { data[p+3+j] = assets.normals[norm+j]; } }
-        if mesh.has_uvs { for j in 2 { data[p+6+j] = assets.uvs[uv+j]; } }
+        for j in 3 { data[p+3+j] = assets.normals[norm+j]; }
+        for j in 2 { data[p+6+j] = assets.uvs[uv+j]; }
         if attr >= 0 { for j in 2 { data[p+8+j] = assets.attributes[attr+i*2+j]; } }
         if mesh.tangents >= 0 {
             for j in 4 { data[p+10+j] = assets.attributes[mesh.tangents+i*4+j]; }
-        } else {
-            data[p+10] = 1.0;
-            data[p+13] = 1.0;
         }
         if mesh.uv1 >= 0 { for j in 2 { data[p+14+j] = assets.attributes[mesh.uv1+i*2+j]; } }
         for j in 4 {

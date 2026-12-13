@@ -194,6 +194,12 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## Mesh assets
+
+The Linux and browser players and `pen check` share a reader for loose mesh JSON, plain and compressed PMSH (v1 and v2), and PMRP instance recipes. A mesh keeps its catalog key and `.mesh.json` suffix in a packaged game. The reader identifies the format from the data. A failed read discards the incomplete channels.
+
+The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
+
 ## Shared sound support
 
 Desktop and web use the same 48 kHz Goose mixer. One-shots and persistent voices support start offsets, looping, pitch, fades and gliding controls. The mixer resamples at 32 taps per sample, renders 128 frames at a time and carries unused samples into the next device buffer. Each bus has lowpass filtering, three-band EQ, compression, sidechain ducking and reverb routing.
@@ -240,7 +246,9 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `retained_scene.goose` and `canonical.goose` | Transactional retained updates, ordered draws, previous transforms and resolved frame hashes |
 | `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
 | `texture.goose` & `png.goose` | GTEX v2 mip chains, non-interlaced PNG textures, PNG encoding and pixel comparisons |
-| `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
+| `asset_data.goose`, `geometry.goose`, `mesh_json.goose`, `mesh_format.goose` | Shared asset pools, streaming JSON channels, checked PMSH record layouts and decompression |
+| `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
+| `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
 | `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
 | `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
 | `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |

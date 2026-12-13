@@ -1,5 +1,6 @@
 // Three-dimensional scene pass. The renderer owns all resource selection,
 // uniform packing and draw order in the AOT host.
+import asset_data;
 import std;
 import os;
 import binary;
@@ -26,6 +27,8 @@ struct MeshBuffers {
     vertex: u32 = 0,
     index: u32 = 0,
     skin: u32 = 0,
+    instances: u32 = 0,
+    instance_count: u32 = 0,
     vertices: u32 = 0,
     indices: u32 = 0,
 }
@@ -55,6 +58,7 @@ struct MeshPipeline {
     inset: bool,
     depth_only: bool,
     skinned: bool,
+    persistent: bool,
     translucent: bool,
     id: u32,
 }
@@ -431,7 +435,6 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     let mesh = assets.meshes[id];
     if !mesh.loaded || mesh.vert_count == 0 || mesh.idx_count == 0 { return false; }
     let indices = assets.indices[mesh.idx_start..mesh.idx_start+mesh.idx_count];
-    for index in indices { if (index as i64) >= mesh.vert_count { return false; } }
     var data: f32[>..] = [];
     mesh_vertices(assets,mesh,data);
     var buffers = MeshBuffers { vertices: mesh.vert_count as u32, indices: mesh.idx_count as u32 };
@@ -439,6 +442,11 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     buffers.index = g_static_buffer(g,bytes_of(indices),G_BUF_INDEX);
     var skin: u8[>..] = [];
     if mesh_skin(assets,mesh,skin) { buffers.skin = g_static_buffer(g,skin,G_BUF_VERTEX); }
+    if mesh.instance_count > 0 {
+        let records = assets.attributes[mesh.instances..mesh.instances+20*mesh.instance_count];
+        buffers.instances = g_static_buffer(g,bytes_of(records),G_BUF_VERTEX);
+        buffers.instance_count = mesh.instance_count as u32;
+    }
     s.meshes[id] = buffers;
     return true;
 }
@@ -465,29 +473,34 @@ fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     s.materials[id] = binding;
 }
 
-fn mesh_streams(g: GpuFrame&, skinned: bool) {
-    let count: u32 = if skinned { 2 } else { 1 };
+fn mesh_streams(g: GpuFrame&, skinned: bool, instanced: bool) {
+    let count: u32 = if skinned || instanced { 2 } else { 1 };
     g_words(g,[count,1,(MESH_STRIDE*4) as u32,7,
                G_FLOAT3,0,0,G_FLOAT3,12,1,G_FLOAT2,24,2,G_FLOAT2,32,8,
                G_FLOAT4,40,11,G_FLOAT2,56,12,G_FLOAT4,64,13]);
     if skinned { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
+    if instanced {
+        g_words(g,[2,80,5,G_FLOAT4,0,3,G_FLOAT4,16,4,G_FLOAT4,32,5,G_FLOAT4,48,6,G_FLOAT4,64,7]);
+    }
 }
 
-fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, translucent: bool,
+fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persistent: bool, translucent: bool,
                  inset: bool, depth_only: bool, layer: u32) -> u32 {
     for pl in s.pipelines {
-        if pl.module_id == shader && pl.layer == layer && pl.inset == inset && pl.skinned == skinned &&
+        if pl.module_id == shader && pl.layer == layer && pl.inset == inset && pl.skinned == skinned && pl.persistent == persistent &&
            pl.translucent == translucent && pl.depth_only == depth_only { return pl.id; }
     }
     let id = g_id(g);
     g_words(g,[G_PIPELINE,id,shader]);
-    if skinned { g_blob(g,"vertex_skinned"); } else { g_blob(g,"vertex"); }
+    if skinned { g_blob(g,"vertex_skinned"); }
+    else if persistent { g_blob(g,"vertex_persistent"); }
+    else { g_blob(g,"vertex"); }
     if depth_only { g_words(g,[0]); }
     else { g_words(g,[shader]); g_blob(g,"fragment"); }
     let layouts: u32 = if skinned { 4 } else { 3 };
     g_words(g,[layouts,s.scene_layout,s.material_layout,s.lights_layout]);
     if skinned { g_words(g,[s.joints_layout]); }
-    mesh_streams(g,skinned);
+    mesh_streams(g,skinned,persistent);
     if depth_only {
         // Bias in both depth-buffer units and screen-space depth slope.
         g_words(g,[4,G_CULL_BACK,1,1,G_DEPTH,G_LESS,1,2,0x40000000,0,0]);
@@ -501,7 +514,7 @@ fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, translu
         let samples: u32 = if inset { 4 } else { s.samples };
         g_words(g,[4,G_CULL_BACK,1,samples,G_DEPTH_STENCIL,compare,write,0,0,0,1,G_RGBA16F,mode,15]);
     }
-    s.pipelines.push(MeshPipeline { module_id: shader, layer: layer, inset: inset, depth_only: depth_only, skinned: skinned, translucent: translucent, id: id });
+    s.pipelines.push(MeshPipeline { module_id: shader, layer: layer, inset: inset, depth_only: depth_only, skinned: skinned, persistent: persistent, translucent: translucent, id: id });
     return id;
 }
 
@@ -565,21 +578,26 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     let shader = g_program(g,dir,assets,m.shader_id);
     if shader == 0 { write_stderr(str("cannot load shader for mesh material ",mat,"\n")); return false; }
     mesh_material<Flush>(g,s,dir,assets,mat);
-    let skinned = bones != 0 && s.meshes[mesh].skin != 0 && g.programs[m.shader_id].skinned;
+    let skinned = bones != 0 && s.meshes[mesh].skin != 0 && g.programs[m.shader_id].stages.skinned;
     let overlay = m.overlay && !inset;
     let translucent = overlay || m.blend || m.a != 1.0 || m.surface[8] > 0.0;
+    let persistent = s.meshes[mesh].instances != 0;
+    if persistent && (!g.programs[m.shader_id].stages.persistent || translucent || bones != 0) {
+        write_stderr("persistent mesh instances require an opaque material with vertex_persistent and no pose\n");
+        return false;
+    }
     let layer: u32 = if overlay { 1 } else { 0 };
-    let pipeline = mesh_pipeline(g,s,shader,skinned,translucent,inset,false,layer);
+    let pipeline = mesh_pipeline(g,s,shader,skinned,persistent,translucent,inset,false,layer);
     var visible: u32 = 0;
     if overlay {
         s.overlays = true;
-        visible = mesh_pipeline(g,s,shader,skinned,true,false,false,2);
+        visible = mesh_pipeline(g,s,shader,skinned,persistent,true,false,false,2);
     }
     if translucent && !inset { s.translucent = true; }
     let casts = m.shadow && m.lit && !translucent;
     var depth: u32 = 0;
     if !inset && s.need_depth && !translucent {
-        depth = mesh_pipeline(g,s,shader,skinned,false,false,true,0);
+        depth = mesh_pipeline(g,s,shader,skinned,persistent,false,false,true,0);
     }
     let at = s.draws.len*DRAW_STRIDE;
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
@@ -704,8 +722,11 @@ fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
                G_INDEX,2,mesh.index,0,mesh.indices*4]);
     if draw.skin_group != 0 {
         g_words(g,[G_SET_GROUP,3,draw.skin_group,0,G_VERTEX,1,mesh.skin,0,mesh.vertices*24]);
+    } else if mesh.instances != 0 {
+        g_words(g,[G_VERTEX,1,mesh.instances,0,mesh.instance_count*80]);
     }
-    g_words(g,[G_DRAW_INDEXED,mesh.indices,1,0,0,0]);
+    let count: u32 = if mesh.instances == 0 { 1 } else { mesh.instance_count };
+    g_words(g,[G_DRAW_INDEXED,mesh.indices,count,0,0,0]);
 }
 
 fn depth_pass(g: GpuFrame&, s: const GpuScene&, layer: const DepthLayer&, camera: bool) {

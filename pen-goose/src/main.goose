@@ -30,6 +30,7 @@ fn print_usage() {
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
@@ -99,7 +100,7 @@ fn cli_main() -> i64 {
         print(PEN_GOOSE_VERSION);
         return 0;
     }
-    if str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
+    if str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
@@ -360,11 +361,15 @@ fn cli_main() -> i64 {
         }
         return 0;
     }
+    if str_eq(cmd, "compile") {
+        if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }
+        return if run_plugin(opts.game_dir,"",out_path,false,true) { 0 } else { 1 };
+    }
     if str_eq(cmd, "codegen") {
         let sp = if schema_path.len > 0 { schema_path[..] } else { "protocol/schema.json" };
         if opts.game_dir.len > 0 {
             if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 2; }
-            return if plugin_codegen(opts.game_dir,sp,check_flag) { 0 } else { 1 };
+            return if run_plugin(opts.game_dir,sp,"",check_flag,false) { 0 } else { 1 };
         }
         return run_codegen(sp, out_path, check_flag);
     }

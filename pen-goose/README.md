@@ -33,6 +33,17 @@ It produces:
 
 `pen-goose/out/pen codegen --project DIR [--check]` selects `compiler.plugin` in the checkout’s `pen.json`. Set `plugins.NAME.wasm` to an absolute path or a path relative to the project. The default is `DIR/plugins/NAME.wasm`. Run from the Pen repository root or pass `--schema PATH`.
 
+Use `compile` to build once, then use `run` on the resulting Wasm. For example, with a built plugin in the project’s `plugins/` directory, run
+
+```sh
+pen-goose/out/pen compile --project "$GAME"
+pen-goose/out/pen run "$GAME" --frames 10
+```
+
+`compiler.entry` selects the source entry. The repository default is `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`. A prebuilt game needs no compiler or plugin.
+
+An in-VM compiler can read the configured entry and return Wasm directly. For plugins that call a native compiler, Goose resolves the named `plugins.NAME.run` grant and accepts one child per invocation. The Linux launcher uses Bash pipes, `head`, `timeout` and `env` to start that program in the project root with the plugin’s argument vector and environment. The plugin owns the compiler protocol. The pipe supports exact-sized reads like those used by Squid. Timeouts apply to the process as a whole. Compiler stderr goes to the terminal. Independent read timeouts, process trees, general filesystem grants, source overlays, watch mode and Stage-0 generators remain open. Compile only trusted checkouts.
+
 The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. The host checks relative paths but cannot resolve filesystem links itself.
 
 This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The generator gets logging and an insecure random seed, with no file or process imports. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
@@ -46,6 +57,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | Module | Responsibility |
 | --- | --- |
 | `main.goose` | CLI parser and command dispatcher (`--game`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
+| `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |

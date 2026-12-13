@@ -176,12 +176,7 @@ fi
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
-cat > "$here/out/pen" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-dir="$(cd "$(dirname "$0")" && pwd)"
-exec "$dir/pen-bin" --allow-files / --allow-env '*' -- "$@"
-EOF
+cp "$here/launch.sh" "$here/out/pen"
 chmod +x "$here/out/pen"
 
 echo "pen-goose: built $here/out/${output}.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"

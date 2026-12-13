@@ -396,3 +396,11 @@ The matching Rust Pen from the platform build accepted all nine generated
 files with `codegen --check` in a temporary project with Gdev's protocol.
 The independent reactor tests also cover stale files, post-return, invalid
 paths, interface versions and a deadline.
+
+Goose `30d04beb1f84d52df9c61888d80a9f57dd800fac1ed733cebfb0bf09a72b8f04`
+built copied checkouts via the same plugin and native squidc-goose
+`71a648453d6ed55733cc9bdaf3908a57a55ca9e9fb6586d349471fa68480e241`.
+Gdev yielded `708c08760e503ae4a4f9de20cb53921c3bd72e72730e4cb45dcef0891055b49f`
+and Wchair yielded the earlier hash. Both reproduced the modules tested
+with host `a3f182d0e638f045f0a9a32b7ddcf9a8560f5e7140efbfbd7f237fbaf8e45ee5`
+against Rust Pen above. All 120 and 10 frame pairs and snapshots matched.

@@ -89,6 +89,7 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
         mem_w64(vm.mem, p+8, random_seed());
         return true;
     }
+    if compiler.enabled { return compiler_import(vm,m,ns,name); }
     return plugin_error(str("unsupported import ", ns, ".", name));
 }
 
@@ -241,7 +242,7 @@ fn raw_field(text: const u8[:], key: const u8[:]) -> const u8[:] {
     return text[first..last];
 }
 
-fn plugin_codegen(dir: const u8[:], schema_path: const u8[:], check: bool) -> bool {
+fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], check: bool, compile: bool) -> bool {
     var path: u8[>..] = [];
     path_join(dir,"pen.json",path);
     var manifest: u8[>..] = [];
@@ -261,10 +262,11 @@ fn plugin_codegen(dir: const u8[:], schema_path: const u8[:], check: bool) -> bo
     var bytes: u8[>..] = [];
     if !read_file(path,bytes) { return plugin_error(str("cannot read ", path)); }
     var schema: u8[>..] = [];
-    if !read_file(schema_path,schema) { return plugin_error(str("cannot read ", schema_path)); }
+    if !compile && !read_file(schema_path,schema) { return plugin_error(str("cannot read ", schema_path)); }
     var m = WasmModule {};
     var vm = WasmVm {};
-    if !plugin_decode(bytes,"pen:plugin/codegen@0.4.0",m) || !vm_instantiate(vm,m) {
+    let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
+    if !plugin_decode(bytes,iface,m) || !vm_instantiate(vm,m) {
         return plugin_error("cannot instantiate plugin reactor");
     }
     var timeout: i64 = 300;
@@ -276,6 +278,11 @@ fn plugin_codegen(dir: const u8[:], schema_path: const u8[:], check: bool) -> bo
     }
     vm.deadline_ns = clock_ns() + timeout*1000000000;
     vm.next_poll = 1;
+    if compile {
+        let entry, has_entry = json::as_string(json::member(json::member(root,"compiler"),"entry"));
+        return compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
+            raw_field(raw_field(manifest,"compiler"),"settings"),raw_field(raw_field(manifest,"plugins"),name),output,timeout);
+    }
     var args: u64[>..] = [];
     if !plugin_string(vm,m,schema,args) ||
        !plugin_string(vm,m,raw_field(manifest,"protocol"),args) ||
@@ -285,9 +292,291 @@ fn plugin_codegen(dir: const u8[:], schema_path: const u8[:], check: bool) -> bo
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
     let valid = plugin_outputs(vm.mem,result,pool,files);
-    let post: u64[1] = [result as u64];
-    if plugin_call(vm,m,str("cabi_post_",GENERATE),post,0) < 0 || !valid { return plugin_error("invalid or rejected generation"); }
+    if !plugin_post(vm,m,GENERATE,result) || !valid { return plugin_error("invalid or rejected generation"); }
     if !apply_outputs(dir,pool,files,check) { return false; }
     print("plugin ",name," codegen complete");
+    return true;
+}
+
+// A compile invocation owns one component instance and one process grant.
+// The resource representation stays in the reactor for method calls.
+root struct Compiler {
+    enabled: bool = false,
+    spawned: bool = false,
+    closed: bool = false,
+    waited: bool = false,
+    code: i64 = -1,
+    root_dir: u8[>..] = [],
+    entry: u8[>..] = [],
+    cache: u8[>..] = [],
+    grants: u8[>..] = [],
+    timeout: i64 = 0,
+    session: u64 = 0,
+}
+
+var compiler = Compiler {};
+
+fn pipe_field(s: const u8[:]) {
+    write_stdout(s);
+    let zero: u8[1] = [0];
+    write_stdout(zero);
+}
+
+fn close_input() {
+    if compiler.spawned && !compiler.closed {
+        compiler.closed = true;
+        pipe_field("0");
+        flush_stdout();
+    }
+}
+
+fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
+    if compiler.spawned { return plugin_error("only one child process per invocation is supported"); }
+    var marker: u8[>..] = [];
+    if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("process requires the pen launcher"); }
+    let p = u32v(a[0]) as i64;
+    let n = u32v(a[1]) as i64;
+    if p+n > mem.len { return false; }
+    let name = mem[p..p+n];
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, _ = json::parse(compiler.grants,nodes,decoded);
+    let program, granted = json::as_string(json::member(json::member(root,"run"),name));
+    if !granted || program.len == 0 || contains(program,0) {
+        return plugin_error(str("program not granted: ", name));
+    }
+    var exe: u8[>..] = [];
+    if program[0] == '/' { exe.append(program); }
+    else { path_join(compiler.root_dir,program,exe); }
+    // env -i consumes assignments before the executable. Never let a
+    // path containing '=' turn the first plugin argument into a command.
+    if contains(exe,'=') { return plugin_error("unsupported executable path containing '='"); }
+    let args = u32v(a[2]) as i64;
+    let argc = u32v(a[3]) as i64;
+    let vars = u32v(a[4]) as i64;
+    let count = u32v(a[5]) as i64;
+    if argc+count > 4096 || args+argc*8 > mem.len || vars+count*16 > mem.len { return false; }
+    var vector: u8[>..] = [];
+    for i in count {
+        let key, ok = plugin_text(mem,vars+16*i);
+        let value, valid = plugin_text(mem,vars+16*i+8);
+        if !ok || !valid || key.len == 0 || contains(key,0) || contains(key,'=') || contains(value,0) { return false; }
+        vector.append(key); vector.push('='); vector.append(value); vector.push(0);
+    }
+    vector.append(exe); vector.push(0);
+    for i in argc {
+        let s, ok = plugin_text(mem,args+8*i);
+        if !ok || contains(s,0) || vector.len+s.len > 1048576 { return false; }
+        vector.append(s); vector.push(0);
+    }
+    pipe_field(compiler.root_dir);
+    pipe_field(str(compiler.timeout));
+    pipe_field(str(argc+count+1));
+    write_stdout(vector); flush_stdout();
+    compiler.spawned = true;
+    return true;
+}
+
+// Imported lists are allocated with the reactor's realloc while its
+// exported function is suspended. The copied bytes belong to the plugin.
+fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:]) -> bool {
+    let idx = mod_find_export(m,"cabi_realloc",0);
+    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import || m.funcs[idx].param_slots != 4 ||
+       m.funcs[idx].res_slots != 1 || at+8 > vm.mem.len { return false; }
+    let args: u64[4] = [0,0,1,data.len as u64];
+    var out: u64[>..] = [];
+    if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
+    let p = u32v(out[0]) as i64;
+    if p+data.len > vm.mem.len { return false; }
+    copy_from(vm.mem[p..p+data.len],data);
+    mem_w32(vm.mem,at,p as! u32);
+    mem_w32(vm.mem,at+4,data.len as! u32);
+    return true;
+}
+
+fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: const u8[:]) -> bool {
+    let a = vm.yield_args;
+    if ns == "[export]pen:plugin/compiler@0.4.0" && a.len == 1 {
+        if name == "[resource-new]session" {
+            compiler.session = a[0];
+            vm_push(vm,1);
+            return true;
+        }
+        if name == "[resource-drop]session" { return true; }
+    }
+    if starts_with(ns,"wasi:clocks/monotonic-clock@0.2.") && name == "now" && a.len == 0 {
+        vm_push(vm,clock_ns() as u64);
+        return true;
+    }
+    if a.len == 0 { return plugin_error(str("unsupported import ",ns,".",name)); }
+    let at = u32v(a[a.len-1]) as i64;
+    if ns == "pen:plugin/files@0.4.0" && name == "read" && a.len == 3 && at+12 <= vm.mem.len {
+        let p = u32v(a[0]) as i64;
+        let n = u32v(a[1]) as i64;
+        if p+n > vm.mem.len { return false; }
+        // Only this known input may cross the boundary. Never open a
+        // path supplied by the reactor with the CLI's broader grants.
+        if vm.mem[p..p+n] != compiler.entry[..] {
+            vm.mem[at] = 1;
+            return return_bytes(vm,m,at+4,"file outside the granted entry");
+        }
+        var data: u8[>..] = [];
+        if !read_file(compiler.entry,data) {
+            vm.mem[at] = 1;
+            return return_bytes(vm,m,at+4,"cannot read compiler entry");
+        }
+        vm.mem[at] = 0;
+        return return_bytes(vm,m,at+4,data);
+    }
+    // Canonicalization is optional for plugins that can work with an
+    // unresolved path. Do not claim a filesystem identity we cannot verify.
+    if ns == "pen:plugin/files@0.4.0" && name == "canonical" && a.len == 3 && at+12 <= vm.mem.len {
+        vm.mem[at] = 1;
+        return return_bytes(vm,m,at+4,"canonical paths unavailable");
+    }
+    if ns != "pen:plugin/process@0.4.0" { return plugin_error(str("unsupported import ",ns,".",name)); }
+    if name == "cache-directory" && a.len == 1 {
+        return return_bytes(vm,m,at,compiler.cache);
+    }
+    if name == "spawn" && a.len == 7 && at+12 <= vm.mem.len {
+        if !start_program(vm.mem,a) { return false; }
+        vm.mem[at] = 0;
+        mem_w32(vm.mem,at+4,1);
+        return true;
+    }
+    if !compiler.spawned || a[0] != 1 { return plugin_error("invalid child handle"); }
+    if name == "[method]child.close-input" || name == "[resource-drop]child" || name == "[method]child.kill" {
+        close_input();
+        return true;
+    }
+    if name == "[method]child.write" && a.len == 4 && at+12 <= vm.mem.len && !compiler.closed {
+        let p = u32v(a[1]) as i64;
+        let n = u32v(a[2]) as i64;
+        if p+n > vm.mem.len { return false; }
+        if n > 0 {
+            pipe_field(str(n));
+            write_stdout(vm.mem[p..p+n]);
+            flush_stdout();
+        }
+        vm.mem[at] = 0;
+        return true;
+    }
+    if name == "[method]child.read" && a.len == 5 && at+16 <= vm.mem.len {
+        let n = min(u32v(a[1]) as i64,1048576);
+        var bytes: u8[>..] = [];
+        if n == 0 || !read_stdin(bytes,n) || bytes.len == 0 {
+            vm.mem[at] = 1; vm.mem[at+4] = 0;
+            return true;
+        }
+        vm.mem[at] = 0;
+        return return_bytes(vm,m,at+4,bytes);
+    }
+    if name == "[method]child.wait" && a.len == 4 && at+8 <= vm.mem.len {
+        if !compiler.closed { vm.mem[at] = 0; return true; }
+        if !compiler.waited {
+            var code: u8[>..] = [];
+            if read_stdin(code,3) {
+                let v, ok = parse_int(code);
+                if ok && code.len == 3 { compiler.code = v; }
+            }
+            compiler.waited = true;
+        }
+        vm.mem[at] = if compiler.code < 0 { 0 } else { 1 };
+        mem_w32(vm.mem,at+4,compiler.code as! u32);
+        return true;
+    }
+    if name == "[method]child.error-tail" && a.len == 2 && at+8 <= vm.mem.len {
+        mem_w64(vm.mem,at,0);
+        return true;
+    }
+    return plugin_error(str("unsupported process method ",name));
+}
+
+const OPEN_SESSION: const u8[:] = "pen:plugin/compiler@0.4.0#[static]session.open";
+const BUILD_SESSION: const u8[:] = "pen:plugin/compiler@0.4.0#[method]session.build";
+const CLOSE_SESSION: const u8[:] = "pen:plugin/compiler@0.4.0#[method]session.close";
+
+fn plugin_success(mem: const u8[:], result: i64) -> bool {
+    if result < 0 || result+12 > mem.len { return false; }
+    if mem[result] == 0 { return true; }
+    let msg, ok = plugin_text(mem,result+4);
+    return plugin_error(if ok { msg } else { "invalid result" });
+}
+
+fn plugin_post(vm: WasmVm&, m: const WasmModule&, name: const u8[:], result: i64) -> bool {
+    let post: u64[1] = [result as u64];
+    return plugin_call(vm,m,str("cabi_post_",name),post,0) == 0;
+}
+
+fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&) -> bool {
+    if !plugin_success(mem,result) || result+16 > mem.len { return false; }
+    if mem[result+4] == 1 {
+        // diagnostic: three strings, two offsets, message, three optional strings
+        let p, n, ok = plugin_list(mem,result+8,76);
+        if !ok || n > 4096 { return plugin_error("invalid build diagnostics"); }
+        for i in n {
+            let at = p+76*i;
+            let file, f = plugin_text(mem,at);
+            let code, c = plugin_text(mem,at+16);
+            let msg, v = plugin_text(mem,at+32);
+            if f && c && v { write_stderr(str(file,":",mem_r32(mem,at+24)," [",code,"] ",msg,"\n")); }
+        }
+        return plugin_error("build rejected");
+    }
+    let p, n, ok = plugin_list(mem,result+8,1);
+    if mem[result+4] != 0 || !ok || n < 8 || mem_r32(mem,p) != 0x6d736100 || mem_r32(mem,p+4) != 1 {
+        return plugin_error("invalid compiler output");
+    }
+    wasm.append(mem[p..p+n]);
+    return true;
+}
+
+fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: const u8[:],
+    settings: const u8[:], grants: const u8[:], output: const u8[:], timeout: i64) -> bool {
+    if !plugin_path(entry) { return plugin_error("invalid compiler.entry"); }
+    compiler.enabled = true;
+    compiler.timeout = timeout;
+    compiler.grants.append(grants);
+    if dir[0] == '/' { compiler.root_dir.append(dir); }
+    else {
+        var cwd: u8[>..] = [];
+        if !env("PWD",cwd) || cwd.len == 0 || cwd[0] != '/' { return plugin_error("use an absolute --project path"); }
+        path_join(cwd,dir,compiler.root_dir);
+    }
+    path_join(compiler.root_dir,entry,compiler.entry);
+    path_join(compiler.root_dir,".pen/cache",compiler.cache);
+    if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
+    var args: u64[>..] = [];
+    if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
+       !plugin_string(vm,m,settings,args) { return false; }
+    let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
+    if !plugin_success(vm.mem,opened) {
+        if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
+        return false;
+    }
+    let handle = mem_r32(vm.mem,opened+4);
+    if !plugin_post(vm,m,OPEN_SESSION,opened) { return false; }
+    let rep = if compiler.session != 0 { compiler.session } else { handle as u64 };
+    let build: u64[3] = [rep,4,0];
+    let result = plugin_call(vm,m,BUILD_SESSION,build,1);
+    if result < 0 { return false; }
+    var wasm: u8[>..] = [];
+    let built = build_result(vm.mem,result,wasm);
+    if !plugin_post(vm,m,BUILD_SESSION,result) { return false; }
+    let close: u64[1] = [rep];
+    let closed = plugin_call(vm,m,CLOSE_SESSION,close,1);
+    if closed < 0 { return false; }
+    let ok = plugin_success(vm.mem,closed);
+    if !plugin_post(vm,m,CLOSE_SESSION,closed) || !ok { return false; }
+    let dtor = "pen:plugin/compiler@0.4.0#[dtor]session";
+    if mod_find_export(m,dtor,0) >= 0 && plugin_call(vm,m,dtor,close,0) != 0 { return false; }
+    if !built { return false; }
+    var game = WasmModule {};
+    if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)); }
+    if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"); }
+    var path: u8[>..] = [];
+    if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
+    if !ensure_directory(path_dir(path)) || !write_file_atomic(path,wasm) { return plugin_error(str("cannot publish ", path)); }
+    write_stderr(str("compiled ",path," (",wasm.len," bytes)\n"));
     return true;
 }

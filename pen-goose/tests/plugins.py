@@ -66,3 +66,50 @@ def check_plugins(pen, tmp):
         invoke("--check")
         assert (root / "pen/protocol.sq").stat().st_size > 1000
         print("[PASS] repository Squid component via pen:plugin/codegen@0.4.0")
+
+
+def check_compiler(pen, tmp, game):
+    project = Path(tmp) / "compiled with spaces"
+    project.mkdir()
+    plugin = project / "identity.wasm"
+    manifest = project / "pen.json"
+    manifest.write_text(json.dumps({
+        "compiler": {"plugin": "sample", "entry": "input.bin"},
+        "plugins": {"sample": {"wasm": plugin.name}},
+    }))
+    source = project / "input.bin"
+    expected = Path(game).read_bytes()
+    source.write_bytes(expected)
+    subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", plugin], check=True)
+
+    def invoke(*args, failure=None):
+        result = subprocess.run([pen, "compile", "--project", project, *args],
+                                text=True, capture_output=True, timeout=10)
+        if failure is None:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode != 0 and failure in result.stderr, result
+
+    invoke()
+    output = project / ".pen/runtime/game.wasm"
+    assert output.read_bytes() == expected
+    source.write_bytes(b"\0asm\1\0\0\0")
+    invoke(failure="missing Pen guest ABI")
+    assert output.read_bytes() == expected
+    source.unlink()
+    invoke(failure="cannot read compiler entry")
+    assert output.read_bytes() == expected
+    print("[PASS] standalone Wasm compiler, entry import, close and last successful build")
+
+    component = os.getenv("PEN_TEST_COMPONENT")
+    if component:
+        config = {"wasm": str(Path(component).resolve()), "timeout": 3}
+        for program, failure in [(None, "program not granted"), ("/bin/false", "closed its output")]:
+            if program:
+                config["run"] = {"squidc": program}
+            manifest.write_text(json.dumps({
+                "compiler": {"plugin": "demo"}, "plugins": {"demo": config},
+            }))
+            invoke(failure=failure)
+            assert output.read_bytes() == expected
+        print("[PASS] Squid compiler grant denial and early process exit")

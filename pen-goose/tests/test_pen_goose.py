@@ -12,7 +12,7 @@ import tempfile
 import tarfile
 from pathlib import Path
 from services import check_services
-from plugins import check_plugins
+from plugins import check_plugins, check_compiler
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PEN_GOOSE_DIR = os.path.join(REPO_ROOT, "pen-goose")
@@ -461,6 +461,7 @@ def main():
 
         check_services(PEN_GOOSE, tmp)
         check_plugins(PEN_GOOSE, tmp)
+        check_compiler(PEN_GOOSE, tmp, game_wasm)
 
         # 13. Host services & kernel metadata inspection
         gdev_wasm = os.path.join(os.path.dirname(REPO_ROOT), "gdev", ".pen", "runtime", "game.wasm")

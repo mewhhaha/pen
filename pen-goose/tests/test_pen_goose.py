@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""End-to-end verification suite for pen-goose (Goose + goosew + wtime-aot)."""
+import glob
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+PEN_GOOSE_DIR = os.path.join(REPO_ROOT, "pen-goose")
+PEN_GOOSE = os.path.join(PEN_GOOSE_DIR, "out", "pen")
+PEN_GOOSE_BIN = os.path.join(PEN_GOOSE_DIR, "out", "pen-bin")
+PEN_GOOSE_WASM = os.path.join(PEN_GOOSE_DIR, "out", "pen.wasm")
+
+
+def run(cmd, cwd=REPO_ROOT, check=True):
+    res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if check and res.returncode != 0:
+        raise AssertionError(
+            f"command failed ({res.returncode}): {' '.join(cmd)}\n"
+            f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
+        )
+    return res
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def ensure_rust_guest_bundle(tmp_dir):
+    rg_dir = os.path.join(REPO_ROOT, "examples", "rust-guest")
+    wasm_path = os.path.join(
+        rg_dir, "target", "wasm32-unknown-unknown", "release", "rust_guest.wasm"
+    )
+    mod_path = os.path.join(
+        rg_dir, "target", "wasm32-unknown-unknown", "release", "sticky_arrows.wasm"
+    )
+    if not (os.path.exists(wasm_path) and os.path.exists(mod_path)):
+        run(
+            [
+                "cargo",
+                "build",
+                "--release",
+                "--workspace",
+                "--lib",
+                "--target",
+                "wasm32-unknown-unknown",
+            ],
+            cwd=rg_dir,
+        )
+    bundle_dir = os.path.join(tmp_dir, "rust-guest")
+    os.makedirs(os.path.join(bundle_dir, "assets"), exist_ok=True)
+    shutil.copy2(wasm_path, os.path.join(bundle_dir, "game.wasm"))
+    assets_src = os.path.join(rg_dir, "assets")
+    for name in os.listdir(assets_src):
+        shutil.copy2(
+            os.path.join(assets_src, name), os.path.join(bundle_dir, "assets", name)
+        )
+    with open(os.path.join(bundle_dir, "game.json"), "w") as f:
+        json.dump({"name": "gather", "title": "Gather"}, f)
+    return bundle_dir, mod_path
+
+
+def find_rust_pen():
+    candidates = [
+        os.path.join(REPO_ROOT, "target", "release", "pen"),
+        os.path.expanduser("~/.local/bin/pen"),
+        shutil.which("pen") or "",
+    ]
+    for c in candidates:
+        if c and os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    return None
+
+
+def make_test_glb(path):
+    """Creates a minimal valid GLB 2.0 binary with one triangle and one material."""
+    positions = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+    indices = struct.pack("<3H", 0, 1, 2)
+    bin_data = positions + indices
+    while len(bin_data) % 4 != 0:
+        bin_data += b"\x00"
+    gltf = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(bin_data)}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions)},
+            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(indices)},
+        ],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+            },
+            {
+                "bufferView": 1,
+                "componentType": 5123,
+                "count": 3,
+                "type": "SCALAR",
+            },
+        ],
+        "meshes": [
+            {"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}
+        ],
+        "materials": [
+            {"pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.6, 0.9, 1.0]}}
+        ],
+    }
+    json_bytes = json.dumps(gltf).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
+    header = struct.pack("<4sII", b"glTF", 2, total_len)
+    jchunk = struct.pack("<II", len(json_bytes), 0x4E4F534A) + json_bytes
+    bchunk = struct.pack("<II", len(bin_data), 0x004E4942) + bin_data
+    with open(path, "wb") as f:
+        f.write(header + jchunk + bchunk)
+
+
+def make_squid_tests_wasm(path):
+    """Synthesizes a minimal Wasm module with a squid:tests v1 custom section."""
+    def uleb(n):
+        out = bytearray()
+        while True:
+            b = n & 0x7F
+            n >>= 7
+            if n:
+                out.append(b | 0x80)
+            else:
+                out.append(b)
+                return bytes(out)
+
+    def sec(sid, payload):
+        return bytes([sid]) + uleb(len(payload)) + payload
+
+    def name_b(s):
+        b = s.encode("utf-8")
+        return uleb(len(b)) + b
+
+    # Types: 0: () -> i32, 1: () -> ()
+    type_sec = sec(1, uleb(2) + b"\x60\x00\x01\x7f" + b"\x60\x00\x00")
+    func_sec = sec(3, uleb(2) + uleb(0) + uleb(1))
+    exp_sec = sec(
+        7,
+        uleb(2)
+        + name_b("t_pass") + b"\x00" + uleb(0)
+        + name_b("t_trap") + b"\x00" + uleb(1),
+    )
+    body0 = b"\x00\x41\x01\x0b"  # local_cnt=0, i32.const 1, end
+    body1 = b"\x00\x00\x0b"      # local_cnt=0, unreachable, end
+    code_sec = sec(10, uleb(2) + uleb(len(body0)) + body0 + uleb(len(body1)) + body1)
+    # squid:tests custom section v1
+    tests_payload = (
+        b"\x01"  # version 1
+        + uleb(2)
+        + b"\x00" + name_b("t_pass") + name_b("check passes") + name_b("test.sq") + uleb(1)
+        + b"\x01" + name_b("t_trap") + name_b("trap passes") + name_b("test.sq") + uleb(2)
+    )
+    custom_sec = sec(0, name_b("squid:tests") + tests_payload)
+    with open(path, "wb") as f:
+        f.write(b"\x00asm\x01\x00\x00\x00" + type_sec + func_sec + exp_sec + code_sec + custom_sec)
+
+
+def main():
+    assert os.path.isfile(PEN_GOOSE_WASM), f"missing {PEN_GOOSE_WASM}; run pen-goose/build.sh"
+    assert os.path.isfile(PEN_GOOSE_BIN), f"missing {PEN_GOOSE_BIN}; run pen-goose/build.sh"
+
+    # 1. Version & help
+    r = run([PEN_GOOSE, "--version"])
+    assert "pen-goose" in r.stdout and "wtime-aot" in r.stdout
+    r = run([PEN_GOOSE, "--help"])
+    assert "packets DIR" in r.stdout and "codegen" in r.stdout
+    print("[PASS] version & help")
+
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="pen-goose-suite-") as tmp:
+        bundle_dir, mod_path = ensure_rust_guest_bundle(tmp)
+        game_wasm = os.path.join(bundle_dir, "game.wasm")
+
+        # 2. Inspect Wasm & SHA-256
+        r = run([PEN_GOOSE, "inspect", game_wasm])
+        assert "abi: pen:guest/1 v1" in r.stdout
+        assert f"sha256: {sha256_file(game_wasm)}" in r.stdout
+        r = run([PEN_GOOSE, "inspect", mod_path])
+        assert "abi: pen:mod v1" in r.stdout
+        print("[PASS] inspect wasm & mod")
+
+        # 3. Run + 2D SDF PNG rendering + mod execution
+        shots_dir = os.path.join(tmp, "shots")
+        r = run([
+            PEN_GOOSE, "--game", bundle_dir, "--headless", "--size", "320x240",
+            "--shots", shots_dir,
+            "--script", "shot=start down=ArrowRight wait=50 up=ArrowRight shot=moved quit",
+        ])
+        assert "shots=2" in r.stdout and "rejected=0" in r.stdout
+        start_png = os.path.join(shots_dir, "start.png")
+        moved_png = os.path.join(shots_dir, "moved.png")
+        assert os.path.getsize(start_png) > 1000
+        assert sha256_file(start_png) != sha256_file(moved_png)
+
+        r = run([
+            PEN_GOOSE, "--game", bundle_dir, "--mod", mod_path, "--headless",
+            "--size", "320x240", "--shots", shots_dir,
+            "--script", "key=ArrowRight wait=50 shot=sticky quit",
+        ])
+        sticky_png = os.path.join(shots_dir, "sticky.png")
+        assert sha256_file(sticky_png) != sha256_file(start_png)
+        print("[PASS] headless run, 2D rendering, and mod chaining")
+
+        # 4. Recording, replay, and diverge determinism
+        rec_path = os.path.join(tmp, "play.penrec")
+        r1 = run([
+            PEN_GOOSE, "--game", bundle_dir, "--headless", "--size", "320x240",
+            "--record-input", rec_path,
+            "--script", "down=ArrowRight wait=30 up=ArrowRight down=ArrowDown wait=15 up=ArrowDown quit",
+        ])
+        ri = run([PEN_GOOSE, "inspect", rec_path])
+        assert "recording:" in ri.stdout and "schema=1" in ri.stdout
+        r2 = run([
+            PEN_GOOSE, "--game", bundle_dir, "--headless", "--size", "320x240",
+            "--replay", rec_path,
+        ])
+        fnv1 = [tok for tok in r1.stdout.split() if tok.startswith("fnv1a=")][0]
+        fnv2 = [tok for tok in r2.stdout.split() if tok.startswith("fnv1a=")][0]
+        assert fnv1 == fnv2, f"replay FNV-1a mismatch: {fnv1} vs {fnv2}"
+        rd = run([PEN_GOOSE, "diverge", rec_path, "--game", bundle_dir])
+        assert "IDENTICAL across all" in rd.stdout
+        print(f"[PASS] record, replay & diverge ({fnv1})")
+
+        # 5. Rewind & GDEVSAVE save/load determinism
+        rw_dir = os.path.join(tmp, "rewind-shots")
+        save_path = os.path.join(tmp, "mid.save")
+        run([
+            PEN_GOOSE, "--game", bundle_dir, "--headless", "--size", "320x240",
+            "--shots", rw_dir,
+            "--script",
+            f"down=ArrowRight wait=20 shot=before wait=20 rewind=20 shot=rewound resume save={save_path} wait=10 load={save_path} quit",
+        ])
+        assert sha256_file(os.path.join(rw_dir, "before.png")) == sha256_file(
+            os.path.join(rw_dir, "rewound.png")
+        ), "rewound frame did not match before frame pixel-for-pixel"
+        rs = run([PEN_GOOSE, "inspect", save_path])
+        assert "save:" in rs.stdout and "schema=1" in rs.stdout and "lanes=14" in rs.stdout
+        print("[PASS] rewind=N and GDEVSAVE save/load")
+
+        # 6. Golden visual scenario test runner (`pen test --update` + `pen test`)
+        vis_dir = os.path.join(tmp, "visual")
+        os.makedirs(vis_dir, exist_ok=True)
+        scen_path = os.path.join(vis_dir, "scenarios.json")
+        with open(scen_path, "w") as f:
+            json.dump(
+                [
+                    {"name": "idle", "script": "wait=5 quit"},
+                    {"name": "move_right", "script": "down=ArrowRight wait=25 up=ArrowRight quit"},
+                ],
+                f,
+            )
+        run([PEN_GOOSE, "test", scen_path, "--game", bundle_dir, "--size", "320x240", "--update"])
+        rt = run([PEN_GOOSE, "test", scen_path, "--game", bundle_dir, "--size", "320x240"])
+        assert "2 passed, 0 failed" in rt.stdout
+        print("[PASS] golden visual scenario tests (update + verify)")
+
+        # 7. Bench
+        rb = run([PEN_GOOSE, "bench", "--game", bundle_dir, "--frames", "120"])
+        assert "bench frames=120" in rb.stdout and "median=" in rb.stdout
+        print(f"[PASS] bench ({rb.stdout.splitlines()[-1].strip()})")
+
+        # 8. New + check
+        new_dir = os.path.join(tmp, "new-game")
+        run([PEN_GOOSE, "new", new_dir, "--name", "demo"])
+        rc1 = run([PEN_GOOSE, "check", "--project", new_dir])
+        assert "0 error(s)" in rc1.stdout
+        rc2 = run([PEN_GOOSE, "check", "--project", os.path.join(REPO_ROOT, "examples", "bounce")])
+        assert "0 error(s)" in rc2.stdout
+        print("[PASS] new + check")
+
+        # 9. glTF / GLB import
+        glb_path = os.path.join(tmp, "tri.glb")
+        glb_out = os.path.join(tmp, "glb-out")
+        make_test_glb(glb_path)
+        run([PEN_GOOSE, "gltf", glb_path, "--out", glb_out])
+        imp = json.load(open(os.path.join(glb_out, "tri.import.json")))
+        assert len(imp["meshes"]) == 1 and len(imp["materials"]) == 1
+        mesh = json.load(open(os.path.join(glb_out, imp["meshes"][0])))
+        assert len(mesh["positions"]) == 9 and mesh["indices"] == [0, 1, 2]
+        print("[PASS] gltf/glb import")
+
+        # 10. Protocol codegen + --check
+        gen_path = os.path.join(tmp, "protocol_gen.goose")
+        schema_path = os.path.join(REPO_ROOT, "protocol", "schema.json")
+        run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path])
+        run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path, "--check"])
+        with open(gen_path, "a") as f:
+            f.write("// stale\n")
+        stale = run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path, "--check"], check=False)
+        assert stale.returncode != 0
+        print("[PASS] codegen & freshness check")
+
+        # 11. Guest unit test runner (squid:tests)
+        twasm = os.path.join(tmp, "tests.wasm")
+        make_squid_tests_wasm(twasm)
+        rtg = run([PEN_GOOSE, "test-guest", twasm])
+        assert "2 passed, 0 failed" in rtg.stdout
+        print("[PASS] test-guest (squid:tests Check + Trap)")
+
+        # 12. Packets + optional bit-exact parity against Rust pen
+        gp_dir = os.path.join(tmp, "packets-goose")
+        run([PEN_GOOSE, "packets", gp_dir, "--game", bundle_dir, "--frames", "20"])
+        assert os.path.isfile(os.path.join(gp_dir, "schema.txt"))
+        assert len(glob.glob(os.path.join(gp_dir, "output", "*.f32"))) == 20
+
+        rust_pen = find_rust_pen()
+        if rust_pen:
+            rp_dir = os.path.join(tmp, "packets-rust")
+            rp = run([rust_pen, "packets", rp_dir, "--game", bundle_dir, "--frames", "20"], check=False)
+            if rp.returncode == 0:
+                for sub in ("input", "output"):
+                    for i in range(20):
+                        f_g = os.path.join(gp_dir, sub, f"{i:05d}.f32")
+                        f_r = os.path.join(rp_dir, sub, f"{i:05d}.f32")
+                        assert sha256_file(f_g) == sha256_file(f_r), f"parity mismatch at {sub}/{i:05d}.f32"
+                print(f"[PASS] bit-exact 20/20 packet parity vs Rust pen ({rust_pen})")
+
+    print("ALL pen-goose TESTS PASSED")
+
+
+if __name__ == "__main__":
+    main()

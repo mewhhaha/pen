@@ -1,0 +1,61 @@
+# Pen in Goose (`pen-goose`)
+
+A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)) — zero Clang, zero LLVM, zero Rust runtime, and zero `libc` dependencies.
+
+## Compilation pipeline
+
+```text
+pen-goose/src/*.goose
+  ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O2)──▶ pen-goose/out/pen.wasm
+  ──(wtime-aot --backend x64|aarch64)───────────────────────────────────────▶ pen-goose/out/pen-bin (static ELF)
+```
+
+Build with:
+
+```sh
+sh pen-goose/build.sh              # optimized (-O2) Direct Wasm64 + wtime-aot native ELF
+sh pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
+sh pen-goose/build.sh --check      # type- and lifetime-check only
+```
+
+`build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
+
+It produces:
+- `pen-goose/out/pen.wasm` — portable Direct Wasm64 module
+- `pen-goose/out/pen-bin` — statically linked, zero-`libc` Linux ELF executable (directly invocable with `wtime-aot`'s `--allow-files DIR` sandboxing)
+- `pen-goose/out/pen` — convenience wrapper passing `--allow-files / --allow-env '*' -- "$@"`
+
+## Architecture (`pen-goose/src/`)
+
+| Module | Responsibility |
+| --- | --- |
+| `main.goose` | CLI parser and command dispatcher (`--game`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
+| `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
+| `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
+| `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
+| `protocol.goose` | Exact `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
+| `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |
+| `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
+| `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
+| `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |
+| `math_ext.goose` & `sha256.goose` | Pure-Goose math/3D linear algebra (zero external `libm` imports) and SHA-256 / FNV-1a hashing |
+
+## Verified results
+
+Run the automated end-to-end test suite:
+
+```sh
+python3 pen-goose/tests/test_pen_goose.py
+```
+
+Verified on Linux x86-64 against `goosew v2026.6-2`, `wtime-aot`, and Rust `pen`:
+- **Bit-exact SHA-256 packet parity vs Rust `pen`**:
+  - `examples/rust-guest` (`pen:guest/1`, 30 frames + 32 scripted frames): **62/62** input and output `.f32` packets bit-for-bit identical
+  - `wchair` (4.27 MB, 1,417 functions, Squid ABI 8, 162 KB/frame): **5/5** input and output `.f32` packets bit-for-bit identical, plus rendered 3D 640×480 PNG
+  - `gdev` (8.47 MB, 3,448 functions, Squid ABI 8, schema 26): **3/3** input and output `.f32` packets bit-for-bit identical, plus rendered 640×480 PNG
+- **Mods, recordings, rewind, visual goldens, glTF, codegen, and `squid:tests`**:
+  - `examples/rust-guest/sticky` mod chaining, `.penrec` record/replay/`diverge`, `rewind=N` pixel-exact restoration, `GDEVSAVE` save/load, golden visual scenario testing, `.glb` import, `protocol/schema.json` codegen `--check`, and `squid:tests` check/trap execution all pass.
+
+## Scope & boundaries
+
+`pen-goose` targets headless execution, verification, packet/replay determinism, asset tooling, and software-rendered PNG captures as a self-contained static ELF with zero external libraries. Interactive desktop windowing (`winit`), hardware GPU rendering (`wgpu` / Vulkan / Metal / DX12), live audio output (`cpal`), Steam SDK, and the browser host (`pen-web`) remain in the Rust workspace crates.

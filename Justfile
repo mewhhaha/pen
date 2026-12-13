@@ -468,3 +468,11 @@ examples:
 # The docs as a site, in docs/book.
 docs:
   mdbook build docs
+
+# Build the Goose rewrite of Pen using goosew (Direct Wasm64) and wtime-aot.
+pen-goose *args:
+  bash pen-goose/build.sh {{args}}
+
+# Build and run the end-to-end verification suite for pen-goose.
+test-pen-goose: pen-goose
+  python3 pen-goose/tests/test_pen_goose.py

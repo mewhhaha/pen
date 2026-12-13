@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Build Pen rewritten in Goose using goosew (Direct Wasm) and wtime-aot (x86-64/aarch64 AOT).
+# Zero Clang / zero LLVM / zero libc runtime dependency.
+#
+# Usage:
+#   sh pen-goose/build.sh              # optimized (-O2) native build
+#   sh pen-goose/build.sh --baseline   # fast cold x64 baseline build
+#   sh pen-goose/build.sh --O0         # fast Goose dev build
+#   sh pen-goose/build.sh --check      # type- and lifetime-check only
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$here/.." && pwd)"
+# Sibling repos may live next to the repo root or next to the main checkout when run from a worktree.
+parent_root="$(cd "$repo_root/.." && pwd)"
+grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$parent_root")"
+
+opt_flag="-O2"
+aot_extra=()
+check_only=0
+for arg in "$@"; do
+  case "$arg" in
+    --O0|-O0) opt_flag="-O0" ;;
+    --O1|-O1) opt_flag="-O1" ;;
+    --O2|-O2) opt_flag="-O2" ;;
+    --baseline) aot_extra+=(--baseline) ;;
+    --check) check_only=1 ;;
+    *)
+      echo "pen-goose/build.sh: unknown option '$arg'" >&2
+      exit 2
+      ;;
+  esac
+done
+
+resolve_goosew() {
+  if [[ -n "${GOOSEW_BIN:-}" && -x "$GOOSEW_BIN" ]]; then
+    printf '%s\n' "$GOOSEW_BIN"
+    return 0
+  fi
+  for cand in \
+    "$parent_root/goose-to-wasm/build/bin/goosew" \
+    "$grand_root/goose-to-wasm/build/bin/goosew" \
+    "$HOME/src/goose-to-wasm/build/bin/goosew" \
+    "$here/toolchain/goosew/bin/goosew"; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if command -v goosew >/dev/null 2>&1; then
+    command -v goosew
+    return 0
+  fi
+  # Fetch pinned goose-to-wasm release if none found locally.
+  local ver="${GOOSEW_VERSION:-v2026.6-2}"
+  local os arch asset
+  os="$(uname -s)"
+  arch="$(uname -m)"
+  case "$os:$arch" in
+    Linux:x86_64|Linux:amd64) asset="goose-to-wasm-${ver}-linux-x64.tar.gz" ;;
+    Darwin:arm64|Darwin:aarch64) asset="goose-to-wasm-${ver}-macos-arm64.tar.gz" ;;
+    Darwin:x86_64) asset="goose-to-wasm-${ver}-macos-x64.tar.gz" ;;
+    *)
+      echo "pen-goose/build.sh: set GOOSEW_BIN (no prebuilt goosew for $os:$arch)" >&2
+      exit 1
+      ;;
+  esac
+  mkdir -p "$here/toolchain"
+  local tmp="$here/toolchain/$asset"
+  curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
+  mkdir -p "$here/toolchain/goosew"
+  tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"
+  rm -f "$tmp"
+  printf '%s\n' "$here/toolchain/goosew/bin/goosew"
+}
+
+resolve_wtime_aot() {
+  if [[ -n "${WTIME_AOT_BIN:-}" && -x "$WTIME_AOT_BIN" ]]; then
+    printf '%s\n' "$WTIME_AOT_BIN"
+    return 0
+  fi
+  for cand in \
+    "$parent_root/wtime/tools/wtime-aot/target/release/wtime-aot" \
+    "$grand_root/wtime/tools/wtime-aot/target/release/wtime-aot" \
+    "$HOME/src/wtime/tools/wtime-aot/target/release/wtime-aot" \
+    "$HOME/.local/lib/pen-runtime/wtime-aot" \
+    "$here/toolchain/wtime/wtime-aot"; do
+    if [[ -x "$cand" ]]; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  if command -v wtime-aot >/dev/null 2>&1; then
+    command -v wtime-aot
+    return 0
+  fi
+  local ver="${WTIME_AOT_VERSION:-v0.10.0}"
+  local arch target
+  arch="$(uname -m)"
+  case "$(uname -s)-$arch" in
+    Linux-x86_64) target="x86_64-unknown-linux-gnu" ;;
+    Linux-aarch64) target="aarch64-unknown-linux-gnu" ;;
+    *)
+      echo "pen-goose/build.sh: set WTIME_AOT_BIN (no prebuilt wtime-aot for $(uname -s)-$arch)" >&2
+      exit 1
+      ;;
+  esac
+  mkdir -p "$here/toolchain/wtime"
+  local archive="wtime-aot-${ver}-${target}.tar.gz"
+  local tmp="$here/toolchain/$archive"
+  curl -fsSL "https://github.com/mewhhaha/wtime/releases/download/${ver}/${archive}" -o "$tmp"
+  tar -xzf "$tmp" -C "$here/toolchain/wtime" wtime-aot
+  rm -f "$tmp"
+  chmod +x "$here/toolchain/wtime/wtime-aot"
+  printf '%s\n' "$here/toolchain/wtime/wtime-aot"
+}
+
+GOOSEW="$(resolve_goosew)"
+mkdir -p "$here/out"
+
+if [[ "$check_only" == 1 ]]; then
+  echo "pen-goose: checking with $GOOSEW"
+  "$GOOSEW" --check "$here/src/main.goose"
+  exit 0
+fi
+
+WTIME_AOT="$(resolve_wtime_aot)"
+backend="x64"
+case "$(uname -m)" in
+  aarch64|arm64) backend="aarch64" ;;
+esac
+
+echo "pen-goose: compiling Goose -> Direct Wasm64 ($opt_flag) via $GOOSEW"
+"$GOOSEW" "$here/src/main.goose" \
+  --target wasm-direct \
+  --wasm-bundled-host \
+  --wasm-memory64 \
+  --wasm-max-pages 65536 \
+  --cache-dir "$here/out/.goose-cache" \
+  "$opt_flag" \
+  -o "$here/out/pen.wasm"
+
+echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $WTIME_AOT"
+"$WTIME_AOT" "$here/out/pen.wasm" \
+  --backend "$backend" \
+  "${aot_extra[@]}" \
+  -o "$here/out/pen-bin.new"
+mv -f "$here/out/pen-bin.new" "$here/out/pen-bin"
+chmod +x "$here/out/pen-bin"
+
+# Convenience launcher granting filesystem access for normal CLI use while keeping
+# out/pen-bin directly invocable with strict --allow-files sandboxing.
+cat > "$here/out/pen" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+dir="$(cd "$(dirname "$0")" && pwd)"
+exec "$dir/pen-bin" --allow-files / --allow-env '*' -- "$@"
+EOF
+chmod +x "$here/out/pen"
+
+echo "pen-goose: built $here/out/pen.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"

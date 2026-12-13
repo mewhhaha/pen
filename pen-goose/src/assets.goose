@@ -1,0 +1,453 @@
+// Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json)
+// and project asset linter for `pen check`.
+import std;
+import os;
+import json;
+import protocol;
+
+fn path_join(a: const u8[:], b: const u8[:], out: u8[>..]&) {
+    out.clear();
+    if a.len == 0 {
+        out.append(b);
+        return;
+    }
+    out.append(a);
+    if a[a.len - 1] != '/' && b.len > 0 && b[0] != '/' {
+        out.push('/');
+    }
+    out.append(b);
+}
+
+fn path_dir(p: const u8[:]) -> const u8[:] {
+    var i = p.len - 1;
+    while i >= 0 {
+        if p[i] == '/' {
+            if i == 0 { return "/"; }
+            return p[0..i];
+        }
+        i -= 1;
+    }
+    return ".";
+}
+
+fn path_stem(p: const u8[:]) -> const u8[:] {
+    var start: i64 = 0;
+    for i in p.len {
+        if p[i] == '/' { start = i + 1; }
+    }
+    var end = p.len;
+    var j = p.len - 1;
+    while j > start {
+        if p[j] == '.' { end = j; break; }
+        j -= 1;
+    }
+    return p[start..end];
+}
+
+struct MeshRec {
+    pos_start: i64,
+    vert_count: i64,
+    norm_start: i64,
+    has_normals: bool,
+    uv_start: i64,
+    has_uvs: bool,
+    idx_start: i64,
+    idx_count: i64,
+    loaded: bool,
+    attempted: bool,
+}
+
+struct MaterialRec {
+    r: f64,
+    g: f64,
+    b: f64,
+    a: f64,
+    lit: bool,
+    loaded: bool,
+}
+
+root struct AssetStore {
+    positions: f32[>..] = [],
+    normals: f32[>..] = [],
+    uvs: f32[>..] = [],
+    indices: u32[>..] = [],
+    meshes: MeshRec[>..] = [],
+    materials: MaterialRec[>..] = [],
+}
+
+fn json_read_f32_array(n: const json::Node&, out: f32[>..]&) -> bool {
+    if !json_is_arr(n) { return false; }
+    var cur .= n.first;
+    while cur {
+        let v, ok = json::as_f64(cur);
+        if !ok { return false; }
+        out.push(v as! f32);
+        cur .= cur.next;
+    }
+    return true;
+}
+
+fn json_read_u32_array(n: const json::Node&, out: u32[>..]&) -> bool {
+    if !json_is_arr(n) { return false; }
+    var cur .= n.first;
+    while cur {
+        let v, ok = json::as_i64(cur);
+        if !ok || v < 0 { return false; }
+        out.push(v as! u32);
+        cur .= cur.next;
+    }
+    return true;
+}
+
+// Streaming zero-DOM JSON number-array scanner (handles multi-MB meshes cleanly).
+fn skip_ws(b: const u8[:], p: i64&) {
+    while p < b.len && (b[p] == ' ' || b[p] == '\n' || b[p] == '\r' || b[p] == '\t') {
+        p += 1;
+    }
+}
+
+fn find_json_key_array(b: const u8[:], key: const u8[:]) -> i64 {
+    // Searches for `"key"` followed by optional ws, `:`, optional ws, `[` and returns index after `[`.
+    var i: i64 = 0;
+    let klen = key.len;
+    while i + klen + 3 < b.len {
+        if b[i] == '"' {
+            var ok = true;
+            for j in klen {
+                if b[i + 1 + j] != key[j] { ok = false; break; }
+            }
+            if ok && b[i + 1 + klen] == '"' {
+                var p = i + 2 + klen;
+                skip_ws(b, p);
+                if p < b.len && b[p] == ':' {
+                    p += 1;
+                    skip_ws(b, p);
+                    if p < b.len && b[p] == '[' {
+                        return p + 1;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn stream_read_f32_arr(b: const u8[:], start: i64, out: f32[>..]&) -> bool {
+    var p = start;
+    loop {
+        skip_ws(b, p);
+        if p >= b.len { return false; }
+        if b[p] == ']' { return true; }
+        let tok_st = p;
+        while p < b.len && b[p] != ',' && b[p] != ']' && b[p] != ' ' && b[p] != '\n' && b[p] != '\r' && b[p] != '\t' {
+            p += 1;
+        }
+        let v, ok = parse_flt(b[tok_st..p]);
+        if ok {
+            out.push(v as! f32);
+        } else {
+            let iv, iok = parse_int(b[tok_st..p]);
+            if !iok { return false; }
+            out.push(iv as f32);
+        }
+        skip_ws(b, p);
+        if p < b.len && b[p] == ',' { p += 1; }
+    }
+    return true;
+}
+
+fn stream_read_u32_arr(b: const u8[:], start: i64, out: u32[>..]&) -> bool {
+    var p = start;
+    loop {
+        skip_ws(b, p);
+        if p >= b.len { return false; }
+        if b[p] == ']' { return true; }
+        let tok_st = p;
+        while p < b.len && b[p] != ',' && b[p] != ']' && b[p] != ' ' && b[p] != '\n' && b[p] != '\r' && b[p] != '\t' {
+            p += 1;
+        }
+        let iv, iok = parse_int(b[tok_st..p]);
+        if !iok || iv < 0 { return false; }
+        out.push(iv as! u32);
+        skip_ws(b, p);
+        if p < b.len && b[p] == ',' { p += 1; }
+    }
+    return true;
+}
+
+fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&, mesh_idx: i64) {
+    if mesh_idx < 0 || mesh_idx >= store.meshes.len { return; }
+    if store.meshes[mesh_idx].attempted { return; }
+    store.meshes[mesh_idx].attempted = true;
+
+    let mpath = catalog_str(cat, cat.meshes[mesh_idx]);
+    var pbuf: u8[>..] = [];
+    path_join(assets_dir, mpath, pbuf);
+    var raw: u8[>..] = [];
+    if !read_file(pbuf, raw) { return; }
+
+    let pos_at = find_json_key_array(raw, "positions");
+    let idx_at = find_json_key_array(raw, "indices");
+    if pos_at < 0 || idx_at < 0 { return; }
+
+    let p0 = store.positions.len;
+    let i0 = store.indices.len;
+    if !stream_read_f32_arr(raw, pos_at, store.positions) {
+        store.positions.resize(p0, 0.0);
+        return;
+    }
+    if !stream_read_u32_arr(raw, idx_at, store.indices) {
+        store.positions.resize(p0, 0.0);
+        store.indices.resize(i0, 0);
+        return;
+    }
+    let vcnt = (store.positions.len - p0) / 3;
+    let icnt = store.indices.len - i0;
+    store.meshes[mesh_idx].pos_start = p0;
+    store.meshes[mesh_idx].vert_count = vcnt;
+    store.meshes[mesh_idx].idx_start = i0;
+    store.meshes[mesh_idx].idx_count = icnt;
+    store.meshes[mesh_idx].loaded = true;
+
+    let norm_at = find_json_key_array(raw, "normals");
+    if norm_at >= 0 {
+        let n0 = store.normals.len;
+        if stream_read_f32_arr(raw, norm_at, store.normals) && (store.normals.len - n0) / 3 == vcnt {
+            store.meshes[mesh_idx].norm_start = n0;
+            store.meshes[mesh_idx].has_normals = true;
+        } else {
+            store.normals.resize(n0, 0.0);
+        }
+    }
+}
+
+fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&) {
+    store.positions.clear();
+    store.normals.clear();
+    store.uvs.clear();
+    store.indices.clear();
+    store.meshes.clear();
+    store.materials.clear();
+
+    // Reserve mesh slots (meshes load lazily on demand when a frame renders them).
+    for _ in cat.meshes {
+        store.meshes.push(MeshRec {
+            pos_start: 0, vert_count: 0,
+            norm_start: 0, has_normals: false,
+            uv_start: 0, has_uvs: false,
+            idx_start: 0, idx_count: 0,
+            loaded: false, attempted: false,
+        });
+    }
+
+    var pbuf: u8[>..] = [];
+    // Load lightweight material JSONs upfront
+    for msp in cat.materials {
+        let mpath = catalog_str(cat, msp);
+        path_join(assets_dir, mpath, pbuf);
+        var mat = MaterialRec { r: 0.8, g: 0.8, b: 0.8, a: 1.0, lit: true, loaded: false };
+        var raw: u8[>..] = [];
+        if read_file(pbuf, raw) {
+            var doc: json::Node[>..] = [];
+            var dec: u8[>..] = [];
+            let root, _ = json::parse(raw, doc, dec);
+            if root && json_is_obj(root) {
+                mat.loaded = true;
+                let cnode = json::member(root, "color");
+                if cnode && json_is_arr(cnode) {
+                    var comps: f32[>..] = [];
+                    if json_read_f32_array(cnode, comps) && comps.len >= 3 {
+                        mat.r = comps[0];
+                        mat.g = comps[1];
+                        mat.b = comps[2];
+                        if comps.len >= 4 { mat.a = comps[3]; }
+                    }
+                }
+                let lnode = json::member(root, "lighting");
+                if lnode {
+                    let ls, lok = json::as_string(lnode);
+                    if lok && str_eq(ls, "unlit") {
+                        mat.lit = false;
+                    }
+                }
+            }
+        }
+        store.materials.push(mat);
+    }
+}
+
+// Resolves a game directory (--game DIR or --project DIR) into wasm_path, assets_dir, scene_path.
+fn resolve_game_paths(
+    dir: const u8[:],
+    wasm_out: u8[>..]&,
+    assets_out: u8[>..]&,
+    scene_out: u8[>..]&,
+    err_out: u8[>..]&,
+) -> bool {
+    wasm_out.clear();
+    assets_out.clear();
+    scene_out.clear();
+
+    var cand: u8[>..] = [];
+    // Prebuilt bundle layout: DIR/game.wasm + DIR/assets/catalog.json
+    path_join(dir, "game.wasm", cand);
+    if file_exists(cand) {
+        wasm_out.append(cand);
+        path_join(dir, "assets", assets_out);
+        if !is_dir(assets_out) {
+            path_join(dir, "src/assets", assets_out);
+        }
+        path_join(dir, "main.scene", scene_out);
+        return true;
+    }
+
+    // Checkout layout: DIR/.pen/runtime/game.wasm + DIR/src/assets/catalog.json
+    path_join(dir, ".pen/runtime/game.wasm", cand);
+    if file_exists(cand) {
+        wasm_out.append(cand);
+        path_join(dir, "src/assets", assets_out);
+        path_join(dir, "src/main.scene", scene_out);
+        return true;
+    }
+
+    // Direct .wasm file passed as path
+    if file_exists(dir) && ends_with(dir, ".wasm") {
+        wasm_out.append(dir);
+        let parent = path_dir(dir);
+        path_join(parent, "assets", assets_out);
+        if !is_dir(assets_out) {
+            path_join(parent, "src/assets", assets_out);
+        }
+        path_join(parent, "main.scene", scene_out);
+        return true;
+    }
+
+    err_out.append("cannot find game.wasm under ");
+    err_out.append(dir);
+    return false;
+}
+
+// Lints a Pen checkout or bundle (`pen check`), reporting missing/invalid assets.
+fn lint_project(dir: const u8[:]) -> i64, i64 {
+    // Returns (warnings, errors)
+    var warnings: i64 = 0;
+    var errors: i64 = 0;
+
+    var pbuf: u8[>..] = [];
+
+    // Check pen.json or game.json
+    path_join(dir, "pen.json", pbuf);
+    var has_manifest = file_exists(pbuf);
+    if !has_manifest {
+        path_join(dir, "game.json", pbuf);
+        has_manifest = file_exists(pbuf);
+    }
+    if !has_manifest {
+        print("error: missing pen.json or game.json in ", dir);
+        errors += 1;
+    } else {
+        var raw: u8[>..] = [];
+        if !read_file(pbuf, raw) {
+            print("error: cannot read ", pbuf);
+            errors += 1;
+        } else {
+            var doc: json::Node[>..] = [];
+            var dec: u8[>..] = [];
+            let root, perr = json::parse(raw, doc, dec);
+            if !root || !json_is_obj(root) {
+                print("error: invalid JSON in ", pbuf, ": ", perr);
+                errors += 1;
+            }
+        }
+    }
+
+    // Find assets directory & catalog.json
+    var assets_dir: u8[>..] = [];
+    path_join(dir, "src/assets", assets_dir);
+    if !is_dir(assets_dir) {
+        path_join(dir, "assets", assets_dir);
+    }
+    var cat_path: u8[>..] = [];
+    path_join(assets_dir, "catalog.json", cat_path);
+    var cat = Catalog {};
+    var cerr: u8[>..] = [];
+    if !read_catalog_file(cat_path, cat, cerr) {
+        print("error: ", cerr);
+        errors += 1;
+        return warnings, errors;
+    }
+
+    // Validate every mesh, material, shader, and sound referenced by catalog.json
+    for msp in cat.meshes {
+        let rel = catalog_str(cat, msp);
+        path_join(assets_dir, rel, pbuf);
+        if !file_exists(pbuf) {
+            print("error: missing catalog mesh ", rel);
+            errors += 1;
+        } else if ends_with(rel, ".json") {
+            var raw: u8[>..] = [];
+            if read_file(pbuf, raw) {
+                var doc: json::Node[>..] = [];
+                var dec: u8[>..] = [];
+                let root, perr = json::parse(raw, doc, dec);
+                if !root || !json_is_obj(root) {
+                    print("error: invalid mesh JSON ", rel, ": ", perr);
+                    errors += 1;
+                } else {
+                    if !json::member(root, "positions") || !json::member(root, "indices") {
+                        print("error: mesh ", rel, " missing positions or indices");
+                        errors += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    for msp in cat.materials {
+        let rel = catalog_str(cat, msp);
+        path_join(assets_dir, rel, pbuf);
+        if !file_exists(pbuf) {
+            print("error: missing catalog material ", rel);
+            errors += 1;
+        } else {
+            var raw: u8[>..] = [];
+            if read_file(pbuf, raw) {
+                var doc: json::Node[>..] = [];
+                var dec: u8[>..] = [];
+                let root, perr = json::parse(raw, doc, dec);
+                if !root || !json_is_obj(root) {
+                    print("error: invalid material JSON ", rel, ": ", perr);
+                    errors += 1;
+                } else {
+                    let sh = json::member(root, "shader");
+                    if sh {
+                        let sh_s, ok = json::as_string(sh);
+                        if ok {
+                            var sh_path: u8[>..] = [];
+                            path_join(assets_dir, sh_s, sh_path);
+                            if !file_exists(sh_path) {
+                                print("error: material ", rel, " references missing shader ", sh_s);
+                                errors += 1;
+                            }
+                        }
+                    } else {
+                        print("warning: material ", rel, " has no shader field");
+                        warnings += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    for ssp in cat.sounds {
+        let rel = catalog_str(cat, ssp);
+        path_join(assets_dir, rel, pbuf);
+        if !file_exists(pbuf) {
+            print("error: missing catalog sound ", rel);
+            errors += 1;
+        }
+    }
+
+    return warnings, errors;
+}

@@ -1,0 +1,1046 @@
+// High-level Pen CLI commands implemented in pure Goose:
+// run/--game, bench, packets, inspect, test-guest, test (visual), new, check, gltf, diverge, codegen.
+import std;
+import os;
+import json;
+import binary;
+import math_ext;
+import sha256;
+import protocol;
+import wasm_dec;
+import wasm_vm;
+import guest;
+import assets;
+import script;
+import recording;
+import png;
+import render;
+import gltf;
+import codegen;
+
+const MOMENT_INTERVAL: i64 = 60;
+
+fn fmt_pad5(out: u8[>..]&, n: i64) {
+    var d: u8[5] = ['0'; 5];
+    var v = n;
+    var i: i64 = 4;
+    while i >= 0 {
+        d[i] = ('0' + (v % 10)) as! u8;
+        v /= 10;
+        i -= 1;
+    }
+    for k in 5 { out.push(d[k]); }
+}
+
+fn write_f32_file(path: const u8[:], lanes: const f32[:]) -> bool {
+    var bytes: u8[>..] = [];
+    for v in lanes {
+        let b = binary::bits_of_f32(v);
+        bytes.push((b & 0xff) as! u8);
+        bytes.push(((b >> 8) & 0xff) as! u8);
+        bytes.push(((b >> 16) & 0xff) as! u8);
+        bytes.push(((b >> 24) & 0xff) as! u8);
+    }
+    return write_file(path, bytes);
+}
+
+fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
+    out.clear();
+    var bytes: u8[>..] = [];
+    if !read_file(path, bytes) || (bytes.len & 3) != 0 { return false; }
+    var off: i64 = 0;
+    while off < bytes.len {
+        let bits = mem_r32(bytes, off);
+        out.push(binary::f32_of_bits(bits));
+        off += 4;
+    }
+    return true;
+}
+
+// =========================================================================
+// Shared Run Options
+// =========================================================================
+
+root struct RunOpts {
+    game_dir: u8[>..] = [],
+    mod_path: u8[>..] = [],
+    script_text: u8[>..] = [],
+    script_file: u8[>..] = [],
+    shots_dir: u8[>..] = [],
+    shot_file: u8[>..] = [],
+    record_file: u8[>..] = [],
+    replay_file: u8[>..] = [],
+    packets_dir: u8[>..] = [],
+    other_wasm: u8[>..] = [],
+    width: i64 = 960,
+    height: i64 = 640,
+    frames: i64 = -1,
+    headless: bool = true,
+    verbose: bool = false,
+}
+
+fn load_game_and_catalog(
+    dir: const u8[:],
+    wasm_bytes: u8[>..]&,
+    assets_dir: u8[>..]&,
+    scene_path: u8[>..]&,
+    cat: Catalog&,
+    err: u8[>..]&,
+) -> bool {
+    var wasm_path: u8[>..] = [];
+    if !resolve_game_paths(dir, wasm_path, assets_dir, scene_path, err) {
+        return false;
+    }
+    if !read_file(wasm_path, wasm_bytes) {
+        err.append("cannot read ");
+        err.append(wasm_path);
+        return false;
+    }
+    var cat_path: u8[>..] = [];
+    path_join(assets_dir, "catalog.json", cat_path);
+    if !read_catalog_file(cat_path, cat, err) {
+        return false;
+    }
+    return true;
+}
+
+fn save_fb_png(fb: const Framebuffer&, path: const u8[:]) -> bool {
+    var png_bytes: u8[>..] = [];
+    if !png_encode_rgba(fb.width, fb.height, fb.rgba, png_bytes) {
+        return false;
+    }
+    return write_file(path, png_bytes);
+}
+
+// =========================================================================
+// `pen run` / `pen --game DIR` (headless playback, scripts, shots, mods, rewind, record/replay)
+// =========================================================================
+
+fn cmd_run(opts: const RunOpts&) -> i64 {
+    var wasm_bytes: u8[>..] = [];
+    var assets_dir: u8[>..] = [];
+    var scene_path: u8[>..] = [];
+    var cat = Catalog {};
+    var err: u8[>..] = [];
+
+    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+        write_stderr("error: "); write_stderr(err); write_stderr("\n");
+        return 1;
+    }
+
+    var asset_store = AssetStore {};
+    load_assets(assets_dir, cat, asset_store);
+
+    var game_mod = WasmModule {};
+    var game_vm = WasmVm {};
+    var sess = PenSession {};
+    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
+
+    // Optional mod
+    var has_mod = false;
+    var mod_mod = WasmModule {};
+    var mod_vm = WasmVm {};
+    var pm = PenMod {};
+    if opts.mod_path.len > 0 {
+        var mod_bytes: u8[>..] = [];
+        if !read_file(opts.mod_path, mod_bytes) {
+            write_stderr("error: cannot read mod "); write_stderr(opts.mod_path); write_stderr("\n");
+            return 1;
+        }
+        if !mod_load(pm, mod_mod, mod_vm, mod_bytes) {
+            write_stderr("error: "); write_stderr(pm.err); write_stderr("\n");
+            return 1;
+        }
+        has_mod = true;
+    }
+
+    // Create initial world
+    var empty_f32: f32[>..] = [];
+    var init_state: f32[>..] = [];
+    if !session_request(sess, game_mod, game_vm, OP_CREATE, empty_f32, init_state) {
+        write_stderr("error: Create failed: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
+    session_accept(sess);
+
+    // Optional startup scene
+    if scene_path.len > 0 && file_exists(scene_path) {
+        var sraw: u8[>..] = [];
+        if read_file(scene_path, sraw) {
+            var slanes: f32[>..] = [];
+            var serr: u8[>..] = [];
+            let ssc, sok = decode_save_file(sraw, slanes, serr);
+            if sok && ssc == sess.schema {
+                var sresp: f32[>..] = [];
+                if session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, slanes, sresp) {
+                    session_accept(sess);
+                }
+            }
+        }
+    }
+
+    // Optional replay mode
+    var replay_mode = false;
+    var rec_in = RecordingData {};
+    if opts.replay_file.len > 0 {
+        var rraw: u8[>..] = [];
+        if !read_file(opts.replay_file, rraw) {
+            write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
+            return 1;
+        }
+        if !rec_decode(rraw, rec_in, err) {
+            write_stderr("error: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+        if rec_in.schema != sess.schema {
+            write_stderr("error: recording schema mismatch\n");
+            return 1;
+        }
+        var rresp: f32[>..] = [];
+        if !session_request(sess, game_mod, game_vm, OP_RESTORE, rec_in.start_state, rresp) {
+            write_stderr("error: failed to restore recording start state\n");
+            return 1;
+        }
+        session_accept(sess);
+        replay_mode = true;
+    }
+
+    // Script setup
+    var sc = ScriptRunner {};
+    if opts.script_file.len > 0 {
+        var stxt: u8[>..] = [];
+        if !read_file(opts.script_file, stxt) {
+            write_stderr("error: cannot read script file "); write_stderr(opts.script_file); write_stderr("\n");
+            return 1;
+        }
+        if !script_parse(sc, stxt, err) {
+            write_stderr("error: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+    }
+    if opts.script_text.len > 0 {
+        if !script_parse(sc, opts.script_text, err) {
+            write_stderr("error: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+    }
+    let has_script = sc.steps.len > 0;
+    let max_frames: i64 = if replay_mode {
+        rec_in.frames.len
+    } else if opts.frames >= 0 {
+        opts.frames
+    } else if has_script {
+        1000000
+    } else {
+        1
+    };
+
+    // Recording output
+    var rec_bytes: u8[>..] = [];
+    let recording_active = opts.record_file.len > 0;
+    if recording_active {
+        var snap: f32[>..] = [];
+        if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, snap) {
+            session_accept(sess);
+            rec_encode_header(sess.schema, snap, rec_bytes);
+        } else {
+            rec_encode_header(sess.schema, init_state, rec_bytes);
+        }
+    }
+
+    // Timeline for rewind
+    var tl = Timeline {};
+    var snap0: f32[>..] = [];
+    if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, snap0) {
+        session_accept(sess);
+        timeline_push_moment(tl, 0, snap0);
+    }
+
+    var fb = Framebuffer {};
+    let need_render = opts.shots_dir.len > 0 || opts.shot_file.len > 0;
+    if need_render {
+        fb_init(fb, opts.width, opts.height);
+        if opts.shots_dir.len > 0 {
+            let _ = make_dir(opts.shots_dir);
+        }
+    }
+
+    var retained = RetainedScene {};
+    var events: EventRecord[>..] = [];
+    var input_pkt: f32[>..] = [];
+    var render_pkt: f32[>..] = [];
+    var last_pkt: f32[>..] = [];
+    var last_lay = empty_layout();
+    var last_hash: u64 = 0;
+    var frames_run: i64 = 0;
+    var shots_written: i64 = 0;
+    var rejected_frames: i64 = 0;
+
+    let t_start = clock_ns();
+
+    for fidx in max_frames {
+        if has_script && !replay_mode && opts.frames < 0 && script_done(sc) {
+            break;
+        }
+        events.clear();
+        var just_restored = false;
+
+        if replay_mode {
+            let rf = rec_in.frames[fidx];
+            input_pkt.clear();
+            for i in rf.input_len {
+                input_pkt.push(rec_in.inputs_pool[rf.input_start + i]);
+            }
+        } else {
+            if has_script {
+                script_tick(sc, opts.width, events);
+            }
+
+            // Handle rewind=N step before running the frame
+            if sc.rewind_frames > 0 && tl.frame_starts.len > 0 {
+                var target = tl.frame_starts.len - sc.rewind_frames;
+                if target < 0 { target = 0; }
+                // Find latest moment <= target
+                var m_idx: i64 = 0;
+                for mi in tl.moments.len {
+                    if tl.moments[mi].frame_idx <= target { m_idx = mi; }
+                }
+                let mom = tl.moments[m_idx];
+                var mstate: f32[>..] = [];
+                for k in mom.state_len { mstate.push(tl.states_pool[mom.state_start + k]); }
+                var rresp: f32[>..] = [];
+                if session_request(sess, game_mod, game_vm, OP_RESTORE, mstate, rresp) {
+                    session_accept(sess);
+                    just_restored = true;
+                    // Re-simulate recorded frames from mom.frame_idx .. target
+                    var rtmp: f32[>..] = [];
+                    var ritmp: f32[>..] = [];
+                    for rf_i in mom.frame_idx..target {
+                        ritmp.clear();
+                        let fst = tl.frame_starts[rf_i];
+                        let fln = tl.frame_lens[rf_i];
+                        for k in fln { ritmp.push(tl.inputs_pool[fst + k]); }
+                        if session_request(sess, game_mod, game_vm, OP_FRAME, ritmp, rtmp) {
+                            session_accept(sess);
+                            var rverr: u8[>..] = [];
+                            let rlay = validate_render_packet(rtmp, sess.schema, cat, rverr);
+                            if rlay.valid {
+                                retained_apply(retained, rtmp, rlay);
+                                last_pkt.clear();
+                                for v in rtmp { last_pkt.push(v); }
+                                last_lay = rlay;
+                                last_hash = hash_canonical_render_packet(rtmp);
+                            }
+                        }
+                    }
+                    // Truncate timeline inputs to target and pause at the rewound moment.
+                    tl.frame_starts.resize(target, 0);
+                    tl.frame_lens.resize(target, 0);
+                    sc.paused = true;
+                }
+            }
+
+            // Handle save=FILE step
+            if sc.has_save {
+                var sstate: f32[>..] = [];
+                if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, sstate) {
+                    session_accept(sess);
+                    var sbytes: u8[>..] = [];
+                    encode_save_file(sess.schema, sstate, sbytes);
+                    let _ = write_file(sc.save_path, sbytes);
+                }
+            }
+
+            // Handle load=FILE step
+            if sc.has_load {
+                var lbytes: u8[>..] = [];
+                if read_file(sc.load_path, lbytes) {
+                    var lstate: f32[>..] = [];
+                    var lerr: u8[>..] = [];
+                    let lsc, lok = decode_save_file(lbytes, lstate, lerr);
+                    if lok && lsc == sess.schema {
+                        var lresp: f32[>..] = [];
+                        if session_request(sess, game_mod, game_vm, OP_RESTORE, lstate, lresp) {
+                            session_accept(sess);
+                            just_restored = true;
+                        }
+                    }
+                }
+            }
+
+            // Handle shot=NAME on paused/rewound or current frame
+            if fidx == 0 {
+                var prefixed: EventRecord[>..] = [];
+                prefixed.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+                prefixed.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
+                for ev in events { prefixed.push(ev); }
+                events.clear();
+                for ev in prefixed { events.push(ev); }
+            }
+            let dt = if fidx == 0 { 0.0 } else { 1.0 / 60.0 };
+            let _ = encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt);
+            if has_mod {
+                if !mod_apply_frame(pm, mod_mod, mod_vm, fidx, input_pkt) {
+                    write_stderr("error: mod failed: "); write_stderr(pm.err); write_stderr("\n");
+                    return 1;
+                }
+            }
+        }
+
+        if !sc.paused {
+            if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
+                write_stderr("error: frame "); write_stderr(sess.err); write_stderr("\n");
+                return 1;
+            }
+            var verr: u8[>..] = [];
+            let lay = validate_render_packet(render_pkt, sess.schema, cat, verr);
+            if lay.valid {
+                session_accept(sess);
+                retained_apply(retained, render_pkt, lay);
+                last_pkt.clear();
+                for v in render_pkt { last_pkt.push(v); }
+                last_lay = lay;
+                last_hash = hash_canonical_render_packet(render_pkt);
+            } else {
+                // Session Protocol v2: renderer rejection sends published=0 on next request; no rollback.
+                rejected_frames += 1;
+                write_stderr("warning: rejected frame: "); write_stderr(verr); write_stderr("\n");
+            }
+
+            timeline_push_input(tl, input_pkt);
+            if recording_active {
+                rec_append_frame(rec_bytes, input_pkt, just_restored);
+            }
+            frames_run += 1;
+
+            if (frames_run % MOMENT_INTERVAL) == 0 {
+                var msnap: f32[>..] = [];
+                if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {
+                    session_accept(sess);
+                    timeline_push_moment(tl, tl.frame_starts.len, msnap);
+                }
+            }
+        }
+
+        if sc.has_shot && last_lay.valid {
+            var spath: u8[>..] = [];
+            if opts.shots_dir.len > 0 {
+                var fname: u8[>..] = [];
+                fname.append(sc.shot_name);
+                if !ends_with(fname, ".png") { fname.append(".png"); }
+                path_join(opts.shots_dir, fname, spath);
+            } else {
+                spath.append(sc.shot_name);
+                if !ends_with(spath, ".png") { spath.append(".png"); }
+            }
+            if fb.width != opts.width || fb.height != opts.height {
+                fb_init(fb, opts.width, opts.height);
+            }
+            prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
+            render_packet(fb, last_pkt, last_lay, asset_store, retained);
+            if save_fb_png(fb, spath) {
+                shots_written += 1;
+                if opts.verbose { print("wrote shot ", spath); }
+            }
+        }
+
+        if last_lay.valid && last_lay.exit_requested {
+            break;
+        }
+        if sc.quit_hit {
+            break;
+        }
+    }
+
+    if opts.shot_file.len > 0 && last_lay.valid {
+        if fb.width != opts.width || fb.height != opts.height {
+            fb_init(fb, opts.width, opts.height);
+        }
+        prepare_frame_meshes(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
+        render_packet(fb, last_pkt, last_lay, asset_store, retained);
+        if save_fb_png(fb, opts.shot_file) {
+            shots_written += 1;
+        }
+    }
+
+    if recording_active {
+        let _ = write_file(opts.record_file, rec_bytes);
+    }
+
+    session_stop(sess, game_mod, game_vm);
+    let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
+
+    var hhex: u8[>..] = [];
+    append_hex_u64(hhex, last_hash);
+    print("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
+          " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
+          " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
+    return 0;
+}
+
+// =========================================================================
+// `pen packets DIR` (writes schema.txt, input/NNNNN.f32, output/NNNNN.f32, hashes.txt)
+// =========================================================================
+
+fn cmd_packets(opts: const RunOpts&) -> i64 {
+    if opts.packets_dir.len == 0 {
+        write_stderr("error: packets requires an output DIR\n");
+        return 2;
+    }
+    var wasm_bytes: u8[>..] = [];
+    var assets_dir: u8[>..] = [];
+    var scene_path: u8[>..] = [];
+    var cat = Catalog {};
+    var err: u8[>..] = [];
+
+    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+        write_stderr("error: "); write_stderr(err); write_stderr("\n");
+        return 1;
+    }
+
+    var game_mod = WasmModule {};
+    var game_vm = WasmVm {};
+    var sess = PenSession {};
+    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
+
+    var has_mod = false;
+    var mod_mod = WasmModule {};
+    var mod_vm = WasmVm {};
+    var pm = PenMod {};
+    if opts.mod_path.len > 0 {
+        var mod_bytes: u8[>..] = [];
+        if !read_file(opts.mod_path, mod_bytes) || !mod_load(pm, mod_mod, mod_vm, mod_bytes) {
+            write_stderr("error: failed to load mod\n");
+            return 1;
+        }
+        has_mod = true;
+    }
+
+    var empty_f32: f32[>..] = [];
+    var resp: f32[>..] = [];
+    if !session_request(sess, game_mod, game_vm, OP_CREATE, empty_f32, resp) {
+        write_stderr("error: Create failed: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
+    session_accept(sess);
+
+    if scene_path.len > 0 && file_exists(scene_path) {
+        var sraw: u8[>..] = [];
+        if read_file(scene_path, sraw) {
+            var slanes: f32[>..] = [];
+            var serr: u8[>..] = [];
+            let ssc, sok = decode_save_file(sraw, slanes, serr);
+            if sok && ssc == sess.schema {
+                if session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, slanes, resp) {
+                    session_accept(sess);
+                }
+            }
+        }
+    }
+
+    var in_dir: u8[>..] = [];
+    var out_dir: u8[>..] = [];
+    path_join(opts.packets_dir, "input", in_dir);
+    path_join(opts.packets_dir, "output", out_dir);
+    let _ = make_dir(opts.packets_dir);
+    let _ = make_dir(in_dir);
+    let _ = make_dir(out_dir);
+
+    var sc_path: u8[>..] = [];
+    path_join(opts.packets_dir, "schema.txt", sc_path);
+    var sc_txt: u8[>..] = [];
+    format(sc_txt, sess.schema);
+    let _ = write_file(sc_path, sc_txt);
+
+    var sc = ScriptRunner {};
+    if opts.script_file.len > 0 {
+        var stxt: u8[>..] = [];
+        if read_file(opts.script_file, stxt) { let _ = script_parse(sc, stxt, err); }
+    }
+    if opts.script_text.len > 0 {
+        let _ = script_parse(sc, opts.script_text, err);
+    }
+    if sc.steps.len == 0 && opts.frames < 0 {
+        let _ = script_parse(sc, "wait=120", err);
+    }
+    let scripted = opts.frames < 0;
+    let total_frames = if opts.frames >= 0 { opts.frames } else { 1000000 };
+
+    var events: EventRecord[>..] = [];
+    var input_pkt: f32[>..] = [];
+    var render_pkt: f32[>..] = [];
+    var hashes_txt: u8[>..] = [];
+    var written: i64 = 0;
+
+    for i in total_frames {
+        if scripted && script_done(sc) { break; }
+        events.clear();
+        if sc.steps.len > 0 { script_tick(sc, opts.width, events); }
+        if i == 0 {
+            var pref: EventRecord[>..] = [];
+            pref.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+            pref.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
+            for ev in events { pref.push(ev); }
+            events.clear();
+            for ev in pref { events.push(ev); }
+        }
+        let dt = if i == 0 { 0.0 } else { 1.0 / 60.0 };
+        let _ = encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt);
+        if has_mod { let _ = mod_apply_frame(pm, mod_mod, mod_vm, i, input_pkt); }
+        if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
+            write_stderr("error: frame "); write_stderr(sess.err); write_stderr("\n");
+            return 1;
+        }
+        var verr: u8[>..] = [];
+        let lay = validate_render_packet(render_pkt, sess.schema, cat, verr);
+        if !lay.valid {
+            write_stderr("error: invalid frame packet: "); write_stderr(verr); write_stderr("\n");
+            return 1;
+        }
+        session_accept(sess);
+
+        var fname: u8[>..] = [];
+        fmt_pad5(fname, i);
+        fname.append(".f32");
+        var ipath: u8[>..] = [];
+        var opath: u8[>..] = [];
+        path_join(in_dir, fname, ipath);
+        path_join(out_dir, fname, opath);
+        let _ = write_f32_file(ipath, input_pkt);
+        let _ = write_f32_file(opath, render_pkt);
+
+        let in_sha = sha256_f32_le(input_pkt);
+        let out_sha = sha256_f32_le(render_pkt);
+        let fnv = hash_canonical_render_packet(render_pkt);
+        format(hashes_txt, i, " ");
+        append_sha256_hex(hashes_txt, in_sha);
+        hashes_txt.push(' ');
+        append_sha256_hex(hashes_txt, out_sha);
+        hashes_txt.push(' ');
+        append_hex_u64(hashes_txt, fnv);
+        hashes_txt.push('\n');
+        written += 1;
+    }
+
+    var hpath: u8[>..] = [];
+    path_join(opts.packets_dir, "hashes.txt", hpath);
+    let _ = write_file(hpath, hashes_txt);
+
+    session_stop(sess, game_mod, game_vm);
+    print("wrote ", written, " frame packet pairs to ", opts.packets_dir, " (schema=", sess.schema, ")");
+    return 0;
+}
+
+// =========================================================================
+// `pen bench` (guest execution timing without rendering)
+// =========================================================================
+
+fn cmd_bench(opts: const RunOpts&) -> i64 {
+    var wasm_bytes: u8[>..] = [];
+    var assets_dir: u8[>..] = [];
+    var scene_path: u8[>..] = [];
+    var cat = Catalog {};
+    var err: u8[>..] = [];
+
+    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !load_game_and_catalog(target_dir, wasm_bytes, assets_dir, scene_path, cat, err) {
+        write_stderr("error: "); write_stderr(err); write_stderr("\n");
+        return 1;
+    }
+
+    let t_load0 = clock_ns();
+    var game_mod = WasmModule {};
+    var game_vm = WasmVm {};
+    var sess = PenSession {};
+    if !session_start(sess, game_mod, game_vm, wasm_bytes) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
+    let load_ms = ((clock_ns() - t_load0) as f64) / 1000000.0;
+
+    var empty_f32: f32[>..] = [];
+    var resp: f32[>..] = [];
+    if !session_request(sess, game_mod, game_vm, OP_CREATE, empty_f32, resp) {
+        write_stderr("error: Create failed\n");
+        return 1;
+    }
+    session_accept(sess);
+
+    let total = if opts.frames > 0 { opts.frames } else { 600 };
+    let warmup = if total > 120 { 120 } else { total / 5 };
+    var times: f64[>..] = [];
+    var events: EventRecord[>..] = [];
+    var input_pkt: f32[>..] = [];
+    var render_pkt: f32[>..] = [];
+
+    for i in total {
+        events.clear();
+        if i == 0 {
+            events.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+            events.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
+        }
+        let dt = if i == 0 { 0.0 } else { 1.0 / 60.0 };
+        let _ = encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt);
+        let t0 = clock_ns();
+        if !session_request(sess, game_mod, game_vm, OP_FRAME, input_pkt, render_pkt) {
+            write_stderr("error: bench frame failed\n");
+            return 1;
+        }
+        let dt_ms = ((clock_ns() - t0) as f64) / 1000000.0;
+        session_accept(sess);
+        if i >= warmup {
+            times.push(dt_ms);
+        }
+    }
+
+    session_stop(sess, game_mod, game_vm);
+    if times.len == 0 {
+        print("bench: 0 measured frames");
+        return 0;
+    }
+    sort(times) { a, b => a < b };
+    var sum = 0.0;
+    for t in times { sum += t; }
+    let mean = sum / (times.len as f64);
+    let med = times[times.len / 2];
+    let p95 = times[(times.len * 95) / 100];
+    let mn = times[0];
+    let mx = times[times.len - 1];
+    let fps = if med > 0.0 { 1000.0 / med } else { 0.0 };
+    print("bench frames=", total, " measured=", times.len, " load_ms=", load_ms);
+    print("  min=", mn, "ms median=", med, "ms p95=", p95, "ms max=", mx, "ms mean=", mean, "ms (~", fps, " fps)");
+    return 0;
+}
+
+// =========================================================================
+// `pen inspect FILE` (.wasm, .penrec, GDEVSAVE, or .f32 packet)
+// =========================================================================
+
+fn cmd_inspect(path: const u8[:]) -> i64 {
+    var raw: u8[>..] = [];
+    if !read_file(path, raw) {
+        write_stderr("error: cannot read "); write_stderr(path); write_stderr("\n");
+        return 1;
+    }
+    // Wasm module
+    if raw.len >= 4 && raw[0] == 0x00 && raw[1] == 0x61 && raw[2] == 0x73 && raw[3] == 0x6d {
+        var m = WasmModule {};
+        if !decode_wasm_module(raw, m) {
+            write_stderr("error: invalid wasm: "); write_stderr(m.err); write_stderr("\n");
+            return 1;
+        }
+        let abi_name = if m.abi_kind == ABI_PEN_GUEST_1 { "pen:guest/1" }
+                       else if m.abi_kind == ABI_SQUID { "squid:abi" }
+                       else if m.abi_kind == ABI_MOD { "pen:mod" }
+                       else { "unknown" };
+        let sha = sha256_bytes(raw);
+        var sha_hex: u8[>..] = [];
+        append_sha256_hex(sha_hex, sha);
+        print("file: ", path, " (", raw.len, " bytes)");
+        print("sha256: ", sha_hex);
+        print("abi: ", abi_name, " v", m.abi_version);
+        print("types: ", m.types.len, " imports: ", m.imports.len, " funcs: ", m.funcs.len,
+              " bytecode_words: ", m.code.len);
+        print("memory: min=", m.mem_min, " pages max=", m.mem_max, " pages tables=", m.tables.len,
+              " globals=", m.globals.len);
+        print("tests: ", m.tests.len, " traps: ", m.traps.len, " kernels: ", m.kernels.len,
+              " invocation_finish: ", m.has_invocation_finish);
+        for imp in m.imports {
+            print("  import: ", mod_str(m, imp.mod_span), "::", mod_str(m, imp.name_span));
+        }
+        for ex in m.exports {
+            print("  export: ", mod_str(m, ex.name_span), " (kind=", ex.kind as i64, " idx=", ex.index, ")");
+        }
+        return 0;
+    }
+    // Recording (.penrec)
+    if raw.len >= 8 && str_eq(raw[0..6], "PENREC") {
+        var rec = RecordingData {};
+        var err: u8[>..] = [];
+        if !rec_decode(raw, rec, err) {
+            write_stderr("error: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+        print("recording: ", path, " schema=", rec.schema, " start_state=", rec.start_state.len,
+              " frames=", rec.frames.len);
+        return 0;
+    }
+    // GDEVSAVE snapshot
+    if raw.len >= 8 && str_eq(raw[0..8], "GDEVSAVE") {
+        var st: f32[>..] = [];
+        var err: u8[>..] = [];
+        let sc, ok = decode_save_file(raw, st, err);
+        if !ok {
+            write_stderr("error: "); write_stderr(err); write_stderr("\n");
+            return 1;
+        }
+        print("save: ", path, " schema=", sc, " lanes=", st.len);
+        return 0;
+    }
+    // Raw .f32 packet
+    if (raw.len & 3) == 0 && raw.len >= 4 {
+        var lanes: f32[>..] = [];
+        if read_f32_file(path, lanes) {
+            let fnv = hash_canonical_render_packet(lanes);
+            var hhex: u8[>..] = [];
+            append_hex_u64(hhex, fnv);
+            let sha = sha256_bytes(raw);
+            var shex: u8[>..] = [];
+            append_sha256_hex(shex, sha);
+            print("f32 packet: ", path, " lanes=", lanes.len, " fnv1a=", hhex, " sha256=", shex);
+            if lanes.len >= PACKET_HEADER_FLOATS && lanes[HDR_MAGIC] == PACKET_MAGIC {
+                print("  render header: schema=", lanes[HDR_SCHEMA] as! i64,
+                      " draws=", lanes[HDR_DRAW_COUNT] as! i64,
+                      " sprites=", lanes[HDR_SPRITE_COUNT] as! i64,
+                      " sounds=", lanes[HDR_SOUND_COUNT] as! i64,
+                      " lights=", lanes[HDR_LIGHT_COUNT] as! i64,
+                      " instances=", lanes[HDR_INSTANCE_COUNT] as! i64);
+            }
+            return 0;
+        }
+    }
+    write_stderr("error: unrecognized file format: "); write_stderr(path); write_stderr("\n");
+    return 1;
+}
+
+// =========================================================================
+// `pen diverge RECORDING` (determinism check / divergence bisection)
+// =========================================================================
+
+fn cmd_diverge(opts: const RunOpts&) -> i64 {
+    if opts.replay_file.len == 0 {
+        write_stderr("error: diverge requires RECORDING path\n");
+        return 2;
+    }
+    var rraw: u8[>..] = [];
+    if !read_file(opts.replay_file, rraw) {
+        write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
+        return 1;
+    }
+    var rec = RecordingData {};
+    var err: u8[>..] = [];
+    if !rec_decode(rraw, rec, err) {
+        write_stderr("error: "); write_stderr(err); write_stderr("\n");
+        return 1;
+    }
+
+    var wasm_a: u8[>..] = [];
+    var assets_dir: u8[>..] = [];
+    var scene_path: u8[>..] = [];
+    var cat = Catalog {};
+    let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !load_game_and_catalog(target_dir, wasm_a, assets_dir, scene_path, cat, err) {
+        write_stderr("error: "); write_stderr(err); write_stderr("\n");
+        return 1;
+    }
+    var wasm_b: u8[>..] = [];
+    if opts.other_wasm.len > 0 {
+        if !read_file(opts.other_wasm, wasm_b) {
+            write_stderr("error: cannot read --other "); write_stderr(opts.other_wasm); write_stderr("\n");
+            return 1;
+        }
+    } else {
+        wasm_b.append(wasm_a);
+    }
+
+    var mod_a = WasmModule {}; var vm_a = WasmVm {}; var sess_a = PenSession {};
+    var mod_b = WasmModule {}; var vm_b = WasmVm {}; var sess_b = PenSession {};
+    if !session_start(sess_a, mod_a, vm_a, wasm_a) || !session_start(sess_b, mod_b, vm_b, wasm_b) {
+        write_stderr("error: failed to start sessions for diverge\n");
+        return 1;
+    }
+    var empty: f32[>..] = [];
+    var tmp: f32[>..] = [];
+    let _ = session_request(sess_a, mod_a, vm_a, OP_CREATE, empty, tmp); session_accept(sess_a);
+    let _ = session_request(sess_b, mod_b, vm_b, OP_CREATE, empty, tmp); session_accept(sess_b);
+    let _ = session_request(sess_a, mod_a, vm_a, OP_RESTORE, rec.start_state, tmp); session_accept(sess_a);
+    let _ = session_request(sess_b, mod_b, vm_b, OP_RESTORE, rec.start_state, tmp); session_accept(sess_b);
+
+    var inp: f32[>..] = [];
+    var out_a: f32[>..] = [];
+    var out_b: f32[>..] = [];
+    for i in rec.frames.len {
+        let rf = rec.frames[i];
+        inp.clear();
+        for k in rf.input_len { inp.push(rec.inputs_pool[rf.input_start + k]); }
+        if !session_request(sess_a, mod_a, vm_a, OP_FRAME, inp, out_a) || !session_request(sess_b, mod_b, vm_b, OP_FRAME, inp, out_b) {
+            write_stderr("error: diverge frame failed\n");
+            return 1;
+        }
+        session_accept(sess_a);
+        session_accept(sess_b);
+        let ha = hash_canonical_render_packet(out_a);
+        let hb = hash_canonical_render_packet(out_b);
+        if ha != hb {
+            var ah: u8[>..] = []; var bh: u8[>..] = [];
+            append_hex_u64(ah, ha); append_hex_u64(bh, hb);
+            print("DIVERGED at frame ", i, ": a=", ah, " b=", bh);
+            session_stop(sess_a, mod_a, vm_a);
+            session_stop(sess_b, mod_b, vm_b);
+            return 1;
+        }
+    }
+    session_stop(sess_a, mod_a, vm_a);
+    session_stop(sess_b, mod_b, vm_b);
+    print("IDENTICAL across all ", rec.frames.len, " frames");
+    return 0;
+}
+
+// =========================================================================
+// `pen new DIR` (scaffold a minimal Pen project)
+// =========================================================================
+
+fn cmd_new(dir: const u8[:], name_in: const u8[:]) -> i64 {
+    let name = if name_in.len > 0 { name_in } else { path_stem(dir) };
+    let _ = make_dir(dir);
+    var src_dir: u8[>..] = [];
+    var assets_dir: u8[>..] = [];
+    path_join(dir, "src", src_dir);
+    path_join(src_dir, "assets", assets_dir);
+    let _ = make_dir(src_dir);
+    let _ = make_dir(assets_dir);
+
+    var pbuf: u8[>..] = [];
+    var content: u8[>..] = [];
+
+    // pen.json
+    path_join(dir, "pen.json", pbuf);
+    content.clear();
+    content.append("{\n  \"game\": { \"name\": ");
+    json::format_string(content, name);
+    content.append(", \"title\": ");
+    json::format_string(content, name);
+    content.append(" },\n  \"compiler\": { \"entry\": \"src/main.sq\" }\n}\n");
+    if !write_file(pbuf, content) {
+        write_stderr("error: cannot write pen.json\n");
+        return 1;
+    }
+
+    // catalog.json
+    path_join(assets_dir, "catalog.json", pbuf);
+    let _ = write_file(pbuf, "{\n  \"meshes\": [\"quad.mesh.json\"],\n  \"materials\": [\"fill.material.json\"],\n  \"sounds\": []\n}\n");
+
+    // quad.mesh.json
+    path_join(assets_dir, "quad.mesh.json", pbuf);
+    let _ = write_file(pbuf, "{\n  \"positions\": [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1],\n  \"normals\": [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],\n  \"uvs\": [0, 0, 1, 0, 1, 1, 0, 1],\n  \"indices\": [0, 2, 1, 0, 3, 2]\n}\n");
+
+    // fill.material.json
+    path_join(assets_dir, "fill.material.json", pbuf);
+    let _ = write_file(pbuf, "{\n  \"shader\": \"fill.wgsl\",\n  \"color\": [1, 1, 1, 1],\n  \"lighting\": \"unlit\"\n}\n");
+
+    // fill.wgsl
+    path_join(assets_dir, "fill.wgsl", pbuf);
+    let _ = write_file(pbuf, "@fragment fn fragment() -> @location(0) vec4f { return vec4f(1.0, 1.0, 1.0, 1.0); }\n");
+
+    print("created new Pen project in ", dir, " (name=", name, ")");
+    return 0;
+}
+
+// =========================================================================
+// `pen test` (golden-image visual scenario runner)
+// =========================================================================
+
+fn cmd_test_visual(opts: const RunOpts&, scenarios_path: const u8[:], update_goldens: bool) -> i64 {
+    var raw: u8[>..] = [];
+    if !read_file(scenarios_path, raw) {
+        write_stderr("error: cannot read scenarios file: "); write_stderr(scenarios_path); write_stderr("\n");
+        return 1;
+    }
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    let root, perr = json::parse(raw, doc, dec);
+    if !root || !json_is_arr(root) {
+        write_stderr("error: scenarios file must be a JSON array: "); write_stderr(perr); write_stderr("\n");
+        return 1;
+    }
+
+    let base_dir = path_dir(scenarios_path);
+    var golden_dir: u8[>..] = [];
+    var out_dir: u8[>..] = [];
+    path_join(base_dir, "golden", golden_dir);
+    path_join(base_dir, "out", out_dir);
+    let _ = make_dir(golden_dir);
+    let _ = make_dir(out_dir);
+
+    var passed: i64 = 0;
+    var failed: i64 = 0;
+    var cur .= root.first;
+    while cur {
+        if json_is_obj(cur) {
+            let nnode = json::member(cur, "name");
+            let snode = json::member(cur, "script");
+            if nnode && snode {
+                let sname, nok = json::as_string(nnode);
+                let stxt, sok = json::as_string(snode);
+                if nok && sok {
+                    var sub = RunOpts {};
+                    sub.game_dir.append(opts.game_dir);
+                    sub.mod_path.append(opts.mod_path);
+                    sub.width = opts.width;
+                    sub.height = opts.height;
+                    sub.script_text.append(stxt);
+                    var shot_out: u8[>..] = [];
+                    var fname: u8[>..] = [];
+                    format(fname, sname, ".png");
+                    path_join(out_dir, fname, shot_out);
+                    sub.shot_file.append(shot_out);
+
+                    let rc = cmd_run(sub);
+                    if rc != 0 {
+                        print("FAIL ", sname, " (run failed)");
+                        failed += 1;
+                    } else {
+                        var gpath: u8[>..] = [];
+                        path_join(golden_dir, fname, gpath);
+                        if update_goldens {
+                            var img: u8[>..] = [];
+                            if read_file(shot_out, img) && write_file(gpath, img) {
+                                print("UPDATED ", sname, " -> ", gpath);
+                                passed += 1;
+                            } else {
+                                print("FAIL ", sname, " (cannot write golden)");
+                                failed += 1;
+                            }
+                        } else {
+                            var a_raw: u8[>..] = [];
+                            var b_raw: u8[>..] = [];
+                            if !read_file(shot_out, a_raw) || !read_file(gpath, b_raw) {
+                                print("FAIL ", sname, " (missing golden ", gpath, "; run with --update)");
+                                failed += 1;
+                            } else {
+                                var a_px: u8[>..] = [];
+                                var b_px: u8[>..] = [];
+                                let w1, h1, ok1 = png_decode_rgba(a_raw, a_px);
+                                let w2, h2, ok2 = png_decode_rgba(b_raw, b_px);
+                                if !ok1 || !ok2 {
+                                    print("FAIL ", sname, " (PNG decode error)");
+                                    failed += 1;
+                                } else {
+                                    let d = diff_rgba_images(w1, h1, a_px, w2, h2, b_px, 2);
+                                    if d.same_size && d.mismatched_pixels == 0 {
+                                        print("PASS ", sname, " (max_diff=", d.max_channel_diff, ")");
+                                        passed += 1;
+                                    } else {
+                                        print("FAIL ", sname, " (mismatched=", d.mismatched_pixels, " max_diff=", d.max_channel_diff, ")");
+                                        failed += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cur .= cur.next;
+    }
+    print("visual tests: ", passed, " passed, ", failed, " failed");
+    return if failed == 0 { 0 } else { 1 };
+}

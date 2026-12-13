@@ -381,18 +381,34 @@ def main():
             "click=21,51 move=83,83 drag=75,12,212,87 glide=10,14,7 wheel=-1.25,4,98 "
             "key=Space key=Backquote motion=1.5,-4 compose=猫狗,1 commit=🐈 tune=demo=0.25 key=é"
         )
-        dump = os.path.join(tmp, "mixed")
-        args = ["packets", dump, "--game", bundle_dir]
-        run([PEN_GOOSE, *args, "--frames", "40", "--script", mixed])
-        digest = hashlib.sha256()
-        for i in range(40):
-            with open(os.path.join(dump, "input", f"{i:05d}.f32"), "rb") as packet:
-                digest.update(packet.read())
-        assert digest.hexdigest() == "0bf62c5bc27f24a228c74f55a07d692dcd661f5f22ac7cd3228b876b3febaae1"
+        devices = (
+            "pad=connect pad=south pad=left_trigger,0.499 pad=left_trigger,0.501 "
+            "pad=left_trigger,0.505 pad=left_x,0.10 pad=left_y,0.82 pad=right_y,-1 "
+            "pad=right_x,0.25 pad=disconnect pad=disconnect pad=east pad=disconnect "
+            "touch=77,21,32 touch=77,21,32 touch=77,30,40 touch=54,78,40 touch=77,31,40 "
+            "touch=54,95,64 touch=77,28,30 touch=22,60,78 touch=54,120,56 lift=54 "
+            "touch=18,23,42 lift=22 lift=18 touch=77,0,0 lift=77 lift=43 touch=55,23,20 lift=55"
+        )
+        for name, script, expected in (
+            ("mixed", mixed, "0bf62c5bc27f24a228c74f55a07d692dcd661f5f22ac7cd3228b876b3febaae1"),
+            ("devices", devices, "8b8e2c296fc513142e1382daf3308b768357275e73aa59fe8c68bfdf9a5d7dab"),
+        ):
+            dump = os.path.join(tmp, name)
+            run([PEN_GOOSE, "packets", dump, "--game", bundle_dir, "--frames", "40", "--script", script])
+            digest = hashlib.sha256()
+            for i in range(40):
+                with open(os.path.join(dump, "input", f"{i:05d}.f32"), "rb") as packet:
+                    digest.update(packet.read())
+            assert digest.hexdigest() == expected, name
+        args = ["packets", os.path.join(tmp, "invalid"), "--game", bundle_dir]
         assert "frames=2 " in run([PEN_GOOSE, "run", bundle_dir, "--script", "key=F2"]).stdout
-        for bad in (["--script", "key=F2 bad=step"], ["--script-file", dump + ".missing"], ["--record", "x"]):
+        for bad in (
+            ["--script", "key=F2 bad=step"], ["--script-file", os.path.join(tmp, "missing")],
+            ["--script", "pad=left_trigger,-1"], ["--script", "pad=left_x"], ["--script", "touch=1,2"],
+            ["--record", "x"],
+        ):
             assert run([PEN_GOOSE, *args, *bad], check=False).returncode != 0
-        print("[PASS] 40 scripted input frames match Rust, including Unicode, drags and releases")
+        print("[PASS] 80 scripted inputs match Rust, including Unicode, pointer, touch and gamepad events")
 
         check_services(PEN_GOOSE, tmp)
 

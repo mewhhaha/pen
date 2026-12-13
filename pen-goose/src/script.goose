@@ -1,5 +1,6 @@
 // Scripted input parser and frame stepper (matching crates/pen/src/script.rs).
 import std;
+import devices;
 import protocol;
 import text_util;
 import packets;
@@ -32,6 +33,9 @@ const STEP_GAME: i64 = 22;
 const STEP_MOTION: i64 = 23;
 const STEP_COMPOSE: i64 = 24;
 const STEP_COMMIT: i64 = 25;
+const STEP_PAD: i64 = 26;
+const STEP_TOUCH: i64 = 27;
+const STEP_LIFT: i64 = 28;
 const DRAG_FRAMES: i64 = 8;
 
 struct ScriptStep {
@@ -42,6 +46,7 @@ struct ScriptStep {
     c: f64,
     d: f64,
     count: i64,
+    touch_id: u64 = 0,
 }
 
 root struct ScriptRunner {
@@ -56,6 +61,8 @@ root struct ScriptRunner {
     release_tag: i64 = 0,
     release_code: f32 = 0.0,
     composing: bool = false,
+    gamepad: ScriptPad = ScriptPad {},
+    touches: TouchState = TouchState {},
     paused: bool = false,
     quit_hit: bool = false,
     // Per-frame side actions produced by script_tick
@@ -268,6 +275,51 @@ fn script_add_token(sc: ScriptRunner&, tok: const u8[:], err_out: u8[>..]&) -> b
     var parts: StrSpan[>..] = [];
     split_comma(val, parts, 0);
 
+    if str_eq(key, "pad") {
+        let name = val[0..parts[0].len];
+        let button = gamepad_button_index(name);
+        let axis = gamepad_axis_index(name);
+        var tag: i64 = 0;
+        var index: i64 = 0;
+        var value: f64 = 1.0;
+        if parts.len == 2 {
+            let v, ok = parse_f64_simple(val[parts[1].start..val.len]);
+            if !ok || !is_finite_f32(v as! f32) { err_out.append("invalid pad value"); return false; }
+            value = v;
+        }
+        if parts.len == 1 && str_eq(name, "connect") { tag = EV_GAMEPAD_CONNECTED; }
+        else if parts.len == 1 && str_eq(name, "disconnect") { tag = EV_GAMEPAD_DISCONNECTED; }
+        else if parts.len <= 2 && button >= 0 && value >= 0.0 && value <= 1.0 {
+            tag = EV_GAMEPAD_BUTTON;
+            index = button;
+        } else if parts.len == 2 && axis >= 0 && value >= -1.0 && value <= 1.0 {
+            tag = EV_GAMEPAD_AXIS;
+            index = axis;
+        } else { err_out.append("invalid pad step"); return false; }
+        sc.steps.push(ScriptStep { kind: STEP_PAD, text_span: StrSpan { start: 0, len: 0 },
+            a: index as f64, b: value, c: 0.0, d: 0.0, count: tag });
+        return true;
+    }
+    if str_eq(key, "touch") || str_eq(key, "lift") {
+        let id, ok = parse_uint(val[0..parts[0].len]);
+        let lift = str_eq(key, "lift");
+        if !ok || (lift && parts.len != 1) || (!lift && parts.len != 3) {
+            err_out.append("expected touch=ID,X,Y or lift=ID"); return false;
+        }
+        var x: f64 = 0.0;
+        var y: f64 = 0.0;
+        if !lift {
+            let tx, okx = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
+            let ty, oky = parse_f64_simple(val[parts[2].start..val.len]);
+            if !okx || !oky { err_out.append("invalid touch coordinates"); return false; }
+            x = tx;
+            y = ty;
+        }
+        let kind = if lift { STEP_LIFT } else { STEP_TOUCH };
+        sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 },
+            a: x, b: y, c: 0.0, d: 0.0, count: 0, touch_id: id });
+        return true;
+    }
     if str_eq(key, "move") || str_eq(key, "click") || str_eq(key, "motion") {
         if parts.len != 2 { err_out.append("expected X,Y"); return false; }
         let x, okx = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
@@ -399,6 +451,17 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     let scale = (vp_width as f32) / PAGE_WIDTH;
 
     let step = sc.steps[sc.pos];
+    if step.kind == STEP_PAD {
+        pad_update(sc.gamepad, step.count, step.a as! i64, step.b as! f32, events);
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_TOUCH || step.kind == STEP_LIFT {
+        touch_update(sc.touches, step.touch_id, step.kind == STEP_LIFT,
+            (step.a as! f32) * scale, (step.b as! f32) * scale, events);
+        sc.pos += 1;
+        return;
+    }
     if step.kind == STEP_WAIT {
         if step.count <= 0 {
             sc.pos += 1;

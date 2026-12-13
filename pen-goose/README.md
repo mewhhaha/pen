@@ -43,7 +43,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `packets.goose` and `protocol.goose` | Generated `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
 | `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
-| `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
+| `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
+| `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
 | `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |
 | `math_ext.goose` & `sha256.goose` | Pure-Goose math/3D linear algebra (zero external `libm` imports) and SHA-256 / FNV-1a hashing |
 
@@ -55,7 +56,7 @@ Install WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-u
 python3 pen-goose/tests/test_pen_goose.py
 ```
 
-The Linux x86-64 suite checks a 40-frame scripted input digest from Rust Pen, including queued releases, Unicode text and pointer interpolation. When Rust Pen is available, the suite also compares 20 example input and output packets and the final snapshot. Other checks cover service answers, noise, kernel contexts, guest tests, mods, visual scenarios, recording and replay across rewinds and loads, glTF import and generated constants.
+The Linux x86-64 suite checks two 40-frame scripted input digests from Rust Pen, including queued releases, Unicode text, pointer interpolation, gamepad disconnects and multi-touch gestures. When Rust Pen is available, the suite also compares 20 example input and output packets and the final snapshot. Other checks cover service answers, noise, kernel contexts, guest tests, mods, visual scenarios, recording and replay across rewinds and loads, glTF import and generated constants.
 
 To compare built games, pass one or both checkout paths. The test copies each guest and its assets into a temporary bundle, prints the executable and guest hashes, then checks every input and output file and the final snapshot. The tested revisions in [CONTINUE.md](../CONTINUE.md#goose-host-on-pr-5) matched all 120 scripted Gdev frames and 10 Wchair frames.
 

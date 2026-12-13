@@ -137,6 +137,20 @@ fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
             item .= item.next;
         }
         emit_number(out, "", name, "_COUNT", index);
+        if str_eq(name, "GAMEPAD_BUTTON") || str_eq(name, "GAMEPAD_AXIS") {
+            let lookup = if str_eq(name, "GAMEPAD_BUTTON") { "gamepad_button" } else { "gamepad_axis" };
+            format(out, "fn ", lookup, "_index(key: const u8[:]) -> i64 {\n");
+            var entry = vals.first;
+            var idx: i64 = 0;
+            while entry {
+                let key, valid = json::as_string(entry);
+                if !valid { return false; }
+                format(out, "    if key == \"", key, "\" { return ", idx, "; }\n");
+                idx += 1;
+                entry .= entry.next;
+            }
+            out.append("    return -1;\n}\n");
+        }
         en .= en.next;
     }
     out.append("\n// Input\n");

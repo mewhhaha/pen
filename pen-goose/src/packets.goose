@@ -321,12 +321,39 @@ const GAMEPAD_BUTTON_DPAD_LEFT: i64 = 14;
 const GAMEPAD_BUTTON_DPAD_RIGHT: i64 = 15;
 const GAMEPAD_BUTTON_HOME: i64 = 16;
 const GAMEPAD_BUTTON_COUNT: i64 = 17;
+fn gamepad_button_index(key: const u8[:]) -> i64 {
+    if key == "south" { return 0; }
+    if key == "east" { return 1; }
+    if key == "west" { return 2; }
+    if key == "north" { return 3; }
+    if key == "left_shoulder" { return 4; }
+    if key == "right_shoulder" { return 5; }
+    if key == "left_trigger" { return 6; }
+    if key == "right_trigger" { return 7; }
+    if key == "select" { return 8; }
+    if key == "start" { return 9; }
+    if key == "left_stick" { return 10; }
+    if key == "right_stick" { return 11; }
+    if key == "dpad_up" { return 12; }
+    if key == "dpad_down" { return 13; }
+    if key == "dpad_left" { return 14; }
+    if key == "dpad_right" { return 15; }
+    if key == "home" { return 16; }
+    return -1;
+}
 
 const GAMEPAD_AXIS_LEFT_X: i64 = 0;
 const GAMEPAD_AXIS_LEFT_Y: i64 = 1;
 const GAMEPAD_AXIS_RIGHT_X: i64 = 2;
 const GAMEPAD_AXIS_RIGHT_Y: i64 = 3;
 const GAMEPAD_AXIS_COUNT: i64 = 4;
+fn gamepad_axis_index(key: const u8[:]) -> i64 {
+    if key == "left_x" { return 0; }
+    if key == "left_y" { return 1; }
+    if key == "right_x" { return 2; }
+    if key == "right_y" { return 3; }
+    return -1;
+}
 
 const INPUT_DEVICE_KEYBOARD: i64 = 0;
 const INPUT_DEVICE_GAMEPAD: i64 = 1;

@@ -360,17 +360,16 @@ The live service fixture drives a two-chunk context upload and a batch in
 an isolated guest. It checks recorded responses and invalid packet rejection.
 Run `pen-goose/tests/compare_games.py` as described in the Goose notes.
 Rust Pen `35a95eee238cf5e5499e61758e8242546f15b46137707db63143c972405b4f1a`
-and Goose `0e67327927faa1dbc70584c0d83097c5da4a05cc008e1b53dcf4c0174807aa17`
+and Goose `67492c612647e10bfd081972444300191c5f80f6946e2159ca9df1d741d7fba9`
 matched all inputs, outputs and final snapshots for 20 example frames,
 120 scripted Gdev frames and 10 Wchair frames. Tested Wasm SHA-256 values
-were `b478159cec7d07685690be3c093f773c5a9c8cc8e1aa8166f7bf69b63710e213`
-for Gdev and `fa8639b405b1d8cf5b48bad97a7a2f66b11b082c8390ac5512b5ed3b10a3f8c1`
-for Wchair. The earlier Gdev guest
-`7e16686288548d8bca74b286f0e0dcb68dfa3a9fde2a9a8caf779333ebbaa45a`
-also matched its own final replay hash after five frames.
+were `04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3`
+for Gdev and `4bf3d562e4d427c87bb0cb05822bd2ad381ef1de22be1772df8ccd4ddc20d3ae`
+for Wchair. The example input digests cover another 80 frames with Unicode,
+mouse, gamepad and multi-touch events.
 The sibling Gdev
 checkout at `ffc5c6d` has local changes. This branch's Rust generator
-reports stale `pen/{protocol,lanes,extensions}.sq` there.
+reports stale `pen/{protocol,protocol_render,lanes,extensions}.sq` there.
 Use `just sync-protocol goose` to regenerate the Goose packet constants.
 The Linux x64 releases used for the generator and tests were goosew
 `ff1c2c8854fac062aad1005911e7b74198b1ce471d68cd40823cda22379fad75`

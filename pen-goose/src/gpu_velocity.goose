@@ -56,7 +56,7 @@ fn velocity_pipeline(g: GpuFrame&, shader: u32, camera: u32, draws: u32, skin: u
 
 fn velocity_init(g: GpuFrame&, v: VelocityPass&) {
     let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/velocity.wgsl"));
-    v.depth = g_texture(g,g.width,g.height,G_DEPTH,G_TEX_DRAW);
+    v.depth = g_texture(g,g.scene_w,g.scene_h,G_DEPTH,G_TEX_DRAW);
     let camera = g_id(g);
     v.draw_layout = g_id(g);
     v.skin_layout = g_id(g);
@@ -85,7 +85,7 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
                  retained: const RetainedScene&, draws: const MeshDraw[:], meshes: const MeshBuffers[:],
                  uniforms: const f32[:], palettes: SkinSlot[:]) {
     if t.motion_map == 0 {
-        t.motion_map = g_texture(g,g.width,g.height,G_RG16F,G_TEX_DRAW|G_TEX_SAMPLE);
+        t.motion_map = g_texture(g,g.scene_w,g.scene_h,G_RG16F,G_TEX_DRAW|G_TEX_SAMPLE);
         v.dirty = true;
     }
     let count = p[HDR_MOTION_COUNT] as! i64;

@@ -798,3 +798,48 @@ def check_motion(tmp, run):
     result = run(game, "--frames", "2")
     assert "rejected=1" in result.stdout, result
     print("[PASS] jittered camera, skipped readbacks and replay preserve temporal history")
+
+
+def scale_fixture(game):
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "mesh.wgsl").write_text("""
+        @group(0) @binding(0) var<uniform> scene: array<vec4f,43>;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return mat4x4f(scene[4],scene[5],scene[6],scene[7]) * vec4f(p,1.0);
+        }
+        @fragment fn fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
+          return vec4f(pixel.xy/vec2f(320,240),-scene[41].w*0.5,1.0);
+        }
+    """)
+    def picture(scale, samples, upscale):
+        hdr = frame(False)[:266]
+        hdr[8], hdr[67], hdr[69], hdr[235], hdr[259] = 0, samples, scale, 0, upscale
+        hdr[157:159] = [0, 0]
+        return hdr + [0, 0, *IDENTITY, *([0]*6)]
+    first = picture(1, 1, 0)
+    second = picture(0.5, 4, 0)
+    third = picture(0.5, 1, 1)
+    make_frames(game, first, second, third, save_clock=True)
+    return picture
+
+
+def check_render_scale(tmp, run):
+    # RG encodes actual fragment coordinates, B the scene mip level bias.
+    # Window size stays constant while attachments and sample counts change.
+    game = tmp / "scale"
+    picture = scale_fixture(game)
+    def check(expected):
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        for shot, goal in zip("abc", expected):
+            data = shot_pixels(game / (shot+".png"))
+            start = (120*320+160)*4
+            rgb = data[start:start+3]
+            assert len(data) == 320*240*4 and all(abs(v-e) <= 2 for v, e in zip(rgb, goal)), (shot, rgb, goal)
+
+    check([(128, 128, 0), (64, 64, 0), (64, 64, 128)])
+    make_frames(game, picture(0.5, 4, 1), picture(0.75, 4, 1), picture(0.4, 4, 1))
+    check([(64, 64, 128), (96, 96, 53), (51, 51, 169)])
+    make_frames(game, picture(0.6, 1, 1), picture(1, 1, 0), picture(0.5, 1, 0))
+    check([(77, 77, 94), (128, 128, 0), (64, 64, 0)])
+    print("[PASS] spatial and temporal upscaling, texture bias and changing scene targets")

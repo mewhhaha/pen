@@ -77,7 +77,7 @@ fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
                G_LAYOUT,tables,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_IMAGE,G_D2,0]);
     post.present = g_buffer(g,64,G_BUF_UNIFORM);
     post.grade = g_buffer(g,112,G_BUF_UNIFORM);
-    post.exposure = g_buffer(g,16,G_BUF_STORAGE);
+    if post.exposure == 0 { post.exposure = g_buffer(g,16,G_BUF_STORAGE); }
     bloom_init(g,post.bloom,source,post.exposure);
     post.marks = g_id(g);
     g_words(g,[G_VIEW,post.marks,depth,G_STENCIL,G_D2,2,0,1,0,1]);
@@ -101,7 +101,7 @@ fn display_tone(g: GpuFrame&, post: GpuPost&, source: u32) {
         g_words(g,[G_LAYOUT,layout,6,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
                    2,G_FS,G_BIND_SAMPLER,0,0,3,G_FS,G_BIND_IMAGE,G_D2,0,4,G_FS,G_BIND_UNIFORM,0,0,
                    5,G_FS,G_BIND_STORAGE,0,0]);
-        post.toned = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);
+        post.toned = g_texture(g,g.post_w,g.post_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);
         post.tone_group = g_bind_group(g,layout,[post.present,source,g.linear,post.bloom.images[0],post.grade,post.exposure]);
         post.toned_group = g_bind_group(g,post.layout,[
             post.present,post.toned,g.linear,post.marks,post.bloom.images[0],post.grade,post.exposure]);
@@ -128,7 +128,7 @@ fn grade_active(p: const f32[:]) -> f32 {
 }
 
 fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u32,
-                samples: u32, filters: bool, p: const f32[:]) {
+                samples: u32, filters: bool, p: const f32[:], offset: const f32[:]) {
     if post.pipeline == 0 { display_init(g,post,source,blank,depth,samples); }
     let dx: f32 = 1.0/(g.width as f32);
     let dy: f32 = 1.0/(g.height as f32);
@@ -136,8 +136,13 @@ fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
     if p[HDR_QUALITY_BLOOM] > 0.0 { share = 0.05/(post.bloom.levels as f32); }
     let effects: f32 = if p[HDR_QUALITY_EFFECTS] > 0.0 && !filters { 1.0 } else { 0.0 };
     g_words(g,[G_UPLOAD,post.present,0,64]);
-    g_floats(g,[dx,dy,p[HDR_BLUR]*effects,0.0,dx,dy,p[HDR_QUALITY_FXAA],p[HDR_QUALITY_FXAA],
-                p[HDR_ABERRATION]*dx/dy*effects,p[HDR_ABERRATION+1]*effects,g.width as f32,g.height as f32,share,0.95,0.0,0.0]);
+    let easu: f32 = if g.post_w < g.width || g.post_h < g.height { 1.0 } else { 0.0 };
+    let pre_tone = max(easu,p[HDR_QUALITY_FXAA]);
+    let sx: f32 = 1.0/(g.post_w as f32);
+    let sy: f32 = 1.0/(g.post_h as f32);
+    g_floats(g,[dx,dy,p[HDR_BLUR]*effects,easu,sx,sy,p[HDR_QUALITY_FXAA],pre_tone,
+                p[HDR_ABERRATION]*dx/dy*effects,p[HDR_ABERRATION+1]*effects,
+                g.scene_w as f32,g.scene_h as f32,share,0.95,offset[0]*(g.scene_w as f32),offset[1]*(g.scene_h as f32)]);
     g_words(g,[G_UPLOAD,post.grade,0,112]);
     g_floats(g,p[HDR_GRADE_TEMPERATURE..HDR_GRADE_VIBRANCE+1]);
     g_floats(g,[p[HDR_GRADE_LUT_WEIGHT]]);
@@ -150,7 +155,7 @@ fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
     meter_picture(g,post.meter,source,post.exposure,p);
     if share > 0.0 { bloom_pass(g,post.bloom); }
     var group = post.group;
-    if p[HDR_QUALITY_FXAA] > 0.0 {
+    if pre_tone > 0.0 {
         display_tone(g,post,source);
         group = post.toned_group;
     }
@@ -231,6 +236,6 @@ fn meter_picture(g: GpuFrame&, m: Metering&, image: u32, state: u32, p: const f3
                 p[HDR_EXPOSURE_BRIGHTEN],p[HDR_EXPOSURE_DARKEN],p[HDR_EXPOSURE_DT],cut]);
     let empty: u32[256] = [0;256];
     g_upload(g,m.histogram,0,bytes_of(empty[..]));
-    g_words(g,[G_DISPATCH,m.bins,1,m.counting,(g.width+15)/16,(g.height+15)/16,1,
+    g_words(g,[G_DISPATCH,m.bins,1,m.counting,(g.post_w+15)/16,(g.post_h+15)/16,1,
                G_DISPATCH,m.adapt,1,m.adapting,1,1,1]);
 }

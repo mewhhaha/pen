@@ -83,12 +83,12 @@ fn decal_view(g: GpuFrame&, d: const DecalLayer&, p: const f32[:], pbr: bool) {
         }
         values[35] = 1.0;
         values[43] = 1.0;
-        values[52] = g.width as f32;
-        values[53] = g.height as f32;
+        values[52] = g.scene_w as f32;
+        values[53] = g.scene_h as f32;
         g_upload(g,d.view,0,bytes_of(values[..]));
     } else {
-        values[32] = g.width as f32;
-        values[33] = g.height as f32;
+        values[32] = g.scene_w as f32;
+        values[33] = g.scene_h as f32;
         g_upload(g,d.view,0,bytes_of(values[..36]));
     }
 }

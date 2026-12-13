@@ -2,6 +2,7 @@
 // history textures together. SSR reads the last resolved image before
 // TAA writes the next one. Only the scene projection moves within a pixel.
 import std;
+import math;
 import packets;
 import math_ext;
 import scene_data;
@@ -31,6 +32,7 @@ struct TemporalView {
     current: Mat4 = Mat4 { m: [0.0;16] },
     offset: f32[2] = [0.0;2],
     phase: i64 = 0,
+    phases: i64 = 8,
     read: i64 = 0,
     layer: i64 = 0,
     contacts: i64 = 0,
@@ -89,7 +91,7 @@ fn halton(index: i64, base: i64) -> f64 {
 // Returns whether the exposure meter must adapt to a change in lighting.
 // Copy the packet only when jitter changes the scene projection. Guests,
 // retained updates, recordings and packet hashes always see the original.
-fn temporal_camera(t: TemporalView&, p: const f32[:], width: u32, height: u32, moved: f32[>..]&) -> bool {
+fn temporal_camera(t: TemporalView&, p: const f32[:], g: const GpuFrame&, moved: f32[>..]&) -> bool {
     let light = [p[HDR_QUALITY_RAY_TRACING],p[HDR_QUALITY_SSGI],p[HDR_QUALITY_DDGI]];
     let changed = t.configured && t.lighting[..] != light[..];
     if changed || p[HDR_EXPOSURE_CUT] != 0.0 || t.upscale != p[HDR_QUALITY_UPSCALE] { temporal_cut(t); }
@@ -102,10 +104,12 @@ fn temporal_camera(t: TemporalView&, p: const f32[:], width: u32, height: u32, m
     t.current = mat4_mul(projection,view);
     if !temporal_enabled(p) { t.accumulated = false; return changed; }
     t.phase += 1;
-    if p[HDR_QUALITY_MSAA] >= 4.0 { return changed; }
-    let index = t.phase % 8 + 1;
-    let dx = (halton(index,2)-0.5)/(width as f64);
-    let dy = (halton(index,3)-0.5)/(height as f64);
+    let ratio = (g.post_w as f64)/(g.scene_w as f64);
+    t.phases = max(8,min(72,ceil(8.0*ratio*ratio) as! i64));
+    if p[HDR_QUALITY_MSAA] == 4.0 { return changed; }
+    let index = t.phase % t.phases + 1;
+    let dx = (halton(index,2)-0.5)/(g.scene_w as f64);
+    let dy = (halton(index,3)-0.5)/(g.scene_h as f64);
     t.offset = [dx as f32,dy as f32];
     moved.append(p);
     for column in 4 {
@@ -135,7 +139,7 @@ fn screen_light(sky: f32[:], t: const TemporalView&, p: const f32[:], frame: u32
 }
 
 fn history_image(g: GpuFrame&) -> u32 {
-    return g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW|G_TEX_READ);
+    return g_texture(g,g.post_w,g.post_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW|G_TEX_READ);
 }
 
 fn temporal_init(g: GpuFrame&, t: TemporalView&, samples: u32) {
@@ -155,8 +159,7 @@ fn temporal_init(g: GpuFrame&, t: TemporalView&, samples: u32) {
     g_words(g,[1,t.layout,0,4,G_CULL_NONE,1,1,0,2,G_RGBA16F,G_REPLACE,15,G_RGBA16F,G_REPLACE,15]);
     t.uniform = g_buffer(g,176,G_BUF_UNIFORM);
     for i in 2 {
-        t.colors[i] = history_image(g);
-        t.locks[i] = history_image(g);
+        if t.colors[i] == 0 { t.colors[i] = history_image(g); t.locks[i] = history_image(g); }
         t.groups[i] = g_id(g);
     }
 }
@@ -178,9 +181,9 @@ fn temporal_resolve(g: GpuFrame&, t: TemporalView&, samples: u32, source: u32, d
     else { write_matrix(data,16,t.current); }
     let reset: f32 = if t.accumulated { 0.0 } else { 1.0 };
     let split: f32 = if opaque != 0 { 1.0 } else { 0.0 };
-    let w = g.width as f32;
-    let h = g.height as f32;
-    copy_lanes(data,32,[t.offset[0],t.offset[1],0.1,reset,w,h,w,h,0.0,8.0,split,1.0]);
+    let w = g.post_w as f32;
+    let h = g.post_h as f32;
+    copy_lanes(data,32,[t.offset[0],t.offset[1],0.1,reset,w,h,g.scene_w as f32,g.scene_h as f32,0.0,t.phases as f32,split,1.0]);
     g_upload(g,t.uniform,0,bytes_of(data[..]));
     g_words(g,[G_BEGIN,2,t.colors[j],0,2,0,0,0,0,t.locks[j],0,2,0,0,0,0,0,
                G_SET_PIPELINE,t.pipeline,G_SET_GROUP,0,t.groups[i],0,G_DRAW,3,1,0,0,G_END]);
@@ -222,7 +225,7 @@ fn lens_draw(g: GpuFrame&, lens: LensPass&, samples: u32, source: u32, depth: u3
 }
 
 fn temporal_finish(g: GpuFrame&, t: TemporalView&, p: const f32[:], samples: u32, color: u32, depth: u32,
-                   velocity: u32, opaque: u32, exposure: u32) {
+                   velocity: u32, opaque: u32, exposure: u32, resolved: u32) {
     if t.depth == 0 {
         t.depth = g_id(g);
         g_words(g,[G_VIEW,t.depth,depth,G_DEPTH24,G_D2,3,0,1,0,1]);
@@ -231,8 +234,8 @@ fn temporal_finish(g: GpuFrame&, t: TemporalView&, p: const f32[:], samples: u32
     let view = mat4_from_f32(p,HDR_VIEW);
     let clip = mat4_mul(proj,view);
     let inverse = mat4_inverse(clip);
-    let w = g.width as f32;
-    let h = g.height as f32;
+    let w = g.post_w as f32;
+    let h = g.post_h as f32;
     var input = color;
     if temporal_enabled(p) {
         input = temporal_resolve(g,t,samples,input,t.depth,velocity,opaque,exposure,inverse);
@@ -258,5 +261,5 @@ fn temporal_finish(g: GpuFrame&, t: TemporalView&, p: const f32[:], samples: u32
         input = lens_draw(g,t.motion,samples,input,t.depth,velocity,data);
     }
     // The metering and bloom groups use the same scene handle across frames.
-    if input != color { g_words(g,[G_COPY,input,color,g.width,g.height]); }
+    if input != resolved { g_words(g,[G_COPY,input,resolved,g.post_w,g.post_h]); }
 }

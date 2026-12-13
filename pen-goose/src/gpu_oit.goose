@@ -33,15 +33,15 @@ fn oit_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i
 
 fn oit_init(g: GpuFrame&, t: OitTargets&, samples: u32) {
     if t.composite != 0 { return; }
-    let accum = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);
-    let reveal = g_texture(g,g.width,g.height,G_R8,G_TEX_SAMPLE|G_TEX_DRAW);
+    let accum = g_texture(g,g.scene_w,g.scene_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);
+    let reveal = g_texture(g,g.scene_w,g.scene_h,G_R8,G_TEX_SAMPLE|G_TEX_DRAW);
     if samples > 1 {
         t.accum_resolve = accum;
         t.reveal_resolve = reveal;
         t.accum = g_id(g);
         t.reveal = g_id(g);
-        g_words(g,[G_TEXTURE,t.accum,g.width,g.height,1,1,samples,G_RGBA16F,G_TEX_DRAW,G_D2,
-                   G_TEXTURE,t.reveal,g.width,g.height,1,1,samples,G_R8,G_TEX_DRAW,G_D2]);
+        g_words(g,[G_TEXTURE,t.accum,g.scene_w,g.scene_h,1,1,samples,G_RGBA16F,G_TEX_DRAW,G_D2,
+                   G_TEXTURE,t.reveal,g.scene_w,g.scene_h,1,1,samples,G_R8,G_TEX_DRAW,G_D2]);
     } else {
         t.accum = accum;
         t.reveal = reveal;

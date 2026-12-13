@@ -98,8 +98,8 @@ fn cloud_init(g: GpuFrame&, sky: PhysicalSky&, depth: u32, samples: u32) {
     let ms: u32 = if samples > 1 { 1 } else { 0 };
     g_words(g,[G_LAYOUT,layout,5,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F,
                2,G_CS,G_BIND_IMAGE,G_D3,0,3,G_CS,G_BIND_SAMPLER,0,0,4,G_CS,G_BIND_DEPTH,G_D2,ms]);
-    sky.cloud_width = max(16,min(1024,g.width/2));
-    sky.cloud_height = max(16,min(1024,g.height/2));
+    sky.cloud_width = max(16,min(1024,g.scene_w/2));
+    sky.cloud_height = max(16,min(1024,g.scene_h/2));
     sky.clouds = g_texture(g,sky.cloud_width,sky.cloud_height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_STORAGE);
     sky.cloud_uniform = g_buffer(g,192,G_BUF_UNIFORM);
     let repeat = g_sampler(g,2,2,2,0);
@@ -113,7 +113,7 @@ fn cloud_parameters(g: GpuFrame&, sky: const PhysicalSky&, a: const f32[:]) {
     g_floats(g,[6360.0,a[32],a[33],a[34],min(a[52],1.0),max(a[36],0.0),max(a[37],0.0),max(a[38],0.0),0.65,
                 0.28,0.36,0.48,1.5,a[53]*0.01,0.0,a[54]*0.01,4.0,
                 sky.cloud_width as f32,sky.cloud_height as f32,0.35,0.8,32.0,45.0,0.001,0.2,
-                1.0,0.0,g.width as f32,g.height as f32]);
+                1.0,0.0,g.scene_w as f32,g.scene_h as f32]);
 }
 
 // Depth early-out sees this frame's occluders, before translucent draws.

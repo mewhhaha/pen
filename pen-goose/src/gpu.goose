@@ -39,6 +39,15 @@ root struct GpuFrame {
     streaming: bool = false,
     width: u32 = 0,
     height: u32 = 0,
+    // Scene attachments, post-processing surfaces and display output
+    // can all have different dimensions.
+    scene_w: u32 = 0,
+    scene_h: u32 = 0,
+    post_w: u32 = 0,
+    post_h: u32 = 0,
+    sized: bool = false,
+    resize_ids: u32[>..] = [],
+    unused_ids: u32[>..] = [],
     target: u32 = 0,
     white: u32 = 0,
     previous: u32 = 0,
@@ -55,8 +64,10 @@ root struct GpuFrame {
 }
 
 fn g_id(g: GpuFrame&) -> u32 {
-    let id = g.next_id;
-    g.next_id += 1;
+    var id = g.next_id;
+    if g.unused_ids.len > 0 { id = g.unused_ids.pop(); }
+    else { g.next_id += 1; }
+    if g.sized { g.resize_ids.push(id); }
     return id;
 }
 
@@ -197,6 +208,10 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
         fmt = if tex.compression == KTX_BC { G_BC7 } else if tex.compression == KTX_ASTC { G_ASTC4 } else { G_ETC2 };
         if tex.srgb && !linear { fmt += 1; }
     }
+    // Decals may request a persistent material image while building a
+    // size-dependent group. Its mip generator is shared by all sizes.
+    let sized = g.sized;
+    g.sized = false;
     let id = g_id(g);
     let levels = if tex.generate_mips { mip_count(tex.width,tex.height) } else { tex.levels };
     var usage = G_TEX_UPLOAD|G_TEX_SAMPLE;
@@ -220,6 +235,7 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
         }
     }
     if levels > tex.levels { g_image_mips(g,id,fmt,levels); }
+    g.sized = sized;
     if !tex.srgb || !linear { g.images[key].color = id; }
     if !tex.srgb || linear { g.images[key].data = id; }
     return id;

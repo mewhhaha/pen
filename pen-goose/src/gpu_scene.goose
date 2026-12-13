@@ -2,6 +2,7 @@
 // uniform packing and draw order in the AOT host.
 import asset_data;
 import std;
+import math;
 import os;
 import binary;
 import packets;
@@ -104,6 +105,7 @@ root struct GpuScene {
     empty_volume: u32 = 0,
     empty_uniform: u32 = 0,
     empty_storage: u32 = 0,
+    resolved: u32 = 0,
     color: u32 = 0,
     multisample: u32 = 0,
     depth: u32 = 0,
@@ -183,18 +185,102 @@ fn solid_image(g: GpuFrame&, rgba: const u8[:]) -> u32 {
     return id;
 }
 
+// Recycle only the resources that depend on the scene resolution. Mesh
+// and texture residency, field patches and the exposure meter outlive
+// resolution changes. At constant output size the temporal upscaler can
+// also keep both of its color and confidence histories.
+fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
+    var keep = TemporalView { configured: s.temporal.configured, lighting: s.temporal.lighting,
+                              upscale: s.temporal.upscale, phase: s.temporal.phase };
+    if preserve {
+        keep.valid = s.temporal.valid;
+        keep.accumulated = s.temporal.accumulated;
+        keep.previous = s.temporal.previous;
+        keep.colors = s.temporal.colors;
+        keep.locks = s.temporal.locks;
+        keep.read = s.temporal.read;
+    }
+    let exposure = s.post.exposure;
+    let frame = s.post.effects.frame;
+    let reset = s.post.meter.reset;
+    for id in g.resize_ids {
+        if id == exposure || id == keep.colors[0] || id == keep.colors[1] ||
+           id == keep.locks[0] || id == keep.locks[1] { continue; }
+        g_words(g,[G_DROP,id]);
+        g.unused_ids.push(id);
+    }
+    g.resize_ids.clear();
+    if exposure != 0 { g.resize_ids.push(exposure); }
+    if keep.colors[0] != 0 { g.resize_ids.append(keep.colors); g.resize_ids.append(keep.locks); }
+    if s.samples != samples {
+        for pl in s.pipelines { g_words(g,[G_DROP,pl.id]); g.unused_ids.push(pl.id); }
+        s.pipelines.clear();
+    }
+    s.temporal = keep;
+    s.velocity = VelocityPass {};
+    for &slot in s.palettes { slot.motion = 0; }
+    s.post = GpuPost { exposure: exposure };
+    s.post.meter.reset = reset;
+    s.post.effects.frame = frame;
+    s.opaque = OpaqueScene {};
+    s.decals = DecalLayer {};
+    s.pbr_decals = DecalLayer {};
+    s.oit = OitTargets {};
+    s.outdoors = OutdoorScene {};
+    s.color = 0;
+    s.multisample = 0;
+    s.sun_count = -1;
+}
+
+fn bounded_scale(g: const GpuFrame&, scale: f64) -> f64 {
+    let area = (g.width as f64)*(g.height as f64);
+    return min_f64(scale,sqrt((3840.0*2160.0)/max_f64(area,1.0)));
+}
+
+fn scaled_side(side: u32, scale: f64) -> u32 {
+    return clamp_f64((side as f64)*scale+0.5,1.0,8192.0) as! u32;
+}
+
+fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
+    let scale = bounded_scale(g,if p[HDR_QUALITY_SCALE] > 0.0 { p[HDR_QUALITY_SCALE] as f64 } else { 1.0 });
+    let w = scaled_side(g.width,scale);
+    let h = scaled_side(g.height,scale);
+    let samples: u32 = if p[HDR_QUALITY_MSAA] == 4.0 { 4 } else { 1 };
+    let upscale = p[HDR_QUALITY_UPSCALE] > 0.0 && (w < g.width || h < g.height);
+    let output = if upscale { bounded_scale(g,1.0) } else { scale };
+    let pw = scaled_side(g.width,output);
+    let ph = scaled_side(g.height,output);
+    let same_output = pw == g.post_w && ph == g.post_h;
+    if s.color != 0 && (w != g.scene_w || h != g.scene_h || samples != s.samples || !same_output) {
+        drop_targets(g,s,samples,same_output && temporal_enabled(p));
+    }
+    g.scene_w = w;
+    g.scene_h = h;
+    g.post_w = pw;
+    g.post_h = ph;
+    s.samples = samples;
+}
+
+fn scene_targets(g: GpuFrame&, s: GpuScene&) {
+    g.sized = true;
+    s.color = g_texture(g,g.scene_w,g.scene_h,G_RGBA16F,G_TEX_DRAW|G_TEX_SAMPLE|G_TEX_READ|G_TEX_UPLOAD);
+    s.resolved = s.color;
+    if g.scene_w != g.post_w || g.scene_h != g.post_h {
+        s.resolved = g_texture(g,g.post_w,g.post_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_UPLOAD);
+    }
+    if s.samples > 1 {
+        s.multisample = g_id(g);
+        g_words(g,[G_TEXTURE,s.multisample,g.scene_w,g.scene_h,1,1,s.samples,G_RGBA16F,G_TEX_DRAW,G_D2]);
+    }
+    s.depth = g_id(g);
+    g_words(g,[G_TEXTURE,s.depth,g.scene_w,g.scene_h,1,1,s.samples,G_DEPTH_STENCIL,G_TEX_DRAW|G_TEX_SAMPLE,G_D2]);
+    g.sized = false;
+}
+
 fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet: const f32[:]) {
     mesh_layouts(g,s);
     s.meshes.resize(assets.meshes.len,MeshBuffers {});
     s.materials.resize(assets.materials.len,MeshMaterial {});
-    s.samples = if packet[HDR_QUALITY_MSAA] >= 4.0 { 4 } else { 1 };
-    s.color = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_DRAW|G_TEX_SAMPLE|G_TEX_READ|G_TEX_UPLOAD);
-    if s.samples > 1 {
-        s.multisample = g_id(g);
-        g_words(g,[G_TEXTURE,s.multisample,g.width,g.height,1,1,s.samples,G_RGBA16F,G_TEX_DRAW,G_D2]);
-    }
-    s.depth = g_id(g);
-    g_words(g,[G_TEXTURE,s.depth,g.width,g.height,1,1,s.samples,G_DEPTH_STENCIL,G_TEX_DRAW|G_TEX_SAMPLE,G_D2]);
     s.scene_data = g_buffer(g,SCENE_LANES*4,G_BUF_UNIFORM);
     s.sky_data = g_buffer(g,112*4,G_BUF_UNIFORM);
     s.grid = g_buffer(g,48,G_BUF_UNIFORM);
@@ -354,6 +440,11 @@ fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32
 fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     if g.next_id > g.discard_before { g.discard_before = g.next_id; }
     g.next_id = 1;
+    g.sized = false;
+    g.resize_ids.clear();
+    g.unused_ids.clear();
+    s.color = 0;
+    s.multisample = 0;
     g.target = 0;
     g.previous = 0;
     g.mip_layout = 0;
@@ -815,7 +906,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     var reflected = s.clear;
     if contact {
         changed = true;
-        if depth_maps(g,s.contact,g.width,g.height,2) { s.temporal.contacts = 0; }
+        if depth_maps(g,s.contact,g.scene_w,g.scene_h,2) { s.temporal.contacts = 0; }
         s.temporal.layer = 1-s.temporal.layer;
         s.temporal.contacts += 1;
         if screen_level(p) > 0 && s.temporal.accumulated {
@@ -832,6 +923,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         z = layer.view;
         screen = s.contact.array;
     } else { s.temporal.contacts = 0; }
+    g.sized = true;
     if (s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
         lay.decals_count > 0 || lay.pbr_decals_count > 0) && s.opaque.color == 0 {
         opaque_init(g,s.opaque,s.depth,s.samples,s.color,s.empty_volume,s.clear);
@@ -840,6 +932,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     if s.opaque.color != 0 {
         if opaque_prepare(g,s.opaque,p,lay,s.scene_layout,s.lights_layout,s.color,s.clear,s.translucent) { changed = true; }
     }
+    g.sized = false;
     if changed {
         s.sun_count = count;
         s.contact_enabled = contact;
@@ -959,8 +1052,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_words(g,[G_DROP,g.discard_before]);
     }
     if g.target == 0 { g_init(g,width,height,assets); }
+    scene_size(g,s,original);
     var moved: f32[>..] = [];
-    if temporal_camera(s.temporal,original,g.width,g.height,moved) { s.post.meter.reset = true; }
+    if temporal_camera(s.temporal,original,g,moved) { s.post.meter.reset = true; }
     let p = if moved.len == 0 { original } else { moved[..] };
     s.inset_order.clear();
     var filters = false;
@@ -975,6 +1069,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
     if scene_needed {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
+        if s.color == 0 { scene_targets(g,s); }
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
@@ -982,6 +1077,10 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         mesh_lighting(g,s,p,lay);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
+        if p[HDR_QUALITY_UPSCALE] > 0.0 && g.scene_w < g.width {
+            let ratio = (g.scene_w as f64)/(g.width as f64);
+            scene[87+20*MAX_CASCADES] = max_f64(-2.5,log_pure(ratio)/0.6931471805599453) as f32;
+        }
         g_upload(g,s.scene_data,0,bytes_of(scene[..]));
         var sky: f32[112] = [0.0;112];
         sky_uniform(sky,p);
@@ -990,36 +1089,40 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         screen_light(sky,s.temporal,p,s.post.effects.frame);
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
+        g.sized = true;
         outdoor_prepare(g,s.outdoors,s.samples,p,lay);
         var batches: DecalBatch[>..] = [];
         decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);
         decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,batches);
         if s.oit.active { oit_init(g,s.oit,s.samples); }
         mesh_pass(g,s,p,batches);
-        if s.post.pipeline == 0 { display_init(g,s.post,s.color,s.clear,s.depth,s.samples); }
+        if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
             let opaque: u32 = if s.translucent { s.opaque.color } else { 0 };
             if needs_history(p) {
                 velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
                               s.meshes,s.uniforms,s.palettes);
             }
-            temporal_finish(g,s.temporal,p,s.samples,s.color,s.depth,s.temporal.motion_map,opaque,s.post.exposure);
+            temporal_finish(g,s.temporal,p,s.samples,s.color,s.depth,s.temporal.motion_map,opaque,s.post.exposure,s.resolved);
         }
         s.temporal.previous = s.temporal.current;
         s.temporal.valid = true;
         if g.history_only {
-            meter_picture(g,s.post.meter,s.color,s.post.exposure,p);
+            meter_picture(g,s.post.meter,s.resolved,s.post.exposure,p);
+            g.sized = false;
             g_words(g,[G_SUBMIT]);
             return true;
         }
-        post_present(g,s.post,s.color,s.clear,s.depth,s.samples,filters,p);
+        post_present(g,s.post,s.resolved,s.clear,s.depth,s.samples,filters,p,s.temporal.offset);
         if sharp > 0.0 { effects_sharpen(g,s.post.effects,sharp,filters || !fx); }
     } else {
         g_words(g,[G_BEGIN,1,g.target,0,2]);
         g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
         g_words(g,[0,G_END]);
     }
+    g.sized = false;
     if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
+    g.sized = true;
     if filters { post_filtered(g,s.post,p); }
     if fx {
         var depth = s.clear;
@@ -1030,6 +1133,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         let source = if sharp > 0.0 && !filters { s.post.effects.sharp_image } else { g.target };
         effects_finish(g,s.post.effects,source,depth,p);
     }
+    g.sized = false;
     mesh_overlay(g,s,p,lay,assets);
     g_words(g,[G_READ,g.target,g.width,g.height]);
     return true;

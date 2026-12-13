@@ -853,3 +853,12 @@ against Rust was 1.84 in Citadel and 3.63 in Showcase. Repeating a fixed
 packet for 26 frames with ray tracing and DDGI disabled gave 0.35 and
 0.25 respectively. Rust draws while loading assets, so the first jitter
 phase depends on loading time. Goose starts the same sequence on every run.
+
+Render scaling. CLI
+`df876b30d404cadc9b4b9c446c6cef367c392c946612f768ba9ebd76a76a9329`
+on the same packets at half resolution, with ray tracing, DDGI and
+screen-space indirect light off, reduced RGB errors from 2.65 and 2.15 to
+0.006 and 0.036 with spatial scaling. With temporal upscaling and 4× MSAA,
+errors were 0.011 and 0.032. At 1× MSAA the jitter phase still affects
+comparisons. With camera cuts, aligning the 32-frame sequence reduced
+Citadel's sampled error to 0.0014.

@@ -18,7 +18,7 @@ def measure(args, root):
     records, pictures = [], []
     for name, runner, binary, command in (
         ("rust", args.rust_pen, args.rust_pen, ["--game", bundle, "--headless"]),
-        ("goose", args.goose, args.goose.with_name("pen-bin"), ["run", bundle, "--gpu"]),
+        ("goose", args.goose, args.goose.with_name("pen-bin"), ["run", bundle, "--gpu"] + (["--aot"] if args.aot else [])),
     ):
         folder = root / name
         data = folder / "data"
@@ -56,6 +56,7 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path, help="directory with game.wasm and assets")
     parser.add_argument("--rust-pen", type=Path, default=find_rust_pen())
     parser.add_argument("--goose", type=Path, default=Path(PEN_GOOSE))
+    parser.add_argument("--aot", action="store_true", help="use the native wtime-aot guest worker on the Goose side")
     parser.add_argument("--size", default="640x480")
     parser.add_argument("--out", type=Path, help="new directory for pictures, recordings and logs")
     parser.add_argument("--max-mean", type=float, help="fail above this mean absolute RGB error")

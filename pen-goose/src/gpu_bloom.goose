@@ -55,8 +55,8 @@ fn bloom_init(g: GpuFrame&, b: GpuBloom&, source: u32, exposure: u32) {
     b.first = g_screen_pipeline(g,first,a,G_RGBA16F,1,G_REPLACE);
     b.down = g_screen_pipeline(g,down,z,G_RGBA16F,1,G_REPLACE);
     b.up = g_screen_pipeline(g,up,z,G_RGBA16F,1,G_ADD);
-    var w = (g.width+1)/2;
-    var h = (g.height+1)/2;
+    var w = (g.post_w+1)/2;
+    var h = (g.post_h+1)/2;
     b.inputs[0] = g_bind_group(g,a,[source,g.linear,exposure]);
     for i in 6 {
         b.images[i] = g_texture(g,w,h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW);

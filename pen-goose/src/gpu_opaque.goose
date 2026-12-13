@@ -104,7 +104,7 @@ fn prepare_bounce(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], source: u32) {
     }
     var input = source;
     if atmosphere_enabled(p) {
-        if o.misted == 0 { o.misted = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW); }
+        if o.misted == 0 { o.misted = g_texture(g,g.scene_w,g.scene_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW); }
         input = o.misted;
     }
     if o.bounce_input != input {
@@ -116,8 +116,8 @@ fn prepare_bounce(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], source: u32) {
     let inverse = mat4_inverse(proj);
     write_matrix(data,0,proj);
     write_matrix(data,16,inverse);
-    let w = g.width as f32;
-    let h = g.height as f32;
+    let w = g.scene_w as f32;
+    let h = g.scene_h as f32;
     copy_lanes(data,32,[3.5,1.6,0.75,96.0,w,h,1.0/w,1.0/h]);
     g_upload(g,o.bounce_uniform,0,bytes_of(data[..]));
 }
@@ -136,7 +136,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     g_words(g,[G_VIEW,o.depth_view,depth,G_DEPTH24,G_D2,3,0,1,0,1]);
     o.depth_pipeline = g_screen_pipeline(g,fs,layout,G_R32F,1,G_REPLACE);
     o.depth_group = g_bind_group(g,layout,[o.depth_view]);
-    o.nearest = g_texture(g,g.width,g.height,G_R32F,G_TEX_DRAW|G_TEX_SAMPLE);
+    o.nearest = g_texture(g,g.scene_w,g.scene_h,G_R32F,G_TEX_DRAW|G_TEX_SAMPLE);
     o.scene_group = g_id(g);
     o.fog = g_buffer(g,512,G_BUF_UNIFORM);
 
@@ -144,10 +144,10 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     let mip = g_id(g);
     g_words(g,[G_LAYOUT,mip,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0]);
     o.mip_pipeline = g_screen_pipeline(g,shader,mip,G_RGBA16F,1,G_REPLACE);
-    var size = max(g.width,g.height);
+    var size = max(g.scene_w,g.scene_h);
     while size > 0 { o.levels += 1; size >>= 1; }
     o.color = g_id(g);
-    g_words(g,[G_TEXTURE,o.color,g.width,g.height,1,o.levels as u32,1,G_RGBA16F,
+    g_words(g,[G_TEXTURE,o.color,g.scene_w,g.scene_h,1,o.levels as u32,1,G_RGBA16F,
                G_TEX_UPLOAD|G_TEX_SAMPLE|G_TEX_DRAW|G_TEX_READ,G_D2]);
     for i in o.levels {
         o.colors[i] = g_id(g);
@@ -159,7 +159,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     let occ_shader = g_shader(g,code);
     let occ = g_id(g);
     g_words(g,[G_LAYOUT,occ,2,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_DEPTH,G_D2,ms]);
-    o.ao = g_texture(g,(g.width+1)/2,(g.height+1)/2,G_R8,G_TEX_DRAW|G_TEX_SAMPLE);
+    o.ao = g_texture(g,(g.scene_w+1)/2,(g.scene_h+1)/2,G_R8,G_TEX_DRAW|G_TEX_SAMPLE);
     o.ao_uniform = g_buffer(g,160,G_BUF_UNIFORM);
     o.ao_group = g_bind_group(g,occ,[o.ao_uniform,o.depth_view]);
     o.ao_pipeline = g_screen_pipeline(g,occ_shader,occ,G_R8,1,G_REPLACE);
@@ -240,7 +240,7 @@ fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const Pac
     let level = fog_level(p);
     var rebound = false;
     var a: f32[56] = [0.0;56];
-    atmosphere_uniform(a,p,g.width,g.height);
+    atmosphere_uniform(a,p,g.scene_w,g.scene_h);
     var fog: f32[128] = [0.0;128];
     fog_uniform(fog,p,a);
     if !translucent { fog[88] = 0.0; }
@@ -278,9 +278,9 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
     let inverse = mat4_inverse(proj);
     write_matrix(data,0,proj);
     write_matrix(data,16,inverse);
-    let w = g.width as f32;
-    let h = g.height as f32;
-    copy_lanes(data,32,[0.95,1.5,0.04,0.0,w,h,w/(((g.width+1)/2) as f32),h/(((g.height+1)/2) as f32)]);
+    let w = g.scene_w as f32;
+    let h = g.scene_h as f32;
+    copy_lanes(data,32,[0.95,1.5,0.04,0.0,w,h,w/(((g.scene_w+1)/2) as f32),h/(((g.scene_h+1)/2) as f32)]);
     g_upload(g,o.ao_uniform,0,bytes_of(data[..]));
     g_fullscreen(g,o.ao,o.ao_pipeline,o.ao_group);
 }
@@ -296,7 +296,7 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
         }
         if bounce { g_fullscreen(g,o.colors[0],o.bounce_pipeline,o.bounce_group); }
         if !translucent {
-            g_words(g,[G_COPY,o.color,source,g.width,g.height]);
+            g_words(g,[G_COPY,o.color,source,g.scene_w,g.scene_h]);
             return;
         }
         // Overwrite every sample with the same misted picture. Depth and
@@ -304,7 +304,7 @@ fn opaque_resolve(g: GpuFrame&, o: const OpaqueScene&, source: u32, color: u32, 
         g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,o.backdrop_pipeline,
                    G_SET_GROUP,0,o.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
     } else {
-        g_words(g,[G_COPY,source,o.color,g.width,g.height]);
+        g_words(g,[G_COPY,source,o.color,g.scene_w,g.scene_h]);
     }
     g_fullscreen(g,o.nearest,o.depth_pipeline,o.depth_group);
     for i in 1..o.levels { g_fullscreen(g,o.colors[i],o.mip_pipeline,o.groups[i]); }

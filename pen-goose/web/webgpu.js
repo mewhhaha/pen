@@ -3,7 +3,7 @@
 export function webGPU(memory) {
   let device, encoder, pass, staging;
   const stack = [];
-  const resources = new Map(), views = new Map();
+  let resources = new Map(), views = new Map(), live;
   const bytes = (p, n) => new Uint8Array(memory().buffer, Number(p), Number(n));
   const decoder = new TextDecoder();
   const text = (p, n) => decoder.decode(bytes(p, n));
@@ -44,6 +44,25 @@ export function webGPU(memory) {
     wgpu_compute: create('createComputePipeline'),
     wgpu_view: (id, parent) => views.set(id, resources.get(parent).createView(stack.pop())),
     wgpu_drop: id => { resources.delete(id); views.delete(id); },
+    // Validate a replacement in an independent resource table. The live
+    // table stays usable even if a shader or bind group is rejected.
+    wgpu_trial_begin: () => {
+      live = { resources, views };
+      resources = new Map();
+      views = new Map();
+    },
+    wgpu_trial_end: new WebAssembly.Suspending(async () => {
+      if (pass) pass.end();
+      encoder.finish();
+      encoder = pass = null;
+      stack.length = 0;
+      for (const resource of resources.values()) resource.destroy?.();
+      ({ resources, views } = live);
+      live = undefined;
+      const error = await device.popErrorScope();
+      if (error) console.warn(error.message);
+      return error ? 0 : 1;
+    }),
     wgpu_encoder: () => {
       device.pushErrorScope('validation');
       encoder = device.createCommandEncoder();
@@ -69,7 +88,11 @@ export function webGPU(memory) {
     wgpu_blend: (...rgba) => pass.setBlendConstant(rgba),
     wgpu_stencil: ref => pass.setStencilReference(ref),
     wgpu_dispatch: (x, y, z) => pass.dispatchWorkgroups(x, y, z),
-    wgpu_submit: () => device.queue.submit([encoder.finish()]),
+    wgpu_submit: () => {
+      device.queue.submit([encoder.finish()]);
+      encoder = null;
+      device.popErrorScope().then(error => { if (error) console.error(error.message); });
+    },
     wgpu_read: new WebAssembly.Suspending(async (id, w, h, p, n) => {
       const stride = Math.ceil(w / 64) * 256, size = h * stride;
       if (Number(n) !== w * h * 4 || stack.length) throw Error('Invalid WebGPU frame');

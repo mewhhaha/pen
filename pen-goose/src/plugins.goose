@@ -731,6 +731,7 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
     if live && (!write_file_atomic(str(dev,"/project"),compiler.root_dir) ||
                 !watch_path(art,str(compiler.root_dir,"/src/assets")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/locales")) ||
+                !watch_path(art,str(compiler.root_dir,"/src/main.scene")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/text.json")) ||
                 !watch_snapshot(art,path,art_previous)) {
         return plugin_error("cannot watch assets");

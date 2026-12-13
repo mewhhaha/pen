@@ -18,6 +18,7 @@ import assets;
 import render;
 import gpu;
 import gpu_scene;
+import window_wire;
 
 struct LiveGame {
     sess: PenSession&,
@@ -119,6 +120,15 @@ fn prepare_reload(active: LiveGame&, spare: LiveGame&, root_dir: const u8[:], wi
 fn check_picture(dir: const u8[:], cat: const Catalog&, scene: const RetainedScene&,
                  packet: const f32[:], layout: const PacketLayout&, width: i64, height: i64,
                  use_gpu: bool, err: u8[>..]&) -> bool {
+    return trial_picture(dir,cat,scene,packet,layout,width,height,use_gpu,err) {
+        kind, events, rgba, catalog, frame, lay, path, graphics, renderer, store, retained =>
+        gpu_present(graphics,renderer,path,store,frame,lay,retained,width,height,rgba)
+    };
+}
+
+fn trial_picture<Display>(dir: const u8[:], cat: const Catalog&, scene: const RetainedScene&,
+                 packet: const f32[:], layout: const PacketLayout&, width: i64, height: i64,
+                 use_gpu: bool, err: u8[>..]&) -> bool {
     if !layout.valid { return true; }
     var assets = AssetStore {};
     load_assets(dir,cat,assets);
@@ -136,13 +146,14 @@ fn check_picture(dir: const u8[:], cat: const Catalog&, scene: const RetainedSce
     renderer.fields.resize(cat.materials.len,FieldImage {});
     mesh_updates(renderer,packet,layout,0.0);
     var pixels: u8[>..] = [];
-    if !gpu_present(graphics,renderer,dir,assets,packet,layout,scene,width,height,pixels) {
+    var events: EventRecord[>..] = [];
+    if !Display(WINDOW_GPU,events,pixels,cat,packet,layout,dir,graphics,renderer,assets,scene) {
         err.append("WebGPU rejected the new picture"); return false;
     }
     return true;
 }
 
-fn replace_assets(game: LiveGame&, cat: Catalog&, dir: const u8[:], width: i64, height: i64,
+fn replace_assets<Display>(game: LiveGame&, cat: Catalog&, dir: const u8[:], width: i64, height: i64,
                   packet: const f32[:], layout: const PacketLayout&, use_gpu: bool, err: u8[>..]&) -> bool {
     if !read_catalog_file(str(dir,"/catalog.json"),cat,err) { return false; }
     if layout.valid {
@@ -153,7 +164,7 @@ fn replace_assets(game: LiveGame&, cat: Catalog&, dir: const u8[:], width: i64, 
                 err.append("retained asset missing in new catalog"); return false;
             }
         }
-        if !check_picture(dir,cat,game.scene,packet,layout,width,height,use_gpu,err) { return false; }
+        if !trial_picture<Display>(dir,cat,game.scene,packet,layout,width,height,use_gpu,err) { return false; }
     }
     game.cat.text.clear();
     game.cat.text.append(cat.text);
@@ -167,13 +178,13 @@ fn replace_assets(game: LiveGame&, cat: Catalog&, dir: const u8[:], width: i64, 
     return true;
 }
 
-fn replace_program(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width: i64, height: i64,
+fn replace_program<Display>(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width: i64, height: i64,
                    packet: f32[>..]&, layout: PacketLayout&, history: RecordingData&, tl: Timeline&, edits: EditHistory&, use_gpu: bool) -> bool {
     var err: u8[>..] = [];
     var start: f32[>..] = [];
     var scene: f32[>..] = [];
     if !prepare_reload(active,spare,dir,width,height,packet,layout,start,scene,err) ||
-       !check_picture(str(dir,"/src/assets"),spare.cat,spare.scene,packet,layout,width,height,use_gpu,err) {
+       !trial_picture<Display>(str(dir,"/src/assets"),spare.cat,spare.scene,packet,layout,width,height,use_gpu,err) {
         write_stderr(str("reload rejected: ",err,"\n"));
         let _ = session_stop(spare.sess,spare.code,spare.vm);
         return false;

@@ -4,12 +4,14 @@
 # resolved the grant and sends a NUL-delimited argument vector, never shell text.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+if [[ ${1:-} == web ]]; then shift; exec bash "$dir/dev.sh" --web "$@"; fi
 if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   local gpu=0 http=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
+    --web-host) http=1 ;;
     test-guest|test-squid)
       local scenario=0
       for arg in "$@"; do
@@ -30,7 +32,7 @@ run_cli() {
   esac
   if [[ ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
     for arg in "$@"; do
-      if [[ $arg == --gpu ]]; then gpu=1; fi
+      if [[ $arg == --gpu && $1 != --web-host ]]; then gpu=1; fi
     done
     if ((gpu)) && [[ ! -x "$dir/pen-gpu" ]]; then
       echo "Build the device with just pen-goose --gpu first" >&2

@@ -48,12 +48,14 @@ fn main() {
     opts.data_dir.append("data");
     opts.headless = false;
     opts.browser = true;
+    if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = file_exists("webgpu");
     let families: u32 = if opts.gpu { web_open() } else { 0 };
     opts.frames = 2147483647;
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
     gfx::text_input(true);
     var gpu_device = WebDevice {};
+    var candidate = WebDevice { trial: true };
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
     let image = gfx::texture2d(opts.width,opts.height);
@@ -64,12 +66,19 @@ fn main() {
         var running = true;
         if kind == WINDOW_GPU {
             graphics.texture_families = families;
+            var device: WebDevice& = gpu_device;
+            if graphics.trial {
+                candidate.kind.clear();
+                device .= candidate;
+                w_trial_begin();
+            }
             w_encoder();
             running = gpu_record(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height) { commands =>
-                if !web_execute(gpu_device,commands.bytes,rgba,false) { abort("WebGPU upload failed"); }
+                if !web_execute(device,commands.bytes,rgba,false) { abort("WebGPU upload failed"); }
                 commands.bytes.clear();
             };
-            if running { running = web_execute(gpu_device,graphics.bytes,rgba,true); }
+            if running { running = web_execute(device,graphics.bytes,rgba,true); }
+            if graphics.trial { running = w_trial_end() && running; }
         } else if kind == WINDOW_SHOW {
             mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
                 browser_opus(raw,start,dst)

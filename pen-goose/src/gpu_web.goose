@@ -8,9 +8,12 @@ import gpu_wire;
 import texture_formats;
 
 root struct WebDevice {
+    trial: bool = false,
     kind: u32[>..] = [],
 }
 
+extern fn w_trial_begin() = "wgpu_trial_begin";
+extern fn w_trial_end() -> bool = "wgpu_trial_end";
 extern fn wgpu_open() -> bool = "wgpu_open";
 extern fn wgpu_feature(name: const u8[:]) -> bool = "wgpu_feature";
 extern fn w_dict() = "wgpu_dict";
@@ -498,7 +501,7 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -
             let id = next_word(r);
             let width = next_word(r);
             let height = next_word(r);
-            return finish && r.pos == bytes.len && w_read(id,width,height,pixels);
+            return finish && r.pos == bytes.len && (d.trial || w_read(id,width,height,pixels));
         } else { return false; }
     }
     return !finish;

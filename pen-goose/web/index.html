@@ -39,11 +39,17 @@ button.addEventListener('click', async () => {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
     audioContext = new AudioContext({ sampleRate: 48000 });
     await audioContext.resume();
-    const [index, bytes] = await Promise.all([
-      asset('files.json').then(r => r.json()),
-      asset('game.tar').then(r => r.arrayBuffer()),
-    ]);
-    const files = new Map(index.map(([name, start, size]) => [name, new Uint8Array(bytes, start, size)]));
+    const index = await (await asset('files.json')).json();
+    let bundle, development;
+    if (Array.isArray(index)) {
+      const bytes = await (await asset('game.tar')).arrayBuffer();
+      const files = new Map(index.map(([name, start, size]) => [name, new Uint8Array(bytes, start, size)]));
+      bundle = new MemoryFS({ files });
+    } else {
+      const { connect } = await import('./development.js');
+      development = await connect(index, asset);
+      bundle = development();
+    }
     // Decode the self-contained Opus segment requested by the Goose mixer.
     const decodeOpus = new WebAssembly.Suspending(async (ptr, size, skip, out, lanes) => {
       try {
@@ -63,7 +69,6 @@ button.addEventListener('click', async () => {
         return 0;
       }
     });
-    const bundle = new MemoryFS({ files });
     // The browser persists writes only. Never copy the bundle into localStorage.
     class PlayerFS extends LocalStorageFS {
       readFile(...args) { return bundle.readFile(...args) ?? super.readFile(...args); }
@@ -97,7 +102,10 @@ button.addEventListener('click', async () => {
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),
-      onFrame: () => { message.textContent = ''; },
+      onFrame: () => {
+        if (development) bundle = development();
+        message.textContent = '';
+      },
     });
     const result = await player.runAsync();
     if (result.aborted || result.exitCode) throw new Error(result.abortReason || result.stderr || 'Game exited');

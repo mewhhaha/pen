@@ -874,3 +874,10 @@ Visual review. Linux CLI
 and the loopback device passed live and saved review tests. The saved
 run reopened with its source and game unavailable. Only the selected
 golden changed. Use `just pen-goose --http` and `pen test --review --last`.
+
+Browser development. CLI
+`79457c838db705a7fd23c2f388346fc3eba5246d588b7f4778b19e08e329bc50`
+with `just pen-goose --http` and `just pen-goose --web` passed plugin
+watch, restore refusal, live code and asset edits, tunable baking and
+pixel checks in Chromium. A bad shader retained the red picture and the
+next edit drew green. Xvfb also passed the native live shader test.

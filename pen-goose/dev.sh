@@ -13,7 +13,10 @@ while (($#)); do
         game=$2
         shift 2 ;;
       --no-pipeline) pipeline=0; shift ;;
-      --headless) player=run; shift ;;
+      --web) player=web; shift ;;
+      --headless)
+        if [[ $player == web ]]; then echo "web runs in a browser" >&2; exit 2; fi
+        player=run; shift ;;
       --game|--dev-session|--replay)
         echo "dev uses a live checkout, use --project DIR" >&2; exit 2 ;;
       --help|-h|-V|--version) exec "$dir/pen" "$1" ;;
@@ -24,6 +27,10 @@ while (($#)); do
       *) args+=("$1"); shift ;;
     esac
 done
+if [[ $player == web && ( ! -x $dir/pen-socket || ! -f $dir/browser/player.wasm ) ]]; then
+    echo "Build the host with just pen-goose --http and the browser player with just pen-goose --web" >&2
+    exit 1
+fi
 work="$(mktemp -d /var/tmp/pen-dev-XXXXXXXX)"
 watcher=""
 recipes=""
@@ -38,6 +45,7 @@ stop_dev() {
         kill -TERM "$watcher" 2>/dev/null || true
         wait "$watcher" || true
     fi
+    if [[ -n $playing && $player == web ]]; then kill -TERM "$playing" 2>/dev/null || true; fi
     if [[ -n $playing ]]; then wait "$playing" || true; fi
     rm -rf -- "$work"
 }
@@ -64,7 +72,11 @@ while :; do
     fi
     sleep 0.05
 done
-"$dir/pen" "$player" --game "$game" --dev-session "$work" "${args[@]}" &
+if [[ $player == web ]]; then
+    "$dir/pen" --web-host "$game" "$work" "${args[@]}" &
+else
+    "$dir/pen" "$player" --game "$game" --dev-session "$work" "${args[@]}" &
+fi
 playing=$!
 status=0
 ended=""

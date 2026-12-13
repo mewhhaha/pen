@@ -24,6 +24,7 @@ import checkout;
 import scenarios;
 import visual;
 import http;
+import web_server;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -32,6 +33,7 @@ fn print_usage() {
     print("Usage: pen [COMMAND] [OPTIONS]");
     print("");
     print("Commands:");
+    print("  web [--project DIR] [--port N] [--gpu]  Serve a live browser checkout");
     print("  dev [--project DIR]           Watch the checkout and reload the running game");
     print("    --headless                  Run without a window, paced at 60 ticks per second");
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
@@ -152,6 +154,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
+    if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
     if cur[..] == "assets" { return assets_command(); }

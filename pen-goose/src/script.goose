@@ -1,6 +1,7 @@
 // Scripted input parser and frame stepper (matching crates/pen/src/script.rs).
 import std;
 import extensions;
+import tunables;
 import math_ext;
 import devices;
 import protocol;
@@ -258,9 +259,7 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         if sep <= 0 { err_out.append("expected tune=NAME=VALUE"); return false; }
         let value, ok = parse_f64_simple(val[sep+1..val.len]);
         if !ok || !is_finite_f32(value as! f32) { err_out.append("invalid tune value"); return false; }
-        var hash: u32 = 0x811c9dc5;
-        for b in val[0..sep] { hash = ((hash ^ (b as u32)) as u64 * 16777619) as! u32; }
-        let id = (hash ^ (hash >> 24)) & 0x00ffffff;
+        let id = tunable_id(val[..sep]);
         sc.steps.push(ScriptStep { kind: STEP_TUNE, text_span: StrSpan { start: 0, len: 0 },
             a: id as f64, b: value, c: 0.0, d: 0.0, count: 0 });
         return true;

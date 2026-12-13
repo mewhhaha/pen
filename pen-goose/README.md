@@ -100,6 +100,20 @@ A replacement starts in a separate guest instance. Pen checks the state schema, 
 
 A successful build switch starts a new recording and rewind history at the restored state so that every recorded frame belongs to the same executable. Use `run --replay` for playback. Stop development with Ctrl+C.
 
+### Browser development
+
+On Linux, build the local HTTP device and browser player, then start the checkout's compiler and asset watchers.
+
+```sh
+just pen-goose --http
+just pen-goose --web
+pen-goose/out/pen web --project "$CHECKOUT" --port 8000 --gpu
+```
+
+Open the printed loopback address and choose Play. Omit `--gpu` for the software renderer. The server serves the current Wasm, scene, assets and translations. A code edit downloads the new module. An asset edit refreshes the browser's in-memory files. The Goose session checks the candidate and restores the current state before switching. WebGPU validates new resources separately so an invalid shader leaves the previous picture running.
+
+The development endpoint `POST /__pen/bake` accepts a JSON array of tunable ID and value pairs from the local page. Pen checks each range and replaces only the selected default numbers in `src/tunables.json`. Static exports run independently of the server.
+
 ### Asset recipes
 
 ```sh

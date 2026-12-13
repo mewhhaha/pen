@@ -459,7 +459,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if dev.stopped { break; }
             if program {
                 var layout = empty_layout();
-                if replace_program(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,edits,opts.gpu) {
+                if replace_program<Display>(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,edits,opts.gpu) {
                     let old: LiveGame& = active;
                     active .= spare;
                     spare .= old;
@@ -479,7 +479,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if art && !reloaded {
                 let _ = read_adapter(active.adapter,assets_dir,false);
                 var why: u8[>..] = [];
-                if replace_assets(active,spare.cat,assets_dir,opts.width,opts.height,last_pkt,last_lay,opts.gpu,why) {
+                if replace_assets<Display>(active,spare.cat,assets_dir,opts.width,opts.height,last_pkt,last_lay,opts.gpu,why) {
                     refreshed = true;
                     write_stderr(str("assets reloaded at frame ",frames_run,"\n"));
                 } else { write_stderr(str("asset reload rejected: ",why,"\n")); }

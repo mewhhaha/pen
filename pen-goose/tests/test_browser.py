@@ -13,6 +13,7 @@ import wave
 from audio import audio_blocks, bus_frames, check_opus_streams
 from mesh import animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
+from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
@@ -36,6 +37,8 @@ def compare(tmp, game, mode, script):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
+        if Path(PEN_GOOSE).with_name("pen-socket").exists():
+            check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
         game = tmp / "sound"

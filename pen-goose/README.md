@@ -296,6 +296,22 @@ Use the optional Pillow-based comparison to check a prebuilt bundle against Rust
 python3 pen-goose/tests/compare_render.py BUNDLE --rust-pen /path/to/pen --out /var/tmp/pen-comparison
 ```
 
+### Baking lightmaps
+
+With the Linux GPU device installed, run `pen bake-lightmaps job.json --out lightmaps`. No window or language compiler is needed. The job lists instances with inline triangles or a `mesh` path relative to the job. A mesh can supply positions, normals, indices and a second UV set in `uvs1`. When any target lacks secondary UVs, the baker projects connected faces onto planar charts and packs them into the atlas. Non-target instances still cast shadows and contribute to indirect lighting.
+
+```json
+{
+  "width": 256, "height": 256, "samples": 64, "bounces": 2, "gutter": 2,
+  "instances": [
+    {"triangles": [[[-1,0,-1], [-1,0,1], [1,0,1]], [[1,0,1], [1,0,-1], [-1,0,-1]]]},
+    {"mesh": "wall.mesh.json", "albedo": [0.8,0.2,0.1], "bake_target": false}
+  ]
+}
+```
+
+`--size N` overrides both dimensions. The compute pass uses 1–256 samples per texel and 1–4 bounces, configurable with `--samples` and `--bounces`. The output directory contains `lightmap_irradiance.exr`, `lightmap_directional.png`, `lightmap_shadowmask.png` and `lightmap_manifest.json`. The manifest preserves target triangle order. Readbacks and file writes use strips, while the GPU must hold the full atlas and its intermediate images.
+
 ## Linux desktop
 
 Run `just pen-goose --desktop` to build the AOT host and the optional device executable. The latter uses `goosew`’s native FFI backend, a system C compiler (`CC`), SDL2 and libopusfile. On Debian or Ubuntu the runtime packages are `libsdl2-2.0-0` and `libopusfile0`. Use a compiled checkout or a bundle.

@@ -322,26 +322,7 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
             }
             edits.push(old.bounds);
         }
-        let transform = mat4_from_f32(uniforms,at);
-        let inv = mat4_inverse(transform);
-        write_matrix(row,0,inv);
-        for col in 3 { for i in 3 { row[16+col*4+i] = row[i*4+col]; } }
-        row[36] = binary::f32_of_bits(mesh.nodes as u32);
-        row[37] = binary::f32_of_bits(mesh.count as u32);
-        row[38] = binary::f32_of_bits(mesh.triangles as u32);
-        row[39] = binary::f32_of_bits(0xffffffff);
-        var item = RayItem {index: slot};
-        for i in 3 {
-            var low = uniforms[at+12+i];
-            var high = low;
-            for k in 3 {
-                let v = uniforms[at+4*k+i];
-                low += min(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
-                high += max(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
-            }
-            item.bounds.lo[i] = low;
-            item.bounds.hi[i] = high;
-        }
+        let item = ray_instance(mesh,model,row,slot);
         var record = RayObject {mesh: draw.mesh, bounds: item.bounds, transform: [0.0;16], row: row};
         copy_lanes(record.transform,0,model);
         if slot < objects.len { objects[slot] = record; }
@@ -355,6 +336,34 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
     }
     if items.len == 0 { pool.count = 0; return false; }
     if edits.len == 0 && pool.count == items.len { return true; }
+    return ray_tree<Flush>(g,pool,objects,items);
+}
+
+fn ray_instance(mesh: const RayMesh&, model: const f32[:], row: f32[:], slot: i64) -> RayItem {
+    let transform = mat4_from_f32(model,0);
+    let inv = mat4_inverse(transform);
+    write_matrix(row,0,inv);
+    for col in 3 { for i in 3 { row[16+col*4+i] = row[i*4+col]; } }
+    row[36] = binary::f32_of_bits(mesh.nodes as u32);
+    row[37] = binary::f32_of_bits(mesh.count as u32);
+    row[38] = binary::f32_of_bits(mesh.triangles as u32);
+    row[39] = binary::f32_of_bits(0xffffffff);
+    var item = RayItem {index: slot};
+    for i in 3 {
+        var low = model[12+i];
+        var high = low;
+        for k in 3 {
+            let v = model[4*k+i];
+            low += min(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
+            high += max(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
+        }
+        item.bounds.lo[i] = low;
+        item.bounds.hi[i] = high;
+    }
+    return item;
+}
+
+fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], items: RayItem[:]) -> bool {
     for &item in items {
         for k in 3 { item.center[k] = (item.bounds.lo[k]+item.bounds.hi[k])*0.5; }
     }

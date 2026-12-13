@@ -981,3 +981,9 @@ Subsurface diffusion. CLI
 All six 320×240 material-switch captures matched Rust exactly (peak
 error previously 12). Chromium at 960×640 was within one RGB level.
 Decal, transmission, display, metering and protocol checks passed.
+
+Lightmap CLI
+`39337bf0a87e53182fd39bf692ce39f1fe8fdd3f0cc0c6686b67fc3e09b2a531`.
+All four Vulkan jobs matched the Rust reference on chart UVs, utilization,
+EXR bytes and decoded PNGs. The 805×664 job covers a second readback strip
+and row padding. The renderer and baker share the instance tree builder.

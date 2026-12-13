@@ -1,13 +1,82 @@
 """Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
 from pathlib import Path
 from packed import check_instances
+import json
 import struct
+import zlib
 import subprocess
 import tempfile
 
 from mesh import check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
+
+
+def lightmap_jobs(tmp):
+    # A two-triangle floor, a vertical red wall and a floating occluder.
+    floor = [[-1, 0, -1], [-1, 0, 1], [1, 0, 1], [1, 0, -1]]
+    quad = [[floor[i] for i in tri] for tri in ((0, 1, 2), (2, 3, 0))]
+    wall = [[[-1,0,1], [-1,0,-1], [-1,1,-1]], [[-1,1,-1], [-1,1,1], [-1,0,1]]]
+    blocker = {"triangles": quad, "bake_target": False,
+               "transform": [0.35,0,0,0, 0,1,0,0, 0,0,0.35,0, 0,0.5,0,1]}
+    (tmp / "room.json").write_text(json.dumps({
+        "width": 64, "height": 48, "samples": 8, "sun_direction": [0,1,0],
+        "instances": [{"triangles": quad}, {"triangles": wall, "albedo": [1,0,0]}, blocker]
+    }))
+    (tmp / "plane.mesh.json").write_text(json.dumps({
+        "positions": floor, "indices": [0,1,2,2,3,0], "normals": [[0,1,0]]*4,
+        "uvs1": [[0,0],[0,1],[1,1],[1,0]]
+    }))
+    (tmp / "plane.json").write_text(json.dumps({
+        "instances": [{"mesh": "plane.mesh.json"}, blocker], "sun_direction": [0,1,0]
+    }))
+
+
+def check_lightmaps(tmp):
+    lightmap_jobs(tmp)
+    room = tmp / "baked"
+    cmd = [PEN_GOOSE, "bake-lightmaps", str(tmp / "room.json"), "--out", str(room)]
+    assert run(cmd + ["--size", "8"], check=False).returncode and not room.exists()
+    run(cmd)
+    job = json.loads((room / "lightmap_manifest.json").read_text())
+    assert (job["width"], job["height"], job["chart_count"]) == (64, 48, 2)
+    assert job["utilization"] == 0.3828125 and len(job["triangle_uv2"]) == 4
+    first, second = job["triangle_uv2"][::2]
+    assert max(u for u, v in first) < min(u for u, v in second)
+    assert len(shot_pixels(room / job["directional"])) == 64*48*4
+
+    # Authored UVs and a transformed non-target casting a shadow. Use an
+    # odd width for padded GPU rows and force a second readback strip.
+    plane = tmp / "plane.json"
+    job = json.loads(plane.read_text())
+    job.update(width=805, height=664)
+    plane.write_text(json.dumps(job))
+    out = tmp / "plane"
+    run([PEN_GOOSE, "bake-lightmaps", str(plane), "--samples", "1", "--bounces", "1", "--out", str(out)])
+    manifest = json.loads((out / "lightmap_manifest.json").read_text())
+    assert manifest["triangle_uv2"] == [[[0,0],[0,1],[1,1]], [[1,1],[1,0],[0,0]]]
+    assert manifest["samples"] == manifest["bounces"] == 1
+    w, h = manifest["width"], manifest["height"]
+    data = (out / manifest["shadowmask"]).read_bytes()
+    assert data[24:26] == bytes([8, 0])
+    offset, chunks = 8, []
+    while offset < len(data):
+        size, tag = struct.unpack_from(">I4s", data, offset)
+        if tag == b"IDAT":
+            chunks.append(data[offset+8:offset+8+size])
+        offset += size+12
+    pixels = zlib.decompress(b"".join(chunks))
+    assert len(pixels) == (w+1)*h
+    assert pixels[(h//2)*(w+1)+w//2+1] == 0 and pixels[-1] == 255
+
+    hdr = (out / manifest["irradiance"]).read_bytes()
+    assert hdr[:4] == b"\x76\x2f\x31\x01"
+    directory = len(hdr) - h*(16+w*16)
+    last, = struct.unpack_from("<Q", hdr, directory+(h-1)*8)
+    assert struct.unpack_from("<II", hdr, last) == (h-1, w*16)
+    assert struct.unpack_from("<f", hdr, last+8)[0] == 1
+    assert all(v > 0 for v in struct.unpack_from("<3f", hdr, len(hdr)-12))
+    print("[PASS] UV charts, authored UVs, streamed HDR scanlines and transformed sun blocker")
 
 
 def check_programs(tmp, bundle):
@@ -73,6 +142,7 @@ if __name__ == "__main__":
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
                      gpu=True, compression=bool(families), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
         check_programs(tmp, bundle)
+        check_lightmaps(tmp)
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)
         check_depth_and_insets(tmp, draw_scene)

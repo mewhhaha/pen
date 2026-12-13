@@ -46,20 +46,21 @@ fn ray_stage(g: GpuFrame&, shader: u32, entry: const u8[:], size: i64, kinds: co
     let layout = g_id(g);
     let visibility = if entry.len == 0 { G_FS } else { G_CS };
     g_words(g,[G_LAYOUT,layout,kinds.len as u32]);
-    // Default storage images are RGBA16F. Only synchronized depth needs
-    // an R32F write binding. The array mask selects layered SVGF images.
+    // Storage images default to RGBA16F. Depth and lightmaps use 32-bit
+    // floats. The array mask selects layered SVGF images.
     for binding,i in kinds {
         var kind = binding;
         var dim: u32 = 0;
         var format: u32 = 0;
-        if kind == G_R32F { kind = G_BIND_WRITE; format = G_R32F; }
+        if kind == G_R32F || kind == G_RGBA32F { format = kind; kind = G_BIND_WRITE; }
         else if kind == G_BIND_WRITE { format = G_RGBA16F; }
         if kind == G_BIND_WRITE || kind == G_BIND_FLOAT || kind == G_BIND_DEPTH {
             dim = if (arrays & (1 << (i as u32))) != 0 { G_ARRAY } else { G_D2 };
         }
         g_words(g,[i as u32,visibility,kind,dim,format]);
     }
-    var stage = LightingStage { layout: layout, group: g_id(g), uniform: g_buffer(g,size,G_BUF_UNIFORM) };
+    let uniform: u32 = if size > 0 { g_buffer(g,size,G_BUF_UNIFORM) } else { 0 };
+    var stage = LightingStage { layout: layout, group: g_id(g), uniform: uniform };
     if entry.len > 0 { stage.pipeline = g_compute(g,shader,entry,[layout]); }
     return stage;
 }

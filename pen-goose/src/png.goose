@@ -44,10 +44,22 @@ fn png_write_chunk(out: u8[>..]&, tag: const u8[:], payload: const u8[:]) {
 
 // Encodes an RGBA8 image (width * height * 4 bytes) as a valid PNG byte buffer.
 fn png_encode_rgba(width: i64, height: i64, rgba: const u8[:], out: u8[>..]&) -> bool {
+    if width <= 0 || height <= 0 || rgba.len < width*height*4 { return false; }
+    var stream = PngStream {};
+    png_begin(width,height,4,out);
+    png_rows(stream,width*4,height,rgba,true,out);
+    return true;
+}
+
+// One zlib stream may span multiple IDAT chunks. The offline baker
+// writes a chunk per readback so only the current strip stays resident.
+struct PngStream {
+    started: bool = false,
+    a: u32 = 1, b: u32 = 0,
+}
+
+fn png_begin(width: i64, height: i64, channels: i64, out: u8[>..]&) {
     out.clear();
-    if width <= 0 || height <= 0 || rgba.len < width * height * 4 {
-        return false;
-    }
     // PNG signature
     out.push(137); out.push(80); out.push(78); out.push(71);
     out.push(13); out.push(10); out.push(26); out.push(10);
@@ -57,25 +69,25 @@ fn png_encode_rgba(width: i64, height: i64, rgba: const u8[:], out: u8[>..]&) ->
     png_put_be32(ihdr, width as! u32);
     png_put_be32(ihdr, height as! u32);
     ihdr.push(8); // bit depth
-    ihdr.push(6); // RGBA
+    ihdr.push(if channels == 4 { 6 } else { 0 }); // RGBA or grayscale
     ihdr.push(0); // compression
     ihdr.push(0); // filter
     ihdr.push(0); // interlace
     png_write_chunk(out, "IHDR", ihdr);
+}
 
+fn png_rows(stream: PngStream&, row_bytes: i64, height: i64, pixels: const u8[:], last: bool, out: u8[>..]&) {
     // Build filtered scanlines (filter byte 0 = None per row) and compute Adler-32.
-    let row_bytes = width * 4;
     let raw_len = height * (1 + row_bytes);
     var raw: u8[>..] = [];
-    var adler_a: u32 = 1;
-    var adler_b: u32 = 0;
+    var adler_a = stream.a;
+    var adler_b = stream.b;
     for y in height {
         raw.push(0);
-        adler_a = (adler_a + 0) % 65521;
         adler_b = (adler_b + adler_a) % 65521;
         let src_off = y * row_bytes;
         for x in row_bytes {
-            let b = rgba[src_off + x];
+            let b = pixels[src_off + x];
             raw.push(b);
             adler_a += b as u32;
             if adler_a >= 65521 { adler_a -= 65521; }
@@ -86,12 +98,15 @@ fn png_encode_rgba(width: i64, height: i64, rgba: const u8[:], out: u8[>..]&) ->
 
     // Wrap raw scanlines in a valid zlib stream using uncompressed DEFLATE blocks (<= 65535 bytes each).
     var zbuf: u8[>..] = [];
-    zbuf.push(0x78); // CMF: deflate, 32K window
-    zbuf.push(0x01); // FLG: no dict, check bits (0x7801 % 31 == 0)
+    if !stream.started {
+        stream.started = true;
+        zbuf.push(0x78);
+        zbuf.push(0x01);
+    }
     var pos: i64 = 0;
     while pos < raw_len {
         var blk_len = raw_len - pos;
-        var bfinal: u8 = 1;
+        var bfinal: u8 = if last { 1 } else { 0 };
         if blk_len > 65535 {
             blk_len = 65535;
             bfinal = 0;
@@ -106,13 +121,11 @@ fn png_encode_rgba(width: i64, height: i64, rgba: const u8[:], out: u8[>..]&) ->
         zbuf.append(raw[pos..pos + blk_len]);
         pos += blk_len;
     }
-    let adler = (adler_b << 16) | adler_a;
-    png_put_be32(zbuf, adler);
-
-    png_write_chunk(out, "IDAT", zbuf);
-    var empty: u8[>..] = [];
-    png_write_chunk(out, "IEND", empty);
-    return true;
+    stream.a = adler_a;
+    stream.b = adler_b;
+    if last { png_put_be32(zbuf,(adler_b << 16) | adler_a); }
+    png_write_chunk(out,"IDAT",zbuf);
+    if last { png_write_chunk(out,"IEND",""); }
 }
 
 // =========================================================================

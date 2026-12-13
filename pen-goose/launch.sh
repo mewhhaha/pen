@@ -12,6 +12,9 @@ run_cli() {
   local gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     --web-host) http=1 ;;
+    bake-lightmaps)
+      if [[ ${2:-} == --help || ${2:-} == -h ]]; then exec "${pen[@]}" "$@"; fi
+      gpu=1 ;;
     loudness) if [[ -x "$dir/pen-audio" ]]; then audio=1; fi ;;
     test-guest|test-squid)
       local scenario=0
@@ -31,7 +34,7 @@ run_cli() {
         if [[ $arg == --aot ]]; then aot=1; fi
       done ;;
   esac
-  if [[ ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
+  if [[ ${1:-} == bake-lightmaps || ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
     for arg in "$@"; do
       if [[ $arg == --gpu && $1 != --web-host ]]; then gpu=1; fi
     done
@@ -41,7 +44,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|loudness|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.

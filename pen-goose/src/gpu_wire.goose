@@ -41,6 +41,8 @@ const G_READ: u32 = 25;
 const G_STENCIL_REFERENCE: u32 = 26;
 const G_BLEND_COLOR: u32 = 27;
 const G_SUBMIT: u32 = 28;
+// Headless lightmap readback. Texture, width, row count and first row.
+const G_READ_RGBA32F: u32 = 29;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;

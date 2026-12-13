@@ -29,6 +29,7 @@ import asset_cache;
 import patch;
 import loudness;
 import texture_encode;
+import lightmap;
 import package_manifest;
 import web_server;
 
@@ -75,6 +76,7 @@ fn print_usage() {
     print("  patch OLD NEW --out FILE     Create a package patch from folders or stored versions");
     print("  apply PATCH [DIR]            Verify and publish a package update");
     print("    --store DIR                Version store for build or patch (default .pen/store in a checkout)");
+    print("  bake-lightmaps FILE [--out DIR]  Bake HDR lightmaps, dominant directions and sun visibility");
     print("  texture IMAGE [--out FILE]    Write KTX2 variants. Use --linear for data or --flat to skip mips");
     print("  loudness FILE...              Measure LUFS and true peak. Normalize with --normalize");
     print("    --lufs N --ceiling N --targets FILE  Set target, peak ceiling and overrides");
@@ -176,6 +178,7 @@ fn cli_main() -> i64 {
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
     if cur[..] == "gltf" || cur[..] == "import-scene" { return gl_command(cur[..] == "import-scene"); }
+    if cur[..] == "bake-lightmaps" { finish_compilation(); return bake_command(); }
     if cur[..] == "texture" { return texture_command(); }
     if cur[..] == "loudness" { return loudness_command(); }
     if cur[..] == "clean" {

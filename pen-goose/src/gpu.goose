@@ -365,11 +365,15 @@ fn g_chunk(g: GpuFrame&, more: bool) {
 }
 
 fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
+    return g_read_bytes(g,width*height*4,pixels);
+}
+
+fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     g_chunk(g,false);
     flush_stdout();
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }
     if g.trial || g.history_only { return binary::u32le(header,0) == 1; }
-    if binary::u32le(header,0) as i64 != width*height*4 { return false; }
-    return read_exact(pixels,width*height*4);
+    if binary::u32le(header,0) as i64 != count { return false; }
+    return read_exact(pixels,count);
 }

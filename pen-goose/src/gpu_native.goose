@@ -628,12 +628,13 @@ fn gpu_submit(d: GpuDevice&) -> bool {
     return d.error == 0;
 }
 
-fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&) -> bool {
+fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, floats: bool) -> bool {
     let id = gpu_handle(d,next_word(r),G_TEXTURE);
     let width = next_word(r);
     let height = next_word(r);
     if width == 0 || height == 0 || width > 16384 || height > 16384 { return false; }
-    let stride = (width*4 + 255) & 0xffffff00;
+    let bytes: u32 = if floats { 16 } else { 4 };
+    let stride = (width*bytes + 255) & 0xffffff00;
     let length = (stride as u64)*(height as u64);
     if d.capacity < length {
         if d.readback != 0 { wgpuBufferRelease(d.readback); }
@@ -642,7 +643,8 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&) -> bool {
         if d.readback == 0 { return false; }
         d.capacity = length;
     }
-    let src = WGPUTexelCopyTextureInfo { texture: id, aspect: WGPUTextureAspect_All };
+    var src = WGPUTexelCopyTextureInfo { texture: id, aspect: WGPUTextureAspect_All };
+    if floats { src.origin.y = next_word(r); }
     let dest = WGPUTexelCopyBufferInfo {
         buffer: d.readback, layout: WGPUTexelCopyBufferLayout { bytesPerRow: stride, rowsPerImage: height },
     };
@@ -659,9 +661,9 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&) -> bool {
     let address = wgpuBufferGetConstMappedRange(d.readback,0,length);
     let ok = address != 0;
     if ok {
-        let packed = (width as i64)*4;
+        let packed = (width*bytes) as i64;
         pixels.resize(packed*(height as i64),0);
-        if width*4 == stride {
+        if width*bytes == stride {
             let _ = copy_pixels(pixels[0],address,length);
         } else {
             for y in height as i64 {
@@ -709,8 +711,8 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
         } else if op == G_SUBMIT {
             return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);
-        } else if op == G_READ {
-            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels) { return false; }
+        } else if op == G_READ || op == G_READ_RGBA32F {
+            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels,op == G_READ_RGBA32F) { return false; }
             return r.pos == input.len && d.error == 0;
         } else if !gpu_pass_op(d,r,op) { return false; }
         if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }

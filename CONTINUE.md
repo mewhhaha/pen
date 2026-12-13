@@ -776,3 +776,10 @@ recording, quicksave and scene values for 19 frames of edits and loads.
 The tests also exercise refused loads, rewind and the 200-scene limit.
 The desktop tests use Xvfb with `-noreset` to keep the display available
 between clients. See `pen-goose/QUALIFICATION.md` for device hashes.
+
+Guest suites. CLI
+`0025e9b4491fe512833f57632a57ec2c5d85a9f078082ac092a68693455191a1`
+passed 62 standalone checks, including ordered parallel module results
+and checkout-owned Cargo tests. The Gdev filter `constructor_syntax`
+selected the same native test in Rust and Goose. Compilation through the
+language plugin still uses a serial session per entry.

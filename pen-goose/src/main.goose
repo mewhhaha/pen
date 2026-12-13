@@ -42,7 +42,7 @@ fn print_usage() {
     print("  report FILE [--out DIR]       Inspect or unpack a .penbug report");
     print("  inspect FILE                  Inspect .wasm, .penrec, GDEVSAVE, or .f32 packet");
     print("  test-guest FILE [FILE...]     Run squid:tests entries inside guest Wasm module(s)");
-    print("  test-guest --project DIR [FILES...] [--filter TEXT] [--deadline SECONDS]");
+    print("  test-guest --project DIR [FILES...] [--filter TEXT] [--deadline SECONDS] [--jobs N]");
     print("                                Discover, compile and run tests through the plugin");
     print("    --aot                       Compile guest tests with wtime-aot on Linux");
     print("  test-squid                    Alias for test-guest");
@@ -140,6 +140,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
+    if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
     if cur[..] == "assets" { return assets_command(); }
     if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
@@ -209,10 +210,7 @@ fn cli_main() -> i64 {
             continue;
         }
         if (cmd[..] == "test-guest" || cmd[..] == "test-squid") && cur[..] == "--aot" {
-            if !env("PEN_TEST_PLAN",test_plan_dir) || test_plan_dir.len == 0 {
-                write_stderr("use the pen launcher for --aot tests\n");
-                return 2;
-            }
+            tests_request.aot = true;
             i += 1;
             continue;
         }
@@ -230,12 +228,17 @@ fn cli_main() -> i64 {
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }
         if consumed > 0 { i += consumed; continue; }
-        if (cmd[..] == "test-guest" || cmd[..] == "test-squid") && (cur[..] == "--filter" || cur[..] == "--deadline") {
+        if (cmd[..] == "test-guest" || cmd[..] == "test-squid") &&
+           (cur[..] == "--filter" || cur[..] == "--deadline" || cur[..] == "--jobs") {
             if i+1 >= argc { write_stderr("error: missing test option value\n"); return 2; }
             var value: u8[>..] = [];
             arg(i+1,value);
             if cur[..] == "--filter" { tests_request.filter.clear(); tests_request.filter.append(value); }
-            else {
+            else if cur[..] == "--jobs" {
+                let jobs, ok = parse_int(value);
+                if !ok || jobs < 1 { write_stderr("--jobs needs a positive number of workers\n"); return 2; }
+                tests_request.jobs = jobs;
+            } else {
                 let seconds, ok = parse_int(value);
                 if !ok || seconds < 1 || seconds > 86400 { write_stderr("invalid test deadline\n"); return 2; }
                 tests_request.timeout = seconds;
@@ -359,7 +362,8 @@ fn cli_main() -> i64 {
         let p0 = pos_args[0];
         return cmd_inspect(pos_pool[p0.start..p0.start + p0.len]);
     }
-    if str_eq(cmd, "test-guest") || str_eq(cmd, "test-squid") {
+    if project_tests {
+        if !prepare_test_suite() { return 1; }
         if opts.game_dir.len > 0 {
             tests_request.enabled = true;
             tests_request.names.append(pos_pool);
@@ -368,6 +372,7 @@ fn cli_main() -> i64 {
         }
         finish_compilation();
         if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 2; }
+        plan_test_modules(pos_args.len);
         var total_pass: i64 = 0;
         var total_fail: i64 = 0;
         for sp in pos_args {

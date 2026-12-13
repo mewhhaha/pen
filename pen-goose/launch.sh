@@ -266,56 +266,93 @@ run_cli() {
   return "$launch_status"
 }
 
-# Keep the compiler's stdin/stdout private. Run tests after closing its session
-# so guest execution does not count against the compiler process deadline.
-run_aot_tests() {
-  local backend plan name kind tag flags seconds status passed=0 failed=0
-  local compiler=${WTIME_AOT_BIN:-"$dir/test-compiler"}
-  if [[ ! -x "$compiler" || ! -x "$dir/test-aot" ]]; then
-    echo "build the optional test worker with just pen-goose --guest-aot" >&2
-    exit 2
-  fi
-  compiler="$(readlink -f "$compiler")"
-  case "$(uname -m)" in
-    x86_64) backend=x64 ;;
-    aarch64) backend=aarch64 ;;
-    *) echo "unsupported wtime-aot architecture" >&2; exit 2 ;;
-  esac
+# Run in a private directory. The host writes trusted, NUL-delimited plans
+# and closes the compiler before the module workers or checkout checks run.
+run_checkout_tests() (
+  local compiler= backend= jobs next=1 show=1 completed index p f passed=0 failed=0
+  local cwd seconds filter manifest
+  local -a test_args=()
+  local -A workers=()
   PEN_TEST_PLAN="$(mktemp -d /var/tmp/pen-tests-XXXXXXXX)"
-  export PEN_TEST_PLAN
-  trap 'rm -rf -- "$PEN_TEST_PLAN"' EXIT
-  # Cumulative output includes every staged module (about 800 MiB for Gdev).
+  cleanup_suite() {
+    local pid
+    for pid in "${!workers[@]}"; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+    wait || true
+    rm -rf -- "$PEN_TEST_PLAN"
+  }
+  trap cleanup_suite EXIT
+  trap 'exit 130' INT TERM
+  # Gdev alone can write about 800 MiB of staged Wasm over the full suite.
   local pen=("$dir/pen-bin" --output-limit 4294967296 --allow-files / --allow-env '*' --)
-  (run_cli "$@")
-  cd "$PEN_TEST_PLAN"
+  (export PEN_TEST_PLAN PEN_TEST_CPUS="$(nproc)"; run_cli "$@")
+  [[ -f $PEN_TEST_PLAN/jobs ]] || exit 0
+  read -r jobs <"$PEN_TEST_PLAN/jobs"
+  [[ $jobs =~ ^[1-9][0-9]*$ ]] || exit 1
+  if [[ -f $PEN_TEST_PLAN/1.plan ]]; then
+    compiler=${WTIME_AOT_BIN:-"$dir/test-compiler"}
+    if [[ ! -x "$compiler" || ! -x "$dir/test-aot" ]]; then
+      echo "build the optional test worker with just pen-goose --guest-aot" >&2
+      exit 2
+    fi
+    compiler="$(readlink -f "$compiler")"
+    case "$(uname -m)" in
+      x86_64) backend=x64 ;;
+      aarch64) backend=aarch64 ;;
+      *) echo "unsupported wtime-aot architecture" >&2; exit 2 ;;
+    esac
+  fi
+  cd -- "$PEN_TEST_PLAN"
   if [[ -f rejections ]]; then read -r passed <rejections; fi
-  local index=1
-  while [[ -f $index.plan ]]; do
-    plan=$index.plan
-    ((index+=1))
-    "$compiler" "${plan%.plan}.wasm" --backend "$backend" --cdylib -o guest.so
-    while IFS= read -r -d '' name; do
-      read -r kind tag flags seconds
-      status=0
-      timeout -k 1 "$seconds" "$dir/test-aot" "$name" "$kind" "$tag" "$flags" </dev/null || status=$?
-      if [[ $status == 0 ]]; then
-        echo "PASS $name" >&2
-        ((passed+=1))
-      else
-        if [[ $status == 124 ]]; then echo "execution deadline exceeded" >&2; fi
-        echo "FAIL $name (exit $status)" >&2
-        ((failed+=1))
-      fi
-    done <"$plan"
-    rm -f -- "${plan%.plan}.wasm" guest.so
+  while [[ -f $next.wasm ]] || ((${#workers[@]})); do
+    while ((${#workers[@]} < jobs)) && [[ -f $next.wasm ]]; do
+      mkdir "$next"
+      setsid bash "$dir/test-module.sh" "$next" "$compiler" "$backend" </dev/null >"$next/log" 2>&1 &
+      workers[$!]=$next
+      ((next+=1))
+    done
+    # Refill a slot as soon as any module finishes, but print in discovery order.
+    if ! wait -n -p completed; then
+      [[ -n ${completed:-} ]] || exit 1
+      index=${workers[$completed]}
+      echo "FAIL module $index (worker failed)" >>"$index/log"
+      echo '0 1' >"$index/tally"
+    fi
+    index=${workers[$completed]}
+    unset 'workers[$completed]'
+    touch "$index/done"
+    while [[ -f $show/done ]]; do
+      cat "$show/log" >&2
+      read -r p f <"$show/tally"
+      [[ $p =~ ^[0-9]+$ && $f =~ ^[0-9]+$ ]] || exit 1
+      passed=$((passed+p))
+      failed=$((failed+f))
+      ((show+=1))
+    done
   done
-  echo "guest tests: $passed passed, $failed failed" >&2
-  [[ $failed == 0 ]]
-}
+  if ((next>1)) || [[ -f rejections ]]; then
+    echo "guest tests: $passed passed, $failed failed" >&2
+  fi
+  if ((failed)); then exit 1; fi
+  if [[ -f native ]]; then
+    exec 5<native
+    IFS= read -r -d '' cwd <&5
+    IFS= read -r -d '' seconds <&5
+    IFS= read -r -d '' filter <&5
+    [[ $cwd == /* && $seconds =~ ^[1-9][0-9]*$ ]] || exit 1
+    if [[ -n $filter ]]; then test_args+=("$filter"); fi
+    test_args+=("--test-threads=$jobs")
+    while IFS= read -r -d '' manifest <&5; do
+      [[ $manifest == "$cwd/"* && $(realpath -e -- "$manifest") == "$manifest" ]] || exit 1
+      (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_TEST_PROJECT="$cwd" PEN_TEST_DEADLINE_SECONDS="$seconds" \
+        exec cargo test --locked --manifest-path "$manifest" -- "${test_args[@]}") 5<&- || {
+        echo "native tests $manifest failed" >&2
+        exit 1
+      }
+    done
+  fi
+)
 
-if [[ ${1:-} == test-guest || ${1:-} == test-squid ]]; then
-  for arg in "$@"; do
-    if [[ $arg == --aot ]]; then run_aot_tests "$@"; exit $?; fi
-  done
-fi
-run_cli "$@"
+case "${1:-}" in
+  test-guest|test-squid) run_checkout_tests "$@" ;;
+  *) run_cli "$@" ;;
+esac

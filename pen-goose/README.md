@@ -124,7 +124,9 @@ pen-goose/out/pen test-guest --project "$GAME" tests/example.sq --filter invento
 pen-goose/out/pen test-guest suite.wasm
 ```
 
-The optional file paths are relative to the project. The plugin chooses the entry, export prefix and expected result for each module using `pen:plugin/tests@0.4.0`. The runner checks compiler rejections, expected traps, Unit and Bool results and numeric check reports. Each test starts with fresh guest state. The per-test deadline defaults to 600 seconds. A timeout fails even an expected trap. Tests run sequentially.
+An explicit file is resolved first from the current directory and then from the checkout root. The plugin chooses the entry, export prefix and expected result for each module using `pen:plugin/tests@0.4.0`. The runner checks compiler rejections, expected traps, Unit and Bool results and numeric check reports. Each test starts with fresh guest state. The per-test deadline defaults to 600 seconds. A timeout fails even an expected trap. The launcher runs independent modules with up to `--jobs N` workers and prints results in discovery order. The default is half the available CPUs, rounded down and limited to 1–8. Tests within a module run sequentially. The plugin builds modules through one compiler session per entry.
+
+In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.
 
 For large suites on Linux use the optional ahead-of-time test runner.
 

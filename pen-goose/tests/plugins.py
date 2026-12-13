@@ -308,6 +308,7 @@ def check_compiler(pen, tmp, game):
 
     magic = 0x42545354
     trial(5, [magic, 1, 1, 0], "1 passed, 0 failed")
+    check_reference_suite(pen, project, manifest, config, source, modes)
     trial(5, [magic, 1, 1, 0], "0 passed, 0 failed", extra=("--filter", "other"))
     trial(5, [magic, 1, 0, 1, 3, 98, 97, 100, 0, 0, 0, 0], "bad", fails=True)
     trial(5, [magic, 1, 0, 1], "malformed check report", fails=True)
@@ -389,3 +390,55 @@ fn main() {
     manifest.write_text(json.dumps(config))
     assert "inside the checkout" in tool("echo").stderr
     print("[PASS] library tool from nested cwd, arguments, stdin, Pen callback, status and manifest boundary")
+
+
+def check_reference_suite(pen, project, manifest, config, source, modes):
+    """The checkout's reference checks run only after a successful full guest suite."""
+    native = project / "reference checks"
+    native.mkdir()
+    (native / "Cargo.toml").write_text(
+        '[package]\nname = "reference-checks"\nversion = "1.0.0"\nedition = "2021"\n'
+        '[lib]\npath = "suite.rs"\n[workspace]\n')
+    (native / "suite.rs").write_text("""
+#[test]
+fn spec_trial() {
+    let root = std::path::PathBuf::from(std::env::var_os("PEN_TEST_PROJECT").unwrap());
+    assert_eq!(std::env::var("PEN_TEST_DEADLINE_SECONDS").unwrap(), "61");
+    assert!(std::env::args().any(|arg| arg == "--test-threads=3"));
+    let pen = std::env::var_os("PEN_EXECUTABLE").unwrap();
+    assert!(std::process::Command::new(pen).arg("--version").status().unwrap().success());
+    std::fs::write(root.join("ran"), "yes").unwrap();
+}
+#[test]
+fn unselected() { panic!("missing filter") }
+""")
+    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=native, check=True)
+    config["tests"] = {"rust": ["reference checks/Cargo.toml"]}
+    manifest.write_text(json.dumps(config))
+    marker = project / "ran"
+    def suite(mode, *files):
+        return subprocess.run([Path(pen).resolve(), "test-guest", *mode, "--filter", "spec_trial",
+                               "--jobs", "3", "--deadline", "61", *files],
+                              cwd=source.parent, text=True, capture_output=True, timeout=60,
+                              env={**os.environ, "CARGO_NET_OFFLINE": "true",
+                                   "CARGO_TARGET_DIR": str(native / "target")})
+    original = source.read_bytes()
+    for mode in modes:
+        result = suite(mode)
+        assert result.returncode == 0 and marker.read_text() == "yes", result
+        marker.unlink()
+        result = suite(mode, source.name)
+        assert result.returncode == 0 and not marker.exists(), result
+        source.write_bytes(original.replace(struct.pack("<I", 0x42545354), b"bad!"))
+        result = suite(mode)
+        assert result.returncode == 1 and not marker.exists(), result
+        source.write_bytes(original)
+    (native / "external").symlink_to(project.parent, target_is_directory=True)
+    (project.parent / "other.toml").write_text("outside")
+    config["tests"]["rust"] = ["reference checks/external/other.toml"]
+    manifest.write_text(json.dumps(config))
+    result = suite(())
+    assert result.returncode == 1 and "inside the checkout" in result.stderr, result
+    del config["tests"]
+    manifest.write_text(json.dumps(config))
+    print("[PASS] full reference suite, filtered cases, explicit files, failed guests and manifest boundary")

@@ -302,6 +302,9 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let settings = raw_field(raw_field(manifest,"compiler"),"settings");
         if !compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
             settings,raw_field(raw_field(manifest,"plugins"),name),output,timeout) { return false; }
+        if tests_request.enabled && tests_request.paths.len == 0 {
+            return plan_reference_checks(json::member(root,"tests"));
+        }
         let tools = json::member(choice,"devtools");
         if compiler.check_devtools && tools {
             let path,ok = json::as_string(tools);
@@ -842,9 +845,63 @@ root struct TestRequest {
     paths: StrSpan[>..] = [],
     filter: u8[>..] = [],
     timeout: i64 = 600,
+    jobs: i64 = 0,
+    aot: bool = false,
+    directory: u8[>..] = [],
 }
 
 var tests_request = TestRequest {};
+
+// The launcher creates one private directory per invocation. Decide how
+// many slots to use here so checkout checks receive the same thread limit.
+fn prepare_test_suite() -> bool {
+    let bridged = env("PEN_TEST_PLAN",tests_request.directory) && tests_request.directory.len > 0;
+    if tests_request.jobs == 0 {
+        var count: u8[>..] = [];
+        let _ = env("PEN_TEST_CPUS",count);
+        let n,ok = parse_int(count);
+        tests_request.jobs = if ok { max(1,min(8,n/2)) } else { 1 };
+    }
+    if !bridged {
+        return (!tests_request.aot && tests_request.jobs == 1) || plugin_error("use the pen launcher for test workers");
+    }
+    return write_file(str(tests_request.directory,"/jobs"),str(tests_request.jobs,"\n"));
+}
+
+fn plan_test_modules(count: i64) {
+    if tests_request.aot || (count > 1 && tests_request.jobs > 1) {
+        test_plan_dir.append(tests_request.directory);
+        test_plan_native = tests_request.aot;
+    }
+}
+
+// This is an explicit checkout command, separate from a plugin's process
+// grants. Never accept a tool or manifest path from guest or plugin output.
+fn plan_reference_checks(config: json::Node?) -> bool {
+    if !config { return true; }
+    if !json_is_obj(config) { return plugin_error("expected a tests object"); }
+    let list = json::member(config,"rust");
+    if !list { return true; }
+    if !json_is_arr(list) { return plugin_error("tests.rust must be an array of Cargo manifests"); }
+    var item .= list.first;
+    if !item { return true; }
+    if tests_request.directory.len == 0 { return plugin_error("use the pen launcher for checkout reference checks"); }
+    var plan: u8[>..] = [];
+    plan.append(compiler.root_dir); plan.push(0);
+    format(plan,tests_request.timeout); plan.push(0);
+    plan.append(tests_request.filter); plan.push(0);
+    while item {
+        let path,ok = json::as_string(item);
+        var manifest: u8[>..] = [];
+        if !ok || !safe_relative(path) || !resolve_plugin_path(str(compiler.root_dir,"/",path),manifest) ||
+           !within_root(manifest,compiler.root_dir) || !file_exists(manifest) {
+            return plugin_error("native test manifest must be a file inside the checkout");
+        }
+        plan.append(manifest); plan.push(0);
+        item .= item.next;
+    }
+    return write_file(str(tests_request.directory,"/native"),plan);
+}
 
 fn under_checkout(path: const u8[:]) -> bool {
     let root = compiler.root_dir[..];
@@ -1068,11 +1125,9 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
     for span,i in tests_request.paths {
         let path = tests_request.names[span.start..span.start+span.len];
         var full: u8[>..] = [];
-        if path.len > 0 && path[0] == '/' { full.append(path); }
-        else {
-            var start: i64 = 0;
-            while starts_with(path[start..],"./") { start += 2; }
-            path_join(compiler.root_dir,path[start..],full);
+        let local = if file_exists(path) || starts_with(path,"/") { str(path) } else { str(compiler.root_dir,"/",path) };
+        if !resolve_plugin_path(local,full) || !file_exists(full) {
+            return plugin_error(str("there is no test module ",path));
         }
         if !under_checkout(full) || !lower_text(vm,m,table+8*i,full) { return plugin_error("invalid test path"); }
     }
@@ -1119,6 +1174,7 @@ fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&
 fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bool {
     var plan = TestPlan {};
     if !discover_tests(vm,m,settings,plan) { return false; }
+    plan_test_modules(plan.modules.len);
     if plan.modules.len == 0 {
         if tests_request.filter.len == 0 { return plugin_error("no test modules"); }
         write_stderr("no matching tests\n");
@@ -1158,7 +1214,7 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bo
     if !close_compiler(vm,m,handle as u64) || !ok { return false; }
     if test_plan_dir.len > 0 {
         if !write_file(str(test_plan_dir,"/rejections"),str(passed,"\n")) { return false; }
-        return failed == 0 && (passed+staged_tests > 0 || tests_request.filter.len > 0);
+        return failed == 0 && (passed+staged_modules > 0 || tests_request.filter.len > 0);
     }
     write_stderr(str("guest tests: ",passed," passed, ",failed," failed\n"));
     return failed == 0 && (passed > 0 || tests_request.filter.len > 0);

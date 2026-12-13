@@ -3,8 +3,8 @@
 These SHA-256 digests identify the tested executables for the current checkpoint.
 
 ```text
-bd5e4cad6b9209593795785efd85c90fc44d9e5a625b33391ec9c19085b29cf6  pen-bin
-e858b7d93c0ccf32614af4420a7ec24937f90973f217043b1d77d6d07aef5eff  player-bin
+0025e9b4491fe512833f57632a57ec2c5d85a9f078082ac092a68693455191a1  pen-bin
+10960e9d3e51d110566b78494734aa6b28dd9b7bb60fb79df6a4297638f33352  player-bin
 4264ebe68ee027be513f1acb78a2d0c9d13d4efabbcde3b20de8f5a11e003784  browser/player.wasm
 8a2b462ea25aeea285deb2f87402a36174c25276314f78a142cf5cd675190100  browser/webgpu.js
 57412d2d2cce48bd64f22a260bbbcaeeb3aa19b12bc94fdf8b6cda392dfbe366  browser/index.html

@@ -612,7 +612,7 @@ fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
 // Optional ahead-of-time test execution. Export the same validated, filtered
 // cases as the interpreter uses, without keeping the compiler alive during tests.
 var test_plan_dir: u8[>..] = [];
-var staged_tests: i64 = 0;
+var test_plan_native: bool = false;
 var staged_modules: i64 = 0;
 
 fn stage_test(plan: u8[>..]&, m: const WasmModule&, name: const u8[:], kind: i64,
@@ -627,8 +627,42 @@ fn stage_test(plan: u8[>..]&, m: const WasmModule&, name: const u8[:], kind: i64
     return true;
 }
 
+// A module worker decodes the original bytes once in an isolated runtime.
+// Its only output file is a numeric tally in the private job directory.
+fn run_interpreted_module() -> i64 {
+    if arg_count() != 6 { return 2; }
+    var prefix: u8[>..] = []; arg(2,prefix);
+    var filter: u8[>..] = []; arg(3,filter);
+    var kind: u8[>..] = []; arg(4,kind);
+    var limit: u8[>..] = []; arg(5,limit);
+    let seconds,ok = parse_int(limit);
+    var module: u8[>..] = [];
+    if !ok || seconds < 1 || seconds > 86400 || !read_file("guest.wasm",module) { return 2; }
+    let passed,failed,ran = run_module_tests(module,prefix,filter,kind[..] == "1",seconds);
+    if !ran || !write_file("tally",str(passed," ",failed,"\n")) { return 1; }
+    return 0;
+}
+
+fn save_test_module(wasm: const u8[:], plan: const u8[:], extension: const u8[:]) -> bool {
+    staged_modules += 1;
+    let base = str(test_plan_dir,"/",staged_modules);
+    if !write_file(str(base,".wasm"),wasm) || !write_file(str(base,extension),plan) {
+        write_stderr("cannot stage guest tests\n");
+        return false;
+    }
+    return true;
+}
+
 fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const u8[:],
                     traps: bool, timeout: i64) -> i64, i64, bool {
+    if test_plan_dir.len > 0 && !test_plan_native {
+        if contains(prefix,0) || contains(filter,0) { return 0,0,false; }
+        var task: u8[>..] = [];
+        task.append(prefix); task.push(0);
+        task.append(filter); task.push(0);
+        format(task,if traps { 1 } else { 0 }," ",timeout,"\n");
+        return 0,0,save_test_module(wasm_bytes,task,".vm");
+    }
     var m = WasmModule {};
     if !decode_wasm_module(wasm_bytes,m) {
         write_stderr(str("failed to decode guest tests: ",m.err,"\n"));
@@ -672,7 +706,6 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
         let valid = found && valid_test(m,name,result,detail);
         if valid && test_plan_dir.len > 0 {
             if !stage_test(plan,m,name,test.kind,result,timeout) { return 0,0,false; }
-            staged_tests += 1;
         } else if valid && guest_test(vm,m,name,test.kind,result,timeout,detail) {
             write_stderr(str("PASS ",display,"\n"));
             passed += 1;
@@ -681,13 +714,6 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
             failed += 1;
         }
     }
-    if plan.len > 0 {
-        staged_modules += 1;
-        let base = str(test_plan_dir,"/",staged_modules);
-        if !write_file(str(base,".wasm"),wasm_bytes) || !write_file(str(base,".plan"),plan) {
-            write_stderr("cannot stage guest tests\n");
-            return 0,0,false;
-        }
-    }
+    if plan.len > 0 && !save_test_module(wasm_bytes,plan,".plan") { return 0,0,false; }
     return passed,failed,true;
 }

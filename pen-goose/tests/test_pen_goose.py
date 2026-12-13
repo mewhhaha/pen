@@ -446,10 +446,26 @@ def main():
         assert "2 passed, 0 failed" in rtg.stdout
         print("[PASS] test-guest (squid:tests Check + Trap)")
 
+        # Four independently named modules. A failure in the middle must
+        # neither hide later results nor let another module supply its code.
+        workers = [()]
         if Path(PEN_GOOSE).resolve().with_name("test-aot").is_file():
-            native_tests = run([PEN_GOOSE, "test-guest", "--aot", twasm, twasm])
-            assert "4 passed, 0 failed" in native_tests.stderr, native_tests
-            print("[PASS] wtime-aot checks and expected traps across multiple modules")
+            workers.append(("--aot",))
+        modules = []
+        for i in range(4):
+            path = Path(tmp) / f"worker {i}.wasm"
+            code = Path(twasm).read_bytes().replace(b"t_pass", f"test_{i}".encode())
+            code = code.replace(b"check passes", f"check test_{i}".encode())
+            if i == 1:
+                code = code.replace(b"\x00\x41\x01\x0b", b"\x00\x41\x00\x0b")
+            path.write_bytes(code)
+            modules.append(path)
+        for mode in workers:
+            result = run([PEN_GOOSE, "test-guest", *mode, "--jobs", "2", *modules], check=False)
+            assert result.returncode == 1 and "7 passed, 1 failed" in result.stderr, result
+            positions = [result.stderr.index(f"test_{i}") for i in range(4)]
+            assert positions == sorted(positions) and "FAIL" in result.stderr, result
+        print("[PASS] isolated test modules, ordered results and failure propagation")
 
         # A report captures state before its tick, including steps while paused.
         report = Path(tmp) / "reports" / "test.penbug"

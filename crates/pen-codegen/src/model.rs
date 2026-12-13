@@ -38,6 +38,13 @@ pub fn snake(name: &str) -> String {
 pub fn upper(name: &str) -> String {
     snake(name).to_uppercase()
 }
+
+// These projections use row positions to address parallel or packed data.
+// Only their length is needed on the collection itself.
+pub fn indexed_projection(section: &str) -> bool {
+    matches!(section, "ui" | "services" | "buses" | "probes")
+}
+
 pub fn singular(name: &str) -> String {
     if let Some(prefix) = name.strip_suffix("ies") {
         return format!("{prefix}y");

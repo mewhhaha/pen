@@ -143,6 +143,7 @@ pub fn emit(model: &Model, header: &[String]) -> String {
         "  for lane in 0 .. extra_count context at * 4:".to_owned(),
         "    encoded := @storage.push self context.packet[first + lane]".to_owned(),
         "  return encoded".to_owned(),
+        "func append_ui_text (text: &[F32]) -> (encoded: own #[F32]) => encoded.extend_view text".to_owned(),
         "func sprite_rect (context: Context) -> (at: U32) =>".to_owned(),
         "  let packet: #[F32] = context.packet".to_owned(),
         "  return (packet[at], packet[at + 1], packet[at + 2], packet[at + 3], packet[at + 4], packet[at + 5], packet[at + 6], packet[at + 7], F32.to_u32 packet[at + 12])".to_owned(),
@@ -266,6 +267,7 @@ pub fn emit(model: &Model, header: &[String]) -> String {
         "draw_parameters".to_owned(),
         "extra_count".to_owned(),
         "append_extra".to_owned(),
+        "append_ui_text".to_owned(),
         "inset_draws".to_owned(),
         "sprite_rect".to_owned(),
         "sprite_color".to_owned(),
@@ -279,8 +281,12 @@ pub fn emit(model: &Model, header: &[String]) -> String {
         if matches!(kind(&section.section), "records" | "variable")
             && !matches!(name, "draws" | "sprites" | "instances")
         {
-            let name = singular(name);
-            projections.push(format!("{name}: project_{name}"));
+            let row = singular(name);
+            if indexed_projection(name) {
+                projections.push(format!("{row}: func ctx -> i => project_{row} ctx {name}[i]"));
+            } else {
+                projections.push(format!("{row}: project_{row}"));
+            }
         }
     }
     out.extend([

@@ -2,6 +2,11 @@
 
 ## Current status
 
+Regenerate `protocol_render.sq` together with the Ink adapter update.
+UI, services, buses and probes project by index. The UI text writer
+appends directly to the destination. The header and UI rows use grouped
+stores. Schema, packet order, ABI 8 and session protocol 2 are unchanged.
+
 Use `PEN_FRAME_TIMES=1` for [host submission timings](docs/render-performance.md#reading-the-live-diagnostics).
 The `submission` line separates scene preparation, command recording,
 encoder finish and queue submission without enabling GPU timestamps.

@@ -287,8 +287,26 @@ fn append_fields(out: &mut Vec<String>, fields: &[Laid], row: &str, indent: &str
     }
 }
 
+// Grow once, then store four consecutive lanes per instruction. The schema
+// determines both the allocation and any remaining scalar lanes.
+fn store_lanes(out: &mut Vec<String>, values: &[String], indent: &str, padding: &str, base: &str) {
+    out.push(format!("{indent}encoded := @storage.extend self {padding}"));
+    for (group, lanes) in values.chunks(4).enumerate() {
+        let start = group * 4;
+        if lanes.len() == 4 {
+            out.push(format!("{indent}encoded := @simd.store self ({base} + {start}) ({})", lanes.join(", ")));
+        } else {
+            for (i, value) in lanes.iter().enumerate() {
+                out.push(format!("{indent}encoded[{base} + {}] := {value}", start + i));
+            }
+        }
+    }
+}
+
 fn render_views(model: &Model) -> Vec<String> {
     let mut out = vec![String::new(),
+        "const header_padding: #[F32] = #run (Array.create protocol.packet_header_floats 0.0)".into(),
+        "const ui_padding: #[F32] = #run (Array.create protocol.ui_node_floats 0.0)".into(),
         "func encode_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
         "  encoded := @storage.truncate self 0".into(),
         "  return append_render_views packet collections project context encoded".into(),
@@ -303,6 +321,7 @@ fn render_views(model: &Model) -> Vec<String> {
             out.push(format!("  let {name}_count: U32 = collections.{name}.length"));
         }
     }
+    let mut header = Vec::new();
     let mut patches = HashMap::new();
     for entry in &model.header {
         let field = &entry.laid.field;
@@ -328,8 +347,9 @@ fn render_views(model: &Model) -> Vec<String> {
             }
         };
         out.extend(locals.into_iter().map(|line| format!("  {line}")));
-        out.extend(values.into_iter().map(|value| format!("  encoded := @storage.push self ({value})")));
+        header.extend(values);
     }
+    store_lanes(&mut out, &header, "  ", "header_padding", "start");
     for section in &model.sections {
         let name = s(&section.section["name"]);
         if patches.contains_key(name) {
@@ -411,7 +431,18 @@ fn render_views(model: &Model) -> Vec<String> {
             if let Some(layout) = &section.fixed {
                 append_fields(&mut out, &layout.fields, &row, indent);
             } else {
-                append_fields(&mut out, &section.head, &row, indent);
+                if name == "ui" {
+                    let mut head = Vec::new();
+                    for field in &section.head {
+                        let (locals, values) = encode(&field.field, &field_path(&row, field), &field.name);
+                        out.extend(locals.into_iter().map(|line| format!("{indent}{line}")));
+                        head.extend(values);
+                    }
+                    out.push(format!("{indent}let at = encoded.length"));
+                    store_lanes(&mut out, &head, indent, "ui_padding", "at");
+                } else {
+                    append_fields(&mut out, &section.head, &row, indent);
+                }
                 let rest = s(&section.section["record"]["rest"]["name"]);
                 if let Some(layout) = &section.item {
                     out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
@@ -419,6 +450,9 @@ fn render_views(model: &Model) -> Vec<String> {
                     out.push(format!("{indent}for i in 0 .. count:"));
                     out.push(format!("{indent}  let item = {row}.{rest}.at i"));
                     append_fields(&mut out, &layout.fields, "item", &format!("{indent}  "));
+                } else if name == "ui" {
+                    // Text may span several borrowed code point ranges.
+                    out.push(format!("{indent}encoded := project.append_ui_text ui.{rest} (own self)"));
                 } else {
                     // Scalar tails are already wire lanes. Let Squid specialize the
                     // borrowed append without staging rows.
@@ -506,8 +540,12 @@ fn view_rows(out: &mut Vec<String>, section: &Section) -> &'static str {
         "      "
     } else {
         let name = s(&section.section["name"]);
-        out.push(format!("  for i in 0 .. {name}_count:"));
-        out.push(format!("    let source = collections.{name}[i]"));
+        if indexed_projection(name) {
+            out.push(format!("  for source in 0 .. {name}_count:"));
+        } else {
+            out.push(format!("  for i in 0 .. {name}_count:"));
+            out.push(format!("    let source = collections.{name}[i]"));
+        }
         "    "
     }
 }

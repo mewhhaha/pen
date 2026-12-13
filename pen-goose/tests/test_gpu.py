@@ -5,7 +5,7 @@ import struct
 import subprocess
 import tempfile
 
-from mesh import check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
+from mesh import check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -85,6 +85,7 @@ if __name__ == "__main__":
         check_oit(tmp, draw_scene)
         check_motion(tmp, draw_scene)
         check_render_scale(tmp, draw_scene)
+        check_particles(tmp, draw_scene)
         check_solids(tmp, draw_scene)
         check_reflections(tmp, draw_scene)
         check_animation(tmp, draw_scene)

@@ -329,6 +329,10 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## Particles and ribbons
+
+WebGPU players evaluate emitters from their clock and seed. Particles use the material texture or a soft dot and support flipbook animation, gravity, drag, directional lighting, fog and soft depth fades. Ribbons join consecutive points that share an ID, material and blend mode. Their texture coordinates follow the length of the trail. These passes run after translucent meshes and before overlays.
+
 ## Convex solids
 
 Both renderers build solid geometry from the face planes in each accepted packet. They group triangles by material, generate world-aligned UVs and reuse geometry while the planes are unchanged. Generated meshes stay separate from the catalog. A degenerate face normal rejects the packet and leaves the previous picture intact.

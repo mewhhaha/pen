@@ -19,6 +19,7 @@ import gpu_post;
 import gpu_effects;
 import gpu_environment;
 import gpu_reflections;
+import gpu_particles;
 import gpu_volume;
 import gpu_atlas;
 import gpu_insets;
@@ -71,6 +72,7 @@ root struct GpuScene {
     lights_layout: u32 = 0,
     joints_layout: u32 = 0,
     scene_group: u32 = 0,
+    particles: ParticlePass = ParticlePass {},
     reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
     opaque: OpaqueScene = OpaqueScene {},
@@ -219,6 +221,9 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
     if s.samples != samples {
         for pl in s.pipelines { g_words(g,[G_DROP,pl.id]); g.unused_ids.push(pl.id); }
         s.pipelines.clear();
+        for &id in s.particles.pipelines {
+            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
+        }
     }
     s.temporal = keep;
     s.velocity = VelocityPass {};
@@ -477,6 +482,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.outdoors = OutdoorScene {};
     s.area = AreaLights {};
     s.oit = OitTargets {};
+    s.particles = ParticlePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
@@ -937,15 +943,15 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     }
 }
 
-fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const DecalBatch[:]) {
+fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const DecalBatch[:], trails: const TrailDraw[:]) {
     let color = if s.samples > 1 { s.multisample } else { s.color };
     let resolve: u32 = if s.samples > 1 { s.color } else { 0 };
     g_words(g,[G_BEGIN,1,color,resolve,2]);
     g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
     g_words(g,[s.depth,2,0x3f800000,2]);
-    // Opaque receivers, weighted surfaces, sorted fallback and finally
-    // the visible portion of overlays. Skip empty passes entirely.
-    let passes: i64 = if s.overlays { 4 } else { 3 };
+    // Sort translucent surfaces before the particles and ribbons.
+    // Draw both occluded and visible overlays last.
+    let passes: i64 = if s.overlays { 5 } else { 3 };
     var marks: u32 = 0;
     for pass in passes {
         var group = s.scene_group;
@@ -974,8 +980,8 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
         var pipeline: u32 = 0;
         for draw in s.draws[0..s.main_count] {
             if draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
-               (pass == 3 && draw.visible == 0) { continue; }
-            let target = if pass == 3 { draw.visible } else { draw.pipeline };
+               ((pass >= 3) != (draw.visible != 0)) { continue; }
+            let target = if pass == 4 { draw.visible } else { draw.pipeline };
             if marks != draw.marks {
                 marks = draw.marks;
                 g_words(g,[G_STENCIL_REFERENCE,marks]);
@@ -987,6 +993,7 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
             g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
             mesh_indexed(g,s.meshes[draw.mesh],draw);
         }
+        if pass == 2 { particle_draw(g,s.particles,trails); }
     }
     g_words(g,[G_END]);
 }
@@ -1054,7 +1061,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     let sharp = post_sharpness(p);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
-    let scene_needed = temporal || p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) || lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
+    let scene_needed = temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
+                       p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
+                       lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
     if scene_needed {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
@@ -1062,6 +1071,12 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
+        var trails: TrailDraw[>..] = [];
+        particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
+        if trails.len > 0 {
+            s.translucent = true;
+            s.oit.fallback = true;
+        }
         area_upload<Flush>(g,s.area,dir,assets,p,lay);
         mesh_lighting(g,s,p,lay);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
@@ -1085,7 +1100,11 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);
         decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,batches);
         if s.oit.active { oit_init(g,s.oit,s.samples); }
-        mesh_pass(g,s,p,batches);
+        if trails.len > 0 {
+            let mist = if s.opaque.volume.level > 0 { s.opaque.volume.integrated } else { s.empty_volume };
+            particle_bind(g,s.particles,trails,s.opaque.nearest,mist,s.opaque.fog);
+        }
+        mesh_pass(g,s,p,batches,trails);
         if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
             let opaque: u32 = if s.translucent { s.opaque.color } else { 0 };

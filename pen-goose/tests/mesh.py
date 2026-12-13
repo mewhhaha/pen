@@ -1089,3 +1089,71 @@ def check_solids(tmp, run):
     assert "rejected=1" in result.stdout, result
     assert shot_pixels(game / "rejected.png") == a
     print("[PASS] convex brush geometry, UV projection, replacement and rejected planes")
+
+
+def particle_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    # Two frames in a sheet. The advancing emitter selects the second tile.
+    texels = bytes([255, 0, 0, 255]*8 + [0, 255, 0, 255]*8)
+    (assets / "sheet.png").write_bytes(png(16, 8, 8, 6, (bytes([0])+texels)*8))
+    (assets / "sheet.material.json").write_text(json.dumps({
+        "shader": "mesh.wgsl", "texture": "sheet.png", "lighting": "unlit", "color": [1, .7, 1, 1],
+    }))
+    catalog = json.loads((assets / "catalog.json").read_text())
+    sheet = len(catalog["materials"])
+    catalog["materials"].append("sheet.material.json")
+    (assets / "catalog.json").write_text(json.dumps(catalog))
+
+    def emitter(mat, x, clock, color, additive=0, rate=1, spread=0):
+        model = IDENTITY.copy()
+        model[12:15] = [x, .35, .35]
+        return [mat, *model, 123, clock, .95, rate, 1, 0, 0, 0, 0, spread, 0, 0, 0, .1,
+                .45, .45, *color, *color, additive, 0, 0, 2 if mat == sheet else 1, 1, 2]
+
+    def packet(emitters, points):
+        result = scene_packet(picture, samples)[:266]
+        result[3], result[166], result[246] = 0, len(emitters), len(points)
+        return result + sum(emitters, []) + sum(points, [])
+
+    strip = [[7, 0, 0, x, -.4, .45, .25, 0, 0, 1, .85, 0] for x in (-.8, 0, .8)]
+    beam = [[8, 0, 1, x, -.4, .45, .1, 0, 1, 0, .7, 0] for x in (-.3, .3)]
+    def spray(clock):
+        return [emitter(sheet, -.5, clock, [1]*4),
+                emitter(0, .5, clock, [1, 0, 0, .8]),
+                emitter(0, .5, clock, [0, 0, 1, .6], additive=1),
+                emitter(0, 0, clock, [.3, .5, .2, .5], rate=16, spread=.28)]
+    first = packet(spray(.25), strip + beam)
+    second = packet(spray(.75), strip)
+    last = packet([emitter(sheet, -.5, 1.5, [1]*4)], strip[:1])
+    make_frames(game, first, second, last, startup=first, save_clock=True)
+    return first, second, last
+
+
+def check_particles(tmp, run):
+    game = tmp / "billboards"
+    first, second, last = particle_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+    a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+
+    def rgb(frame, x, y):
+        start = (y*320+x)*4
+        return tuple(frame[start:start+3])
+
+    assert rgb(a, 80, 78)[0] > 230 and rgb(a, 80, 78)[1] == 0
+    assert rgb(b, 80, 78) in ((0, 178, 0), (0, 179, 0))
+    assert rgb(a, 240, 78)[0] > 200 and rgb(a, 240, 78)[2] > 145
+    assert rgb(a, 160, 168)[1] > 170 and rgb(a, 160, 168)[2] > 210
+    assert rgb(b, 160, 168)[1] == 0 and rgb(b, 160, 168)[2] > 210
+    assert not any(c[0::4]+c[1::4]+c[2::4])
+
+    # The clock and seed alone should reproduce the same picture.
+    run(game, "--frames", "2", "--shot", game / "skip.png")
+    assert shot_pixels(game / "skip.png") == b
+    invalid = first.copy()
+    invalid[266+21] = -1
+    bad_width = second.copy()
+    bad_width[266+4*47+6] = -1
+    make_frames(game, invalid, bad_width, last)
+    assert "rejected=2" in run(game, "--frames", "3").stdout
+    print("[PASS] seeded spray, flipbooks, additive particles, ribbon strips and invalid packets")

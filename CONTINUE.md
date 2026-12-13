@@ -938,3 +938,11 @@ by at most one level. The 105-frame Gdev comparison measured 0.00927
 mean RGB error (17 pixels over five), Wchair 0.26266. The standalone
 suite passed with a longer external timeout for Squid component codegen
 on this loaded machine. Native GPU, Xvfb and browser checks passed.
+
+Particles and ribbons. CLI
+`7dee36699457b7369ef7d4a89a7ced46307977a1ba665fec7398e684f64bc823`
+matched six Rust frames at 1× and 4× MSAA with effects in the startup
+packet. Rust missed the first effects on a cold pipeline. Chromium
+vs Vulkan mean RGB difference 0.03984, peak 54 at the trail edge.
+Checked skipped frames, rejected inputs, overlays, transparency and
+animation. Wchair mean 0.25869 against the same Rust capture.

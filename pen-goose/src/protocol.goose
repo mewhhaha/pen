@@ -432,6 +432,16 @@ fn valid_draw_target(p: const f32[:], insets: i64, inset_at: i64, draw_at: i64) 
     return valid;
 }
 
+fn valid_emitter(p: const f32[:], at: i64) -> bool {
+    for lane in [LANE_EMITTER_RATE,LANE_EMITTER_LIFETIME,LANE_EMITTER_RADIUS,LANE_EMITTER_SPREAD,
+                 LANE_EMITTER_DRAG,LANE_EMITTER_SIZE_START,LANE_EMITTER_SIZE_END,LANE_EMITTER_SOFT_DEPTH,
+                 LANE_EMITTER_LIT,LANE_EMITTER_FLIPBOOK_FPS] {
+        if p[at+lane] < 0.0 { return false; }
+    }
+    for i in 8 { if p[at+LANE_EMITTER_COLOR_START+i] < 0.0 { return false; } }
+    return true;
+}
+
 fn valid_lens(p: const f32[:]) -> bool {
     return p[HDR_MOTION_BLUR_STRENGTH] >= 0.0 && p[HDR_MOTION_BLUR_STRENGTH] <= 4.0 &&
            p[HDR_MOTION_BLUR_MAX_RADIUS] >= 0.0 && p[HDR_MOTION_BLUR_MAX_RADIUS] <= 0.25 &&
@@ -692,6 +702,17 @@ fn validate_render_packet(
     }
     if !valid_ui_section(packet,ui_start,services_start,ui_count,cat) {
         err_out.append("game returned invalid interface nodes"); return lay;
+    }
+    for i in emitters_count {
+        if !valid_emitter(packet,emitters_start+i*EMITTER_FLOATS) {
+            err_out.append("game returned invalid emitter parameters"); return lay;
+        }
+    }
+    for i in ribbon_count {
+        let start = ribbon_start+i*RIBBON_FLOATS;
+        for lane in LANE_RIBBON_WIDTH..RIBBON_FLOATS {
+            if packet[start+lane] < 0.0 { err_out.append("game returned invalid ribbon point"); return lay; }
+        }
     }
     if !valid_lens(packet) { err_out.append("game returned invalid motion blur or depth of field settings"); return lay; }
     if !valid_exposure(packet) { err_out.append("game returned invalid exposure settings"); return lay; }

@@ -34,12 +34,6 @@ fn morph_init(g: GpuFrame&, m: MorphPass&) {
     m.output = g_id(g);
 }
 
-fn morph_buffer(g: GpuFrame&, id: u32, capacity: i64&, needed: i64, usage: u32) {
-    if needed <= capacity { return; }
-    capacity = max(needed,min(capacity*2,134217728));
-    g_words(g,[G_BUFFER,id,capacity as u32,usage]);
-}
-
 fn morph_pass(g: GpuFrame&, m: MorphPass&, assets: const AssetStore&, p: const f32[:], lay: const PacketLayout&,
               draws: MeshDraw[:], meshes: const MeshBuffers[:], retained: i64) -> bool {
     let count = p[HDR_MORPH_WEIGHT_COUNT] as! i64;
@@ -89,9 +83,9 @@ fn morph_pass(g: GpuFrame&, m: MorphPass&, assets: const AssetStore&, p: const f
         vertices += mesh.vert_count;
     }
     if jobs.len == 0 { return true; }
-    morph_buffer(g,m.params,m.param_bytes,params.len*4,G_BUF_UNIFORM);
-    morph_buffer(g,m.weights,m.weight_bytes,weights.len*4,G_BUF_STORAGE);
-    morph_buffer(g,m.output,m.output_bytes,vertices*MESH_STRIDE*4,G_BUF_STORAGE|G_BUF_VERTEX);
+    g_grow_buffer(g,m.params,m.param_bytes,params.len*4,G_BUF_UNIFORM);
+    g_grow_buffer(g,m.weights,m.weight_bytes,weights.len*4,G_BUF_STORAGE);
+    g_grow_buffer(g,m.output,m.output_bytes,vertices*MESH_STRIDE*4,G_BUF_STORAGE|G_BUF_VERTEX);
     g_upload(g,m.params,0,bytes_of(params[..]));
     g_upload(g,m.weights,0,bytes_of(weights[..]));
     for id,i in jobs {

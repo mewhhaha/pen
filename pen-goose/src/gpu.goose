@@ -85,6 +85,12 @@ fn g_buffer(g: GpuFrame&, size: i64, usage: u32) -> u32 {
     return id;
 }
 
+fn g_grow_buffer(g: GpuFrame&, id: u32, capacity: i64&, needed: i64, usage: u32) {
+    if needed <= capacity { return; }
+    capacity = max(needed,min(capacity*2,134217728));
+    g_words(g,[G_BUFFER,id,capacity as u32,usage]);
+}
+
 fn g_upload(g: GpuFrame&, buffer: u32, offset: u32, data: const u8[:]) {
     g_words(g,[G_UPLOAD,buffer,offset]);
     g_blob(g,data);

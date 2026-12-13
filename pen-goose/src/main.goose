@@ -24,6 +24,7 @@ import checkout;
 import scenarios;
 import visual;
 import http;
+import asset_cache;
 import web_server;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
@@ -62,6 +63,7 @@ fn print_usage() {
     print("    --assets-only               Check assets without running a language plugin");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
     print("  tool NAME [-- ARGS...]       Run a checkout tool declared in pen.json");
+    print("  clean                         Clear Pen caches in the platform cache directory");
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
@@ -157,6 +159,19 @@ fn cli_main() -> i64 {
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
     if cur[..] == "tool" { return tool_command(); }
+    if cur[..] == "clean" {
+        if argc != 2 {
+            var option: u8[>..] = [];
+            arg(2,option);
+            if option[..] == "--help" || option[..] == "-h" { print_usage(); return 0; }
+            write_stderr("clean takes no arguments\n"); return 2;
+        }
+        var pipe: u8[>..] = [];
+        if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" { write_stderr("use the pen launcher\n"); return 1; }
+        let status = clean_platform_caches();
+        finish_compilation();
+        return status;
+    }
     if cur[..] == "assets" { return assets_command(); }
     if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||

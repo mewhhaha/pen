@@ -40,7 +40,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|tool|check|test|test-guest|test-squid) ;;
+    compile|build|export|assets|clean|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
@@ -141,6 +141,10 @@ run_cli() {
         (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" \
           exec cargo run --quiet --locked --manifest-path "$output" --bin "$value" -- "${argv[@]}") 3<&- 4>&- || status=$?
         reply "$status" ;;
+      sizes)
+        field value && [[ $value == /* ]] || exit 1
+        if LC_ALL=C find "$value" -type f -printf '%s\n' >"$work/data"; then send_bytes
+        else reply "$timed_out"; fi ;;
       metadata)
         field count && [[ $count =~ ^[0-9]+$ ]] || exit 1
         roots=()

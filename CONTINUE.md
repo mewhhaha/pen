@@ -881,3 +881,8 @@ with `just pen-goose --http` and `just pen-goose --web` passed plugin
 watch, restore refusal, live code and asset edits, tunable baking and
 pixel checks in Chromium. A bad shader retained the red picture and the
 next edit drew green. Xvfb also passed the native live shader test.
+
+Cache cleanup. CLI
+`695a34893df2d3d73b487e41ad4afa489db21c52f3d1157fd7337af759336241`
+passed the recipe and cache suite. The cleanup test used a temporary
+home with ten cache categories, a separate package store and game data.

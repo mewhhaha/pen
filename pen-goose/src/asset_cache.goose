@@ -13,16 +13,67 @@ import plugins;
 import protocol;
 import text_util;
 
+fn platform_cache_root(out: u8[>..]&) -> bool {
+    if !env("XDG_CACHE_HOME",out) || out.len == 0 || out[0] != '/' {
+        out.clear();
+        if !env("HOME",out) || out.len == 0 || out[0] != '/' { return false; }
+        out.append("/.cache");
+    }
+    while out.len > 0 && out[out.len-1] == '/' { out.resize(out.len-1,0); }
+    out.append("/pen");
+    return true;
+}
+
 fn default_asset_cache(out: u8[>..]&) -> bool {
     if env("PEN_ASSET_CACHE",out) && out.len > 0 { return true; }
     out.clear();
-    if !env("XDG_CACHE_HOME",out) || out.len == 0 {
-        out.clear();
-        if !env("HOME",out) || out.len == 0 { return pipeline_error("pass --cache DIR to select an asset cache"); }
-        out.append("/.cache");
-    }
-    out.append("/pen/assets");
+    if !platform_cache_root(out) { return pipeline_error("pass --cache DIR to select an asset cache"); }
+    out.append("/assets");
     return true;
+}
+
+fn deleted_size(message: u8[>..]&, bytes: i64) {
+    format_flt(message,(bytes as f64)/1000000.0,1);
+    message.append(" MB");
+}
+
+// Only delete the platform cache categories maintained by Pen. Keep the
+// root, unrelated directories, checkout builds and custom asset stores.
+fn clean_platform_caches() -> i64 {
+    var base: u8[>..] = [];
+    if !platform_cache_root(base) { write_stderr("no platform cache directory\n"); return 1; }
+    var freed: i64 = 0;
+    let names: const u8[:][10] = ["wasm","components","programs","plugins","pipelines","meshlets",
+                                  "assets","tmp","wtime-aot","web-hosts"];
+    for name in names {
+        let path = str(base,"/",name);
+        if !is_dir(path) && !file_exists(path) { continue; }
+        var actual: u8[>..] = [];
+        if !resolve_plugin_path(path,actual) || actual[..] != path[..] || !is_dir(path) {
+            write_stderr(str("expected a cache directory at ",path,"\n")); return 1;
+        }
+        var sizes: u8[>..] = [];
+        child_request("sizes",1,1);
+        pipe_field(path);
+        let count = child_reply();
+        if count < 0 || count == CHILD_TIMEOUT || !child_payload(sizes,count) { return 1; }
+        var bytes: i64 = 0;
+        for value in split(sizes,'\n') {
+            if value.len == 0 { continue; }
+            let n,ok = parse_int(value);
+            if !ok || n < 0 { return 1; }
+            bytes += n;
+        }
+        if !discard_output(path) { write_stderr(str("could not delete ",path,"\n")); return 1; }
+        freed += bytes;
+        var line = str("deleted ",path," (");
+        deleted_size(line,bytes);
+        write_stderr(str(line,")\n"));
+    }
+    var summary = str("pen clean: ");
+    deleted_size(summary,freed);
+    write_stderr(str(summary," freed\n"));
+    return 0;
 }
 
 fn asset_digest(data: const u8[:]) -> u8[>..] {

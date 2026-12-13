@@ -114,6 +114,8 @@ Open the printed loopback address and choose Play. Omit `--gpu` for the software
 
 The development endpoint `POST /__pen/bake` accepts a JSON array of tunable ID and value pairs from the local page. Pen checks each range and replaces only the selected default numbers in `src/tunables.json`. Static exports run independently of the server.
 
+Use `pen clean` to remove Pen's ten platform cache categories under `$XDG_CACHE_HOME/pen` or `~/.cache/pen`. This leaves other directories, per-project package stores, custom asset stores outside those categories and game data in place.
+
 ### Asset recipes
 
 ```sh

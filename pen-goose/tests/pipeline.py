@@ -45,7 +45,32 @@ def atlas_check(pen, root):
     print("[PASS] atlas packing, alpha trims, repeated edges, page splits, coordinates and duplicate names")
 
 
+def check_clean(pen, tmp):
+    home = Path(tmp) / "temporary home"
+    base = home / "cache volume"
+    directory = base / "pen"
+    custom = home / "manual assets"
+    env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(base), PEN_ASSET_CACHE=str(custom))
+    preserved = [custom, directory / "other", directory / "packages", home / ".local/share/game"]
+    for path in preserved:
+        path.mkdir(parents=True)
+        (path / "keep").write_text("unchanged")
+    for name in ("wasm", "components", "programs", "plugins", "pipelines", "meshlets",
+                 "assets", "tmp", "wtime-aot", "web-hosts"):
+        bucket = directory / name / ".nested directory"
+        bucket.mkdir(parents=True)
+        (bucket / "cache").write_bytes(b"0"*100000)
+    assert subprocess.run([pen, "clean", str(base)], env=env, capture_output=True).returncode != 0
+    for size in ("1.0", "0.0"):
+        result = subprocess.run([pen, "clean"], env=env, text=True, capture_output=True, timeout=30)
+        assert result.returncode == 0 and f"{size} MB freed" in result.stderr, result
+        assert {file.name for file in directory.iterdir()} == {"other", "packages"}
+        assert all((path / "keep").read_text() == "unchanged" for path in preserved)
+    print("[PASS] clean preserves package versions, custom asset stores and user data")
+
+
 def check_pipeline(pen, tmp):
+    check_clean(pen, tmp)
     atlas_check(pen, Path(tmp) / "atlas")
     root = Path(tmp) / "recipe checkout"
     (root / "in/sub").mkdir(parents=True)

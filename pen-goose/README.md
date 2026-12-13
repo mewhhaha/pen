@@ -13,9 +13,9 @@ pen-goose/src/*.goose
 Build with:
 
 ```sh
-sh pen-goose/build.sh              # optimized (-O2) Direct Wasm64 + wtime-aot native ELF
-sh pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
-sh pen-goose/build.sh --check      # type- and lifetime-check only
+bash pen-goose/build.sh              # optimized (-O2) Direct Wasm64 + wtime-aot native ELF
+bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
+bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
 `build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
@@ -33,6 +33,8 @@ It produces:
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
+| `services.goose` | Live platform queries, action bindings and capture, session preferences, locale tables, captions and recorded answers |
+| `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
 | `protocol.goose` | Exact `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
 | `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
@@ -42,7 +44,7 @@ It produces:
 
 ## Verified results
 
-Run the automated end-to-end test suite:
+Install WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-unknown` target for the example guest. Run the end-to-end suite with `just test-pen-goose` or, after building, use
 
 ```sh
 python3 pen-goose/tests/test_pen_goose.py
@@ -55,6 +57,12 @@ Verified on Linux x86-64 against `goosew v2026.6-2`, `wtime-aot`, and Rust `pen`
   - `gdev` (8.47 MB, 3,448 functions, Squid ABI 8, schema 26): **3/3** input and output `.f32` packets bit-for-bit identical, plus rendered 640×480 PNG
 - **Mods, recordings, rewind, visual goldens, glTF, codegen, and `squid:tests`**:
   - `examples/rust-guest/sticky` mod chaining, `.penrec` record/replay/`diverge`, `rewind=N` pixel-exact restoration, `GDEVSAVE` save/load, golden visual scenario testing, `.glb` import, `protocol/schema.json` codegen `--check`, and `squid:tests` check/trap execution all pass.
+
+## Live services
+
+`run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
+
+Preferences and bindings last for one session. Locale support covers a subset of plural rules and lacks bidirectional text shaping. Steam, clipboard, URL and reporting requests return unavailable. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope & boundaries
 

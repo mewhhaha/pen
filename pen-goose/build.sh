@@ -3,10 +3,10 @@
 # Zero Clang / zero LLVM / zero libc runtime dependency.
 #
 # Usage:
-#   sh pen-goose/build.sh              # optimized (-O2) native build
-#   sh pen-goose/build.sh --baseline   # fast cold x64 baseline build
-#   sh pen-goose/build.sh --O0         # fast Goose dev build
-#   sh pen-goose/build.sh --check      # type- and lifetime-check only
+#   bash pen-goose/build.sh              # optimized (-O2) native build
+#   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
+#   bash pen-goose/build.sh --O0         # fast Goose dev build
+#   bash pen-goose/build.sh --check      # type- and lifetime-check only
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -135,7 +135,7 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($opt_flag) via $GOOSEW"
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \
-  --wasm-max-pages 65536 \
+  --wasm-max-pages 524288 \
   --cache-dir "$here/out/.goose-cache" \
   "$opt_flag" \
   -o "$here/out/pen.wasm"

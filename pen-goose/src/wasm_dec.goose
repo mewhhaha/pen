@@ -121,9 +121,49 @@ struct WasmTrapSite {
     msg_span: StrSpan,
 }
 
+const WIRE_UNIT: u8 = 0;
+const WIRE_FLAT_FIXED: u8 = 1;
+const WIRE_VAR_U32: u8 = 2;
+const WIRE_VAR_F32: u8 = 3;
+
+const VTYPE_UNIT: u8 = 0;
+const VTYPE_U32: u8 = 1;
+const VTYPE_BOOL: u8 = 2;
+const VTYPE_F32: u8 = 3;
+const VTYPE_ARRAY_U32: u8 = 5;
+const VTYPE_ARRAY_F32: u8 = 6;
+
+const KERNEL_FLAG_HAS_CONTEXT: u8 = 1;
+const KERNEL_FLAG_VARIABLE_OUTPUT: u8 = 2;
+
+struct WasmWireSchema {
+    kind: u8,
+    wire_tag: u8,
+    stride: u32,
+    word_tags_start: i64,
+    word_tags_len: i64,
+    schema_hash: u64,
+}
+
 struct WasmKernelEntry {
+    id: u32,
     name_span: StrSpan,
     flags: u8,
+    in_schema: WasmWireSchema,
+    out_schema: WasmWireSchema,
+    io_schema_hash: u64,
+    impl_hash: u64,
+    binding_hash: u64,
+    has_ctx: bool,
+    ctx_schema: WasmWireSchema,
+    ctx_export_span: StrSpan,
+    clear_export_span: StrSpan,
+}
+
+struct WasmProcessEntry {
+    name_span: StrSpan,
+    init_export_span: StrSpan,
+    step_export_span: StrSpan,
 }
 
 root struct WasmModule {
@@ -156,6 +196,9 @@ root struct WasmModule {
     tests: WasmTestEntry[>..] = [],
     traps: WasmTrapSite[>..] = [],
     kernels: WasmKernelEntry[>..] = [],
+    processes: WasmProcessEntry[>..] = [],
+    kernel_word_tags: u8[>..] = [],
+    transport_budget: u32 = 2097152,
     custom_names: StrSpan[>..] = [],
 }
 
@@ -311,6 +354,37 @@ fn eval_const_expr(src: const u8[:], r: Rdr&, m: const WasmModule&) -> u64, u64 
     return lo, hi;
 }
 
+fn empty_wire_schema() -> WasmWireSchema {
+    return WasmWireSchema {
+        kind: WIRE_UNIT, wire_tag: VTYPE_UNIT, stride: 0,
+        word_tags_start: 0, word_tags_len: 0, schema_hash: 0,
+    };
+}
+
+fn parse_wire_schema_sec(src: const u8[:], r: Rdr&, m: WasmModule&) -> WasmWireSchema, bool {
+    var ws = empty_wire_schema();
+    let kind = r_u8(src, r);
+    let wtag = r_u8(src, r);
+    let stride = r_uleb(src, r) as! u32;
+    if r.bad || kind > 3 { return ws, false; }
+    ws.kind = kind;
+    ws.wire_tag = wtag;
+    ws.stride = stride;
+    if kind == WIRE_FLAT_FIXED {
+        if stride == 0 || stride > 65536 { return ws, false; }
+        ws.word_tags_start = m.kernel_word_tags.len;
+        ws.word_tags_len = stride as i64;
+        for _ in (stride as i64) {
+            let wt = r_u8(src, r);
+            if r.bad { return ws, false; }
+            m.kernel_word_tags.push(wt);
+        }
+    }
+    ws.schema_hash = r_u64_le(src, r);
+    if r.bad { return ws, false; }
+    return ws, true;
+}
+
 fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmModule&) {
     var r = Rdr { pos: sec_start, end: sec_end, bad: false };
     let name_sp = r_str(src, r, m);
@@ -374,17 +448,71 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
     }
     if str_eq(name, "squid:kernels") {
         let ver = r_uleb(src, r);
-        let _budget = r_uleb(src, r);
+        let budget = r_uleb(src, r) as! u32;
         let cnt = r_uleb(src, r) as! i64;
-        if r.bad || ver != 1 { return; }
-        // Record kernel names & flags for inspection; tolerate trailing schema bytes.
-        for _ in cnt {
+        if r.bad || ver != 1 || budget < 8 { return; }
+        m.transport_budget = budget;
+        for kid in cnt {
             let ksp = r_str(src, r, m);
             let fl = r_u8(src, r);
             if r.bad { return; }
-            m.kernels.push(WasmKernelEntry { name_span: ksp, flags: fl });
-            // Skip in_schema, out_schema, hashes (best-effort parse for count > 1).
-            break;
+            let in_sc, ok_in = parse_wire_schema_sec(src, r, m);
+            if !ok_in { return; }
+            let out_sc, ok_out = parse_wire_schema_sec(src, r, m);
+            if !ok_out { return; }
+            let io_h = r_u64_le(src, r);
+            let impl_h = r_u64_le(src, r);
+            let bind_h = r_u64_le(src, r);
+            if r.bad { return; }
+            let has_ctx = (fl & KERNEL_FLAG_HAS_CONTEXT) != 0;
+            var ctx_sc = empty_wire_schema();
+            var ctx_exp = StrSpan { start: 0, len: 0 };
+            var clr_exp = StrSpan { start: 0, len: 0 };
+            if has_ctx {
+                let cs, ok_cs = parse_wire_schema_sec(src, r, m);
+                if !ok_cs { return; }
+                ctx_sc = cs;
+                ctx_exp = r_str(src, r, m);
+                clr_exp = r_str(src, r, m);
+                if r.bad { return; }
+            }
+            m.kernels.push(WasmKernelEntry {
+                id: kid as! u32,
+                name_span: ksp,
+                flags: fl,
+                in_schema: in_sc,
+                out_schema: out_sc,
+                io_schema_hash: io_h,
+                impl_hash: impl_h,
+                binding_hash: bind_h,
+                has_ctx: has_ctx,
+                ctx_schema: ctx_sc,
+                ctx_export_span: ctx_exp,
+                clear_export_span: clr_exp,
+            });
+        }
+        return;
+    }
+    if str_eq(name, "squid:processes") {
+        let ver = r_uleb(src, r);
+        let budget = r_uleb(src, r) as! u32;
+        let cnt = r_uleb(src, r) as! i64;
+        if r.bad || ver != 1 || budget < 8 { return; }
+        m.transport_budget = budget;
+        for _ in cnt {
+            let psp = r_str(src, r, m);
+            let init_sp = r_str(src, r, m);
+            let step_sp = r_str(src, r, m);
+            if r.bad { return; }
+            let _, ok0 = parse_wire_schema_sec(src, r, m);
+            let _, ok1 = parse_wire_schema_sec(src, r, m);
+            let _, ok2 = parse_wire_schema_sec(src, r, m);
+            if !ok0 || !ok1 || !ok2 { return; }
+            m.processes.push(WasmProcessEntry {
+                name_span: psp,
+                init_export_span: init_sp,
+                step_export_span: step_sp,
+            });
         }
         return;
     }

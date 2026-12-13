@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from services import check_services
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PEN_GOOSE_DIR = os.path.join(REPO_ROOT, "pen-goose")
@@ -309,10 +310,11 @@ def main():
         assert "2 passed, 0 failed" in rtg.stdout
         print("[PASS] test-guest (squid:tests Check + Trap)")
 
-        # 12. Packets + optional bit-exact parity against Rust pen
+        # 12. Packets + optional bit-exact parity against Rust pen (including native.snapshot)
         gp_dir = os.path.join(tmp, "packets-goose")
         run([PEN_GOOSE, "packets", gp_dir, "--game", bundle_dir, "--frames", "20"])
         assert os.path.isfile(os.path.join(gp_dir, "schema.txt"))
+        assert os.path.isfile(os.path.join(gp_dir, "native.snapshot"))
         assert len(glob.glob(os.path.join(gp_dir, "output", "*.f32"))) == 20
 
         rust_pen = find_rust_pen()
@@ -325,7 +327,28 @@ def main():
                         f_g = os.path.join(gp_dir, sub, f"{i:05d}.f32")
                         f_r = os.path.join(rp_dir, sub, f"{i:05d}.f32")
                         assert sha256_file(f_g) == sha256_file(f_r), f"parity mismatch at {sub}/{i:05d}.f32"
-                print(f"[PASS] bit-exact 20/20 packet parity vs Rust pen ({rust_pen})")
+                assert sha256_file(os.path.join(gp_dir, "native.snapshot")) == sha256_file(
+                    os.path.join(rp_dir, "native.snapshot")
+                ), "native.snapshot parity mismatch"
+                print(f"[PASS] bit-exact 20/20 packet + snapshot parity vs Rust pen ({rust_pen})")
+
+        check_services(PEN_GOOSE, tmp)
+
+        # 13. Host services & kernel metadata inspection
+        gdev_wasm = os.path.join(os.path.dirname(REPO_ROOT), "gdev", ".pen", "runtime", "game.wasm")
+        if not os.path.isfile(gdev_wasm):
+            gdev_wasm = os.path.expanduser("~/src/gdev/.pen/runtime/game.wasm")
+        if os.path.isfile(gdev_wasm):
+            ri_g = run([PEN_GOOSE, "inspect", gdev_wasm])
+            assert "kernels: 1" in ri_g.stdout and "plan_routes" in ri_g.stdout
+            gdev_dir = os.path.dirname(os.path.dirname(os.path.dirname(gdev_wasm)))
+            gdev_rec = os.path.join(tmp, "gdev.penrec")
+            r_live = run([PEN_GOOSE, "run", gdev_dir, "--frames", "5", "--record-input", gdev_rec])
+            r_rep = run([PEN_GOOSE, "run", gdev_dir, "--replay", gdev_rec])
+            fnv_live = [t for t in r_live.stdout.split() if t.startswith("fnv1a=")][0]
+            fnv_rep = [t for t in r_rep.stdout.split() if t.startswith("fnv1a=")][0]
+            assert fnv_live == fnv_rep, f"gdev live/replay fnv1a mismatch: {fnv_live} != {fnv_rep}"
+            print(f"[PASS] gdev #kernel inspect + live/replay parity ({fnv_live})")
 
     print("ALL pen-goose TESTS PASSED")
 

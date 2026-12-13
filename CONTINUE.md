@@ -351,3 +351,16 @@ kernel, binding and length. A normal CTX_COMMIT checks the reconstructed
 hash and publishes a new immutable revision. Missing bases and malformed
 updates fail the control request. Resend the full context on the next
 attempt. ABI 8 and session protocol 2 are unchanged.
+
+## Goose host on PR #5
+
+Build and exercise the standalone headless CLI with `just test-pen-goose`.
+The [Goose notes](pen-goose/README.md) cover the toolchain and service limits.
+The live service fixture drives a two-chunk context upload and a batch in
+an isolated guest. It checks recorded responses and invalid packet rejection.
+Rust Pen `35a95eee238cf5e5499e61758e8242546f15b46137707db63143c972405b4f1a`
+matched 20 example packet pairs and the final snapshot. Gdev Wasm
+`7e16686288548d8bca74b286f0e0dcb68dfa3a9fde2a9a8caf779333ebbaa45a`
+matched its own final replay hash after five frames. The sibling Gdev
+checkout at `ffc5c6d` has local changes. This branch's Rust generator
+reports stale `pen/{protocol,lanes,extensions}.sq` there.

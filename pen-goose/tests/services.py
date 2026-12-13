@@ -1,0 +1,123 @@
+"""Drive service requests through a real Wasm session and inspect recorded input."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+
+
+def fnv(data):
+    h = 0xcbf29ce484222325
+    for byte in data:
+        h = (h ^ byte) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def packet(lanes):
+    raw = struct.pack(f"<I{len(lanes)}f", len(lanes), *lanes)
+    return "".join(f"\\{b:02x}" for b in raw)
+
+
+def make_guest(game, requests):
+    header = [4670534, 1] + [0] * 264
+    body = []
+    for rid, service, op, numbers, values in requests:
+        body.extend([rid, service, op, *numbers, len(values), *values])
+    header[161:163] = [len(requests), len(body)]
+    source = Path(__file__).with_suffix(".wat").read_text()
+    source = source.replace("HANDSHAKE", packet([4670544, 2, 1, 0]))
+    source = source.replace("FRAME", packet([2, *header, *body]))
+    wat = game / "services.wat"
+    wasm = game / "game.wasm"
+    wat.write_text(source)
+    subprocess.run(["wat2wasm", wat, "-o", wasm], check=True)
+
+    # One fixed-width f32 kernel with a variable-length f32 context.
+    fixed = bytes([1, 6, 1, 3]) + bytes(8)
+    context = bytes([3, 6, 0]) + bytes(8)
+    manifest = (b"\x0dsquid:kernels" + bytes([1, 0x80, 0x08, 1]) +
+                b"\x03add\x01" + fixed * 2 + struct.pack("<QQQ", 0, 0, 17) +
+                context + b"\x07prepare\x05clear")
+    with wasm.open("ab") as out:
+        out.write(b"\0\x0b\x09squid:abi\x08")
+        out.write(bytes([0, len(manifest)]) + manifest)
+
+
+def recorded_events(path):
+    data = path.read_bytes()
+    assert data[:8] == b"PENREC\0\0"
+    pos = 28 + 4 * struct.unpack_from("<I", data, 16)[0]
+    while pos < len(data):
+        size, = struct.unpack_from("<I", data, pos)
+        pos += 4
+        lanes = struct.unpack_from(f"<{size}f", data, pos)
+        assert size == 5 + 5 * lanes[3]
+        yield [lanes[i:i+5] for i in range(5, size, 5)]
+        pos += 4 * size + 8
+
+
+def simulate(pen, game, requests, script="wait=2"):
+    make_guest(game, requests)
+    rec = game / "test.penrec"
+    env = dict(os.environ, PEN_LOCALE="sv-SE", LC_ALL="en_US.UTF-8", PEN_KERNELS="1")
+    run = subprocess.run([pen, "run", game, "--script", script, "--record-input", rec],
+                         env=env, text=True, capture_output=True)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    return run, list(recorded_events(rec))
+
+
+def check_services(pen, tmp):
+    game = Path(tmp) / "services"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["bell.wav"]}')
+    (game / "assets/captions.json").write_text('{"bell.wav":"Bell"}')
+    (game / "text.json").write_text('{"key":"Continue"}')
+    (game / "locales").mkdir()
+    (game / "locales/sv.json").write_text('{"key":"Fortsätt"}')
+    zeros = [0] * 4
+    epoch = [1, 0, 0, 0]
+    binding = [17, 0, 0, 0]
+    geometry = list(struct.unpack("<4H", struct.pack("<Q", fnv(struct.pack("<2f", 4, 5)))))
+    upload = epoch + geometry + binding + [2, 0]
+    requests = [
+        (1, 3, 1, zeros, []), (2, 12, 0, zeros, list(map(ord, "key"))),
+        (3, 11, 0, [2, 9, 0, 0], []), (4, 13, 0, zeros, []),
+        (5, 10, 0, [3, 0, 1, 0], [65, 0, 0x110101, 1]),
+        (6, 6, 0, zeros, []), (7, 0, 0, zeros, []),
+        (8, 15, 0, [0, 1, 2, 0], upload),
+        (9, 15, 1, [0, 1, 0, 0], epoch + [4]),
+        (10, 15, 1, [0, 1, 1, 0], epoch + [5]),
+        (11, 15, 2, [0, 1, 2, 0], upload),
+        (12, 15, 3, [0, 0, 1, 0], binding + geometry + [33]),
+        (13, 15, 3, [0, 0, 1, 0], zeros + geometry + [33]),
+    ]
+    run, frames = simulate(pen, game, requests, "wait=1 down=ArrowRight")
+    assert "rejected=0" in run.stdout and len(frames) == 2, (run.stdout, run.stderr)
+    assert all(ev[0] != 13 for ev in frames[0]), frames[0]  # CAP is live-only
+    events = frames[1]
+    assert (19, 3, 1, 0, 0) in events, events
+    answers = {}
+    for kind, a, b, c, d in events:
+        if kind == 13:
+            rid = b or c
+            answers[rid] = (a, c if b else 0, d, [])
+        if kind == 14:
+            assert a == 0 or a == rid
+            answers[rid][3].extend((b, c, d))
+    def reply(i):
+        status, value, length, values = answers[i]
+        return status, value, values[:int(length)]
+    assert reply(1) == (0, 0, list(map(ord, "en-US"))), answers
+    assert reply(2) == (0, 0, list(map(ord, "Fortsätt")))
+    assert reply(3) == (0, 2, [])
+    assert reply(4) == (0, 3, list(map(ord, "Bell")))
+    assert reply(5) == (0, 1, [])
+    assert reply(6) == (3, 0, []) and reply(7) == (1, 0, [])
+    for i in range(8, 12):
+        assert reply(i) == (0, 0, [1, 0, 0]), answers
+    assert reply(12) == (0, 0, [3, 0, 0, *binding, *geometry, 1, 0, 42]), answers
+    assert reply(13) == (2, 0, [2, 8, 0])
+    print("[PASS] live service answers, action mapping, isolated kernel context and batch")
+
+    run, frames = simulate(pen, game, [requests[0], (2, 16, 0, zeros, [])])
+    assert "rejected=2" in run.stdout and not frames[1], (run.stdout, frames)
+    print("[PASS] invalid service section rejected before dispatch")

@@ -17,6 +17,8 @@ import png;
 import render;
 import gltf;
 import codegen;
+import services;
+import kernels;
 
 const MOMENT_INTERVAL: i64 = 60;
 
@@ -270,6 +272,12 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
 
     var retained = RetainedScene {};
+    var svcs = HostServices {};
+    services_init(svcs, assets_dir);
+    var kh = KernelHost {};
+    var k_vm = WasmVm {};
+    kernel_init(kh, game_mod);
+
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];
     var render_pkt: f32[>..] = [];
@@ -288,6 +296,8 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         }
         events.clear();
         var just_restored = false;
+        var cap_strip: i64 = 0;
+        let dt = if frames_run == 0 { 0.0 } else { 1.0 / 60.0 };
 
         if replay_mode {
             let rf = rec_in.frames[fidx];
@@ -315,6 +325,8 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 var rresp: f32[>..] = [];
                 if session_request(sess, game_mod, game_vm, OP_RESTORE, mstate, rresp) {
                     session_accept(sess);
+                    services_forget(svcs);
+                    kernel_fence(kh);
                     just_restored = true;
                     // Re-simulate recorded frames from mom.frame_idx .. target
                     var rtmp: f32[>..] = [];
@@ -366,28 +378,38 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                         var lresp: f32[>..] = [];
                         if session_request(sess, game_mod, game_vm, OP_RESTORE, lstate, lresp) {
                             session_accept(sess);
+                            services_forget(svcs);
+                            kernel_fence(kh);
                             just_restored = true;
                         }
                     }
                 }
             }
 
-            // Handle shot=NAME on paused/rewound or current frame
-            if fidx == 0 {
-                var prefixed: EventRecord[>..] = [];
-                prefixed.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
-                prefixed.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
-                for ev in events { prefixed.push(ev); }
-                events.clear();
-                for ev in prefixed { events.push(ev); }
-            }
-            let dt = if fidx == 0 { 0.0 } else { 1.0 / 60.0 };
-            let _ = encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt);
-            if has_mod {
-                if !mod_apply_frame(pm, mod_mod, mod_vm, fidx, input_pkt) {
-                    write_stderr("error: mod failed: "); write_stderr(pm.err); write_stderr("\n");
+            if !sc.paused {
+                // Map live actions & deliver queued canonical service answers
+                actions_map_events(svcs, events);
+                services_take_answers(svcs, events);
+
+                if frames_run == 0 {
+                    var prefixed: EventRecord[>..] = [];
+                    prefixed.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+                    prefixed.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
+                    for ev in events { prefixed.push(ev); }
+                    events.clear();
+                    for ev in prefixed { events.push(ev); }
+                }
+                if !encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt) {
+                    write_stderr("error: invalid input or too many events\n");
                     return 1;
                 }
+                if has_mod {
+                    if !mod_apply_frame(pm, mod_mod, mod_vm, frames_run, input_pkt) {
+                        write_stderr("error: mod failed: "); write_stderr(pm.err); write_stderr("\n");
+                        return 1;
+                    }
+                }
+                cap_strip = kernel_splice_live_events(kh, input_pkt);
             }
         }
 
@@ -401,6 +423,11 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             if lay.valid {
                 session_accept(sess);
                 retained_apply(retained, render_pkt, lay);
+                if !replay_mode {
+                    services_answer_frame(svcs, render_pkt, lay, cat);
+                    kernel_submit(kh, game_mod, k_vm, render_pkt, lay);
+                }
+                services_rendered(svcs, render_pkt, lay, cat, dt);
                 last_pkt.clear();
                 for v in render_pkt { last_pkt.push(v); }
                 last_lay = lay;
@@ -411,6 +438,10 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 write_stderr("warning: rejected frame: "); write_stderr(verr); write_stderr("\n");
             }
 
+            // Law #6: strip live-only unrecorded CAP events before timeline/recording!
+            if cap_strip > 0 {
+                strip_trailing_input_events(input_pkt, cap_strip);
+            }
             timeline_push_input(tl, input_pkt);
             if recording_active {
                 rec_append_frame(rec_bytes, input_pkt, just_restored);
@@ -468,7 +499,10 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
 
     if recording_active {
-        let _ = write_file(opts.record_file, rec_bytes);
+        if !write_file(opts.record_file, rec_bytes) {
+            write_stderr("error: could not write input recording\n");
+            return 1;
+        }
     }
 
     session_stop(sess, game_mod, game_vm);
@@ -634,6 +668,17 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
     path_join(opts.packets_dir, "hashes.txt", hpath);
     let _ = write_file(hpath, hashes_txt);
 
+    // Write final snapshot witness matching Rust `pen packets`.
+    var final_snap: f32[>..] = [];
+    if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, final_snap) {
+        session_accept(sess);
+        var snap_bytes: u8[>..] = [];
+        encode_save_file(sess.schema, final_snap, snap_bytes);
+        var sn_path: u8[>..] = [];
+        path_join(opts.packets_dir, "native.snapshot", sn_path);
+        let _ = write_file(sn_path, snap_bytes);
+    }
+
     session_stop(sess, game_mod, game_vm);
     print("wrote ", written, " frame packet pairs to ", opts.packets_dir, " (schema=", sess.schema, ")");
     return 0;
@@ -752,7 +797,16 @@ fn cmd_inspect(path: const u8[:]) -> i64 {
         print("memory: min=", m.mem_min, " pages max=", m.mem_max, " pages tables=", m.tables.len,
               " globals=", m.globals.len);
         print("tests: ", m.tests.len, " traps: ", m.traps.len, " kernels: ", m.kernels.len,
-              " invocation_finish: ", m.has_invocation_finish);
+              " processes: ", m.processes.len, " invocation_finish: ", m.has_invocation_finish);
+        for km in m.kernels {
+            print("  kernel[", km.id as i64, "]: ", mod_str(m, km.name_span),
+                  " flags=", km.flags as i64, " in_stride=", km.in_schema.stride as i64,
+                  " out_stride=", km.out_schema.stride as i64, " has_ctx=", km.has_ctx);
+        }
+        for pr in m.processes {
+            print("  process: ", mod_str(m, pr.name_span), " init=", mod_str(m, pr.init_export_span),
+                  " step=", mod_str(m, pr.step_export_span));
+        }
         for imp in m.imports {
             print("  import: ", mod_str(m, imp.mod_span), "::", mod_str(m, imp.name_span));
         }

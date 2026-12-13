@@ -101,8 +101,90 @@ const MAX_VIDEO_STREAMS: i64 = 16;
 const MAX_EXTENSIONS: i64 = 64;
 const MAX_EXTENSION_TAG: i64 = 65535;
 const MAX_EXTENSION_LANES: i64 = 1048576;
+const MAX_SERVICE_DATA: i64 = 16384;
+const MAX_ACTIONS: i64 = 256;
+const MAX_ACTION_BINDINGS: i64 = 8;
+const ENGINE_PREFERENCES: i64 = 64;
 
+// Service codes
+const SERVICE_STEAM: i64 = 0;
+const SERVICE_CLIPBOARD: i64 = 1;
+const SERVICE_URL: i64 = 2;
+const SERVICE_PLATFORM: i64 = 3;
+const SERVICE_PATHFINDING: i64 = 4;
+const SERVICE_DEVTOOLS: i64 = 5;
+const SERVICE_PHYSICS: i64 = 6;
+const SERVICE_NAVMESH: i64 = 7;
+const SERVICE_SPATIAL: i64 = 8;
+const SERVICE_NOISE: i64 = 9;
+const SERVICE_INPUT: i64 = 10;
+const SERVICE_PREFERENCES: i64 = 11;
+const SERVICE_LOCALE: i64 = 12;
+const SERVICE_CAPTIONS: i64 = 13;
+const SERVICE_REPORTS: i64 = 14;
 const SERVICE_KERNEL: i64 = 15;
+
+// Service statuses
+const SVC_STATUS_OK: i64 = 0;
+const SVC_STATUS_UNAVAILABLE: i64 = 1;
+const SVC_STATUS_FAILED: i64 = 2;
+const SVC_STATUS_UNKNOWN: i64 = 3;
+
+// Platform operations
+const PLATFORM_OP_OS: i64 = 0;
+const PLATFORM_OP_LOCALE: i64 = 1;
+const PLATFORM_OP_DEVICE: i64 = 2;
+
+// Input service operations, devices, sources
+const INPUT_OP_DECLARE: i64 = 0;
+const INPUT_OP_CAPTURE: i64 = 1;
+const INPUT_OP_CANCEL: i64 = 2;
+const INPUT_OP_BIND: i64 = 3;
+const INPUT_OP_UNBIND: i64 = 4;
+const INPUT_OP_RESET: i64 = 5;
+const INPUT_OP_BINDINGS: i64 = 6;
+
+const INPUT_DEVICE_KEYBOARD: i64 = 0;
+const INPUT_DEVICE_GAMEPAD: i64 = 1;
+const INPUT_DEVICE_STEAM: i64 = 2;
+const INPUT_DEVICE_TOUCH: i64 = 3;
+
+const INPUT_SOURCE_KEY: i64 = 0;
+const INPUT_SOURCE_MOUSE: i64 = 1;
+const INPUT_SOURCE_PAD_BUTTON: i64 = 2;
+const INPUT_SOURCE_PAD_AXIS: i64 = 3;
+
+// Preferences operations & engine preferences
+const PREFERENCES_OP_SET: i64 = 0;
+const ENGINE_PREF_COLOR_FILTER: i64 = 0;
+const ENGINE_PREF_FILTER_STRENGTH: i64 = 1;
+const ENGINE_PREF_TEXT_SCALE: i64 = 2;
+const ENGINE_PREF_REDUCED_MOTION: i64 = 3;
+
+const COLOR_FILTER_NONE: i64 = 0;
+const COLOR_FILTER_COUNT: i64 = 5;
+
+// Locale operations & plural categories
+const LOCALE_OP_TEXT: i64 = 0;
+const LOCALE_OP_LANGUAGE: i64 = 1;
+const LOCALE_OP_PLURAL: i64 = 2;
+
+const PLURAL_ZERO: i64 = 0;
+const PLURAL_ONE: i64 = 1;
+const PLURAL_TWO: i64 = 2;
+const PLURAL_FEW: i64 = 3;
+const PLURAL_MANY: i64 = 4;
+const PLURAL_OTHER: i64 = 5;
+
+// Captions operations
+const CAPTIONS_OP_TEXT: i64 = 0;
+const CAPTIONS_OP_ACTIVE: i64 = 1;
+
+// Kernel operations
+const KERNEL_OP_CTX_BEGIN: i64 = 0;
+const KERNEL_OP_CTX_CHUNK: i64 = 1;
+const KERNEL_OP_CTX_COMMIT: i64 = 2;
+const KERNEL_OP_RUN_BATCH: i64 = 3;
 
 // Header lane offsets
 const HDR_MAGIC: i64 = 0;
@@ -479,12 +561,22 @@ struct PacketLayout {
     services_start: i64,
     services_count: i64,
     services_lanes: i64,
+    voices_start: i64,
+    voices_count: i64,
+    emitters_start: i64,
+    emitters_count: i64,
     lights_start: i64,
     lights_count: i64,
     instances_start: i64,
     instances_count: i64,
     instance_removals_start: i64,
     instance_removals_count: i64,
+    bones_start: i64,
+    bones_count: i64,
+    ribbons_start: i64,
+    ribbons_count: i64,
+    pbr_decals_start: i64,
+    pbr_decals_count: i64,
     extras_start: i64,
     extras_end: i64,
     extensions_count: i64,
@@ -516,9 +608,14 @@ fn empty_layout() -> PacketLayout {
         fields_start: 0, fields_count: 0, fields_lanes: 0,
         ui_start: 0, ui_count: 0, ui_lanes: 0,
         services_start: 0, services_count: 0, services_lanes: 0,
+        voices_start: 0, voices_count: 0,
+        emitters_start: 0, emitters_count: 0,
         lights_start: 0, lights_count: 0,
         instances_start: 0, instances_count: 0,
         instance_removals_start: 0, instance_removals_count: 0,
+        bones_start: 0, bones_count: 0,
+        ribbons_start: 0, ribbons_count: 0,
+        pbr_decals_start: 0, pbr_decals_count: 0,
         extras_start: 0, extras_end: 0, extensions_count: 0,
         save_requested: false, load_requested: false,
         scene_save_requested: false, scene_load_requested: false,
@@ -635,6 +732,10 @@ fn validate_render_packet(
         return lay;
     }
 
+    if !valid_service_section(packet, services_start, buses_start, services_count) {
+        err_out.append("game returned an invalid service section");
+        return lay;
+    }
     var extras_lanes: i64 = 0;
     for i in draws_count {
         let base = draws_start + i * DRAW_FLOATS;
@@ -796,12 +897,22 @@ fn validate_render_packet(
     lay.services_start = services_start;
     lay.services_count = services_count;
     lay.services_lanes = services_lanes;
+    lay.voices_start = voices_start;
+    lay.voices_count = voices_count;
+    lay.emitters_start = emitters_start;
+    lay.emitters_count = emitters_count;
     lay.lights_start = lights_start;
     lay.lights_count = lights_count;
     lay.instances_start = instances_start;
     lay.instances_count = instances_count;
     lay.instance_removals_start = inst_rem_start;
     lay.instance_removals_count = inst_rem_count;
+    lay.bones_start = bone_start;
+    lay.bones_count = bone_count;
+    lay.ribbons_start = ribbon_start;
+    lay.ribbons_count = ribbon_count;
+    lay.pbr_decals_start = pbr_decal_start;
+    lay.pbr_decals_count = pbr_decal_count;
     lay.extras_start = extras_start;
     lay.extras_end = extras_end;
     lay.extensions_count = ext_count;
@@ -904,4 +1015,175 @@ fn hash_canonical_render_packet(packet: const f32[:]) -> u64 {
         h = fnv1a_lane(h, lane);
     }
     return h;
+}
+
+// =========================================================================
+// Service request extraction, answer encoding & UTF-8 <-> codepoints
+// =========================================================================
+
+struct ServiceReqEntry {
+    request_id: u32,
+    service: i64,
+    operation: i64,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    vals_start: i64,
+    vals_len: i64,
+}
+
+// A request only stores offsets into the host's copied render packet.
+// Validate the entire section before any request can have side effects.
+fn valid_service_section(packet: const f32[:], start: i64, end: i64, count: i64) -> bool {
+    var cur = start;
+    for _ in count {
+        if cur + SERVICE_REQUEST_FLOATS > end { return false; }
+        let _, id_ok = check_count(packet, cur, 16777215);
+        let _, svc_ok = check_count(packet, cur + 1, SERVICE_KERNEL);
+        let _, op_ok = check_count(packet, cur + 2, 255);
+        let n, len_ok = check_count(packet, cur + 7, MAX_SERVICE_DATA);
+        if !id_ok || !svc_ok || !op_ok || !len_ok { return false; }
+        cur += SERVICE_REQUEST_FLOATS + n;
+    }
+    return cur == end;
+}
+
+fn service_request(packet: const f32[:], cur: i64) -> ServiceReqEntry {
+    return ServiceReqEntry {
+        request_id: packet[cur] as! u32,
+        service: packet[cur + 1] as i64,
+        operation: packet[cur + 2] as i64,
+        a: packet[cur + 3], b: packet[cur + 4],
+        c: packet[cur + 5], d: packet[cur + 6],
+        vals_start: cur + SERVICE_REQUEST_FLOATS,
+        vals_len: packet[cur + 7] as i64,
+    };
+}
+
+fn utf8_to_codepoints(s: const u8[:], out: f32[>..]&) {
+    var i: i64 = 0;
+    while i < s.len {
+        let b0 = s[i] as u32;
+        var cp: u32 = 0xFFFD;
+        if b0 < 0x80 {
+            cp = b0;
+            i += 1;
+        } else if (b0 & 0xE0) == 0xC0 && i + 1 < s.len {
+            let b1 = s[i + 1] as u32;
+            cp = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
+            i += 2;
+        } else if (b0 & 0xF0) == 0xE0 && i + 2 < s.len {
+            let b1 = s[i + 1] as u32;
+            let b2 = s[i + 2] as u32;
+            cp = ((b0 & 0x0F) << 12) | ((b1 & 0x3F) << 6) | (b2 & 0x3F);
+            i += 3;
+        } else if (b0 & 0xF8) == 0xF0 && i + 3 < s.len {
+            let b1 = s[i + 1] as u32;
+            let b2 = s[i + 2] as u32;
+            let b3 = s[i + 3] as u32;
+            cp = ((b0 & 0x07) << 18) | ((b1 & 0x3F) << 12) | ((b2 & 0x3F) << 6) | (b3 & 0x3F);
+            i += 4;
+        } else {
+            i += 1;
+        }
+        out.push(cp as f32);
+    }
+}
+
+fn push_utf8_cp(out: u8[>..]&, cp: u32) {
+    if cp < 0x80 {
+        out.push(cp as! u8);
+    } else if cp < 0x800 {
+        out.push((0xC0 | (cp >> 6)) as! u8);
+        out.push((0x80 | (cp & 0x3F)) as! u8);
+    } else if cp < 0x10000 {
+        out.push((0xE0 | (cp >> 12)) as! u8);
+        out.push((0x80 | ((cp >> 6) & 0x3F)) as! u8);
+        out.push((0x80 | (cp & 0x3F)) as! u8);
+    } else if cp <= 0x10FFFF {
+        out.push((0xF0 | (cp >> 18)) as! u8);
+        out.push((0x80 | ((cp >> 12) & 0x3F)) as! u8);
+        out.push((0x80 | ((cp >> 6) & 0x3F)) as! u8);
+        out.push((0x80 | (cp & 0x3F)) as! u8);
+    } else {
+        out.push(0xEF); out.push(0xBF); out.push(0xBD);
+    }
+}
+
+fn codepoints_to_utf8(vals: const f32[:], out: u8[>..]&) {
+    for v in vals {
+        let w, ok = whole_nonneg(v);
+        if ok && w <= 0x10FFFF && !(w >= 0xD800 && w <= 0xDFFF) {
+            push_utf8_cp(out, w as! u32);
+        } else {
+            push_utf8_cp(out, 0xFFFD);
+        }
+    }
+}
+
+// Appends ServiceAnswer + ServiceData events (3 lanes each, matching pen_runtime::services::Answer::push_events).
+fn push_service_answer_events(
+    req_id: u32,
+    status: i64,
+    value: f32,
+    vals: const f32[:],
+    out: EventRecord[>..]&,
+) {
+    var n = vals.len;
+    if n > MAX_SERVICE_DATA { n = MAX_SERVICE_DATA; }
+    let fv = if is_finite_f32(value) { value } else { 0.0 };
+    out.push(ev_make(EV_SERVICE_ANSWER, status as f32, req_id as f32, fv, n as f32));
+    var i: i64 = 0;
+    while i < n {
+        let v0 = if is_finite_f32(vals[i]) { vals[i] } else { 0.0 };
+        let v1 = if i + 1 < n && is_finite_f32(vals[i + 1]) { vals[i + 1] } else { 0.0 };
+        let v2 = if i + 2 < n && is_finite_f32(vals[i + 2]) { vals[i + 2] } else { 0.0 };
+        out.push(ev_make(EV_SERVICE_DATA, req_id as f32, v0, v1, v2));
+        i += 3;
+    }
+}
+
+// Splices extra events right after the existing events block of an encoded input packet.
+fn splice_input_events(input: f32[>..]&, extra: const EventRecord[:]) {
+    if extra.len == 0 || input.len < FRAME_HEADER_FLOATS { return; }
+    let base_count, ok = whole_nonneg(input[3]);
+    if !ok { return; }
+    let ev_end = FRAME_HEADER_FLOATS + base_count * EVENT_FLOATS;
+    if ev_end > input.len { return; }
+    var tail: f32[>..] = [];
+    for i in ev_end..input.len {
+        tail.push(input[i]);
+    }
+    input.resize(ev_end, 0.0);
+    for ev in extra {
+        input.push(ev.a);
+        input.push(ev.b);
+        input.push(ev.c);
+        input.push(ev.d);
+        input.push(ev.e);
+    }
+    for v in tail {
+        input.push(v);
+    }
+    input[3] = (base_count + extra.len) as f32;
+}
+
+// Strips `strip` trailing events from an encoded input packet (Law #6: live-only CAP).
+fn strip_trailing_input_events(input: f32[>..]&, strip: i64) {
+    if strip <= 0 || input.len < FRAME_HEADER_FLOATS { return; }
+    let count, ok = whole_nonneg(input[3]);
+    if !ok || count < strip { return; }
+    let ev_end = FRAME_HEADER_FLOATS + count * EVENT_FLOATS;
+    let keep_end = ev_end - strip * EVENT_FLOATS;
+    if ev_end > input.len { return; }
+    var tail: f32[>..] = [];
+    for i in ev_end..input.len {
+        tail.push(input[i]);
+    }
+    input.resize(keep_end, 0.0);
+    for v in tail {
+        input.push(v);
+    }
+    input[3] = (count - strip) as f32;
 }

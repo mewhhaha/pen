@@ -3,6 +3,8 @@ import os;
 import binary;
 import math_ext;
 import protocol;
+import text_util;
+import packets;
 import wasm_dec;
 import wasm_vm;
 
@@ -216,7 +218,7 @@ fn kh_push_batch_ok(
     kh.ready_vals.push(k_pack_u32_hi(item_count));
     for v in outputs { kh.ready_vals.push(v); }
     kh.ready.push(KernelReplyMeta {
-        request_id: req_id, status: SVC_STATUS_OK, kernel_id: kid,
+        request_id: req_id, status: SERVICE_STATUS_OK, kernel_id: kid,
         is_batch_ok: true, vals_start: vs, vals_len: kh.ready_vals.len - vs,
     });
 }
@@ -525,12 +527,12 @@ fn kh_exec_batch(
     items: const u32[:],
 ) {
     if kh.alloc_func < 0 {
-        kh_push_batch_err(kh, req_id, SVC_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
         return;
     }
     if !kh.worker_ready {
         if !vm_instantiate(kwm, m) {
-            kh_push_batch_err(kh, req_id, SVC_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
+            kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
             return;
         }
         kh.installed_kid = -1;
@@ -556,7 +558,7 @@ fn kh_exec_batch(
             }
             let ctx_fn = mod_find_export(m, mod_str(m, km.ctx_export_span), 0);
             if ctx_fn < 0 {
-                kh_push_batch_err(kh, req_id, SVC_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
+                kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
                 return;
             }
             if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
@@ -566,7 +568,7 @@ fn kh_exec_batch(
                 let ptr_u, okw = kh_write_u32_packet(kwm, m, kh.alloc_func, ctx_words);
                 if !okw {
                     kh.worker_ready = false;
-                    kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+                    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
                     return;
                 }
                 c_arg = ptr_u;
@@ -577,7 +579,7 @@ fn kh_exec_batch(
             let cst = vm_call_nested(kwm, m, ctx_fn, cargs, er);
             if cst != VM_DONE {
                 kh.worker_ready = false;
-                kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+                kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
                 return;
             }
             if kh.finish_func >= 0 { let _ = vm_call_nested(kwm, m, kh.finish_func, ea, er); }
@@ -595,14 +597,14 @@ fn kh_exec_batch(
 
     let kfn = mod_find_export(m, mod_str(m, km.name_span), 0);
     if kfn < 0 {
-        kh_push_batch_err(kh, req_id, SVC_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
         return;
     }
     if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
     let in_ptr, okp = kh_write_u32_packet(kwm, m, kh.alloc_func, items);
     if !okp {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
         return;
     }
     let kargs: u64[1] = [in_ptr];
@@ -610,13 +612,13 @@ fn kh_exec_batch(
     let kst = vm_call_nested(kwm, m, kfn, kargs, kres);
     if kst != VM_DONE || kres.len < 1 {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
         return;
     }
     var raw_out: u32[>..] = [];
     if !kh_read_u32_packet(kwm, kres[0], raw_out) {
         kh.worker_ready = false;
-        kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
         return;
     }
     if kh.finish_func >= 0 { let _ = vm_call_nested(kwm, m, kh.finish_func, ea, er); }
@@ -625,7 +627,7 @@ fn kh_exec_batch(
     var encoded: f32[>..] = [];
     let ec = kh_encode_outputs(m, km.out_schema, item_count as i64, raw_out, encoded);
     if ec != KERR_NONE {
-        kh_push_batch_err(kh, req_id, SVC_STATUS_FAILED, ec, km.id);
+        kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, ec, km.id);
         return;
     }
     kh_push_batch_ok(kh, req_id, km.id, bh, gh, item_count, encoded);
@@ -650,14 +652,14 @@ fn kernel_submit(
             let useq, ok1 = k_unpack_u32(r.b, r.d);
             let tchunks_i, ok2 = whole_nonneg(r.c);
             if !ok0 || !ok1 || !ok2 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             let kid = kid_i as! u32;
             let tchunks = tchunks_i as! u32;
             let is_patch = rv.len != 14;
             if is_patch && (tchunks != 0 || rv.len < 20 || rv.len > MAX_SERVICE_DATA || (rv.len & 1) != 0) {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             let rep, e0 = k_unpack_u64(rv, 0);
@@ -665,24 +667,24 @@ fn kernel_submit(
             let bh, e2 = k_unpack_u64(rv, 8);
             let tw_u32, e3 = k_unpack_u32(rv[12], rv[13]);
             if !e0 || !e1 || !e2 || !e3 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             if rep != kh.host_epoch {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_STALE_EPOCH);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_STALE_EPOCH);
                 continue;
             }
             if kid_i >= m.kernels.len {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
                 continue;
             }
             let km = m.kernels[kid_i];
             if !km.has_ctx {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             if km.binding_hash != bh {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_BINDING_MISMATCH);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_BINDING_MISMATCH);
                 continue;
             }
             var last_s: u32 = 0;
@@ -691,7 +693,7 @@ fn kernel_submit(
                 if kh.last_seq_kid[si] == kid { last_s = kh.last_seq_val[si]; seq_idx = si; break; }
             }
             if useq == 0 || useq <= last_s {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_UPLOAD_SEQUENCE);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UPLOAD_SEQUENCE);
                 continue;
             }
             let tw = tw_u32 as i64;
@@ -702,11 +704,11 @@ fn kernel_submit(
                 if up.kernel_id != kid { agg += up.total_words * 4; }
             }
             if tbytes > max_ctx || agg + tbytes > MAX_AGGREGATE_UPLOAD_BYTES {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_UPLOAD_TOO_LARGE);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UPLOAD_TOO_LARGE);
                 continue;
             }
             if (!is_patch && tw > 0 && tchunks == 0) || (is_patch && km.ctx_schema.kind != WIRE_VAR_F32) {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             var patch: u32[>..] = [];
@@ -714,7 +716,7 @@ fn kernel_submit(
             if is_patch {
                 let base_gh, bgo = k_unpack_u64(rv, 14);
                 if !bgo {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                     continue;
                 }
                 var base_idx: i64 = -1;
@@ -725,12 +727,12 @@ fn kernel_submit(
                     }
                 }
                 if base_idx < 0 {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_CTX_MISSING);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_CTX_MISSING);
                     continue;
                 }
                 let be = kh.lru[base_idx];
                 if be.words_len != tw {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                     continue;
                 }
                 for k in tw { patch.push(kh.lru_words[be.words_start + k]); }
@@ -744,7 +746,7 @@ fn kernel_submit(
                     pi += 2;
                 }
                 if !pok {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                     continue;
                 }
                 wlen = tw;
@@ -765,26 +767,26 @@ fn kernel_submit(
                 total_words: tw, next_chunk: 0, words_start: wstart, words_len: wlen,
             };
             kh.uploads.push(nup);
-            kh_push_ctl(kh, r.request_id, SVC_STATUS_OK, KERR_NONE);
+            kh_push_ctl(kh, r.request_id, SERVICE_STATUS_OK, KERR_NONE);
         } else if r.operation == KERNEL_OP_CTX_CHUNK {
             let kid_i, ok0 = whole_nonneg(r.a);
             let useq, ok1 = k_unpack_u32(r.b, r.d);
             let cidx_i, ok2 = whole_nonneg(r.c);
             if !ok0 || !ok1 || !ok2 || rv.len < 4 || rv.len > MAX_SERVICE_DATA {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             let rep, e0 = k_unpack_u64(rv, 0);
             if !e0 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             if rep != kh.host_epoch {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_STALE_EPOCH);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_STALE_EPOCH);
                 continue;
             }
             if kid_i >= m.kernels.len || !m.kernels[kid_i].has_ctx {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
                 continue;
             }
             let kid = kid_i as! u32;
@@ -793,33 +795,33 @@ fn kernel_submit(
                 if kh.uploads[k].kernel_id == kid { ui = k; break; }
             }
             if ui < 0 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             let up = kh.uploads[ui];
             let plen = rv.len - 4;
             if up.host_epoch != rep || up.upload_seq != useq || up.next_chunk != (cidx_i as! u32) ||
                (cidx_i as! u32) >= up.total_chunks || up.words_len + plen > up.total_words {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             var tmp: u32[>..] = [];
             let ec = kh_decode_ctx_chunk(m, m.kernels[kid_i].ctx_schema, up.words_len, rv[4..rv.len], tmp);
             if ec != KERR_NONE {
                 kh_remove_upload(kh, ui);
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, ec);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, ec);
                 continue;
             }
             for k in tmp.len { kh.upload_words[up.words_start + up.words_len + k] = tmp[k]; }
             kh.uploads[ui].words_len += tmp.len;
             kh.uploads[ui].next_chunk += 1;
-            kh_push_ctl(kh, r.request_id, SVC_STATUS_OK, KERR_NONE);
+            kh_push_ctl(kh, r.request_id, SERVICE_STATUS_OK, KERR_NONE);
         } else if r.operation == KERNEL_OP_CTX_COMMIT {
             let kid_i, ok0 = whole_nonneg(r.a);
             let useq, ok1 = k_unpack_u32(r.b, r.d);
             let tchunks_i, ok2 = whole_nonneg(r.c);
             if !ok0 || !ok1 || !ok2 || rv.len != 14 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             let rep, e0 = k_unpack_u64(rv, 0);
@@ -827,20 +829,20 @@ fn kernel_submit(
             let bh, e2 = k_unpack_u64(rv, 8);
             let ew_u32, e3 = k_unpack_u32(rv[12], rv[13]);
             if !e0 || !e1 || !e2 || !e3 {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                 continue;
             }
             if rep != kh.host_epoch {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_STALE_EPOCH);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_STALE_EPOCH);
                 continue;
             }
             if kid_i >= m.kernels.len {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UNKNOWN_KERNEL);
                 continue;
             }
             let km = m.kernels[kid_i];
             if km.binding_hash != bh {
-                kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_BINDING_MISMATCH);
+                kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_BINDING_MISMATCH);
                 continue;
             }
             let kid = kid_i as! u32;
@@ -856,19 +858,19 @@ fn kernel_submit(
                 if up.total_chunks != (tchunks_i as! u32) || up.next_chunk != (tchunks_i as! u32) ||
                    up.total_words != ew || up.words_len != ew || up.geom_hash != gh || up.binding_hash != bh {
                     kh_remove_upload(kh, ui);
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST);
                     continue;
                 }
                 var cwords: u32[>..] = [];
                 for k in up.words_len { cwords.push(kh.upload_words[up.words_start + k]); }
                 kh_remove_upload(kh, ui);
                 if k_fnv1a64_words(cwords) != gh {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_HASH_MISMATCH);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_HASH_MISMATCH);
                     continue;
                 }
                 let iec = kh_insert_lru(kh, kid, bh, gh, cwords, rep, useq, ew);
-                if iec == KERR_NONE { kh_push_ctl(kh, r.request_id, SVC_STATUS_OK, KERR_NONE); }
-                else { kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, iec); }
+                if iec == KERR_NONE { kh_push_ctl(kh, r.request_id, SERVICE_STATUS_OK, KERR_NONE); }
+                else { kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, iec); }
             } else {
                 var hit: i64 = -1;
                 for li in kh.lru.len {
@@ -881,42 +883,42 @@ fn kernel_submit(
                 if hit >= 0 {
                     kh.lru_clock += 1;
                     kh.lru[hit].last_used_tick = kh.lru_clock;
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_OK, KERR_NONE);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_OK, KERR_NONE);
                 } else {
-                    kh_push_ctl(kh, r.request_id, SVC_STATUS_FAILED, KERR_CTX_EVICTED);
+                    kh_push_ctl(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_CTX_EVICTED);
                 }
             }
         } else if r.operation == KERNEL_OP_RUN_BATCH {
             let kid_i, ok0 = whole_nonneg(r.a);
             let cnt_i, ok1 = whole_nonneg(r.c);
             if !ok0 || !ok1 {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST, 0);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST, 0);
                 continue;
             }
             let kid = kid_i as! u32;
             if rv.len < 8 {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST, kid);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST, kid);
                 continue;
             }
             let bh, e0 = k_unpack_u64(rv, 0);
             let gh, e1 = k_unpack_u64(rv, 4);
             if !e0 || !e1 {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_INVALID_REQUEST, kid);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_INVALID_REQUEST, kid);
                 continue;
             }
             if kid_i >= m.kernels.len {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_UNKNOWN_KERNEL, kid);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_UNKNOWN_KERNEL, kid);
                 continue;
             }
             let km = m.kernels[kid_i];
             if km.binding_hash != bh {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_BINDING_MISMATCH, kid);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_BINDING_MISMATCH, kid);
                 continue;
             }
             var items: u32[>..] = [];
             let iec = kh_decode_items(m, km.in_schema, cnt_i, rv[8..rv.len], items);
             if iec != KERR_NONE {
-                kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, iec, kid);
+                kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, iec, kid);
                 continue;
             }
             var lru_idx: i64 = -1;
@@ -928,7 +930,7 @@ fn kernel_submit(
                     }
                 }
                 if lru_idx < 0 {
-                    kh_push_batch_err(kh, r.request_id, SVC_STATUS_FAILED, KERR_CTX_MISSING, kid);
+                    kh_push_batch_err(kh, r.request_id, SERVICE_STATUS_FAILED, KERR_CTX_MISSING, kid);
                     continue;
                 }
                 kh.lru_clock += 1;
@@ -936,7 +938,7 @@ fn kernel_submit(
             }
             kh_exec_batch(kh, m, kwm, r.request_id, km, bh, gh, cnt_i as! u32, lru_idx, items);
         } else {
-            kh_push_ctl(kh, r.request_id, SVC_STATUS_UNKNOWN, KERR_UNKNOWN_OP);
+            kh_push_ctl(kh, r.request_id, SERVICE_STATUS_UNKNOWN, KERR_UNKNOWN_OP);
         }
     }
 }
@@ -978,7 +980,7 @@ fn kernel_splice_live_events(kh: KernelHost&, input: f32[>..]&) -> i64 {
             kh_encode_reply_events(kh, rep, extra);
             used += needed;
         } else if rep.is_batch_ok && used + 2 <= budget {
-            extra.push(ev_make(EV_SERVICE_ANSWER, SVC_STATUS_FAILED as f32, 0.0, rep.request_id as f32, 3.0));
+            extra.push(ev_make(EV_SERVICE_ANSWER, SERVICE_STATUS_FAILED as f32, 0.0, rep.request_id as f32, 3.0));
             extra.push(ev_make(EV_SERVICE_DATA, 0.0, KERNEL_REPLY_BATCH_ERR, KERR_EVENT_BUDGET as f32, rep.kernel_id as f32));
             used += 2;
         }
@@ -991,7 +993,7 @@ fn kernel_splice_live_events(kh: KernelHost&, input: f32[>..]&) -> i64 {
         let e1 = ((ep >> 16) & 0xffff) as f32;
         let e2 = ((ep >> 32) & 0xffff) as f32;
         let e3 = ((ep >> 48) & 0xffff) as f32;
-        extra.push(ev_make(EV_SERVICE_ANSWER, SVC_STATUS_OK as f32, 0.0, 0.0, 6.0));
+        extra.push(ev_make(EV_SERVICE_ANSWER, SERVICE_STATUS_OK as f32, 0.0, 0.0, 6.0));
         extra.push(ev_make(EV_SERVICE_DATA, 0.0, MAX_SERVICE_DATA as f32, kh.worker_count as f32, e0));
         extra.push(ev_make(EV_SERVICE_DATA, 0.0, e1, e2, e3));
         kh.pending_cap = false;

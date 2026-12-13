@@ -4,6 +4,8 @@ import std;
 import os;
 import binary;
 import protocol;
+import text_util;
+import packets;
 import wasm_dec;
 import wasm_vm;
 

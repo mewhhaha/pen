@@ -364,3 +364,7 @@ matched 20 example packet pairs and the final snapshot. Gdev Wasm
 matched its own final replay hash after five frames. The sibling Gdev
 checkout at `ffc5c6d` has local changes. This branch's Rust generator
 reports stale `pen/{protocol,lanes,extensions}.sq` there.
+Use `just sync-protocol goose` to regenerate the Goose packet constants.
+The Linux x64 releases used for the generator and tests were goosew
+`ff1c2c8854fac062aad1005911e7b74198b1ce471d68cd40823cda22379fad75`
+and wtime-aot `b00a28aa1509c295afb674f14370bfed26fb0152d2626dbf28bd494312a20d8d`.

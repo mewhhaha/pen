@@ -4,6 +4,7 @@
 import std;
 import binary;
 import protocol;
+import text_util;
 
 const VT_I32: u8 = 0x7f;
 const VT_I64: u8 = 0x7e;

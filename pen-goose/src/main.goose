@@ -2,6 +2,7 @@
 import std;
 import os;
 import protocol;
+import text_util;
 import guest;
 import assets;
 import gltf;

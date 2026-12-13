@@ -6,6 +6,7 @@ import json;
 import base64;
 import binary;
 import protocol;
+import text_util;
 import assets;
 
 fn gltf_r_u16(b: const u8[:], off: i64) -> u32 {

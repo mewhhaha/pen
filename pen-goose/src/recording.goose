@@ -3,6 +3,8 @@
 import std;
 import binary;
 import protocol;
+import text_util;
+import packets;
 import math_ext;
 
 fn rec_put_u32(out: u8[>..]&, v: u32) {

@@ -2,7 +2,7 @@
 import std;
 import os;
 import json;
-import protocol;
+import text_util;
 
 fn append_upper_snake(out: u8[>..]&, s: const u8[:]) {
     for c, i in s {
@@ -21,153 +21,195 @@ fn append_upper_snake(out: u8[>..]&, s: const u8[:]) {
     }
 }
 
+fn emit_number(out: u8[>..]&, prefix: const u8[:], name: const u8[:], suffix: const u8[:], value: i64) {
+    out.append("const ");
+    out.append(prefix);
+    append_upper_snake(out, name);
+    out.append(suffix);
+    format(out, ": i64 = ", value, ";\n");
+}
+
+fn array_len(n: json::Node?) -> i64 {
+    if !n || !json_is_arr(n) { return -1; }
+    var child = n.first;
+    var count: i64 = 0;
+    while child {
+        count += 1;
+        child .= child.next;
+    }
+    return count;
+}
+
+// Mirror pen-codegen's layout_fields. A variable record stores its head
+// inline, followed by either a repeat count or values sized by the head.
+fn field_width(field: const json::Node&) -> i64 {
+    let kind, ok = json::as_string(json::member(field, "kind"));
+    if !ok { return -1; }
+    if str_eq(kind, "matrix") { return 16; }
+    if str_eq(kind, "vector") {
+        return array_len(json::member(json::member(field, "type"), "components"));
+    }
+    if str_eq(kind, "lanes") || str_eq(kind, "optional") {
+        let n, valid = json::as_i64(json::member(field, "count"));
+        if !valid || n < 1 || n > 16777215 { return -1; }
+        return if str_eq(kind, "optional") { n + 1 } else { n };
+    }
+    let scalars: const u8[:][10] = ["choice","magic","schema","size","flag","f32","count","reference","tail","children"];
+    for scalar in scalars { if str_eq(kind, scalar) { return 1; } }
+    return -1;
+}
+
+fn emit_layout(out: u8[>..]&, prefix: const u8[:], fields: json::Node?) -> i64 {
+    if !fields || !json_is_obj(fields) { return -1; }
+    var field = fields.first;
+    var offset: i64 = 0;
+    while field {
+        let width = field_width(field);
+        if width < 1 { return -1; }
+        emit_number(out, prefix, field.key, "", offset);
+        offset += width;
+        field .= field.next;
+    }
+    return offset;
+}
+
+fn emit_record(out: u8[>..]&, rec: json::Node?) -> bool {
+    if !rec { return false; }
+    let name, ok = json::as_string(json::member(rec, "constant"));
+    if !ok { return false; }
+    var prefix: u8[>..] = [];
+    format(prefix, "LANE_", name, "_");
+    var width: i64 = 0;
+    let rest = json::member(rec, "rest");
+    if rest {
+        width = emit_layout(out, prefix, json::member(rec, "head"));
+        if width < 0 { return false; }
+        let kind, _ = json::as_string(json::member(rest, "kind"));
+        if str_eq(kind, "repeat") {
+            width += 1;
+        } else if !str_eq(kind, "values") { return false; }
+    } else {
+        width = emit_layout(out, prefix, json::member(rec, "fields"));
+    }
+    if width <= 0 { return false; }
+    emit_number(out, "", name, "_FLOATS", width);
+    return true;
+}
+
+fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
+    let limits = json::member(root, "limits");
+    let enums = json::member(root, "enumerations");
+    let inp = json::member(root, "input");
+    let events = json::member(inp, "events");
+    let keys = json::member(inp, "keys");
+    let render = json::member(root, "render");
+    let sections = json::member(render, "sections");
+    let header = json::member(render, "header");
+    if !limits || !enums || !events || !keys || !sections || !header ||
+       array_len(limits) < 1 || array_len(enums) < 1 || array_len(events) < 1 ||
+       array_len(sections) < 1 || !json_is_obj(keys) { return false; }
+
+    out.append("// Generated from protocol/schema.json by just sync-protocol goose.\n");
+    out.append("// Do not hand-edit this file.\n\n");
+    var lim = limits.first;
+    while lim {
+        let name, ok = json::as_string(json::member(lim, "limit"));
+        let value, valid = json::as_i64(json::member(lim, "value"));
+        if !ok || !valid { return false; }
+        emit_number(out, "", name, "", value);
+        lim .= lim.next;
+    }
+    var en = enums.first;
+    while en {
+        let name, ok = json::as_string(json::member(en, "constant"));
+        let vals = json::member(en, "values");
+        if !ok || !vals || array_len(vals) < 1 { return false; }
+        var prefix: u8[>..] = [];
+        format(prefix, name, "_");
+        out.push('\n');
+        var item = vals.first;
+        var index: i64 = 0;
+        while item {
+            let code, valid = json::as_string(item);
+            if !valid { return false; }
+            emit_number(out, prefix, code, "", index);
+            index += 1;
+            item .= item.next;
+        }
+        emit_number(out, "", name, "_COUNT", index);
+        en .= en.next;
+    }
+    out.append("\n// Input\n");
+    let lanes = array_len(json::member(inp, "lanes"));
+    if lanes < 1 { return false; }
+    emit_number(out, "", "EVENT_FLOATS", "", lanes + 1);
+    var ev = events.first;
+    while ev {
+        let name, ok = json::as_string(json::member(ev, "name"));
+        let tag, valid = json::as_i64(json::member(ev, "tag"));
+        if !ok || !valid { return false; }
+        emit_number(out, "EV_", name, "", tag);
+        ev .= ev.next;
+    }
+    var key = keys.first;
+    while key {
+        let value, ok = json::as_i64(key);
+        if !ok { return false; }
+        emit_number(out, "KEY_", key.key, "", value);
+        key .= key.next;
+    }
+
+    out.append("\n// Render header\n");
+    let magic, ok0 = json::as_i64(json::member(json::member(header, "magic"), "value"));
+    let marker, ok1 = json::as_i64(json::member(json::member(render, "extensions"), "marker"));
+    if !ok0 || !ok1 { return false; }
+    format(out, "const PACKET_MAGIC: f32 = ", magic, ".0;\n");
+    format(out, "const EXTENSIONS_MARKER: f32 = ", marker, ".0;\n");
+    let width = emit_layout(out, "HDR_", header);
+    if width < 1 { return false; }
+    emit_number(out, "", "PACKET_HEADER_FLOATS", "", width);
+
+    var section = sections.first;
+    while section {
+        let kind, ok = json::as_string(json::member(section, "kind"));
+        if !ok { return false; }
+        out.push('\n');
+        if str_eq(kind, "records") || str_eq(kind, "variable") {
+            // An owned section (inset_draws) shares its record with draws.
+            let rec = json::member(section, "record");
+            if !json::member(section, "owner") && !emit_record(out, rec) { return false; }
+            let repeated = json::member(json::member(rec, "rest"), "record");
+            if repeated && !emit_record(out, repeated) { return false; }
+            if str_eq(kind, "variable") {
+                let name, named = json::as_string(json::member(section, "name"));
+                let bound, valid = json::as_i64(json::member(section, "maxLanes"));
+                if !named || !valid { return false; }
+                emit_number(out, "MAX_", name, "_LANES", bound);
+            }
+        } else if str_eq(kind, "lanes") {
+            let name, named = json::as_string(json::member(section, "constant"));
+            if named {
+                let bound, valid = json::as_i64(json::member(section, "max"));
+                if !valid { return false; }
+                emit_number(out, "", name, "_FLOATS", bound);
+            }
+        } else if !str_eq(kind, "trailing") { return false; }
+        section .= section.next;
+    }
+    while out.len > 1 && out[out.len - 2] == '\n' { out.resize(out.len - 1, 0); }
+    return true;
+}
+
 fn generate_goose_protocol(schema_bytes: const u8[:], out: u8[>..]&, err_out: u8[>..]&) -> bool {
     out.clear();
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
     let root, perr = json::parse(schema_bytes, doc, dec);
-    if !root || !json_is_obj(root) {
-        err_out.append("invalid schema.json: ");
+    if !root || !json_is_obj(root) || !emit_schema(root, out) {
+        err_out.append("invalid or unsupported protocol schema ");
         err_out.append(perr);
         return false;
     }
-
-    out.append("// Generated from protocol/schema.json by pen-goose codegen.\n");
-    out.append("// Do not hand-edit this file.\n\n");
-
-    // Limits
-    let limits = json::member(root, "limits");
-    var limit_count: i64 = 0;
-    if limits && json_is_arr(limits) {
-        out.append("// Protocol limits\n");
-        var cur .= limits.first;
-        while cur {
-            let lname = json::member(cur, "limit");
-            let lval = json::member(cur, "value");
-            if lname && lval {
-                let ns, nok = json::as_string(lname);
-                let nv, vok = json::as_i64(lval);
-                if nok && vok {
-                    out.append("const GEN_");
-                    out.append(ns);
-                    out.append(": i64 = ");
-                    format(out, nv);
-                    out.append(";\n");
-                    limit_count += 1;
-                }
-            }
-            cur .= cur.next;
-        }
-        out.push('\n');
-    }
-
-    // Enumerations
-    let enums = json::member(root, "enumerations");
-    var enum_count: i64 = 0;
-    if enums && json_is_arr(enums) {
-        out.append("// Protocol enumerations\n");
-        var cur .= enums.first;
-        while cur {
-            let ename = json::member(cur, "name");
-            let evals = json::member(cur, "values");
-            if ename && evals && json_is_arr(evals) {
-                let en_s, eok = json::as_string(ename);
-                if eok {
-                    var vcur .= evals.first;
-                    var idx: i64 = 0;
-                    while vcur {
-                        var vname_ok = false;
-                        var vstr: u8[>..] = [];
-                        let direct_s, ds_ok = json::as_string(vcur);
-                        if ds_ok {
-                            vstr.append(direct_s);
-                            vname_ok = true;
-                        } else if json_is_obj(vcur) {
-                            let vn = json::member(vcur, "name");
-                            if vn {
-                                let ns, nok = json::as_string(vn);
-                                if nok { vstr.append(ns); vname_ok = true; }
-                            }
-                            let vc = json::member(vcur, "code");
-                            if vc {
-                                let cv, cok = json::as_i64(vc);
-                                if cok { idx = cv; }
-                            }
-                        }
-                        if vname_ok {
-                            out.append("const GEN_");
-                            append_upper_snake(out, en_s);
-                            out.push('_');
-                            append_upper_snake(out, vstr);
-                            out.append(": i64 = ");
-                            format(out, idx);
-                            out.append(";\n");
-                        }
-                        idx += 1;
-                        vcur .= vcur.next;
-                    }
-                    enum_count += 1;
-                }
-            }
-            cur .= cur.next;
-        }
-        out.push('\n');
-    }
-
-    // Input events
-    let inp = json::member(root, "input");
-    var event_count: i64 = 0;
-    if inp && json_is_obj(inp) {
-        let evs = json::member(inp, "events");
-        if evs && json_is_arr(evs) {
-            out.append("// Input event tags\n");
-            var cur .= evs.first;
-            while cur {
-                let en = json::member(cur, "name");
-                let et = json::member(cur, "tag");
-                if en && et {
-                    let ns, nok = json::as_string(en);
-                    let tv, tok = json::as_i64(et);
-                    if nok && tok {
-                        out.append("const GEN_EVENT_");
-                        append_upper_snake(out, ns);
-                        out.append(": i64 = ");
-                        format(out, tv);
-                        out.append(";\n");
-                        event_count += 1;
-                    }
-                }
-                cur .= cur.next;
-            }
-            out.push('\n');
-        }
-    }
-
-    // Render magic & records summary
-    let ren = json::member(root, "render");
-    var rec_count: i64 = 0;
-    if ren && json_is_obj(ren) {
-        let magic = json::member(ren, "magic");
-        if magic {
-            let mv, mok = json::as_i64(magic);
-            if mok {
-                out.append("const GEN_PACKET_MAGIC: i64 = ");
-                format(out, mv);
-                out.append(";\n");
-            }
-        }
-        let recs = json::member(ren, "records");
-        if recs && json_is_arr(recs) {
-            var cur .= recs.first;
-            while cur {
-                rec_count += 1;
-                cur .= cur.next;
-            }
-        }
-    }
-
-    out.append("// Summary: ");
-    format(out, limit_count, " limits, ", enum_count, " enumerations, ", event_count, " events, ", rec_count, " render records\n");
     return true;
 }
 
@@ -189,8 +231,8 @@ fn run_codegen(schema_path: const u8[:], out_path: const u8[:], check_only: bool
     }
     if check_only {
         if out_path.len == 0 {
-            print("codegen check ok (", generated.len, " bytes generated from ", schema_path, ")");
-            return 0;
+            write_stderr("error: codegen --check requires an output path\n");
+            return 2;
         }
         var existing: u8[>..] = [];
         if !read_file(out_path, existing) {

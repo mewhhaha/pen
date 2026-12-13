@@ -1,5 +1,7 @@
 // Pen Session Protocol v2 & Packet Codec (matching protocol/schema.json and pen-protocol).
 import std;
+import text_util;
+import packets;
 import os;
 import json;
 import binary;
@@ -18,272 +20,7 @@ const OP_RESTORE: i64 = 4;
 const OP_SCENE: i64 = 5;
 const OP_LOAD_SCENE: i64 = 6;
 
-// Render packet magic & layout constants (protocol/schema.json).
-const PACKET_MAGIC: f32 = 4670534.0;      // 0x474446
-const EXTENSIONS_MARKER: f32 = 5260632.0; // 0x504558
-const PROVENANCE_TAG: i64 = 0;
-
-const PACKET_HEADER_FLOATS: i64 = 266;
 const FRAME_HEADER_FLOATS: i64 = 5;
-const EVENT_FLOATS: i64 = 5;
-
-const DRAW_FLOATS: i64 = 24;
-const SOLID_FLOATS: i64 = 1;
-const SOLID_FACE_FLOATS: i64 = 5;
-const DECAL_FLOATS: i64 = 18;
-const SOUND_FLOATS: i64 = 7;
-const SPRITE_FLOATS: i64 = 17;
-const INSET_FLOATS: i64 = 48;
-const PREFERENCE_FLOATS: i64 = 256;
-const FIELD_FLOATS: i64 = 7;
-const UI_NODE_FLOATS: i64 = 24;
-const SERVICE_REQUEST_FLOATS: i64 = 8;
-const BUS_FLOATS: i64 = 10;
-const VOICE_FLOATS: i64 = 12;
-const POSE_FLOATS: i64 = 5;
-const EMITTER_FLOATS: i64 = 47;
-const LIGHT_FLOATS: i64 = 14;
-const CASCADE_FLOATS: i64 = 18;
-const PROBE_FLOATS: i64 = 28;
-const REFLECTION_PROBE_FLOATS: i64 = 21;
-const FOG_VOLUME_FLOATS: i64 = 15;
-const LISTENER_FLOATS: i64 = 12;
-const PANNER_FLOATS: i64 = 22;
-const INSTANCE_FLOATS: i64 = 26;
-const INSTANCE_REMOVAL_FLOATS: i64 = 2;
-const BONE_MATRIX_FLOATS: i64 = 19;
-const MORPH_WEIGHT_FLOATS: i64 = 4;
-const MOTION_FLOATS: i64 = 17;
-const RIBBON_FLOATS: i64 = 12;
-const HAPTIC_FLOATS: i64 = 4;
-const REVERB_ZONE_FLOATS: i64 = 12;
-const SYNTH_VOICE_FLOATS: i64 = 16;
-const AREA_LIGHT_FLOATS: i64 = 19;
-const PBR_DECAL_FLOATS: i64 = 26;
-const CAMERA_TARGET_FLOATS: i64 = 40;
-const VIDEO_STREAM_FLOATS: i64 = 5;
-
-const MAX_STATE_FLOATS: i64 = 16777215;
-const MAX_EVENTS: i64 = 100000;
-const MAX_DRAWS: i64 = 100000;
-const MAX_SOLIDS: i64 = 100000;
-const MAX_DECALS: i64 = 4096;
-const MAX_SOUNDS: i64 = 256;
-const MAX_SPRITES: i64 = 65536;
-const MAX_INSETS: i64 = 64;
-const MAX_FIELD_PATCHES: i64 = 4096;
-const MAX_DRAW_EXTRA: i64 = 32;
-const MAX_UI_NODES: i64 = 4096;
-const MAX_SERVICE_REQUESTS: i64 = 256;
-const MAX_BUSES: i64 = 16;
-const MAX_VOICES: i64 = 256;
-const MAX_POSES: i64 = 65536;
-const MAX_EMITTERS: i64 = 1024;
-const MAX_LIGHTS: i64 = 4096;
-const MAX_CASCADES: i64 = 4;
-const MAX_PROBES: i64 = 16384;
-const MAX_REFLECTION_PROBES: i64 = 64;
-const MAX_FOG_VOLUMES: i64 = 32;
-const MAX_PANNERS: i64 = 512;
-const MAX_INSTANCES: i64 = 100000;
-const MAX_INSTANCE_REMOVALS: i64 = 100000;
-const MAX_BONE_MATRICES: i64 = 65536;
-const MAX_MORPH_WEIGHTS: i64 = 65536;
-const MAX_MOTIONS: i64 = 100000;
-const MAX_RIBBONS: i64 = 65536;
-const MAX_HAPTICS: i64 = 32;
-const MAX_REVERB_ZONES: i64 = 32;
-const MAX_SYNTHS: i64 = 64;
-const MAX_AREA_LIGHTS: i64 = 64;
-const MAX_PBR_DECALS: i64 = 1024;
-const MAX_CAMERA_TARGETS: i64 = 8;
-const MAX_VIDEO_STREAMS: i64 = 16;
-const MAX_EXTENSIONS: i64 = 64;
-const MAX_EXTENSION_TAG: i64 = 65535;
-const MAX_EXTENSION_LANES: i64 = 1048576;
-const MAX_SERVICE_DATA: i64 = 16384;
-const MAX_ACTIONS: i64 = 256;
-const MAX_ACTION_BINDINGS: i64 = 8;
-const ENGINE_PREFERENCES: i64 = 64;
-
-// Service codes
-const SERVICE_STEAM: i64 = 0;
-const SERVICE_CLIPBOARD: i64 = 1;
-const SERVICE_URL: i64 = 2;
-const SERVICE_PLATFORM: i64 = 3;
-const SERVICE_PATHFINDING: i64 = 4;
-const SERVICE_DEVTOOLS: i64 = 5;
-const SERVICE_PHYSICS: i64 = 6;
-const SERVICE_NAVMESH: i64 = 7;
-const SERVICE_SPATIAL: i64 = 8;
-const SERVICE_NOISE: i64 = 9;
-const SERVICE_INPUT: i64 = 10;
-const SERVICE_PREFERENCES: i64 = 11;
-const SERVICE_LOCALE: i64 = 12;
-const SERVICE_CAPTIONS: i64 = 13;
-const SERVICE_REPORTS: i64 = 14;
-const SERVICE_KERNEL: i64 = 15;
-
-// Service statuses
-const SVC_STATUS_OK: i64 = 0;
-const SVC_STATUS_UNAVAILABLE: i64 = 1;
-const SVC_STATUS_FAILED: i64 = 2;
-const SVC_STATUS_UNKNOWN: i64 = 3;
-
-// Platform operations
-const PLATFORM_OP_OS: i64 = 0;
-const PLATFORM_OP_LOCALE: i64 = 1;
-const PLATFORM_OP_DEVICE: i64 = 2;
-
-// Input service operations, devices, sources
-const INPUT_OP_DECLARE: i64 = 0;
-const INPUT_OP_CAPTURE: i64 = 1;
-const INPUT_OP_CANCEL: i64 = 2;
-const INPUT_OP_BIND: i64 = 3;
-const INPUT_OP_UNBIND: i64 = 4;
-const INPUT_OP_RESET: i64 = 5;
-const INPUT_OP_BINDINGS: i64 = 6;
-
-const INPUT_DEVICE_KEYBOARD: i64 = 0;
-const INPUT_DEVICE_GAMEPAD: i64 = 1;
-const INPUT_DEVICE_STEAM: i64 = 2;
-const INPUT_DEVICE_TOUCH: i64 = 3;
-
-const INPUT_SOURCE_KEY: i64 = 0;
-const INPUT_SOURCE_MOUSE: i64 = 1;
-const INPUT_SOURCE_PAD_BUTTON: i64 = 2;
-const INPUT_SOURCE_PAD_AXIS: i64 = 3;
-
-// Preferences operations & engine preferences
-const PREFERENCES_OP_SET: i64 = 0;
-const ENGINE_PREF_COLOR_FILTER: i64 = 0;
-const ENGINE_PREF_FILTER_STRENGTH: i64 = 1;
-const ENGINE_PREF_TEXT_SCALE: i64 = 2;
-const ENGINE_PREF_REDUCED_MOTION: i64 = 3;
-
-const COLOR_FILTER_NONE: i64 = 0;
-const COLOR_FILTER_COUNT: i64 = 5;
-
-// Locale operations & plural categories
-const LOCALE_OP_TEXT: i64 = 0;
-const LOCALE_OP_LANGUAGE: i64 = 1;
-const LOCALE_OP_PLURAL: i64 = 2;
-
-const PLURAL_ZERO: i64 = 0;
-const PLURAL_ONE: i64 = 1;
-const PLURAL_TWO: i64 = 2;
-const PLURAL_FEW: i64 = 3;
-const PLURAL_MANY: i64 = 4;
-const PLURAL_OTHER: i64 = 5;
-
-// Captions operations
-const CAPTIONS_OP_TEXT: i64 = 0;
-const CAPTIONS_OP_ACTIVE: i64 = 1;
-
-// Kernel operations
-const KERNEL_OP_CTX_BEGIN: i64 = 0;
-const KERNEL_OP_CTX_CHUNK: i64 = 1;
-const KERNEL_OP_CTX_COMMIT: i64 = 2;
-const KERNEL_OP_RUN_BATCH: i64 = 3;
-
-// Header lane offsets
-const HDR_MAGIC: i64 = 0;
-const HDR_SCHEMA: i64 = 1;
-const HDR_STATE_COUNT: i64 = 2;
-const HDR_DRAW_COUNT: i64 = 3;
-const HDR_SOLID_COUNT: i64 = 4;
-const HDR_SOLID_LANES: i64 = 5;
-const HDR_DECAL_COUNT: i64 = 6;
-const HDR_SOUND_COUNT: i64 = 7;
-const HDR_SPRITE_COUNT: i64 = 8;
-const HDR_INSET_COUNT: i64 = 9;
-const HDR_INSET_DRAW_COUNT: i64 = 10;
-const HDR_PREFERENCE_COUNT: i64 = 11;
-const HDR_SAVE_REQUESTED: i64 = 12;
-const HDR_LOAD_REQUESTED: i64 = 13;
-const HDR_SCENE_SAVE_REQUESTED: i64 = 14;
-const HDR_SCENE_LOAD_REQUESTED: i64 = 15;
-const HDR_CHECKPOINT_REQUESTED: i64 = 16;
-const HDR_UNDO_REQUESTED: i64 = 17;
-const HDR_REDO_REQUESTED: i64 = 18;
-const HDR_EXIT_REQUESTED: i64 = 19;
-const HDR_VIEW: i64 = 20;
-const HDR_PROJECTION: i64 = 36;
-const HDR_CLEAR: i64 = 52;
-const HDR_AMBIENT: i64 = 56;
-const HDR_LIGHT_DIRECTION: i64 = 59;
-const HDR_LIGHT_COLOR: i64 = 62;
-const HDR_SKY_ZENITH: i64 = 74;
-const HDR_SKY_HORIZON: i64 = 77;
-const HDR_SKY_GROUND: i64 = 80;
-const HDR_FOG_RADIUS: i64 = 125;
-const HDR_FOG_DENSITY: i64 = 126;
-const HDR_FOG_HEIGHT: i64 = 127;
-const HDR_FIELD_COUNT: i64 = 157;
-const HDR_FIELD_LANES: i64 = 158;
-const HDR_UI_COUNT: i64 = 159;
-const HDR_UI_LANES: i64 = 160;
-const HDR_SERVICE_COUNT: i64 = 161;
-const HDR_SERVICE_LANES: i64 = 162;
-const HDR_BUS_COUNT: i64 = 163;
-const HDR_VOICE_COUNT: i64 = 164;
-const HDR_POSE_COUNT: i64 = 165;
-const HDR_EMITTER_COUNT: i64 = 166;
-const HDR_LIGHT_COUNT: i64 = 168;
-const HDR_CASCADE_COUNT: i64 = 169;
-const HDR_PROBE_COUNT: i64 = 170;
-const HDR_REFLECTION_PROBE_COUNT: i64 = 171;
-const HDR_LISTENER_COUNT: i64 = 172;
-const HDR_PANNER_COUNT: i64 = 173;
-const HDR_RETAINED_ENABLED: i64 = 176;
-const HDR_RETAINED_RESET: i64 = 177;
-const HDR_RETAINED_AFTER: i64 = 178;
-const HDR_INSTANCE_COUNT: i64 = 179;
-const HDR_INSTANCE_REMOVAL_COUNT: i64 = 180;
-const HDR_EXPOSURE_CUT: i64 = 194;
-const HDR_FOG_VOLUME_COUNT: i64 = 234;
-const HDR_BONE_MATRIX_COUNT: i64 = 235;
-const HDR_MORPH_WEIGHT_COUNT: i64 = 236;
-const HDR_MOTION_COUNT: i64 = 244;
-const HDR_RIBBON_COUNT: i64 = 246;
-const HDR_HAPTIC_COUNT: i64 = 249;
-const HDR_REVERB_ZONE_COUNT: i64 = 250;
-const HDR_SYNTH_COUNT: i64 = 251;
-const HDR_AREA_LIGHT_COUNT: i64 = 262;
-const HDR_PBR_DECAL_COUNT: i64 = 263;
-const HDR_CAMERA_TARGET_COUNT: i64 = 264;
-const HDR_VIDEO_STREAM_COUNT: i64 = 265;
-
-// Event tags
-const EV_KEY_DOWN: i64 = 1;
-const EV_KEY_UP: i64 = 2;
-const EV_POINTER_DOWN: i64 = 3;
-const EV_POINTER_UP: i64 = 4;
-const EV_POINTER_MOVE: i64 = 5;
-const EV_WHEEL: i64 = 6;
-const EV_FOCUS_LOST: i64 = 7;
-const EV_ASSET_CHANGED: i64 = 8;
-const EV_CONSOLE: i64 = 9;
-const EV_PREFERENCE: i64 = 10;
-const EV_TUNE: i64 = 11;
-const EV_UI_ACTION: i64 = 12;
-const EV_SERVICE_ANSWER: i64 = 13;
-const EV_SERVICE_DATA: i64 = 14;
-const EV_GAMEPAD_CONNECTED: i64 = 15;
-const EV_GAMEPAD_DISCONNECTED: i64 = 16;
-const EV_GAMEPAD_BUTTON: i64 = 17;
-const EV_GAMEPAD_AXIS: i64 = 18;
-const EV_ACTION: i64 = 19;
-const EV_TEXT_INPUT: i64 = 20;
-const EV_COMPOSITION: i64 = 21;
-const EV_MOUSE_MOTION: i64 = 22;
-const EV_TOUCH: i64 = 23;
-const EV_PAN: i64 = 24;
-const EV_PINCH: i64 = 25;
-const EV_PLAYER: i64 = 26;
-const EV_SESSION_STARTED: i64 = 27;
-const EV_RENDERER_READY: i64 = 28;
-const EV_GAME: i64 = 100;
 
 struct EventRecord {
     a: f32,
@@ -297,46 +34,38 @@ fn ev_make(tag: i64, b: f32, c: f32, d: f32, e: f32) -> EventRecord {
     return EventRecord { a: tag as f32, b: b, c: c, d: d, e: e };
 }
 
-fn str_eq(a: const u8[:], b: const u8[:]) -> bool {
-    if a.len != b.len { return false; }
-    for i in a.len {
-        if a[i] != b[i] { return false; }
-    }
-    return true;
-}
-
 // Key code mapping identical to pen_protocol::boundary::key_code.
 fn key_code(key: const u8[:]) -> f32 {
-    if str_eq(key, "ArrowLeft") { return 0x110100 as f32; }
-    if str_eq(key, "ArrowRight") { return 0x110101 as f32; }
-    if str_eq(key, "ArrowUp") { return 0x110102 as f32; }
-    if str_eq(key, "ArrowDown") { return 0x110103 as f32; }
-    if str_eq(key, "Tab") { return 0x110104 as f32; }
-    if str_eq(key, "Delete") { return 0x110105 as f32; }
-    if str_eq(key, "Escape") { return 0x110106 as f32; }
-    if str_eq(key, "Backspace") { return 0x110107 as f32; }
-    if str_eq(key, "Enter") { return 0x110108 as f32; }
-    if str_eq(key, "PageUp") { return 0x110109 as f32; }
-    if str_eq(key, "PageDown") { return 0x11010a as f32; }
-    if str_eq(key, "Home") { return 0x11010b as f32; }
-    if str_eq(key, "End") { return 0x11010c as f32; }
-    if str_eq(key, "Insert") { return 0x11010d as f32; }
-    if str_eq(key, "F1") { return 0x110201 as f32; }
-    if str_eq(key, "F2") { return 0x110202 as f32; }
-    if str_eq(key, "F3") { return 0x110203 as f32; }
-    if str_eq(key, "F4") { return 0x110204 as f32; }
-    if str_eq(key, "F5") { return 0x110205 as f32; }
-    if str_eq(key, "F6") { return 0x110206 as f32; }
-    if str_eq(key, "F7") { return 0x110207 as f32; }
-    if str_eq(key, "F8") { return 0x110208 as f32; }
-    if str_eq(key, "F9") { return 0x110209 as f32; }
-    if str_eq(key, "F10") { return 0x11020a as f32; }
-    if str_eq(key, "F11") { return 0x11020b as f32; }
-    if str_eq(key, "F12") { return 0x11020c as f32; }
-    if str_eq(key, "Shift") { return 0x110300 as f32; }
-    if str_eq(key, "Control") { return 0x110301 as f32; }
-    if str_eq(key, "Alt") { return 0x110302 as f32; }
-    if str_eq(key, "Meta") { return 0x110303 as f32; }
+    if str_eq(key, "ArrowLeft") { return KEY_ARROW_LEFT as f32; }
+    if str_eq(key, "ArrowRight") { return KEY_ARROW_RIGHT as f32; }
+    if str_eq(key, "ArrowUp") { return KEY_ARROW_UP as f32; }
+    if str_eq(key, "ArrowDown") { return KEY_ARROW_DOWN as f32; }
+    if str_eq(key, "Tab") { return KEY_TAB as f32; }
+    if str_eq(key, "Delete") { return KEY_DELETE as f32; }
+    if str_eq(key, "Escape") { return KEY_ESCAPE as f32; }
+    if str_eq(key, "Backspace") { return KEY_BACKSPACE as f32; }
+    if str_eq(key, "Enter") { return KEY_ENTER as f32; }
+    if str_eq(key, "PageUp") { return KEY_PAGE_UP as f32; }
+    if str_eq(key, "PageDown") { return KEY_PAGE_DOWN as f32; }
+    if str_eq(key, "Home") { return KEY_HOME as f32; }
+    if str_eq(key, "End") { return KEY_END as f32; }
+    if str_eq(key, "Insert") { return KEY_INSERT as f32; }
+    if str_eq(key, "F1") { return KEY_F1 as f32; }
+    if str_eq(key, "F2") { return KEY_F2 as f32; }
+    if str_eq(key, "F3") { return KEY_F3 as f32; }
+    if str_eq(key, "F4") { return KEY_F4 as f32; }
+    if str_eq(key, "F5") { return KEY_F5 as f32; }
+    if str_eq(key, "F6") { return KEY_F6 as f32; }
+    if str_eq(key, "F7") { return KEY_F7 as f32; }
+    if str_eq(key, "F8") { return KEY_F8 as f32; }
+    if str_eq(key, "F9") { return KEY_F9 as f32; }
+    if str_eq(key, "F10") { return KEY_F10 as f32; }
+    if str_eq(key, "F11") { return KEY_F11 as f32; }
+    if str_eq(key, "F12") { return KEY_F12 as f32; }
+    if str_eq(key, "Shift") { return KEY_SHIFT as f32; }
+    if str_eq(key, "Control") { return KEY_CONTROL as f32; }
+    if str_eq(key, "Alt") { return KEY_ALT as f32; }
+    if str_eq(key, "Meta") { return KEY_META as f32; }
     if str_eq(key, "Space") { return 32.0; }
     if key.len == 1 {
         let c: i64 = key[0];
@@ -452,22 +181,6 @@ fn catalog_push_str(cat: Catalog&, s: const u8[:]) -> StrSpan {
     let st = cat.text.len;
     cat.text.append(s);
     return StrSpan { start: st, len: s.len };
-}
-
-fn json_is_arr(n: const json::Node&) -> bool {
-    match n.val {
-        Arr => { return true; },
-        _ => { return false; },
-    }
-    return false;
-}
-
-fn json_is_obj(n: const json::Node&) -> bool {
-    match n.val {
-        Obj => { return true; },
-        _ => { return false; },
-    }
-    return false;
 }
 
 fn catalog_read_array(cat: Catalog&, arr_node: const json::Node&, list: StrSpan[>..]&) -> bool {
@@ -644,7 +357,7 @@ fn validate_render_packet(
     let state_lanes, ok0 = check_count(packet, HDR_STATE_COUNT, MAX_STATE_FLOATS);
     let draws_count, ok1 = check_count(packet, HDR_DRAW_COUNT, MAX_DRAWS);
     let solids_count, ok2 = check_count(packet, HDR_SOLID_COUNT, MAX_SOLIDS);
-    let solids_lanes, ok3 = check_count(packet, HDR_SOLID_LANES, 32100000);
+    let solids_lanes, ok3 = check_count(packet, HDR_SOLID_LANES, MAX_SOLIDS_LANES);
     let decals_count, ok4 = check_count(packet, HDR_DECAL_COUNT, MAX_DECALS);
     let sounds_count, ok5 = check_count(packet, HDR_SOUND_COUNT, MAX_SOUNDS);
     let sprites_count, ok6 = check_count(packet, HDR_SPRITE_COUNT, MAX_SPRITES);
@@ -652,11 +365,11 @@ fn validate_render_packet(
     let inset_draws_count, ok8 = check_count(packet, HDR_INSET_DRAW_COUNT, MAX_DRAWS);
     let preferences_lanes, ok9 = check_count(packet, HDR_PREFERENCE_COUNT, PREFERENCE_FLOATS);
     let fields_count, ok10 = check_count(packet, HDR_FIELD_COUNT, MAX_FIELD_PATCHES);
-    let fields_lanes, ok11 = check_count(packet, HDR_FIELD_LANES, 16805888);
+    let fields_lanes, ok11 = check_count(packet, HDR_FIELD_LANES, MAX_FIELDS_LANES);
     let ui_count, ok12 = check_count(packet, HDR_UI_COUNT, MAX_UI_NODES);
-    let ui_lanes, ok13 = check_count(packet, HDR_UI_LANES, 4292608);
+    let ui_lanes, ok13 = check_count(packet, HDR_UI_LANES, MAX_UI_LANES);
     let services_count, ok14 = check_count(packet, HDR_SERVICE_COUNT, MAX_SERVICE_REQUESTS);
-    let services_lanes, ok15 = check_count(packet, HDR_SERVICE_LANES, 4196352);
+    let services_lanes, ok15 = check_count(packet, HDR_SERVICE_LANES, MAX_SERVICES_LANES);
     let buses_count, ok16 = check_count(packet, HDR_BUS_COUNT, MAX_BUSES);
     let voices_count, ok17 = check_count(packet, HDR_VOICE_COUNT, MAX_VOICES);
     let poses_count, ok18 = check_count(packet, HDR_POSE_COUNT, MAX_POSES);
@@ -752,12 +465,12 @@ fn validate_render_packet(
             err_out.append("game used a material with no materials in the catalog");
             return lay;
         }
-        let _, mat_ok = check_count(packet, base + 1, cat.materials.len - 1);
+        let _, mat_ok = check_count(packet, base + LANE_DRAW_MATERIAL, cat.materials.len - 1);
         if !mat_ok {
             err_out.append("draw material index out of catalog range");
             return lay;
         }
-        let ex, ex_ok = check_count(packet, base + 23, MAX_DRAW_EXTRA);
+        let ex, ex_ok = check_count(packet, base + LANE_DRAW_EXTRA, MAX_DRAW_EXTRA);
         if !ex_ok {
             err_out.append("invalid draw extra count");
             return lay;
@@ -766,7 +479,7 @@ fn validate_render_packet(
     }
     for i in inset_draws_count {
         let base = inset_draws_start + i * DRAW_FLOATS;
-        let ex, ex_ok = check_count(packet, base + 23, MAX_DRAW_EXTRA);
+        let ex, ex_ok = check_count(packet, base + LANE_DRAW_EXTRA, MAX_DRAW_EXTRA);
         if !ex_ok {
             err_out.append("invalid inset draw extra count");
             return lay;
@@ -779,7 +492,7 @@ fn validate_render_packet(
             err_out.append("game drew a sprite with no materials in the catalog");
             return lay;
         }
-        let _, mat_ok = check_count(packet, base + 12, cat.materials.len - 1);
+        let _, mat_ok = check_count(packet, base + LANE_SPRITE_MATERIAL, cat.materials.len - 1);
         if !mat_ok {
             err_out.append("sprite material index out of catalog range");
             return lay;
@@ -803,8 +516,8 @@ fn validate_render_packet(
             err_out.append("instance references missing catalog entries");
             return lay;
         }
-        let _, m_ok = check_count(packet, base + 3, cat.meshes.len - 1);
-        let _, mat_ok = check_count(packet, base + 4, cat.materials.len - 1);
+        let _, m_ok = check_count(packet, base + LANE_INSTANCE_MESH, cat.meshes.len - 1);
+        let _, mat_ok = check_count(packet, base + LANE_INSTANCE_MATERIAL, cat.materials.len - 1);
         if !m_ok || !mat_ok {
             err_out.append("instance mesh/material index out of catalog range");
             return lay;
@@ -965,8 +678,8 @@ fn hash_canonical_render_packet(packet: const f32[:]) -> u64 {
                             valid = false;
                             break;
                         }
-                        let code, ck = whole_nonneg(packet[cursor + 1]);
-                        let vc, vk = whole_nonneg(packet[cursor + 7]);
+                        let code, ck = whole_nonneg(packet[cursor + LANE_SERVICE_REQUEST_SERVICE]);
+                        let vc, vk = whole_nonneg(packet[cursor + LANE_SERVICE_REQUEST_VALUE_COUNT]);
                         if !ck || !vk { valid = false; break; }
                         let end = cursor + SERVICE_REQUEST_FLOATS + vc;
                         if end > svc_end { valid = false; break; }
@@ -988,8 +701,8 @@ fn hash_canonical_render_packet(packet: const f32[:]) -> u64 {
                         }
                         var c2 = svc_start;
                         for _ in sc {
-                            let code, _ = whole_nonneg(packet[c2 + 1]);
-                            let vc, _ = whole_nonneg(packet[c2 + 7]);
+                            let code, _ = whole_nonneg(packet[c2 + LANE_SERVICE_REQUEST_SERVICE]);
+                            let vc, _ = whole_nonneg(packet[c2 + LANE_SERVICE_REQUEST_VALUE_COUNT]);
                             let end = c2 + SERVICE_REQUEST_FLOATS + vc;
                             if code != SERVICE_KERNEL {
                                 for j in c2..end {
@@ -1039,10 +752,10 @@ fn valid_service_section(packet: const f32[:], start: i64, end: i64, count: i64)
     var cur = start;
     for _ in count {
         if cur + SERVICE_REQUEST_FLOATS > end { return false; }
-        let _, id_ok = check_count(packet, cur, 16777215);
-        let _, svc_ok = check_count(packet, cur + 1, SERVICE_KERNEL);
-        let _, op_ok = check_count(packet, cur + 2, 255);
-        let n, len_ok = check_count(packet, cur + 7, MAX_SERVICE_DATA);
+        let _, id_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_REQUEST, MAX_SERVICE_ID);
+        let _, svc_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_SERVICE, SERVICE_COUNT - 1);
+        let _, op_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_OPERATION, MAX_SERVICE_OPERATION);
+        let n, len_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_VALUE_COUNT, MAX_SERVICE_DATA);
         if !id_ok || !svc_ok || !op_ok || !len_ok { return false; }
         cur += SERVICE_REQUEST_FLOATS + n;
     }
@@ -1051,13 +764,13 @@ fn valid_service_section(packet: const f32[:], start: i64, end: i64, count: i64)
 
 fn service_request(packet: const f32[:], cur: i64) -> ServiceReqEntry {
     return ServiceReqEntry {
-        request_id: packet[cur] as! u32,
-        service: packet[cur + 1] as i64,
-        operation: packet[cur + 2] as i64,
-        a: packet[cur + 3], b: packet[cur + 4],
-        c: packet[cur + 5], d: packet[cur + 6],
+        request_id: packet[cur + LANE_SERVICE_REQUEST_REQUEST] as! u32,
+        service: packet[cur + LANE_SERVICE_REQUEST_SERVICE] as i64,
+        operation: packet[cur + LANE_SERVICE_REQUEST_OPERATION] as i64,
+        a: packet[cur + LANE_SERVICE_REQUEST_A], b: packet[cur + LANE_SERVICE_REQUEST_B],
+        c: packet[cur + LANE_SERVICE_REQUEST_C], d: packet[cur + LANE_SERVICE_REQUEST_D],
         vals_start: cur + SERVICE_REQUEST_FLOATS,
-        vals_len: packet[cur + 7] as i64,
+        vals_len: packet[cur + LANE_SERVICE_REQUEST_VALUE_COUNT] as i64,
     };
 }
 

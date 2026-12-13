@@ -4,6 +4,8 @@ import os;
 import json;
 import math_ext;
 import protocol;
+import text_util;
+import packets;
 import assets;
 import noise;
 
@@ -97,82 +99,79 @@ fn locale_plural_category(tag: const u8[:], count: f64) -> i64 {
     // Root (always OTHER): ja, zh, ko, th, vi, id, ms, etc.
     if str_eq(lang, "ja") || str_eq(lang, "zh") || str_eq(lang, "ko") ||
        str_eq(lang, "th") || str_eq(lang, "vi") || str_eq(lang, "id") || str_eq(lang, "ms") {
-        return PLURAL_OTHER;
+        return PLURAL_CATEGORY_OTHER;
     }
     // English-family: i == 1 && v == 0
     if str_eq(lang, "en") || str_eq(lang, "de") || str_eq(lang, "nl") ||
        str_eq(lang, "sv") || str_eq(lang, "fi") || str_eq(lang, "et") ||
        str_eq(lang, "ur") || str_eq(lang, "yi") || str_eq(lang, "sw") ||
        str_eq(lang, "gl") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Single: n == 1
     if str_eq(lang, "nb") || str_eq(lang, "no") || str_eq(lang, "nn") ||
        str_eq(lang, "bg") || str_eq(lang, "el") || str_eq(lang, "hu") ||
        str_eq(lang, "tr") || str_eq(lang, "af") || str_eq(lang, "eu") ||
        str_eq(lang, "sq") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // French / Brazilian Portuguese
     if str_eq(lang, "fr") || (str_eq(lang, "pt") && !str_eq(norm, "pt-pt")) {
-        if i_val == 0 || i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if i_val == 0 || i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Spanish / Italian / Catalan / pt-PT
     if str_eq(lang, "es") || str_eq(lang, "it") || str_eq(lang, "ca") || str_eq(norm, "pt-pt") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && i_val != 0 && (i_val % 1000000) == 0 { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Russian / Ukrainian / Belarusian
     if str_eq(lang, "ru") || str_eq(lang, "uk") || str_eq(lang, "be") {
-        if !has_frac && mod10 == 1 && mod100 != 11 { return PLURAL_ONE; }
-        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_FEW; }
-        if !has_frac && (mod10 == 0 || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 11 && mod100 <= 14)) { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if !has_frac && mod10 == 1 && mod100 != 11 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_CATEGORY_FEW; }
+        if !has_frac && (mod10 == 0 || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 11 && mod100 <= 14)) { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Polish
     if str_eq(lang, "pl") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_FEW; }
-        if !has_frac && ((i_val != 1 && mod10 <= 1) || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 12 && mod100 <= 14)) { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14) { return PLURAL_CATEGORY_FEW; }
+        if !has_frac && ((i_val != 1 && mod10 <= 1) || (mod10 >= 5 && mod10 <= 9) || (mod100 >= 12 && mod100 <= 14)) { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Czech / Slovak
     if str_eq(lang, "cs") || str_eq(lang, "sk") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && i_val >= 2 && i_val <= 4 { return PLURAL_FEW; }
-        if has_frac { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && i_val >= 2 && i_val <= 4 { return PLURAL_CATEGORY_FEW; }
+        if has_frac { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Arabic
     if str_eq(lang, "ar") {
-        if !has_frac && i_val == 0 { return PLURAL_ZERO; }
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && i_val == 2 { return PLURAL_TWO; }
-        if !has_frac && mod100 >= 3 && mod100 <= 10 { return PLURAL_FEW; }
-        if !has_frac && mod100 >= 11 && mod100 <= 99 { return PLURAL_MANY; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 0 { return PLURAL_CATEGORY_ZERO; }
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && i_val == 2 { return PLURAL_CATEGORY_TWO; }
+        if !has_frac && mod100 >= 3 && mod100 <= 10 { return PLURAL_CATEGORY_FEW; }
+        if !has_frac && mod100 >= 11 && mod100 <= 99 { return PLURAL_CATEGORY_MANY; }
+        return PLURAL_CATEGORY_OTHER;
     }
     // Hebrew
     if str_eq(lang, "he") || str_eq(lang, "iw") {
-        if !has_frac && i_val == 1 { return PLURAL_ONE; }
-        if !has_frac && i_val == 2 { return PLURAL_TWO; }
-        return PLURAL_OTHER;
+        if !has_frac && i_val == 1 { return PLURAL_CATEGORY_ONE; }
+        if !has_frac && i_val == 2 { return PLURAL_CATEGORY_TWO; }
+        return PLURAL_CATEGORY_OTHER;
     }
-    return PLURAL_OTHER;
+    return PLURAL_CATEGORY_OTHER;
 }
 
 // =========================================================================
 // Actions & Bindings (`service::INPUT`)
 // =========================================================================
 
-const PAD_BUTTONS: i64 = 20;
-const PAD_AXES: i64 = 8;
-const MAX_PADS: i64 = 4;
 
 struct ActionBinding {
     source: i64,
@@ -187,8 +186,8 @@ fn binding_read(vals: const f32[:], off: i64) -> ActionBinding, bool {
     let code, ok1 = whole_nonneg(vals[off + 1]);
     let sc = vals[off + 2];
     if !ok0 || !ok1 || src > 3 || !is_finite_f32(sc) { return b, false; }
-    if src == INPUT_SOURCE_PAD_BUTTON && code >= PAD_BUTTONS { return b, false; }
-    if src == INPUT_SOURCE_PAD_AXIS && code >= PAD_AXES { return b, false; }
+    if src == INPUT_SOURCE_PAD_BUTTON && code >= GAMEPAD_BUTTON_COUNT { return b, false; }
+    if src == INPUT_SOURCE_PAD_AXIS && code >= GAMEPAD_AXIS_COUNT { return b, false; }
     b.source = src;
     b.code = code as! u32;
     b.scale = sc;
@@ -441,8 +440,8 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:]) {
     svcs.act_cust_start.resize(MAX_ACTIONS, 0);
     svcs.act_cust_len.resize(MAX_ACTIONS, 0);
     svcs.act_sent.resize(MAX_ACTIONS, 0.0);
-    svcs.pad_buttons.resize(MAX_PADS * PAD_BUTTONS, 0.0);
-    svcs.pad_axes.resize(MAX_PADS * PAD_AXES, 0.0);
+    svcs.pad_buttons.resize(MAX_GAMEPADS * GAMEPAD_BUTTON_COUNT, 0.0);
+    svcs.pad_axes.resize(MAX_GAMEPADS * GAMEPAD_AXIS_COUNT, 0.0);
 
     // Load optional string tables beside assets_dir (<parent>/text.json + locales/<tag>.json)
     let parent = path_dir(assets_dir);
@@ -551,9 +550,9 @@ fn action_read_binding(svcs: const HostServices&, b: ActionBinding) -> f32 {
     if b.source == INPUT_SOURCE_PAD_BUTTON {
         var best: f32 = 0.0;
         let idx = b.code as i64;
-        if idx >= 0 && idx < PAD_BUTTONS {
-            for p in MAX_PADS {
-                let v = svcs.pad_buttons[p * PAD_BUTTONS + idx];
+        if idx >= 0 && idx < GAMEPAD_BUTTON_COUNT {
+            for p in MAX_GAMEPADS {
+                let v = svcs.pad_buttons[p * GAMEPAD_BUTTON_COUNT + idx];
                 if v > best { best = v; }
             }
         }
@@ -562,9 +561,9 @@ fn action_read_binding(svcs: const HostServices&, b: ActionBinding) -> f32 {
     if b.source == INPUT_SOURCE_PAD_AXIS {
         var best: f32 = 0.0;
         let idx = b.code as i64;
-        if idx >= 0 && idx < PAD_AXES {
-            for p in MAX_PADS {
-                let v = svcs.pad_axes[p * PAD_AXES + idx];
+        if idx >= 0 && idx < GAMEPAD_AXIS_COUNT {
+            for p in MAX_GAMEPADS {
+                let v = svcs.pad_axes[p * GAMEPAD_AXIS_COUNT + idx];
                 let av = if v < 0.0 { -v } else { v };
                 let ab = if best < 0.0 { -best } else { best };
                 if av > ab { best = v; }
@@ -633,7 +632,7 @@ fn actions_map_events(svcs: HostServices&, events: EventRecord[>..]&) {
             var cap_b = ActionBinding { source: 0, code: 0, scale: 1.0 };
             if tag == EV_KEY_DOWN {
                 let kc = ev.b as! u32;
-                if kc == (0x110106 as! u32) { // Escape
+                if kc == (KEY_ESCAPE as! u32) { // Escape
                     cancelled = true;
                     got_cap = true;
                 } else {
@@ -659,9 +658,9 @@ fn actions_map_events(svcs: HostServices&, events: EventRecord[>..]&) {
                     bv.push(cap_b.source as f32);
                     bv.push(cap_b.code as f32);
                     bv.push(cap_b.scale);
-                    push_service_answer_events(svcs.cap_req, SVC_STATUS_OK, svcs.cap_slot as f32, bv, svcs.pending_answers);
+                    push_service_answer_events(svcs.cap_req, SERVICE_STATUS_OK, svcs.cap_slot as f32, bv, svcs.pending_answers);
                 } else {
-                    push_service_answer_events(svcs.cap_req, SVC_STATUS_FAILED, 0.0, empty_v, svcs.pending_answers);
+                    push_service_answer_events(svcs.cap_req, SERVICE_STATUS_FAILED, 0.0, empty_v, svcs.pending_answers);
                 }
                 out.push(ev);
                 continue;
@@ -685,15 +684,15 @@ fn actions_map_events(svcs: HostServices&, events: EventRecord[>..]&) {
         } else if tag == EV_GAMEPAD_BUTTON {
             let btn = ev.b as i64;
             let pidx = ev.c as i64;
-            if btn >= 0 && btn < PAD_BUTTONS && pidx >= 0 && pidx < MAX_PADS {
-                svcs.pad_buttons[pidx * PAD_BUTTONS + btn] = ev.d;
+            if btn >= 0 && btn < GAMEPAD_BUTTON_COUNT && pidx >= 0 && pidx < MAX_GAMEPADS {
+                svcs.pad_buttons[pidx * GAMEPAD_BUTTON_COUNT + btn] = ev.d;
                 dev = INPUT_DEVICE_GAMEPAD;
             }
         } else if tag == EV_GAMEPAD_AXIS {
             let ax = ev.b as i64;
             let pidx = ev.c as i64;
-            if ax >= 0 && ax < PAD_AXES && pidx >= 0 && pidx < MAX_PADS {
-                svcs.pad_axes[pidx * PAD_AXES + ax] = ev.d;
+            if ax >= 0 && ax < GAMEPAD_AXIS_COUNT && pidx >= 0 && pidx < MAX_GAMEPADS {
+                svcs.pad_axes[pidx * GAMEPAD_AXIS_COUNT + ax] = ev.d;
                 dev = INPUT_DEVICE_GAMEPAD;
             }
         } else if tag == EV_FOCUS_LOST {
@@ -765,7 +764,7 @@ fn services_rendered(
     if !svcs.has_captions || !lay.valid { return; }
     for si in lay.sounds_count {
         let base = lay.sounds_start + si * SOUND_FLOATS;
-        let clip = pkt[base] as i64;
+        let clip = pkt[base + LANE_SOUND_CLIP] as i64;
         let di = captions_find_sound(svcs, cat, clip);
         if di >= 0 { captions_show_def(svcs, di); }
     }
@@ -773,8 +772,8 @@ fn services_rendered(
     var next_clips: u32[>..] = [];
     for vi in lay.voices_count {
         let base = lay.voices_start + vi * VOICE_FLOATS;
-        let vid = pkt[base] as! u32;
-        let vclip = pkt[base + 1] as! u32;
+        let vid = pkt[base + LANE_VOICE_ID] as! u32;
+        let vclip = pkt[base + LANE_VOICE_CLIP] as! u32;
         var prev_clip: i64 = -1;
         for oi in svcs.cap_voice_ids.len {
             if svcs.cap_voice_ids[oi] == vid {
@@ -815,28 +814,28 @@ fn services_answer_one(
     cat: const Catalog&,
 ) {
     var ans_vals: f32[>..] = [];
-    var status = SVC_STATUS_UNKNOWN;
+    var status = SERVICE_STATUS_UNKNOWN;
     var val: f32 = 0.0;
 
     if req.service == SERVICE_STEAM || req.service == SERVICE_CLIPBOARD ||
        req.service == SERVICE_URL || req.service == SERVICE_REPORTS {
-        status = SVC_STATUS_UNAVAILABLE;
+        status = SERVICE_STATUS_UNAVAILABLE;
     } else if req.service == SERVICE_NOISE {
         status = noise_answer(req, vals, ans_vals);
         val = ans_vals.len as f32;
     } else if req.service == SERVICE_PLATFORM {
         if req.operation == PLATFORM_OP_OS {
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             utf8_to_codepoints(svcs.os_name, ans_vals);
         } else if req.operation == PLATFORM_OP_LOCALE {
             if svcs.has_locale_tag {
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 utf8_to_codepoints(svcs.locale_tag, ans_vals);
             } else {
-                status = SVC_STATUS_UNAVAILABLE;
+                status = SERVICE_STATUS_UNAVAILABLE;
             }
         } else if req.operation == PLATFORM_OP_DEVICE {
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             val = if svcs.handheld { 1.0 } else { 0.0 };
             utf8_to_codepoints(svcs.device_name, ans_vals);
         }
@@ -845,38 +844,38 @@ fn services_answer_one(
             let p, okp = whole_nonneg(req.a);
             let v = req.b;
             if !okp || !is_finite_f32(v) {
-                status = SVC_STATUS_FAILED;
-            } else if p == ENGINE_PREF_COLOR_FILTER {
+                status = SERVICE_STATUS_FAILED;
+            } else if p == ENGINE_PREFERENCE_COLOR_FILTER {
                 let kind, okk = whole_nonneg(v);
                 if okk && kind < COLOR_FILTER_COUNT {
                     svcs.pref_color_filter = kind;
                     svcs.pref_changes += 1;
-                    status = SVC_STATUS_OK;
+                    status = SERVICE_STATUS_OK;
                     val = kind as f32;
-                } else { status = SVC_STATUS_FAILED; }
-            } else if p == ENGINE_PREF_FILTER_STRENGTH {
+                } else { status = SERVICE_STATUS_FAILED; }
+            } else if p == ENGINE_PREFERENCE_FILTER_STRENGTH {
                 var c = v;
                 if c < 0.0 { c = 0.0; }
                 if c > 1.0 { c = 1.0; }
                 svcs.pref_filter_strength = c;
                 svcs.pref_changes += 1;
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = c;
-            } else if p == ENGINE_PREF_TEXT_SCALE {
+            } else if p == ENGINE_PREFERENCE_TEXT_SCALE {
                 var c = v;
                 if c < 1.0 { c = 1.0; }
                 if c > 2.0 { c = 2.0; }
                 svcs.pref_text_scale = c;
                 svcs.pref_changes += 1;
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = c;
-            } else if p == ENGINE_PREF_REDUCED_MOTION {
+            } else if p == ENGINE_PREFERENCE_REDUCED_MOTION {
                 svcs.pref_reduced_motion = v >= 0.5;
                 svcs.pref_changes += 1;
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = if svcs.pref_reduced_motion { 1.0 } else { 0.0 };
             } else {
-                status = SVC_STATUS_FAILED;
+                status = SERVICE_STATUS_FAILED;
             }
         }
     } else if req.service == SERVICE_INPUT {
@@ -884,18 +883,18 @@ fn services_answer_one(
         let slot, oks = whole_nonneg(req.b);
         if req.operation == INPUT_OP_RESET && oki && idx == MAX_ACTIONS {
             for k in MAX_ACTIONS { svcs.act_has_custom[k] = false; }
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
         } else if !oki || idx >= MAX_ACTIONS {
-            status = SVC_STATUS_FAILED;
+            status = SERVICE_STATUS_FAILED;
         } else if req.operation == INPUT_OP_DECLARE {
             let kind, okk = whole_nonneg(req.b);
             let nlen, okn = whole_nonneg(req.c);
             if !okk || kind > 1 || !okn || nlen == 0 || nlen > vals.len || ((vals.len - nlen) % 3) != 0 {
-                status = SVC_STATUS_FAILED;
+                status = SERVICE_STATUS_FAILED;
             } else {
                 let nb = (vals.len - nlen) / 3;
                 if nb > MAX_ACTION_BINDINGS {
-                    status = SVC_STATUS_FAILED;
+                    status = SERVICE_STATUS_FAILED;
                 } else {
                     var ok_all = true;
                     let def_s = svcs.act_bindings.len;
@@ -906,7 +905,7 @@ fn services_answer_one(
                     }
                     if !ok_all {
                         svcs.act_bindings.resize(def_s, ActionBinding { source: 0, code: 0, scale: 0.0 });
-                        status = SVC_STATUS_FAILED;
+                        status = SERVICE_STATUS_FAILED;
                     } else {
                         var nm: u8[>..] = [];
                         codepoints_to_utf8(vals[0..nlen], nm);
@@ -919,21 +918,21 @@ fn services_answer_one(
                         svcs.act_def_start[idx] = def_s;
                         svcs.act_def_len[idx] = nb;
                         let cnt = if svcs.act_has_custom[idx] { svcs.act_cust_len[idx] } else { nb };
-                        status = SVC_STATUS_OK;
+                        status = SERVICE_STATUS_OK;
                         val = cnt as f32;
                     }
                 }
             }
         } else if !svcs.act_declared[idx] {
-            status = SVC_STATUS_FAILED;
+            status = SERVICE_STATUS_FAILED;
         } else if req.operation == INPUT_OP_CAPTURE {
             let cur_l = if svcs.act_has_custom[idx] { svcs.act_cust_len[idx] } else { svcs.act_def_len[idx] };
             if !oks || slot > cur_l || slot >= MAX_ACTION_BINDINGS {
-                status = SVC_STATUS_FAILED;
+                status = SERVICE_STATUS_FAILED;
             } else {
                 if svcs.has_capture {
                     var ev0: f32[>..] = [];
-                    push_service_answer_events(svcs.cap_req, SVC_STATUS_FAILED, 0.0, ev0, svcs.pending_answers);
+                    push_service_answer_events(svcs.cap_req, SERVICE_STATUS_FAILED, 0.0, ev0, svcs.pending_answers);
                 }
                 svcs.has_capture = true;
                 svcs.cap_req = req.request_id;
@@ -944,24 +943,24 @@ fn services_answer_one(
         } else if req.operation == INPUT_OP_CANCEL {
             if svcs.has_capture {
                 var ev0: f32[>..] = [];
-                push_service_answer_events(svcs.cap_req, SVC_STATUS_FAILED, 0.0, ev0, svcs.pending_answers);
+                push_service_answer_events(svcs.cap_req, SERVICE_STATUS_FAILED, 0.0, ev0, svcs.pending_answers);
                 svcs.has_capture = false;
             }
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
         } else if req.operation == INPUT_OP_BIND {
             let b, bok = binding_read(vals, 0);
             if oks && bok && vals.len == 3 && action_bind_slot(svcs, idx, slot, b) {
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = slot as f32;
                 ans_vals.push(b.source as f32);
                 ans_vals.push(b.code as f32);
                 ans_vals.push(b.scale);
-            } else { status = SVC_STATUS_FAILED; }
+            } else { status = SERVICE_STATUS_FAILED; }
         } else if req.operation == INPUT_OP_UNBIND {
             let old_s = if svcs.act_has_custom[idx] { svcs.act_cust_start[idx] } else { svcs.act_def_start[idx] };
             let old_l = if svcs.act_has_custom[idx] { svcs.act_cust_len[idx] } else { svcs.act_def_len[idx] };
             if !oks || slot >= old_l {
-                status = SVC_STATUS_FAILED;
+                status = SERVICE_STATUS_FAILED;
             } else {
                 let new_s = svcs.act_bindings.len;
                 for k in old_l {
@@ -970,11 +969,11 @@ fn services_answer_one(
                 svcs.act_has_custom[idx] = true;
                 svcs.act_cust_start[idx] = new_s;
                 svcs.act_cust_len[idx] = svcs.act_bindings.len - new_s;
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
             }
         } else if req.operation == INPUT_OP_RESET {
             svcs.act_has_custom[idx] = false;
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
         } else if req.operation == INPUT_OP_BINDINGS {
             let bs = if svcs.act_has_custom[idx] { svcs.act_cust_start[idx] } else { svcs.act_def_start[idx] };
             let bl = if svcs.act_has_custom[idx] { svcs.act_cust_len[idx] } else { svcs.act_def_len[idx] };
@@ -984,17 +983,17 @@ fn services_answer_one(
                 ans_vals.push(b.code as f32);
                 ans_vals.push(b.scale);
             }
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             val = bl as f32;
         }
     } else if req.service == SERVICE_LOCALE && svcs.has_locales {
         let rtl_f: f32 = if svcs.active_rtl { 1.0 } else { 0.0 };
         if req.operation == LOCALE_OP_LANGUAGE {
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             val = rtl_f;
             utf8_to_codepoints(svcs.active_locale, ans_vals);
         } else if req.operation == LOCALE_OP_PLURAL {
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             val = locale_plural_category(svcs.active_locale, req.a as f64) as f32;
         } else if req.operation == LOCALE_OP_TEXT {
             var key_u8: u8[>..] = [];
@@ -1008,20 +1007,20 @@ fn services_answer_one(
                 }
             }
             if found < 0 {
-                status = SVC_STATUS_UNAVAILABLE;
+                status = SERVICE_STATUS_UNAVAILABLE;
             } else {
                 let e = svcs.loc_entries[found];
                 let has_cnt = req.b == 1.0;
                 var raw_s: i64 = e.text_start;
                 var raw_l: i64 = e.text_len;
                 if e.is_plural {
-                    let cat_id = if has_cnt { locale_plural_category(svcs.active_locale, req.a as f64) } else { PLURAL_OTHER };
+                    let cat_id = if has_cnt { locale_plural_category(svcs.active_locale, req.a as f64) } else { PLURAL_CATEGORY_OTHER };
                     if cat_id >= 0 && cat_id < 6 && e.p_len[cat_id] > 0 {
                         raw_s = e.p_start[cat_id];
                         raw_l = e.p_len[cat_id];
                     } else {
-                        raw_s = e.p_start[PLURAL_OTHER];
-                        raw_l = e.p_len[PLURAL_OTHER];
+                        raw_s = e.p_start[PLURAL_CATEGORY_OTHER];
+                        raw_l = e.p_len[PLURAL_CATEGORY_OTHER];
                     }
                 }
                 let tmpl = svcs.loc_pool[raw_s..raw_s + raw_l];
@@ -1042,7 +1041,7 @@ fn services_answer_one(
                 } else {
                     formatted.append(tmpl);
                 }
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = rtl_f;
                 utf8_to_codepoints(formatted, ans_vals);
             }
@@ -1053,11 +1052,11 @@ fn services_answer_one(
             let di = if okc { captions_find_sound(svcs, cat, clip) } else { -1 };
             if di >= 0 {
                 let cd = svcs.cap_defs[di];
-                status = SVC_STATUS_OK;
+                status = SERVICE_STATUS_OK;
                 val = cd.seconds as f32;
                 utf8_to_codepoints(svcs.cap_pool[cd.text_start..cd.text_start + cd.text_len], ans_vals);
             } else {
-                status = SVC_STATUS_UNAVAILABLE;
+                status = SERVICE_STATUS_UNAVAILABLE;
             }
         } else if req.operation == CAPTIONS_OP_ACTIVE {
             var active_txt: u8[>..] = [];
@@ -1072,7 +1071,7 @@ fn services_answer_one(
                 }
                 i -= 1;
             }
-            status = SVC_STATUS_OK;
+            status = SERVICE_STATUS_OK;
             val = cnt as f32;
             utf8_to_codepoints(active_txt, ans_vals);
         }

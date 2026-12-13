@@ -7,6 +7,8 @@ import binary;
 import math_ext;
 import sha256;
 import protocol;
+import text_util;
+import packets;
 import wasm_dec;
 import wasm_vm;
 import guest;

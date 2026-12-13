@@ -5,6 +5,7 @@ import std;
 import math;
 import math_ext;
 import protocol;
+import packets;
 import assets;
 
 root struct Framebuffer {
@@ -47,8 +48,8 @@ fn retained_apply(scene: RetainedScene&, packet: const f32[:], lay: const Packet
     // Apply removals
     for i in lay.instance_removals_count {
         let base = lay.instance_removals_start + i * INSTANCE_REMOVAL_FLOATS;
-        let lo = (packet[base] as! i64) as! u32;
-        let hi = (packet[base + 1] as! i64) as! u32;
+        let lo = (packet[base + LANE_INSTANCE_REMOVAL_ID_LOW] as! i64) as! u32;
+        let hi = (packet[base + LANE_INSTANCE_REMOVAL_ID_HIGH] as! i64) as! u32;
         for &s in scene.slots {
             if s.alive && s.id_lo == lo && s.id_hi == hi {
                 s.alive = false;
@@ -58,16 +59,16 @@ fn retained_apply(scene: RetainedScene&, packet: const f32[:], lay: const Packet
     // Apply upserts
     for i in lay.instances_count {
         let base = lay.instances_start + i * INSTANCE_FLOATS;
-        let lo = (packet[base] as! i64) as! u32;
-        let hi = (packet[base + 1] as! i64) as! u32;
-        let mesh = packet[base + 3] as! i64;
-        let mat = packet[base + 4] as! i64;
-        let model = mat4_from_f32(packet, base + 5);
-        let pcnt = packet[base + 21] as! i64;
+        let lo = (packet[base + LANE_INSTANCE_ID_LOW] as! i64) as! u32;
+        let hi = (packet[base + LANE_INSTANCE_ID_HIGH] as! i64) as! u32;
+        let mesh = packet[base + LANE_INSTANCE_MESH] as! i64;
+        let mat = packet[base + LANE_INSTANCE_MATERIAL] as! i64;
+        let model = mat4_from_f32(packet, base + LANE_INSTANCE_TRANSFORM);
+        let pcnt = packet[base + LANE_INSTANCE_PARAMETERS] as! i64;
         let has_t = pcnt == 4;
-        let tr: f64 = if has_t { packet[base + 22] } else { 1.0 };
-        let tg: f64 = if has_t { packet[base + 23] } else { 1.0 };
-        let tb: f64 = if has_t { packet[base + 24] } else { 1.0 };
+        let tr: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 1] } else { 1.0 };
+        let tg: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 2] } else { 1.0 };
+        let tb: f64 = if has_t { packet[base + LANE_INSTANCE_PARAMETERS + 3] } else { 1.0 };
         var updated = false;
         for &s in scene.slots {
             if s.alive && s.id_lo == lo && s.id_hi == hi {
@@ -238,24 +239,24 @@ fn draw_mesh_3d(
 
 // Draws one 2D sprite matching Pen's rounded-rectangle SDF sprite shader (fill.wgsl).
 fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: const AssetStore&) {
-    let sx: f64 = packet[base];
-    let sy: f64 = packet[base + 1];
-    let sw: f64 = packet[base + 2];
-    let sh: f64 = packet[base + 3];
+    let sx: f64 = packet[base + LANE_SPRITE_X];
+    let sy: f64 = packet[base + LANE_SPRITE_Y];
+    let sw: f64 = packet[base + LANE_SPRITE_WIDTH];
+    let sh: f64 = packet[base + LANE_SPRITE_HEIGHT];
     if sw <= 0.0 || sh <= 0.0 { return; }
 
-    var cr: f64 = packet[base + 8];
-    var cg: f64 = packet[base + 9];
-    var cb: f64 = packet[base + 10];
-    var ca: f64 = packet[base + 11];
-    let mat_idx = packet[base + 12] as! i64;
+    var cr: f64 = packet[base + LANE_SPRITE_COLOR];
+    var cg: f64 = packet[base + LANE_SPRITE_COLOR + 1];
+    var cb: f64 = packet[base + LANE_SPRITE_COLOR + 2];
+    var ca: f64 = packet[base + LANE_SPRITE_COLOR + 3];
+    let mat_idx = packet[base + LANE_SPRITE_MATERIAL] as! i64;
     if mat_idx >= 0 && mat_idx < assets.materials.len && assets.materials[mat_idx].loaded {
         let m = assets.materials[mat_idx];
         cr *= m.r; cg *= m.g; cb *= m.b; ca *= m.a;
     }
     if ca <= 0.0 { return; }
 
-    let round_param = clamp_f64(packet[base + 13], 0.0, 1.0);
+    let round_param = clamp_f64(packet[base + LANE_SPRITE_PARAMETERS], 0.0, 1.0);
     let half_w = sw * 0.5;
     let half_h = sh * 0.5;
     let radius = round_param * min_f64(half_w, half_h);
@@ -321,7 +322,7 @@ fn prepare_frame_meshes(
     retained: const RetainedScene&,
 ) {
     for i in lay.draws_count {
-        let mesh_idx = packet[lay.draws_start + i * DRAW_FLOATS] as! i64;
+        let mesh_idx = packet[lay.draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;
         ensure_mesh_loaded(assets_dir, cat, assets, mesh_idx);
     }
     for s in retained.slots {
@@ -330,7 +331,7 @@ fn prepare_frame_meshes(
         }
     }
     for i in lay.inset_draws_count {
-        let mesh_idx = packet[lay.inset_draws_start + i * DRAW_FLOATS] as! i64;
+        let mesh_idx = packet[lay.inset_draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;
         ensure_mesh_loaded(assets_dir, cat, assets, mesh_idx);
     }
 }
@@ -398,9 +399,9 @@ fn render_packet(
 
         for i in lay.draws_count {
             let base = lay.draws_start + i * DRAW_FLOATS;
-            let mesh_idx = packet[base] as! i64;
-            let mat_idx = packet[base + 1] as! i64;
-            let model = mat4_from_f32(packet, base + 2);
+            let mesh_idx = packet[base + LANE_DRAW_MESH] as! i64;
+            let mat_idx = packet[base + LANE_DRAW_MATERIAL] as! i64;
+            let model = mat4_from_f32(packet, base + LANE_DRAW_TRANSFORM);
             draw_mesh_3d(fb, assets, mesh_idx, mat_idx, model, vp, ambient, ldir, lcol, 0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
         }
         for s in retained.slots {
@@ -421,26 +422,26 @@ fn render_packet(
         var draw_cursor = lay.inset_draws_start;
         for i in lay.insets_count {
             let ib = lay.insets_start + i * INSET_FLOATS;
-            let ix: f64 = packet[ib];
-            let iy: f64 = packet[ib + 1];
-            let iw: f64 = packet[ib + 2];
-            let ih: f64 = packet[ib + 3];
-            let iview = mat4_from_f32(packet, ib + 4);
-            let iproj = mat4_from_f32(packet, ib + 20);
+            let ix: f64 = packet[ib + LANE_INSET_X];
+            let iy: f64 = packet[ib + LANE_INSET_Y];
+            let iw: f64 = packet[ib + LANE_INSET_WIDTH];
+            let ih: f64 = packet[ib + LANE_INSET_HEIGHT];
+            let iview = mat4_from_f32(packet, ib + LANE_INSET_VIEW);
+            let iproj = mat4_from_f32(packet, ib + LANE_INSET_PROJECTION);
             let ivp = mat4_mul(iproj, iview);
-            let iamb = v3(packet[ib + 36], packet[ib + 37], packet[ib + 38]);
-            let ild = v3(packet[ib + 39], packet[ib + 40], packet[ib + 41]);
-            let ilc = v3(packet[ib + 42], packet[ib + 43], packet[ib + 44]);
-            let dcnt = packet[ib + 45] as! i64;
+            let iamb = v3(packet[ib + LANE_INSET_AMBIENT], packet[ib + LANE_INSET_AMBIENT + 1], packet[ib + LANE_INSET_AMBIENT + 2]);
+            let ild = v3(packet[ib + LANE_INSET_LIGHT_DIRECTION], packet[ib + LANE_INSET_LIGHT_DIRECTION + 1], packet[ib + LANE_INSET_LIGHT_DIRECTION + 2]);
+            let ilc = v3(packet[ib + LANE_INSET_LIGHT_COLOR], packet[ib + LANE_INSET_LIGHT_COLOR + 1], packet[ib + LANE_INSET_LIGHT_COLOR + 2]);
+            let dcnt = packet[ib + LANE_INSET_DRAWS] as! i64;
             var vx0 = floor(ix) as! i64; if vx0 < 0 { vx0 = 0; }
             var vy0 = floor(iy) as! i64; if vy0 < 0 { vy0 = 0; }
             var vx1 = ceil(ix + iw) as! i64; if vx1 > w { vx1 = w; }
             var vy1 = ceil(iy + ih) as! i64; if vy1 > h { vy1 = h; }
             for _ in dcnt {
                 if draw_cursor + DRAW_FLOATS <= lay.inset_draws_start + lay.inset_draws_count * DRAW_FLOATS {
-                    let mesh_idx = packet[draw_cursor] as! i64;
-                    let mat_idx = packet[draw_cursor + 1] as! i64;
-                    let model = mat4_from_f32(packet, draw_cursor + 2);
+                    let mesh_idx = packet[draw_cursor + LANE_DRAW_MESH] as! i64;
+                    let mat_idx = packet[draw_cursor + LANE_DRAW_MATERIAL] as! i64;
+                    let model = mat4_from_f32(packet, draw_cursor + LANE_DRAW_TRANSFORM);
                     draw_mesh_3d(fb, assets, mesh_idx, mat_idx, model, ivp, iamb, ild, ilc, ix, iy, iw, ih, vx0, vy0, vx1, vy1);
                     draw_cursor += DRAW_FLOATS;
                 }

@@ -25,6 +25,10 @@ It produces:
 - `pen-goose/out/pen-bin` — statically linked, zero-`libc` Linux ELF executable (directly invocable with `wtime-aot`'s `--allow-files DIR` sandboxing)
 - `pen-goose/out/pen` — convenience wrapper passing `--allow-files / --allow-env '*' -- "$@"`
 
+## Regenerating the Goose protocol
+
+Run `just sync-protocol goose` after a change to `protocol/schema.json`. It builds the Goose generator independently of the host, so it works even when `src/packets.goose` is missing. To check the committed constants without writing them, run `pen-goose/out/pen codegen --out pen-goose/src/packets.goose --check` from the repository root. The default `just sync-protocol` continues to run the Rust and Squid generator.
+
 ## Architecture (`pen-goose/src/`)
 
 | Module | Responsibility |
@@ -36,7 +40,7 @@ It produces:
 | `services.goose` | Live platform queries, action bindings and capture, session preferences, locale tables, captions and recorded answers |
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
-| `protocol.goose` | Exact `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
+| `packets.goose` and `protocol.goose` | Generated `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
 | `render.goose` & `png.goose` | Headless 2D SDF rounded-sprite renderer (`fill.wgsl` parity), Z-buffered 3D mesh rasterizer (draws, retained instances, insets, sky/clear, directional & ambient lighting), and pure-Goose PNG encoder/decoder/pixel-diff |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
 | `script.goose` & `recording.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |

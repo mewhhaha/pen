@@ -18,6 +18,8 @@ grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$paren
 opt_flag="-O2"
 aot_extra=()
 check_only=0
+entry=main
+output=pen
 for arg in "$@"; do
   case "$arg" in
     --O0|-O0) opt_flag="-O0" ;;
@@ -25,6 +27,7 @@ for arg in "$@"; do
     --O2|-O2) opt_flag="-O2" ;;
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
+    --sync-protocol) entry=generate; output=generate ;;
     *)
       echo "pen-goose/build.sh: unknown option '$arg'" >&2
       exit 2
@@ -120,7 +123,7 @@ mkdir -p "$here/out"
 
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
-  "$GOOSEW" --check "$here/src/main.goose"
+  "$GOOSEW" --check "$here/src/$entry.goose"
   exit 0
 fi
 
@@ -131,22 +134,26 @@ case "$(uname -m)" in
 esac
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($opt_flag) via $GOOSEW"
-"$GOOSEW" "$here/src/main.goose" \
+"$GOOSEW" "$here/src/$entry.goose" \
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \
   --wasm-max-pages 524288 \
   --cache-dir "$here/out/.goose-cache" \
   "$opt_flag" \
-  -o "$here/out/pen.wasm"
+  -o "$here/out/${output}.wasm"
 
 echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $WTIME_AOT"
-"$WTIME_AOT" "$here/out/pen.wasm" \
+"$WTIME_AOT" "$here/out/${output}.wasm" \
   --backend "$backend" \
   "${aot_extra[@]}" \
-  -o "$here/out/pen-bin.new"
-mv -f "$here/out/pen-bin.new" "$here/out/pen-bin"
-chmod +x "$here/out/pen-bin"
+  -o "$here/out/${output}-bin.new"
+mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
+chmod +x "$here/out/${output}-bin"
+
+if [[ "$entry" == generate ]]; then
+  exec "$here/out/generate-bin" --allow-files "$repo_root" -- "$repo_root/protocol/schema.json" "$here/src/packets.goose"
+fi
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
@@ -158,4 +165,4 @@ exec "$dir/pen-bin" --allow-files / --allow-env '*' -- "$@"
 EOF
 chmod +x "$here/out/pen"
 
-echo "pen-goose: built $here/out/pen.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"
+echo "pen-goose: built $here/out/${output}.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"

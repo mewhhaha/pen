@@ -3,9 +3,7 @@
 import math;
 import math_ext;
 import protocol;
-
-const NOISE_HEIGHTFIELD: i64 = 0;
-const NOISE_SAMPLE: i64 = 1;
+import packets;
 
 fn lattice_hash(x: u32, y: u32, seed: u32) -> u32 {
     var h = (x * 0x8da6b343) ^ (y * 0xd8163841) ^ (seed * 0xcb1ab31f);
@@ -64,17 +62,17 @@ fn noise_height(x: f64, z: f64, seed: u32, octaves: i64, v: const f32[:]) -> f32
 }
 
 fn noise_answer(req: ServiceReqEntry, v: const f32[:], out: f32[>..]&) -> i64 {
-    if req.operation != NOISE_HEIGHTFIELD && req.operation != NOISE_SAMPLE { return SVC_STATUS_UNKNOWN; }
+    if req.operation != NOISE_OP_HEIGHTFIELD && req.operation != NOISE_OP_SAMPLE { return SERVICE_STATUS_UNKNOWN; }
     let octaves, ok = whole_nonneg(req.d);
     if !ok || octaves < 1 || octaves > 16 || req.c < 0.0 || req.c >= 4294967296.0 ||
        floor(req.c) != req.c || v.len < 5 || v[0] <= 0.0 || v[2] <= 0.0 || v[3] <= 0.0 ||
-       (v[4] != 0.0 && v[4] != 1.0) { return SVC_STATUS_FAILED; }
+       (v[4] != 0.0 && v[4] != 1.0) { return SERVICE_STATUS_FAILED; }
     let seed = req.c as! u32;
-    if req.operation == NOISE_HEIGHTFIELD {
+    if req.operation == NOISE_OP_HEIGHTFIELD {
         let cols, col_ok = whole_nonneg(req.a);
         let rows, row_ok = whole_nonneg(req.b);
         if !col_ok || !row_ok || cols * rows > MAX_SERVICE_DATA || v.len != 8 || v[7] <= 0.0 {
-            return SVC_STATUS_FAILED;
+            return SERVICE_STATUS_FAILED;
         }
         let spacing = v[7] as f64;
         for idx in cols * rows {
@@ -83,10 +81,10 @@ fn noise_answer(req: ServiceReqEntry, v: const f32[:], out: f32[>..]&) -> i64 {
             out.push(noise_height(x, z, seed, octaves, v));
         }
     } else {
-        if (v.len - 5) % 2 != 0 { return SVC_STATUS_FAILED; }
+        if (v.len - 5) % 2 != 0 { return SERVICE_STATUS_FAILED; }
         for idx in (v.len - 5) / 2 {
             out.push(noise_height(v[5 + idx*2] as f64, v[6 + idx*2] as f64, seed, octaves, v));
         }
     }
-    return SVC_STATUS_OK;
+    return SERVICE_STATUS_OK;
 }

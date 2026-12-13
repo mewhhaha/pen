@@ -295,6 +295,21 @@ def main():
         # 10. Protocol codegen + --check
         gen_path = os.path.join(tmp, "protocol_gen.goose")
         schema_path = os.path.join(REPO_ROOT, "protocol", "schema.json")
+        checked_in = os.path.join(PEN_GOOSE_DIR, "src", "packets.goose")
+        run([PEN_GOOSE, "codegen", "--out", checked_in, "--check"])
+        with open(schema_path) as f:
+            schema = json.load(f)
+        # A wider matrix must move later header fields and change the total.
+        schema["render"]["header"]["view"] = {"kind": "lanes", "count": 20}
+        changed = os.path.join(tmp, "changed.json")
+        with open(changed, "w") as f:
+            json.dump(schema, f)
+        run([PEN_GOOSE, "codegen", "--schema", changed, "--out", gen_path])
+        with open(gen_path) as f:
+            generated = f.read()
+        assert "HDR_PROJECTION: i64 = 40;" in generated
+        assert "PACKET_HEADER_FLOATS: i64 = 270;" in generated
+        assert run([PEN_GOOSE, "codegen", "--schema", changed, "--out", checked_in, "--check"], check=False).returncode
         run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path])
         run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path, "--check"])
         with open(gen_path, "a") as f:

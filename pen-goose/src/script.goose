@@ -3,6 +3,8 @@
 // drag, wheel, shot, save, load, pause, resume, step, rewind, console, tune, ui, game, quit.
 import std;
 import protocol;
+import text_util;
+import packets;
 
 const PAGE_WIDTH: f64 = 960.0;
 

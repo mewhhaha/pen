@@ -4,6 +4,7 @@ import std;
 import os;
 import json;
 import protocol;
+import text_util;
 
 fn path_join(a: const u8[:], b: const u8[:], out: u8[>..]&) {
     out.clear();

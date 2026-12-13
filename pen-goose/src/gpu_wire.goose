@@ -114,3 +114,4 @@ const G_OPAQUE: u32 = 4;
 const G_TRANSLUCENT: u32 = 5;
 const G_CONSTANT: u32 = 6;
 const G_MULTIPLY: u32 = 7;
+const G_REVEAL: u32 = 8;

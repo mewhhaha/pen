@@ -168,6 +168,8 @@ extract_shader() {
 }
 extract_shader TONEMAP_SUITE_WGSL tonemap tonemap-suite
 extract_shader PACK_WGSL surface_atlas pack-tile
+extract_shader COOKIE_PACK_WGSL lights pack-cookie
+extract_shader OIT_SHADER_HELPERS_WGSL oit oit-helpers
 awk '
   /^const SCENE: .*"struct Scene / { emit=1; sub(/^[^"]*"/, "") }
   emit && /^";$/ { found=1; exit }

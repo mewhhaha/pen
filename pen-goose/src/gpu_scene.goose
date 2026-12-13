@@ -24,6 +24,8 @@ import gpu_depth;
 import gpu_opaque;
 import gpu_outdoors;
 import gpu_decals;
+import gpu_area;
+import gpu_oit;
 import scene_lights;
 
 struct MeshBuffers {
@@ -72,6 +74,7 @@ struct MeshDraw {
     pipeline: u32,
     depth_pipeline: u32,
     visible: u32 = 0,
+    weighted: bool = false,
     casts: bool,
     marks: u32,
     skin_group: u32,
@@ -105,6 +108,9 @@ root struct GpuScene {
     sky_data: u32 = 0,
     grid: u32 = 0,
     lights: u32 = 0,
+    area: AreaLights = AreaLights {},
+    oit: OitTargets = OitTargets {},
+    weighted: bool = false,
     light_ranges: u32 = 0,
     light_indices: u32 = 0,
     repeat: u32 = 0,
@@ -210,6 +216,7 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.sky_data = g_buffer(g,112*4,G_BUF_UNIFORM);
     s.grid = g_buffer(g,48,G_BUF_UNIFORM);
     s.lights = g_buffer(g,MAX_LIGHTS*64,G_BUF_STORAGE);
+    s.area.data = g_buffer(g,AREA_BYTES,G_BUF_STORAGE);
     s.local_matrices = g_buffer(g,MAX_LOCAL_FACES*64,G_BUF_STORAGE);
     s.light_ranges = g_buffer(g,8,G_BUF_STORAGE);
     s.light_indices = g_buffer(g,MAX_LIGHTS*4,G_BUF_STORAGE);
@@ -239,7 +246,7 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.scene_group = mesh_camera(g,s,s.scene_data,s.sky_data);
     s.lights_group = g_bind_group(g,s.lights_layout,[
         s.grid,s.lights,s.light_ranges,s.light_indices,
-        s.blank_array,s.comparison,s.empty_storage,s.empty_storage]);
+        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
 }
 
 fn mesh_camera(g: GpuFrame&, s: const GpuScene&, scene: u32, sky: u32) -> u32 {
@@ -254,7 +261,8 @@ fn mesh_camera(g: GpuFrame&, s: const GpuScene&, scene: u32, sky: u32) -> u32 {
 // per-fragment range/cone tests. Subdivision only affects work per pixel.
 fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&) {
     let n = lay.lights_count;
-    g_words(g,[G_UPLOAD,s.grid,0,48,1,1,1,n as u32,0,0,0,0,0,0,0,0]);
+    g_words(g,[G_UPLOAD,s.grid,0,48,1,1,1,n as u32,0,0,0,0,0]);
+    g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
     if n == 0 { return; }
     var records: LocalShadow[>..] = [];
     records.resize(n,LocalShadow {});
@@ -265,7 +273,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         if depth_maps(g,s.local,size,size,faces.len) {
             g_bind(g,s.lights_group,s.lights_layout,[
                 s.grid,s.lights,s.light_ranges,s.light_indices,
-                s.local.array,s.comparison,s.local_matrices,s.empty_storage]);
+                s.local.array,s.comparison,s.local_matrices,s.area.data]);
         }
         for face,i in faces {
             var layer = s.local.layers[i];
@@ -378,6 +386,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.scene_group = 0;
     s.opaque = OpaqueScene {};
     s.outdoors = OutdoorScene {};
+    s.area = AreaLights {};
+    s.oit = OitTargets {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
@@ -508,7 +518,7 @@ fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persist
     else if persistent { g_blob(g,"vertex_persistent"); }
     else { g_blob(g,"vertex"); }
     if depth_only { g_words(g,[0]); }
-    else { g_words(g,[shader]); g_blob(g,"fragment"); }
+    else { g_words(g,[shader]); g_blob(g,if layer == 3 { "fragment_oit" } else { "fragment" }); }
     let layouts: u32 = if skinned { 4 } else { 3 };
     g_words(g,[layouts,s.scene_layout,s.material_layout,s.lights_layout]);
     if skinned { g_words(g,[s.joints_layout]); }
@@ -516,6 +526,9 @@ fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persist
     if depth_only {
         // Bias in both depth-buffer units and screen-space depth slope.
         g_words(g,[4,G_CULL_BACK,1,1,G_DEPTH,G_LESS,1,2,0x40000000,0,0]);
+    } else if layer == 3 {
+        g_words(g,[4,G_CULL_BACK,1,s.samples,G_DEPTH_STENCIL,G_LESS,0,0,0,0,
+                   2,G_RGBA16F,G_ADD,15,G_R8,G_REVEAL,1]);
     } else {
         let write: u32 = if translucent && layer != 2 { 0 } else { 1 };
         var compare = G_LESS;
@@ -603,14 +616,21 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
         write_stderr("persistent mesh instances require an opaque material with vertex_persistent and no pose\n");
         return false;
     }
-    let layer: u32 = if overlay { 1 } else { 0 };
-    let pipeline = mesh_pipeline(g,s,shader,skinned,persistent,translucent,inset,false,layer);
+    var weighted: u32 = 0;
+    if translucent && !inset {
+        s.translucent = true;
+        if s.weighted && !overlay { weighted = oit_program(g,dir,assets,m.shader_id); }
+        if weighted != 0 { s.oit.active = true; }
+        else { s.oit.fallback = true; }
+    }
+    let layer: u32 = if overlay { 1 } else if weighted != 0 { 3 } else { 0 };
+    let module_id = if weighted != 0 { weighted } else { shader };
+    let pipeline = mesh_pipeline(g,s,module_id,skinned,persistent,translucent,inset,false,layer);
     var visible: u32 = 0;
     if overlay {
         s.overlays = true;
         visible = mesh_pipeline(g,s,shader,skinned,persistent,true,false,false,2);
     }
-    if translucent && !inset { s.translucent = true; }
     let casts = m.shadow && m.lit && !translucent;
     var depth: u32 = 0;
     if !inset && s.need_depth && !translucent {
@@ -618,7 +638,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     }
     let at = s.draws.len*DRAW_STRIDE;
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
-    s.draws.push(MeshDraw { mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, casts: casts, marks: m.marks,
+    s.draws.push(MeshDraw { mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
         skin_group: if skinned { bones } else { 0 }, offset: (at*4) as u32, translucent: translucent });
     return true;
 }
@@ -669,6 +689,9 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     s.draws.clear();
     s.translucent = false;
     s.overlays = false;
+    s.weighted = p[HDR_QUALITY_OIT] > 0.0;
+    s.oit.active = false;
+    s.oit.fallback = false;
     var groups: u32[>..] = [];
     if !mesh_bones(g,s,p,lay,groups) { return false; }
     var next = lay.extras_start;
@@ -828,7 +851,9 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
     g_words(g,[G_BEGIN,1,color,resolve,2]);
     g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
     g_words(g,[s.depth,2,0x3f800000,2]);
-    let passes: i64 = if s.overlays { 3 } else { 2 };
+    // Opaque receivers, weighted surfaces, sorted fallback and finally
+    // the visible portion of overlays. Skip empty passes entirely.
+    let passes: i64 = if s.overlays { 4 } else { 3 };
     var marks: u32 = 0;
     for pass in passes {
         var group = s.scene_group;
@@ -840,6 +865,12 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
                 opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p);
             }
             if !s.translucent { return; }
+            if !s.oit.active { continue; }
+            oit_begin(g,s.oit,s.depth);
+        }
+        if pass == 2 {
+            if s.oit.active { oit_finish(g,s.oit,color,resolve); }
+            if !s.oit.fallback { return; }
             g_words(g,[G_BEGIN,1,color,resolve,1,0,0,0,0,s.depth,1,0x3f800000,1]);
             marks = 0;
             if s.overlays {
@@ -850,8 +881,9 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const De
         if pass > 0 { group = s.opaque.scene_group; }
         var pipeline: u32 = 0;
         for draw in s.draws[0..s.main_count] {
-            if draw.translucent != (pass > 0) || (pass == 2 && draw.visible == 0) { continue; }
-            let target = if pass == 2 { draw.visible } else { draw.pipeline };
+            if draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
+               (pass == 3 && draw.visible == 0) { continue; }
+            let target = if pass == 3 { draw.visible } else { draw.pipeline };
             if marks != draw.marks {
                 marks = draw.marks;
                 g_words(g,[G_STENCIL_REFERENCE,marks]);
@@ -932,6 +964,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
+        area_upload<Flush>(g,s.area,dir,assets,p,lay);
         mesh_lighting(g,s,p,lay);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
@@ -946,6 +979,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         var batches: DecalBatch[>..] = [];
         decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);
         decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,batches);
+        if s.oit.active { oit_init(g,s.oit,s.samples); }
         mesh_pass(g,s,p,batches);
         if g.history_only {
             if s.post.pipeline == 0 { display_init(g,s.post,s.color,s.clear,s.depth,s.samples); }

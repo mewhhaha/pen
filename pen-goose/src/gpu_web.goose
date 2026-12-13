@@ -264,6 +264,12 @@ fn web_factors(key: const u8[:], src: const u8[:], dst: const u8[:]) {
 fn web_blend(mode: u32) {
     w_dict();
     let dst = if mode == G_ADD { "one" } else { "one-minus-src-alpha" };
+    if mode == G_REVEAL {
+        web_factors("color","zero","one-minus-src");
+        web_factors("alpha","zero","one-minus-src");
+        w_field("blend");
+        return;
+    }
     if mode == G_CONSTANT { web_factors("color","constant","one-minus-constant"); }
     else if mode == G_MULTIPLY { web_factors("color","dst","zero"); }
     else if mode == G_OPAQUE { web_factors("color","one","zero"); }
@@ -313,7 +319,8 @@ fn web_pipeline(id: u32, r: GpuReader&, compute: bool) {
         let comparison = next_word(r);
         let mask = comparison>>G_STENCIL_SHIFT;
         w_text("depthCompare",web_compare(comparison&255));
-        w_flag("depthWriteEnabled",next_word(r) == 1);
+        let writes = next_word(r) == 1;
+        w_flag("depthWriteEnabled",writes);
         w_num("depthBias",next_word(r) as! i32);
         w_num("depthBiasSlopeScale",next_float(r));
         w_num("depthBiasClamp",next_float(r));
@@ -322,7 +329,7 @@ fn web_pipeline(id: u32, r: GpuReader&, compute: bool) {
             w_num("stencilWriteMask",0);
             w_dict(); w_text("compare","equal"); w_field("stencilFront");
             w_dict(); w_text("compare","equal"); w_field("stencilBack");
-        } else if depth == G_DEPTH_STENCIL {
+        } else if depth == G_DEPTH_STENCIL && writes {
             w_dict(); w_text("passOp","replace"); w_field("stencilFront");
             w_dict(); w_text("passOp","replace"); w_field("stencilBack");
         }

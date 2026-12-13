@@ -352,6 +352,10 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
         srcFactor: WGPUBlendFactor_One,
         dstFactor: if mode == G_ADD { WGPUBlendFactor_One } else { WGPUBlendFactor_OneMinusSrcAlpha },
     };
+    if mode == G_REVEAL {
+        comp.srcFactor = WGPUBlendFactor_Zero;
+        comp.dstFactor = WGPUBlendFactor_OneMinusSrc;
+    }
     var alpha = comp;
     if mode == G_ALPHA || mode == G_TRANSLUCENT { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
     if mode == G_MULTIPLY {
@@ -419,7 +423,7 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
             depth.stencilFront = WGPUStencilFaceState {
                 compare: WGPUCompareFunction_Always,
                 failOp: WGPUStencilOperation_Keep, depthFailOp: WGPUStencilOperation_Keep,
-                passOp: WGPUStencilOperation_Replace };
+                passOp: if depth.depthWriteEnabled == 1 { WGPUStencilOperation_Replace } else { WGPUStencilOperation_Keep } };
             if mask != 0 {
                 depth.stencilReadMask = mask;
                 depth.stencilWriteMask = 0;

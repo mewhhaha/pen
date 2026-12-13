@@ -269,6 +269,7 @@ struct PacketLayout {
     panners_start: i64,
     reverb_start: i64,
     synth_start: i64,
+    area_start: i64,
     emitters_start: i64,
     emitters_count: i64,
     lights_start: i64,
@@ -319,7 +320,7 @@ fn empty_layout() -> PacketLayout {
         services_start: 0, services_count: 0, services_lanes: 0,
         buses_start: 0, buses_count: 0,
         voices_start: 0, voices_count: 0,
-        listener_start: 0, panners_start: 0, reverb_start: 0, synth_start: 0,
+        listener_start: 0, panners_start: 0, reverb_start: 0, synth_start: 0, area_start: 0,
         emitters_start: 0, emitters_count: 0,
         lights_start: 0, lights_count: 0, probes_start: 0, reflections_start: 0, fog_start: 0,
         instances_start: 0, instances_count: 0,
@@ -630,6 +631,13 @@ fn validate_render_packet(
        !valid_records(packet,pbr_decal_start,pbr_decal_count,PBR_DECAL_FLOATS,BOUNDS_PBR_DECAL,cat) {
         err_out.append("invalid decal, sprite or effect"); return lay;
     }
+    for i in area_count {
+        let at = area_start+i*AREA_LIGHT_FLOATS;
+        if packet[at+LANE_AREA_LIGHT_INTENSITY] < 0.0 || packet[at+LANE_AREA_LIGHT_WIDTH] < 0.0 ||
+           packet[at+LANE_AREA_LIGHT_HEIGHT] < 0.0 || packet[at+LANE_AREA_LIGHT_RANGE] < 0.0 {
+            err_out.append("negative area light intensity, extent or range"); return lay;
+        }
+    }
     for i in decals_count {
         let at = decals_start+i*DECAL_FLOATS;
         let opacity = packet[at+LANE_DECAL_OPACITY];
@@ -823,6 +831,7 @@ fn validate_render_packet(
     lay.panners_start = panners_start;
     lay.reverb_start = reverb_start;
     lay.synth_start = synth_start;
+    lay.area_start = area_start;
     lay.emitters_start = emitters_start;
     lay.emitters_count = emitters_count;
     lay.lights_start = lights_start;

@@ -465,6 +465,139 @@ def check_lighting_layers(tmp, run):
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
 
 
+def oit_fixture(game, samples):
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["red.json", "blue.json", "green.json", "fallback.json"], "sounds": [],
+    }))
+    vertex = """
+        @group(1) @binding(0) var<uniform> draw: array<vec4f,11>;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p, 1.0);
+        }
+    """
+    for name, color, shader in [
+        ("red", [1, 0, 0, 0.5], """
+            // @fragment fn fragment(fake: Invalid) -> @location(0) vec4f {
+            @fragment fn fragment(@builtin(position) pos: vec4<f32>, @builtin(front_facing) front: bool,)
+              -> @location(0) vec4<f32> {
+              return select(vec4f(0), draw[8], front && pos.w > 0.0);
+            }
+        """),
+        ("blue", [0, 0, 1, 0.5], """
+            struct Pixel { @builtin(position) screen: vec4f }
+            @fragment fn fragment(/* ignored: ) */ p: Pixel) -> @location(0) vec4f {
+              return select(vec4f(0), draw[8], p.screen.w > 0.0);
+            }
+        """),
+        ("green", [0, 1, 0, 0.5], """
+            @fragment fn fragment() -> @location(0) vec4f { return draw[8]; }
+        """),
+        ("fallback", [0, 1, 0, 0.5], """
+            struct Color { @location(0) result: vec4f }
+            @fragment fn fragment() -> Color { return Color(draw[8]); }
+        """),
+    ]:
+        (assets / f"{name}.json").write_text(json.dumps({
+            "blend": True, "shader": name + ".wgsl", "color": color,
+        }))
+        (assets / f"{name}.wgsl").write_text(vertex + shader)
+
+    header = frame(False)[:266]
+    header[8], header[67], header[235], header[257] = 0, samples, 0, 1
+    header[157:159] = [0, 0]
+    header[3] = 3
+    r, b, g, fallback = [[0, material, *IDENTITY, *([0]*6)] for material in range(4)]
+    make_frames(game, header+r+b+g, header+g+b+r, header+fallback+b+r)
+    return header+r+b+g, header+g+b+r
+
+
+def check_oit(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"weighted-{samples}"
+        first, second = oit_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+        i = (120*320+160)*4
+        assert a == b and all(abs(v-74) <= 2 for v in a[i:i+3]), (samples, a[i:i+3], b[i:i+3])
+        # A nonstandard output remains in the sorted pass after both weighted layers.
+        assert all(abs(v-e) <= 2 for v, e in zip(c[i:i+3], [48, 128, 48])), (samples, c[i:i+3])
+        second[257] = 0
+        make_frames(game, first, second)
+        run(game, "--script", "shot=d shot=e", "--shots", str(game))
+        assert shot_pixels(game / "d.png") == a
+        e = shot_pixels(game / "e.png")
+        assert e[i] > e[i+2] > e[i+1], e[i:i+3]
+    print("[PASS] order-independent mesh layers, custom fragment inputs and sorted fallback at 1× and 4× MSAA")
+
+
+def area_fixture(game):
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["plain.json", "first.json", "second.json"], "sounds": [],
+    }))
+    (assets / "plain.json").write_text('{"shader":"mesh.wgsl"}')
+    (assets / "mesh.wgsl").write_text("""
+        #include "pen/lights.wgsl"
+        struct Corner { @builtin(position) pos: vec4f, @location(0) world: vec3f };
+        @vertex fn vertex(@location(0) p: vec3f) -> Corner {
+          return Corner(vec4f(p, 1.0), vec3f(p.xy, 0.0));
+        }
+        @fragment fn fragment(c: Corner) -> @location(0) vec4f {
+          let n = vec3f(0,0,1);
+          let light = clustered_area_lights(c.world,n,n,vec3f(1.0),0.0,vec3f(0.04),0.5);
+          return vec4f(light,1.0);
+        }
+    """)
+    cookie = [[255, 0, 0, 255], [0, 0, 255, 255]]
+    for name in ("first", "second"):
+        (assets / f"{name}.json").write_text(json.dumps({"shader": "mesh.wgsl", "texture": name + ".png"}))
+        (assets / f"{name}.png").write_bytes(png(2, 1, 8, 6, bytes([0] + cookie[0] + cookie[1])))
+        cookie.reverse()
+    header = frame(False)[:266]
+    header[8], header[67], header[235] = 0, 1, 0
+    header[157:159] = [0, 0]
+    draw = [0, 0, *IDENTITY, *([0]*6)]
+
+    def light(kind, color, width=1, height=1, texture=0):
+        return [kind, 0, 0, 1, 1, 0, 0, 0, -1, 0, *color, 1, width, height, 10, texture, 0]
+
+    header[262] = 3
+    shapes = [*header, *draw, *light(0, [1, 0, 0]), *light(1, [0, 1, 0]), *light(2, [0, 0, 1], 1, 0.08)]
+    header[262] = 1
+    red = [*header, *draw, *light(3, [1, 1, 1], texture=2)]
+    blue = [*header, *draw, *light(3, [1, 1, 1], texture=3)]
+    make_frames(game, shapes, red, blue)
+    return shapes, red, blue
+
+
+def check_area_lights(tmp, run):
+    game = tmp / "area"
+    shapes, red, blue = area_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+
+    def sample(data, x):
+        i = (120*320+x)*4
+        return tuple(data[i:i+3])
+
+    r, g, t = sample(a, 160)
+    assert r > g > t > 0, (r, g, t)
+    for x, red_side, blue_side in ((40, b, c), (280, c, b)):
+        assert sample(red_side, x)[0] > 15 and sample(red_side, x)[1:] == (0, 0), sample(red_side, x)
+        assert sample(blue_side, x)[2] > 15 and sample(blue_side, x)[:2] == (0, 0), sample(blue_side, x)
+    r, g, t = sample(b, 160)
+    assert r > 20 and abs(r-t) <= 3 and g == 0, (r, g, t)
+    red[-6] = -1
+    make_frames(game, shapes, red)
+    assert "rejected=1" in run(game, "--frames", "2").stdout
+    print("[PASS] rectangular, disk and tube lights, changing projected textures and invalid intensity")
+
+
 def decal_fixture(game, samples):
     """The middle strip has two overlapping paint coats. Keep draw order within one material."""
     prepare_mesh(game)

@@ -837,3 +837,11 @@ shot from 7.54 to 4.09. CLI
 `5a7fcdd084eada4946b17c2ec869547a2a045657ae5ce76124b551c174de765c`
 also rejects singular projector matrices and out-of-range opacity. Native
 and Chromium agree on the multisampled decal fixture.
+
+Area lighting and weighted transparency. CLI
+`6272a0624188db92979283c7010c2c53837cd224afb4a612030769b9d6091661`
+matched all 32,768 LTC lookup floats in the Rust renderer and lowered
+Showcase's opening error to 5.02. Swapping the order of three transparent
+surfaces gives the same pixels at 1× and 4× MSAA. The Chromium capture
+matches native 4×. Fixed-packet probes still show differences from indirect
+light and temporal history.

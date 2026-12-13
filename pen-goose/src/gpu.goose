@@ -22,6 +22,8 @@ struct GpuImage {
 struct GpuProgram {
     unavailable: bool = false,
     shader: u32 = 0,
+    oit: u32 = 0,
+    checked_oit: bool = false,
     sprite: u32 = 0,
     stages: VertexStages = VertexStages {},
 }

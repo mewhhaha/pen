@@ -114,6 +114,11 @@ fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: con
         sess.err.append(m.err);
         return false;
     }
+    return session_open(sess, m, vm);
+}
+
+// Reuse the compiled module, with fresh globals and linear memory on restore.
+fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     sess.abi_kind = m.abi_kind;
     if sess.abi_kind == ABI_PEN_GUEST_1 {
         sess.main_func = mod_find_export(m, "pen:main", 0);

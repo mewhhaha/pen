@@ -116,6 +116,44 @@ fn save_fb_png(fb: const Framebuffer&, path: const u8[:]) -> bool {
     return write_file(path, png_bytes);
 }
 
+fn restore_game(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, state: const f32[:]) -> bool {
+    let schema = sess.schema;
+    session_stop(sess, m, vm);
+    if !session_open(sess, m, vm) || sess.schema != schema { return false; }
+    var response: f32[>..] = [];
+    if !session_request(sess, m, vm, OP_RESTORE, state, response) { return false; }
+    session_accept(sess);
+    return true;
+}
+
+fn replay_prepare(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: RecFrameSpan) -> bool {
+    if !frame.restored { return true; }
+    var empty: f32[>..] = [];
+    var state: f32[>..] = [];
+    if !session_request(sess, m, vm, OP_SNAPSHOT, empty, state) { return false; }
+    session_accept(sess);
+    return restore_game(sess, m, vm, state);
+}
+
+fn replay_loads(
+    sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
+) -> bool {
+    let frame = rec.frames[idx];
+    for i in frame.load_count {
+        let item = rec.loads[frame.load_start + i];
+        if (item.schema as i64) != sess.schema { return false; }
+        let state = rec.load_states[item.start..item.start + item.len];
+        if item.kind == 0 {
+            if !restore_game(sess, m, vm, state) { return false; }
+        } else {
+            var response: f32[>..] = [];
+            if !session_request(sess, m, vm, OP_LOAD_SCENE, state, response) { return false; }
+            session_accept(sess);
+        }
+    }
+    return true;
+}
+
 // =========================================================================
 // `pen run` / `pen --game DIR` (headless playback, scripts, shots, mods, rewind, record/replay)
 // =========================================================================
@@ -189,23 +227,22 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
 
     // Optional replay mode
     var replay_mode = false;
-    var rec_in = RecordingData {};
+    var history = RecordingData {};
     if opts.replay_file.len > 0 {
         var rraw: u8[>..] = [];
         if !read_file(opts.replay_file, rraw) {
             write_stderr("error: cannot read recording "); write_stderr(opts.replay_file); write_stderr("\n");
             return 1;
         }
-        if !rec_decode(rraw, rec_in, err) {
+        if !rec_decode(rraw, history, err) {
             write_stderr("error: "); write_stderr(err); write_stderr("\n");
             return 1;
         }
-        if rec_in.schema != sess.schema {
+        if history.schema != sess.schema {
             write_stderr("error: recording schema mismatch\n");
             return 1;
         }
-        var rresp: f32[>..] = [];
-        if !session_request(sess, game_mod, game_vm, OP_RESTORE, rec_in.start_state, rresp) {
+        if !restore_game(sess, game_mod, game_vm, history.start_state) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
@@ -234,7 +271,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
     let has_script = sc.steps.len > 0;
     let max_frames: i64 = if replay_mode {
-        rec_in.frames.len
+        history.frames.len
     } else if opts.frames >= 0 {
         opts.frames
     } else if has_script {
@@ -243,25 +280,18 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         1
     };
 
-    // Recording output
-    var rec_bytes: u8[>..] = [];
+    // Keep a single history for rewind and recording. Serialize only the
+    // surviving branch, including any saves loaded between input ticks.
     let recording_active = opts.record_file.len > 0;
-    if recording_active {
-        var snap: f32[>..] = [];
-        if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, snap) {
-            session_accept(sess);
-            rec_encode_header(sess.schema, snap, rec_bytes);
-        } else {
-            rec_encode_header(sess.schema, init_state, rec_bytes);
-        }
-    }
-
-    // Timeline for rewind
     var tl = Timeline {};
-    var snap0: f32[>..] = [];
-    if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, snap0) {
+    if !replay_mode {
+        history.schema = sess.schema;
+        if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, history.start_state) {
+            write_stderr("error: could not snapshot initial game state\n");
+            return 1;
+        }
         session_accept(sess);
-        timeline_push_moment(tl, 0, snap0);
+        timeline_push_moment(tl, 0, history.start_state);
     }
 
     var fb = Framebuffer {};
@@ -297,95 +327,104 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             break;
         }
         events.clear();
-        var just_restored = false;
         var cap_strip: i64 = 0;
         let dt = if frames_run == 0 { 0.0 } else { 1.0 / 60.0 };
 
         if replay_mode {
-            let rf = rec_in.frames[fidx];
+            let rf = history.frames[fidx];
+            if fidx > 0 && !replay_prepare(sess, game_mod, game_vm, rf) {
+                write_stderr("error: failed to restore recording checkpoint\n");
+                return 1;
+            }
             input_pkt.clear();
             for i in rf.input_len {
-                input_pkt.push(rec_in.inputs_pool[rf.input_start + i]);
+                input_pkt.push(history.inputs_pool[rf.input_start + i]);
             }
         } else {
             if has_script {
                 script_tick(sc, opts.width, events);
             }
 
-            // Handle rewind=N step before running the frame
-            if sc.rewind_frames > 0 && tl.frame_starts.len > 0 {
-                var target = tl.frame_starts.len - sc.rewind_frames;
+            if sc.rewind_frames > 0 && history.frames.len > 0 {
+                var target = history.frames.len - sc.rewind_frames;
                 if target < 0 { target = 0; }
-                // Find latest moment <= target
+                // Restore strictly before the target so its last visible frame is redrawn.
                 var m_idx: i64 = 0;
                 for mi in tl.moments.len {
-                    if tl.moments[mi].frame_idx <= target { m_idx = mi; }
+                    if tl.moments[mi].frame_idx < target { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
-                var mstate: f32[>..] = [];
-                for k in mom.state_len { mstate.push(tl.states_pool[mom.state_start + k]); }
-                var rresp: f32[>..] = [];
-                if session_request(sess, game_mod, game_vm, OP_RESTORE, mstate, rresp) {
-                    session_accept(sess);
-                    services_forget(svcs);
-                    kernel_fence(kh);
-                    just_restored = true;
-                    // Re-simulate recorded frames from mom.frame_idx .. target
-                    var rtmp: f32[>..] = [];
-                    var ritmp: f32[>..] = [];
-                    for rf_i in mom.frame_idx..target {
-                        ritmp.clear();
-                        let fst = tl.frame_starts[rf_i];
-                        let fln = tl.frame_lens[rf_i];
-                        for k in fln { ritmp.push(tl.inputs_pool[fst + k]); }
-                        if session_request(sess, game_mod, game_vm, OP_FRAME, ritmp, rtmp) {
-                            session_accept(sess);
-                            var rverr: u8[>..] = [];
-                            let rlay = validate_render_packet(rtmp, sess.schema, cat, rverr);
-                            if rlay.valid {
-                                retained_apply(retained, rtmp, rlay);
-                                last_pkt.clear();
-                                for v in rtmp { last_pkt.push(v); }
-                                last_lay = rlay;
-                                last_hash = hash_canonical_render_packet(rtmp);
-                            }
-                        }
-                    }
-                    // Truncate timeline inputs to target and pause at the rewound moment.
-                    tl.frame_starts.resize(target, 0);
-                    tl.frame_lens.resize(target, 0);
-                    sc.paused = true;
+                if !restore_game(sess, game_mod, game_vm, tl.states_pool[mom.state_start..mom.state_start + mom.state_len]) {
+                    write_stderr("error: could not restore rewind checkpoint\n");
+                    return 1;
                 }
+                services_forget(svcs);
+                kernel_fence(kh);
+                retained.slots.clear();
+                last_lay = empty_layout();
+                last_pkt.clear();
+                last_hash = 0;
+                if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
+                for idx in mom.frame_idx..target {
+                    let rf = history.frames[idx];
+                    if idx > mom.frame_idx && !replay_prepare(sess, game_mod, game_vm, rf) {
+                        write_stderr("error: failed to restore recorded checkpoint\n");
+                        return 1;
+                    }
+                    let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
+                    if !session_request(sess, game_mod, game_vm, OP_FRAME, inp, render_pkt) {
+                        write_stderr("error: rewind frame failed\n");
+                        return 1;
+                    }
+                    var rverr: u8[>..] = [];
+                    let rlay = validate_render_packet(render_pkt, sess.schema, cat, rverr);
+                    if rlay.valid {
+                        session_accept(sess);
+                        retained_apply(retained, render_pkt, rlay);
+                        last_pkt.clear();
+                        last_pkt.append(render_pkt);
+                        last_lay = rlay;
+                        last_hash = hash_canonical_render_packet(render_pkt);
+                    }
+                    if !replay_loads(sess, game_mod, game_vm, history, idx) {
+                        write_stderr("error: could not apply load during rewind\n");
+                        return 1;
+                    }
+                }
+                rec_truncate(history, target);
+                timeline_truncate(tl, m_idx + 1);
+                sc.paused = true;
             }
 
-            // Handle save=FILE step
             if sc.has_save {
-                var sstate: f32[>..] = [];
-                if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, sstate) {
-                    session_accept(sess);
-                    var sbytes: u8[>..] = [];
-                    encode_save_file(sess.schema, sstate, sbytes);
-                    let _ = write_file(sc.save_path, sbytes);
+                var state: f32[>..] = [];
+                if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, state) {
+                    write_stderr("error: save snapshot failed\n");
+                    return 1;
                 }
+                session_accept(sess);
+                var bytes: u8[>..] = [];
+                encode_save_file(sess.schema, state, bytes);
+                if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
             }
 
-            // Handle load=FILE step
             if sc.has_load {
-                var lbytes: u8[>..] = [];
-                if read_file(sc.load_path, lbytes) {
-                    var lstate: f32[>..] = [];
-                    var lerr: u8[>..] = [];
-                    let lsc, lok = decode_save_file(lbytes, lstate, lerr);
-                    if lok && lsc == sess.schema {
-                        var lresp: f32[>..] = [];
-                        if session_request(sess, game_mod, game_vm, OP_RESTORE, lstate, lresp) {
-                            session_accept(sess);
-                            services_forget(svcs);
-                            kernel_fence(kh);
-                            just_restored = true;
-                        }
-                    }
+                var bytes: u8[>..] = [];
+                if !read_file(sc.load_path, bytes) { write_stderr("error: cannot read save\n"); return 1; }
+                var state: f32[>..] = [];
+                let schema, ok = decode_save_file(bytes, state, err);
+                if !ok || schema != sess.schema || !restore_game(sess, game_mod, game_vm, state) {
+                    write_stderr("error: invalid or incompatible save\n");
+                    return 1;
                 }
+                services_forget(svcs);
+                kernel_fence(kh);
+                rec_push_save(history, state);
+                let at = history.frames.len;
+                if tl.moments[tl.moments.len - 1].frame_idx == at {
+                    timeline_truncate(tl, tl.moments.len - 1);
+                }
+                timeline_push_moment(tl, at, state);
             }
 
             if !sc.paused {
@@ -444,17 +483,22 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             if cap_strip > 0 {
                 strip_trailing_input_events(input_pkt, cap_strip);
             }
-            timeline_push_input(tl, input_pkt);
-            if recording_active {
-                rec_append_frame(rec_bytes, input_pkt, just_restored);
-            }
             frames_run += 1;
-
-            if (frames_run % MOMENT_INTERVAL) == 0 {
-                var msnap: f32[>..] = [];
-                if session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {
+            if replay_mode {
+                if !replay_loads(sess, game_mod, game_vm, history, fidx) {
+                    write_stderr("error: could not apply recorded load\n");
+                    return 1;
+                }
+            } else {
+                rec_push_frame(history, input_pkt);
+                if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
+                    var msnap: f32[>..] = [];
+                    if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {
+                        write_stderr("error: checkpoint failed\n");
+                        return 1;
+                    }
                     session_accept(sess);
-                    timeline_push_moment(tl, tl.frame_starts.len, msnap);
+                    timeline_push_moment(tl, history.frames.len, msnap);
                 }
             }
         }
@@ -501,6 +545,8 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     }
 
     if recording_active {
+        var rec_bytes: u8[>..] = [];
+        rec_encode(history, rec_bytes);
         if !write_file(opts.record_file, rec_bytes) {
             write_stderr("error: could not write input recording\n");
             return 1;
@@ -913,26 +959,37 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
         write_stderr("error: failed to start sessions for diverge\n");
         return 1;
     }
-    var empty: f32[>..] = [];
-    var tmp: f32[>..] = [];
-    let _ = session_request(sess_a, mod_a, vm_a, OP_CREATE, empty, tmp); session_accept(sess_a);
-    let _ = session_request(sess_b, mod_b, vm_b, OP_CREATE, empty, tmp); session_accept(sess_b);
-    let _ = session_request(sess_a, mod_a, vm_a, OP_RESTORE, rec.start_state, tmp); session_accept(sess_a);
-    let _ = session_request(sess_b, mod_b, vm_b, OP_RESTORE, rec.start_state, tmp); session_accept(sess_b);
+    if rec.schema != sess_a.schema || rec.schema != sess_b.schema ||
+       !restore_game(sess_a, mod_a, vm_a, rec.start_state) || !restore_game(sess_b, mod_b, vm_b, rec.start_state) {
+        write_stderr("error: could not restore recording in both guests\n");
+        return 1;
+    }
 
     var inp: f32[>..] = [];
     var out_a: f32[>..] = [];
     var out_b: f32[>..] = [];
     for i in rec.frames.len {
         let rf = rec.frames[i];
+        if i > 0 && (!replay_prepare(sess_a, mod_a, vm_a, rf) || !replay_prepare(sess_b, mod_b, vm_b, rf)) {
+            write_stderr("error: could not restore recording checkpoint in both guests\n");
+            return 1;
+        }
         inp.clear();
         for k in rf.input_len { inp.push(rec.inputs_pool[rf.input_start + k]); }
         if !session_request(sess_a, mod_a, vm_a, OP_FRAME, inp, out_a) || !session_request(sess_b, mod_b, vm_b, OP_FRAME, inp, out_b) {
             write_stderr("error: diverge frame failed\n");
             return 1;
         }
-        session_accept(sess_a);
-        session_accept(sess_b);
+        var err_a: u8[>..] = [];
+        var err_b: u8[>..] = [];
+        let layout_a = validate_render_packet(out_a, sess_a.schema, cat, err_a);
+        let layout_b = validate_render_packet(out_b, sess_b.schema, cat, err_b);
+        if layout_a.valid { session_accept(sess_a); }
+        if layout_b.valid { session_accept(sess_b); }
+        if !replay_loads(sess_a, mod_a, vm_a, rec, i) || !replay_loads(sess_b, mod_b, vm_b, rec, i) {
+            write_stderr("error: could not apply recorded loads in both guests\n");
+            return 1;
+        }
         let ha = hash_canonical_render_packet(out_a);
         let hb = hash_canonical_render_packet(out_b);
         if ha != hb {

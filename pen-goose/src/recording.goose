@@ -1,5 +1,4 @@
-// Binary .penrec input recording encoder/decoder (100% compatible with
-// crates/pen-runtime/src/recording.rs) and deterministic rewind timeline.
+// Binary .penrec v1 input recordings and the rewind timeline share frame storage.
 import std;
 import binary;
 import protocol;
@@ -21,36 +20,91 @@ fn rec_put_lanes(out: u8[>..]&, lanes: const f32[:]) {
     }
 }
 
-fn rec_encode_header(schema: i64, start_state: const f32[:], out: u8[>..]&) {
-    out.clear();
-    // "PENREC\0\0"
-    out.append("PENREC");
-    out.push(0);
-    out.push(0);
-    rec_put_u32(out, 1); // version 1
-    rec_put_u32(out, schema as! u32);
-    rec_put_lanes(out, start_state);
-    rec_put_u32(out, 0); // scene count
-    rec_put_u32(out, 0); // current scene + 1 (0 = none)
-}
-
-fn rec_append_frame(out: u8[>..]&, input_lanes: const f32[:], restored: bool) {
-    rec_put_lanes(out, input_lanes);
-    rec_put_u32(out, if restored { 1 } else { 0 });
-    rec_put_u32(out, 0); // loads count
+struct RecLoad {
+    kind: u32,
+    schema: u32,
+    start: i64,
+    len: i64,
 }
 
 struct RecFrameSpan {
     input_start: i64,
     input_len: i64,
     restored: bool,
+    load_start: i64,
+    load_count: i64,
 }
 
 root struct RecordingData {
     schema: i64 = 0,
     start_state: f32[>..] = [],
+    scene_header: u8[>..] = [],
     inputs_pool: f32[>..] = [],
     frames: RecFrameSpan[>..] = [],
+    load_states: f32[>..] = [],
+    loads: RecLoad[>..] = [],
+}
+
+fn rec_encode(rec: const RecordingData&, out: u8[>..]&) {
+    out.clear();
+    out.append("PENREC");
+    out.push(0);
+    out.push(0);
+    rec_put_u32(out, 1);
+    rec_put_u32(out, rec.schema as! u32);
+    rec_put_lanes(out, rec.start_state);
+    if rec.scene_header.len > 0 {
+        out.append(rec.scene_header);
+    } else {
+        rec_put_u32(out, 0);
+        rec_put_u32(out, 0);
+    }
+    for frame in rec.frames {
+        rec_put_lanes(out, rec.inputs_pool[frame.input_start..frame.input_start + frame.input_len]);
+        rec_put_u32(out, if frame.restored { 1 } else { 0 });
+        rec_put_u32(out, frame.load_count as! u32);
+        for i in frame.load_count {
+            let item = rec.loads[frame.load_start + i];
+            rec_put_u32(out, item.kind);
+            rec_put_u32(out, item.schema);
+            rec_put_lanes(out, rec.load_states[item.start..item.start + item.len]);
+        }
+    }
+}
+
+fn rec_push_frame(rec: RecordingData&, input: const f32[:]) {
+    rec.frames.push(RecFrameSpan {
+        input_start: rec.inputs_pool.len, input_len: input.len, restored: false,
+        load_start: rec.loads.len, load_count: 0,
+    });
+    rec.inputs_pool.append(input);
+}
+
+// Script loads happen between ticks. The file format attaches them to the
+// preceding frame, or to the starting moment when no input has run yet.
+fn rec_push_save(rec: RecordingData&, state: const f32[:]) {
+    if rec.frames.len == 0 {
+        rec.start_state.clear();
+        rec.start_state.append(state);
+        return;
+    }
+    rec.frames[rec.frames.len - 1].load_count += 1;
+    rec.loads.push(RecLoad {
+        kind: 0, schema: rec.schema as! u32, start: rec.load_states.len, len: state.len,
+    });
+    rec.load_states.append(state);
+}
+
+fn rec_truncate(rec: RecordingData&, target: i64) {
+    if target >= rec.frames.len { return; }
+    let cut = rec.frames[target];
+    rec.frames.resize(target, cut);
+    rec.inputs_pool.resize(cut.input_start, 0.0);
+    if cut.load_start < rec.loads.len {
+        let first = rec.loads[cut.load_start];
+        rec.load_states.resize(first.start, 0.0);
+        rec.loads.resize(cut.load_start, first);
+    }
 }
 
 fn rec_read_u32(bytes: const u8[:], pos: i64&) -> u32, bool {
@@ -67,12 +121,13 @@ fn rec_read_lanes(bytes: const u8[:], pos: i64&, max_n: i64, out: f32[>..]&) -> 
     let cnt_u, ok = rec_read_u32(bytes, pos);
     if !ok { return 0, false; }
     let cnt = cnt_u as i64;
-    if cnt < 0 || cnt > max_n || pos + cnt * 4 > bytes.len { return 0, false; }
+    if cnt > max_n { return -1, false; }
+    if pos + cnt * 4 > bytes.len { return 0, false; }
     for _ in cnt {
         let bits, bok = rec_read_u32(bytes, pos);
         if !bok { return 0, false; }
         let f = binary::f32_of_bits(bits);
-        if !is_finite_f32(f) { return 0, false; }
+        if !is_finite_f32(f) { return -1, false; }
         out.push(f);
     }
     return cnt, true;
@@ -83,6 +138,9 @@ fn rec_decode(bytes: const u8[:], rec: RecordingData&, err_out: u8[>..]&) -> boo
     rec.start_state.clear();
     rec.inputs_pool.clear();
     rec.frames.clear();
+    rec.scene_header.clear();
+    rec.loads.clear();
+    rec.load_states.clear();
 
     if bytes.len < 12 || !str_eq(bytes[0..6], "PENREC") || bytes[6] != 0 || bytes[7] != 0 {
         err_out.append("not a .penrec recording file");
@@ -105,10 +163,15 @@ fn rec_decode(bytes: const u8[:], rec: RecordingData&, err_out: u8[>..]&) -> boo
         err_out.append("invalid recording initial state");
         return false;
     }
+    let scene_start = pos;
     let scene_cnt, okscn = rec_read_u32(bytes, pos);
     let _cur_scene, okcs = rec_read_u32(bytes, pos);
     if !okscn || !okcs {
         err_out.append("truncated recording scenes header");
+        return false;
+    }
+    if scene_cnt > 200 || _cur_scene > scene_cnt {
+        err_out.append("invalid recording edit history");
         return false;
     }
     var skip_buf: f32[>..] = [];
@@ -118,38 +181,40 @@ fn rec_decode(bytes: const u8[:], rec: RecordingData&, err_out: u8[>..]&) -> boo
         if !oks { err_out.append("truncated recording scene"); return false; }
     }
 
+    rec.scene_header.append(bytes[scene_start..pos]);
+
+    // A partial final frame is recoverable. A complete invalid frame is not.
     while pos < bytes.len {
-        let save_pos = pos;
         let in_start = rec.inputs_pool.len;
         let in_len, oki = rec_read_lanes(bytes, pos, FRAME_HEADER_FLOATS + EVENT_FLOATS * MAX_EVENTS, rec.inputs_pool);
-        if !oki || in_len < FRAME_HEADER_FLOATS {
-            // Cut-short trailing frame: stop cleanly as Pen does.
-            rec.inputs_pool.resize(in_start, 0.0);
-            let _ = save_pos;
-            break;
+        if !oki && in_len == 0 { break; }
+        if in_len < FRAME_HEADER_FLOATS {
+            err_out.append("invalid recording frame");
+            return false;
         }
         let flags, okf = rec_read_u32(bytes, pos);
+        if !okf { break; }
+        if flags > 1 { err_out.append("unknown recording frame flags"); return false; }
         let load_cnt, okl = rec_read_u32(bytes, pos);
-        if !okf || !okl || flags > 1 {
-            rec.inputs_pool.resize(in_start, 0.0);
-            break;
-        }
-        var loads_ok = true;
+        if !okl { break; }
+        let first = rec.loads.len;
         for _ in load_cnt as i64 {
-            let _k, okk = rec_read_u32(bytes, pos);
-            let _ls, okls = rec_read_u32(bytes, pos);
-            skip_buf.clear();
-            let _, okll = rec_read_lanes(bytes, pos, MAX_STATE_FLOATS, skip_buf);
-            if !okk || !okls || !okll { loads_ok = false; break; }
+            let kind, okk = rec_read_u32(bytes, pos);
+            if !okk { break; }
+            if kind > 1 { err_out.append("unknown recording load kind"); return false; }
+            let sc, oks = rec_read_u32(bytes, pos);
+            if !oks { break; }
+            if sc == 0 || (sc as i64) > MAX_STATE_FLOATS { err_out.append("invalid load schema"); return false; }
+            let start = rec.load_states.len;
+            let n, valid = rec_read_lanes(bytes, pos, MAX_STATE_FLOATS, rec.load_states);
+            if n < 0 { err_out.append("invalid recorded state"); return false; }
+            if !valid { break; }
+            rec.loads.push(RecLoad { kind: kind, schema: sc, start: start, len: n });
         }
-        if !loads_ok {
-            rec.inputs_pool.resize(in_start, 0.0);
-            break;
-        }
+        if rec.loads.len - first != (load_cnt as i64) { break; }
         rec.frames.push(RecFrameSpan {
-            input_start: in_start,
-            input_len: in_len,
-            restored: flags == 1,
+            input_start: in_start, input_len: in_len, restored: flags == 1,
+            load_start: first, load_count: rec.loads.len - first,
         });
     }
     return true;
@@ -165,9 +230,6 @@ struct MomentEntry {
 root struct Timeline {
     states_pool: f32[>..] = [],
     moments: MomentEntry[>..] = [],
-    inputs_pool: f32[>..] = [],
-    frame_starts: i64[>..] = [],
-    frame_lens: i64[>..] = [],
 }
 
 fn timeline_push_moment(tl: Timeline&, frame_idx: i64, state: const f32[:]) {
@@ -176,9 +238,9 @@ fn timeline_push_moment(tl: Timeline&, frame_idx: i64, state: const f32[:]) {
     tl.moments.push(MomentEntry { frame_idx: frame_idx, state_start: st, state_len: state.len });
 }
 
-fn timeline_push_input(tl: Timeline&, input: const f32[:]) {
-    let st = tl.inputs_pool.len;
-    for v in input { tl.inputs_pool.push(v); }
-    tl.frame_starts.push(st);
-    tl.frame_lens.push(input.len);
+fn timeline_truncate(tl: Timeline&, count: i64) {
+    if count >= tl.moments.len { return; }
+    let cut = tl.moments[count];
+    tl.states_pool.resize(cut.state_start, 0.0);
+    tl.moments.resize(count, cut);
 }

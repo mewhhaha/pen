@@ -250,6 +250,34 @@ def main():
         assert "save:" in rs.stdout and "schema=1" in rs.stdout and "lanes=14" in rs.stdout
         print("[PASS] rewind=N and GDEVSAVE save/load")
 
+        # Rewind discards the old future. Loads must replay from the recording
+        # even after the original quicksave disappears.
+        travel = os.path.join(tmp, "travel.penrec")
+        copy = os.path.join(tmp, "copy.penrec")
+        for script, expected_frames in [
+            ("down=ArrowRight wait=20 up=ArrowRight wait=4 rewind=21 resume wait=4", 10),
+            (f"down=ArrowRight wait=5 save={save_path} wait=26 load={save_path} wait=4", 38),
+            ("down=ArrowRight wait=65 rewind=5 resume wait=8", 70),
+            ("down=ArrowRight wait=71 rewind=12 resume wait=9 rewind=6 resume wait=4", 69),
+        ]:
+            live = run([PEN_GOOSE, "run", bundle_dir, "--script", script, "--record-input", travel])
+            if "load=" in script:
+                os.unlink(save_path)
+            replay = run([PEN_GOOSE, "run", bundle_dir, "--replay", travel, "--record-input", copy])
+            assert f"frames={expected_frames} " in replay.stdout, (script, replay.stdout)
+            assert sha256_file(copy) == sha256_file(travel)
+            assert live.stdout.split()[2] == replay.stdout.split()[2], (script, live.stdout, replay.stdout)
+        with open(travel, "rb") as f:
+            data = f.read()
+        # A partial trailing frame is recoverable, unknown flags are malformed.
+        with open(copy, "wb") as f:
+            f.write(data[:-1])
+        assert "frames=68 " in run([PEN_GOOSE, "run", bundle_dir, "--replay", copy]).stdout
+        with open(copy, "wb") as f:
+            f.write(data[:-8] + struct.pack("<II", 2, 0))
+        assert run([PEN_GOOSE, "run", bundle_dir, "--replay", copy], check=False).returncode != 0
+        print("[PASS] branched recordings, embedded saves and truncated replay")
+
         # 6. Golden visual scenario test runner (`pen test --update` + `pen test`)
         vis_dir = os.path.join(tmp, "visual")
         os.makedirs(vis_dir, exist_ok=True)

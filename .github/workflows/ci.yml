@@ -46,7 +46,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - name: Build with the pinned Linux releases and test
         run: |
-          bash pen-goose/build.sh --desktop
+          bash pen-goose/build.sh --desktop --guest-aot
           bash pen-goose/build.sh --session
           bash pen-goose/build.sh --web
           python3 pen-goose/tests/test_pen_goose.py --sessions

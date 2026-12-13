@@ -590,10 +590,21 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     return true;
 }
 
+fn begin_compiler_call(vm: WasmVm&) {
+    vm.deadline_ns = clock_ns()+compiler.timeout*1000000000;
+    vm.next_poll = vm.steps+1;
+    if compiler.spawned && !compiler.closed { pipe_field("begin"); flush_stdout(); }
+}
+
+fn end_compiler_call() {
+    if compiler.spawned && !compiler.closed { pipe_field("idle"); flush_stdout(); }
+}
+
 fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i64 {
     var args: u64[>..] = [];
     if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
        !plugin_string(vm,m,settings,args) { return -1; }
+    begin_compiler_call(vm);
     let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
     if !plugin_success(vm.mem,opened) {
         if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
@@ -601,20 +612,25 @@ fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i6
     }
     let handle = mem_r32(vm.mem,opened+4);
     if !plugin_post(vm,m,OPEN_SESSION,opened) { return -1; }
+    end_compiler_call();
     return if compiler.session != 0 { compiler.session as i64 } else { handle as i64 };
 }
 
 fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, count: i64,
                 wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
     let build: u64[3] = [rep,overlays as u64,count as u64];
+    begin_compiler_call(vm);
     let result = plugin_call(vm,m,BUILD_SESSION,build,1);
     if result < 0 { return false; }
     let built = build_result(vm.mem,result,wasm,diagnostics);
-    return plugin_post(vm,m,BUILD_SESSION,result) && built;
+    let released = plugin_post(vm,m,BUILD_SESSION,result);
+    end_compiler_call();
+    return released && built;
 }
 
 fn close_compiler(vm: WasmVm&, m: const WasmModule&, rep: u64) -> bool {
     let close: u64[1] = [rep];
+    begin_compiler_call(vm);
     let closed = plugin_call(vm,m,CLOSE_SESSION,close,1);
     if closed < 0 { return false; }
     let ok = plugin_success(vm.mem,closed);
@@ -876,13 +892,16 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bo
             if handle < 0 { return false; }
         }
         write_stderr(str(plan_text(plan,test.path),"\n"));
-        vm.deadline_ns = clock_ns()+compiler.timeout*1000000000;
         let p,f,valid = build_test(vm,m,handle as u64,plan,test);
         if !valid { ok = false; break; }
         passed += p;
         failed += f;
     }
     if !close_compiler(vm,m,handle as u64) || !ok { return false; }
+    if test_plan_dir.len > 0 {
+        if !write_file(str(test_plan_dir,"/rejections"),str(passed,"\n")) { return false; }
+        return failed == 0 && (passed+staged_tests > 0 || tests_request.filter.len > 0);
+    }
     write_stderr(str("guest tests: ",passed," passed, ",failed," failed\n"));
     return failed == 0 && (passed > 0 || tests_request.filter.len > 0);
 }

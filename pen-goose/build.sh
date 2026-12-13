@@ -7,6 +7,7 @@
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
+#   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
@@ -22,6 +23,7 @@ opt_flag="-O2"
 aot_extra=()
 check_only=0
 desktop=0
+guest_aot=0
 max_pages=524288
 entry=main
 output=pen
@@ -33,6 +35,7 @@ for arg in "$@"; do
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
     --desktop) desktop=1 ;;
+    --guest-aot) guest_aot=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
     --web) entry=browser; output=browser; max_pages=262144 ;;
@@ -140,6 +143,17 @@ resolve_wtime_aot() {
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
 
+if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
+  if [[ "$check_only" == 1 ]]; then
+    "$GOOSEW" --check "$here/src/test_aot.goose"
+  else
+    "$GOOSEW" "$here/src/test_aot.goose" --target c "$opt_flag" -o "$here/out/test_aot.c"
+    "${CC:-cc}" "$opt_flag" "$here/out/test_aot.c" -lm -ldl -pthread -o "$here/out/test-aot.new"
+    mv "$here/out/test-aot.new" "$here/out/test-aot"
+    ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$here/out/test-compiler"
+  fi
+fi
+
 if [[ "$desktop" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --check "$here/src/window.goose"
@@ -216,8 +230,9 @@ bash "$here/build.sh" "$@" --player
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
-cp "$here/launch.sh" "$here/out/pen"
-cp "$here/play.sh" "$here/out/play"
-chmod +x "$here/out/pen" "$here/out/play"
+install -m 755 "$here/launch.sh" "$here/out/pen.new"
+install -m 755 "$here/play.sh" "$here/out/play.new"
+mv -f "$here/out/pen.new" "$here/out/pen"
+mv -f "$here/out/play.new" "$here/out/play"
 
 echo "pen-goose: built $here/out/${output}.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"

@@ -29,6 +29,7 @@ fn print_usage() {
     print("  test-guest FILE [FILE...]     Run squid:tests entries inside guest Wasm module(s)");
     print("  test-guest --project DIR [FILES...] [--filter TEXT] [--deadline SECONDS]");
     print("                                Discover, compile and run tests through the plugin");
+    print("    --aot                       Compile guest tests with wtime-aot on Linux");
     print("  test-squid                    Alias for test-guest");
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
     print("  diverge RECORDING [OPTIONS]   Replay recording and check/bisect determinism");
@@ -151,6 +152,14 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if (cmd[..] == "test-guest" || cmd[..] == "test-squid") && cur[..] == "--aot" {
+            if !env("PEN_TEST_PLAN",test_plan_dir) || test_plan_dir.len == 0 {
+                write_stderr("use the pen launcher for --aot tests\n");
+                return 2;
+            }
+            i += 1;
+            continue;
+        }
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }
         if consumed > 0 { i += consumed; continue; }
@@ -268,7 +277,7 @@ fn cli_main() -> i64 {
             total_pass += p;
             total_fail += f;
         }
-        print("guest tests: ", total_pass, " passed, ", total_fail, " failed");
+        if test_plan_dir.len == 0 { print("guest tests: ", total_pass, " passed, ", total_fail, " failed"); }
         return if total_fail == 0 { 0 } else { 1 };
     }
     if str_eq(cmd, "test") {

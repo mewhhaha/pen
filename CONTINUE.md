@@ -460,3 +460,15 @@ passed Chromium keyboard and audio checks. With plugin `3e7dc1f0` and compiler
 seven Gdev cases passed across hud_storage, building_kinds,
 rejected/actor_and_home_ids and traps/elements. The interpreter exceeded
 155 seconds on Wchair’s sustained debris test. Rust ran it in 616 ms.
+
+Guest AOT checkpoint. Use `just pen-goose --guest-aot` and
+`pen-goose/out/pen test-guest --aot --project "$GAME"` on Linux.
+CLI `31c1c4bf6951b16747d502e480d3e07ac7baa897818e9818357015b83d514619`
+and worker `643177602e7e01199b71a827779ef0daedca9aed1ddddcbb01927207a6cf57cd`
+passed 33 checks, including invalid reports, stuck children and trap
+deadlines. All 75 Wchair tests passed here and in Rust. On the first AOT
+candidate (`f25a42ae`) the filtered debris run took 3.12 s including build,
+against 1.59 s in Rust and an interpreter timeout after 155 s. A full
+Gdev run on that candidate hit the default cumulative output budget at
+module 76. The new launcher uses 4 GiB for staging and times plugin calls
+individually.

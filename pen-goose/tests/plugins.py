@@ -103,6 +103,11 @@ def check_compiler(pen, tmp, game):
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")
     assert output.read_bytes() == expected
+
+    modes = [()]
+    if Path(pen).resolve().with_name("test-aot").is_file():
+        modes.append(("--aot",))
+
     def trial(tag, words, message, *, fails=False, trap=False, extra=()):
         # Real Wasm guest with Unit parameter and an ABI-declared return value.
         # Both passing and failing report functions return the same pointer.
@@ -120,10 +125,11 @@ def check_compiler(pen, tmp, game):
         if trap:
             module += custom(b"\x0bsquid:tests\x01\x01\x01\x0aspec_trial\x00\x00\x01")
         source.write_bytes(module)
-        result = subprocess.run([Path(pen).resolve(), "test-guest", "--project", ".", *extra],
-                                cwd=project, text=True, capture_output=True, timeout=10)
-        assert result.returncode == int(fails) and message in result.stderr, result
-        assert output.read_bytes() == expected and source.read_bytes() == module
+        for mode in modes:
+            result = subprocess.run([Path(pen).resolve(), "test-guest", "--project", ".", *mode, *extra],
+                                    cwd=project, text=True, capture_output=True, timeout=10)
+            assert result.returncode == int(fails) and message in result.stderr, result
+            assert output.read_bytes() == expected and source.read_bytes() == module
 
     magic = 0x42545354
     trial(5, [magic, 1, 1, 0], "1 passed, 0 failed")
@@ -150,4 +156,13 @@ def check_compiler(pen, tmp, game):
             }))
             invoke(failure=failure)
             assert output.read_bytes() == expected
-        print("[PASS] Squid compiler grant denial and early process exit")
+        stalled = project / "stalled"
+        stalled.write_text("#!/bin/sh\nexec sleep 30\n")
+        stalled.chmod(0o755)
+        config.update({"timeout": 1, "run": {"squidc": str(stalled)}})
+        manifest.write_text(json.dumps({
+            "compiler": {"plugin": "demo"}, "plugins": {"demo": config},
+        }))
+        invoke(failure="compiler call exceeded")
+        assert output.read_bytes() == expected
+        print("[PASS] Squid compiler grant denial, early process exit and stalled child")

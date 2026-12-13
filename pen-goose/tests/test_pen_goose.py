@@ -412,6 +412,11 @@ def main():
         assert "2 passed, 0 failed" in rtg.stdout
         print("[PASS] test-guest (squid:tests Check + Trap)")
 
+        if Path(PEN_GOOSE).resolve().with_name("test-aot").is_file():
+            native_tests = run([PEN_GOOSE, "test-guest", "--aot", twasm, twasm])
+            assert "4 passed, 0 failed" in native_tests.stderr, native_tests
+            print("[PASS] wtime-aot checks and expected traps across multiple modules")
+
         # A report captures state before its tick, including steps while paused.
         report = Path(tmp) / "reports" / "test.penbug"
         saved = Path(tmp) / "before.save"

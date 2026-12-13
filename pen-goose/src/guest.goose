@@ -524,8 +524,7 @@ fn test_report(mem: const u8[:], ptr: i64, tag: u8, detail: u8[>..]&) -> bool {
     return failed == 0 && pos == end;
 }
 
-fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
-              result: u8, timeout: i64, detail: u8[>..]&) -> bool {
+fn valid_test(m: const WasmModule&, name: const u8[:], result: u8, detail: u8[>..]&) -> bool {
     let idx = mod_find_export(m,name,0);
     // Squid encodes Unit in a single i32 lane with canonical value zero.
     let squid = m.abi_kind == ABI_SQUID;
@@ -534,10 +533,17 @@ fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
         detail.append("missing export or wrong parameter");
         return false;
     }
-    if kind == 0 && !hook_signature(m,idx,squid,squid || result != VTYPE_UNIT) {
+    if !hook_signature(m,idx,squid,squid || result != VTYPE_UNIT) {
         detail.append("wrong result signature");
         return false;
     }
+    return true;
+}
+
+fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
+              result: u8, timeout: i64, detail: u8[>..]&) -> bool {
+    let idx = mod_find_export(m,name,0);
+    let squid = m.abi_kind == ABI_SQUID;
     vm.deadline_ns = clock_ns()+timeout*1000000000;
     if !vm_instantiate(vm,m) {
         detail.append("guest initialization failed ");
@@ -574,6 +580,24 @@ fn guest_test(vm: WasmVm&, m: const WasmModule&, name: const u8[:], kind: i64,
     return ok;
 }
 
+// Optional ahead-of-time test execution. Export the same validated, filtered
+// cases as the interpreter uses, without keeping the compiler alive during tests.
+var test_plan_dir: u8[>..] = [];
+var staged_tests: i64 = 0;
+var staged_modules: i64 = 0;
+
+fn stage_test(plan: u8[>..]&, m: const WasmModule&, name: const u8[:], kind: i64,
+              result: u8, timeout: i64) -> bool {
+    if name.len == 0 || name.len > 65535 || contains(name,0) { return false; }
+    var flags: i64 = 0;
+    if m.abi_version == 3 { flags += 1; }
+    if mod_find_export(m,"squid:reset",0) >= 0 { flags += 2; }
+    if m.has_invocation_finish { flags += 4; }
+    plan.append(name); plan.push(0);
+    format(plan,kind," ",result as i64," ",flags," ",timeout,"\n");
+    return true;
+}
+
 fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const u8[:],
                     traps: bool, timeout: i64) -> i64, i64, bool {
     var m = WasmModule {};
@@ -584,6 +608,7 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
     var passed: i64 = 0;
     var failed: i64 = 0;
     var vm = WasmVm {};
+    var plan: u8[>..] = [];
     var entries: WasmTestEntry[>..] = [];
     if !traps { for test in m.tests { entries.push(test); } }
     if prefix.len > 0 {
@@ -615,12 +640,24 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
         }
         var detail: u8[>..] = [];
         if !found { detail.append("missing Unit signature"); }
-        if found && guest_test(vm,m,name,test.kind,result,timeout,detail) {
+        let valid = found && valid_test(m,name,result,detail);
+        if valid && test_plan_dir.len > 0 {
+            if !stage_test(plan,m,name,test.kind,result,timeout) { return 0,0,false; }
+            staged_tests += 1;
+        } else if valid && guest_test(vm,m,name,test.kind,result,timeout,detail) {
             write_stderr(str("PASS ",display,"\n"));
             passed += 1;
         } else {
             write_stderr(str("FAIL ",display," (",detail,")\n"));
             failed += 1;
+        }
+    }
+    if plan.len > 0 {
+        staged_modules += 1;
+        let base = str(test_plan_dir,"/",staged_modules);
+        if !write_file(str(base,".wasm"),wasm_bytes) || !write_file(str(base,".plan"),plan) {
+            write_stderr("cannot stage guest tests\n");
+            return 0,0,false;
         }
     }
     return passed,failed,true;

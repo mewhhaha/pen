@@ -8,7 +8,7 @@ if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local gpu=0 aot=0 software=${PEN_SOFTWARE:-0}
+  local gpu=0 http=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     test-guest|test-squid)
       local scenario=0
@@ -21,7 +21,7 @@ run_cli() {
     test)
       if [[ -x "$dir/pen-gpu" ]]; then gpu=1; fi
       for arg in "$@"; do
-        case "$arg" in --software) software=1 ;; --aot) aot=1 ;; --last) gpu=0 ;; esac
+        case "$arg" in --software) software=1 ;; --aot) aot=1 ;; --last) gpu=0 ;; --review) http=1 ;; esac
       done ;;
     run|packets|bench|diverge|build|-*)
       for arg in "$@"; do
@@ -53,6 +53,13 @@ run_cli() {
     if [[ $1 == tool && $arg == -- ]]; then break; fi
     case "$arg" in --help|-h|-V|--version) exec "${pen[@]}" "$@";; esac
   done
+  if ((http)); then
+    if [[ ! -x "$dir/pen-socket" ]]; then
+      echo "Build the loopback device with just pen-goose --http first" >&2
+      exit 1
+    fi
+    pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --)
+  fi
   # Keep each granted process on its own pipes. A plugin can leave its main
   # compiler open while another builds a generator. No shell command strings.
   local work id op ms limit cwd count value i fd size status n worker end
@@ -274,7 +281,15 @@ run_cli() {
   trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
   if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1; fi
-  cat <&3
+  if ((http)); then
+    "$dir/pen-socket" <&3 >&4 &
+    local device=$!
+    trap 'kill "$device" "$pid" 2>/dev/null || true' INT TERM
+    wait "$device" || true
+    trap - INT TERM
+  else
+    cat <&3
+  fi
   exec 3<&- 4>&-
   local launch_status=0
   wait "$pid" || launch_status=$?

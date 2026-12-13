@@ -23,6 +23,7 @@ import pipeline;
 import checkout;
 import scenarios;
 import visual;
+import http;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -95,6 +96,8 @@ fn print_usage() {
     print("  --fps RATE                    Fixed simulation rate for scripted runs");
     print("  --only TEXT                   Select visual scenarios by name (repeatable)");
     print("  --golden DIR                  Reference PNGs for visual and session tests");
+    print("  --review [--port N]           Serve the visual review and accept selected goldens");
+    print("  --last                        Reopen the last review without running the game");
     print("  --update                      Write the selected screenshots as golden PNGs");
     print("  --version, -V                 Print version");
     print("  --help, -h                    Print this help");
@@ -427,7 +430,11 @@ fn cli_main() -> i64 {
             let base = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
             path_join(base, "tests/visual/scenarios.json", spath);
         }
-        if !prepare_game(opts) { return 1; }
+        if (suite.last || suite.port != FREE_PORT) && !suite.review {
+            write_stderr("--last and --port require --review\n"); return 2;
+        }
+        if suite.last { finish_compilation(); }
+        else if !prepare_game(opts) { return 1; }
         return cmd_test_visual(suite,opts,spath,out_path,update_flag);
     }
     if str_eq(cmd, "diverge") {

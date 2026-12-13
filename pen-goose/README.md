@@ -159,6 +159,8 @@ The runner compares RGB channels with the images under `golden/SCENARIO` beside 
 
 Open `.pen/visual/review.html` to see the actual images, reference copies and fourfold differences. The same results are in `review.json`. Set `--out DIR` and `--golden DIR` to change those directories. Each `--only TEXT` adds a substring to the selection. Use `--update` with that selection to replace its reference images.
 
+To accept individual images on Linux, build the local socket device with `just pen-goose --http`. Add `--gpu` to build both devices. Run `pen test --review` to serve the new results or `pen test --review --last` to regenerate the page from saved results without compiling or drawing. The printed loopback address uses a free port in 8000–8015 by default. Pass `--port N` to choose one or `--port 0` for an OS-assigned port. The Accept button copies only the selected run images into the golden directory and refreshes the adjacent previews. Stop the review with Ctrl+C.
+
 ### Session scenarios
 
 An explicit scenario file can drive a separate game through a numeric callback. Build the WebGPU device with `just pen-goose --gpu` and run

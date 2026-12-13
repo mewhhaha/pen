@@ -868,3 +868,9 @@ Animation. CLI
 passed the host and GPU suites. A separate sampler comparison against
 Rust matched all 134,400 float lanes over 700 requests for a 12-joint rig.
 Chromium and native WebGPU pixels matched for the posed and morphed mesh.
+
+Visual review. Linux CLI
+`57e34248890101d58fec67b4d39642cb715fa492ecd46df1e7cf179ccbd2c37c`
+and the loopback device passed live and saved review tests. The saved
+run reopened with its source and game unavailable. Only the selected
+golden changed. Use `just pen-goose --http` and `pen test --review --last`.

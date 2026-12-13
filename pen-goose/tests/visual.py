@@ -1,5 +1,10 @@
 """Visual tests use the named checkout format and real rendered screenshots."""
+from contextlib import closing
+import http.client
 import json
+import re
+import select
+import time
 from pathlib import Path
 import subprocess
 
@@ -59,6 +64,15 @@ def check_visual(pen, game, tmp):
     assert [s["status"] for s in shots()] == ["Missing", "Resized", "Failed"]
     diff = out / "move right" / "last.diff.png"
     assert max(shot_pixels(diff)[::4]) == 255
+    assert "--review" in invoke("--last", ok=False)
+    if Path(pen).with_name("pen-socket").is_file():
+        source.unlink()
+        (out / "review.html").unlink()
+        # Neither the scenario source nor a working game is needed for --last.
+        command = [pen, "test", source, "--out", out, "--golden", golden, "--review", "--port", "0"]
+        check_review([*command, "--game", work / "absent", "--last"], out, golden)
+        source.write_text(json.dumps(cases))
+        check_review([*command, "--game", game], out, golden, live=True)
     assert "2 written" in invoke("--only", "right", "--update")
     assert not a.exists() and not diff.exists()
     assert "no visual scenario matches" in invoke("--only", "unknown", ok=False)
@@ -71,3 +85,51 @@ def check_visual(pen, game, tmp):
     assert "invalid scenario" in invoke("--update", ok=False)
     assert not (work / "escape").exists()
     print("[PASS] named visual scenarios, multiple shots, filtering, comparison and offline review")
+
+
+def check_review(command, out, golden, *, live=False):
+    server = subprocess.Popen(command, stderr=subprocess.PIPE)
+    try:
+        log = b""
+        end = time.monotonic() + 90
+        while not (address := re.search(rb"http://127\.0\.0\.1:(\d+)/", log)):
+            assert select.select([server.stderr], [], [], max(0, end-time.monotonic()))[0], log
+            chunk = server.stderr.read1(4096)
+            assert chunk, log
+            log += chunk
+        port = int(address[1])
+
+        def request(path, status, data=None, **headers):
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
+                body = None if data is None else json.dumps({"shots": data})
+                conn.request("GET" if body is None else "POST", path, body, headers)
+                result = conn.getresponse()
+                content = result.read()
+                assert result.status == status, (result.status, path, content[:100])
+                return content
+
+        assert b"Golden images" in request("/", 200)
+        actual = (out / "move right/last.png").read_bytes()
+        assert request("/move%20right/last.png?shot=2", 200) == actual
+        request("/review.json", 404)
+        request("/", 403, Host="other.example")
+        request("/accept", 405)
+        accept = ["move right/last.png"]
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+        request("/accept", 403, accept)
+        request("/accept", 403, accept, Origin="http://other.example", **headers)
+        request("/accept", 400, [*accept, "idle/missing.png"], **headers)
+        dest = golden / accept[0]
+        if live:
+            assert dest.read_bytes() == actual and b"2 failed" in log
+        else:
+            assert dest.read_bytes() != actual
+            assert b"accepted move right" in request(
+                "/accept", 200, accept, Origin=f"http://127.0.0.1:{port}", **headers)
+            assert dest.read_bytes() == actual == (out / "move right/last.golden.png").read_bytes()
+        assert not (golden / "idle/first.png").exists()
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+        server.stderr.close()
+    print("[PASS] loopback review of", "new run" if live else "saved results and selected golden update")

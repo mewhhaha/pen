@@ -4,6 +4,10 @@ import std;
 import os;
 import json;
 import text_util;
+import globs;
+import assets;
+import plugins;
+import http;
 
 fn html_escape(out: u8[>..]&, value: const u8[:]) {
     for ch in value {
@@ -70,7 +74,7 @@ fn review_entry(item: json::Node&, html: u8[>..]&) -> bool,bool {
     return true,passing;
 }
 
-fn review_page(out: const u8[:], results: const u8[:]) -> bool {
+fn review_page(out: const u8[:], results: const u8[:], ids: PathSet&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root,_ = json::parse(results,doc,decoded);
@@ -86,6 +90,9 @@ fn review_page(out: const u8[:], results: const u8[:]) -> bool {
     while item {
         let ok,passing = review_entry(item,sections);
         if !ok { write_stderr("invalid review entry\n"); return false; }
+        let scenario,_ = json::as_string(json::member(item,"scenario"));
+        let file,_ = json::as_string(json::member(item,"file"));
+        add_path(ids,str(scenario,"/",file));
         if !passing { failing += 1; }
         total += 1;
         item .= item.next;
@@ -102,4 +109,72 @@ fn review_page(out: const u8[:], results: const u8[:]) -> bool {
     html.append(sections);
     html.append(embed_file("../out/review-SCRIPT.html"));
     return write_file_atomic(str(out,"/review.html"),html);
+}
+
+fn accept_shots(body: const u8[:], ids: const PathSet&, out: const u8[:], golden: const u8[:]) {
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = json::parse(body,doc,decoded);
+    let list = json::member(root,"shots");
+    if !list || !json_is_arr(list) {
+        http_text("400 Bad Request","expected an array of shots");
+        return;
+    }
+    // Validate the entire selection against the displayed run before writing.
+    var selected = PathSet {};
+    var item = list.first;
+    while item {
+        let id,ok = json::as_string(item);
+        if !ok || !has_path(ids,id) {
+            http_text("400 Bad Request","unknown shot in this run");
+            return;
+        }
+        add_path(selected,id);
+        item .= item.next;
+    }
+    var reply = str("accepted ");
+    for i in selected.names.len {
+        let id = file_key(selected,i);
+        let target = str(golden,"/",id);
+        let preview = str(out,"/",id[..id.len-4],".golden.png");
+        var source: u8[>..] = [];
+        var dir: u8[>..] = [];
+        var data: u8[>..] = [];
+        if !resolve_plugin_path(str(out,"/",id),source) || !within_root(source,out) ||
+           !read_file(source,data) || !ensure_directory(path_dir(target)) ||
+           !resolve_plugin_path(path_dir(target),dir) || !within_root(dir,golden) ||
+           !write_file_atomic(target,data) || !write_file_atomic(preview,data) {
+            http_text("400 Bad Request",str("could not accept ",id));
+            return;
+        }
+        if i > 0 { reply.append(", "); }
+        reply.append(id);
+        write_stderr(str("review: accepted ",id," as ",target,"\n"));
+    }
+    http_text("200 OK",reply);
+}
+
+fn serve_review(choice: u32, ids: const PathSet&, out: const u8[:], golden: const u8[:]) -> i64 {
+    if ids.names.len == 0 { write_stderr("the run took no shots to review\n"); return 1; }
+    let port = local_open(choice,"review");
+    if port == 0 { return 1; }
+    while true {
+        var req = LocalRequest {};
+        let live,ready = local_request(port,req);
+        if !live { break; }
+        if !ready { continue; }
+        if req.path[..] == "accept" {
+            if req.method[..] != "POST" { http_text("405 Method Not Allowed","accept takes a POST"); }
+            else if !req.own_origin || !req.json_body {
+                http_text("403 Forbidden","accepting takes JSON from this server's own page");
+            } else { accept_shots(req.body,ids,out,golden); }
+        } else if req.method[..] != "GET" {
+            http_text("405 Method Not Allowed","GET, or POST to /accept");
+        } else if req.path.len == 0 || req.path[..] == "review.html" {
+            http_file(out,"review.html","text/html; charset=utf-8");
+        } else if ends_with(req.path,".png") {
+            http_file(out,req.path,"image/png");
+        } else { http_text("404 Not Found","file unavailable"); }
+    }
+    return 0;
 }

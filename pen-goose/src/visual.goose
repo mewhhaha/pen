@@ -13,6 +13,7 @@ import globs;
 import png;
 import picture;
 import review;
+import http;
 
 root struct VisualOptions {
     golden: u8[>..] = [],
@@ -20,6 +21,9 @@ root struct VisualOptions {
     scratch: u8[>..] = [],
     only: StrSpan[>..] = [],
     terms: u8[>..] = [],
+    review: bool = false,
+    last: bool = false,
+    port: u32 = FREE_PORT,
     software: bool = false,
     gpu: bool = false,
     update: bool = false,
@@ -34,6 +38,14 @@ root struct VisualOptions {
 }
 
 fn visual_option(s: VisualOptions&, key: const u8[:], i: i64) -> i64 {
+    if key == "--last" { s.last = true; return 1; }
+    if key == "--review" { s.review = true; return 1; }
+    if key == "--port" {
+        let port,ok = local_port(i+1);
+        if !ok { write_stderr("expected a port within 0..65535\n"); return -1; }
+        s.port = port;
+        return 2;
+    }
     if key == "--software" { s.software = true; return 1; }
     if key != "--golden" && key != "--only" { return 0; }
     if i+1 >= arg_count() { write_stderr(str("missing argument to ",key,"\n")); return -1; }
@@ -267,6 +279,13 @@ fn cmd_test_visual(s: VisualOptions&, opts: const RunOpts&, path: const u8[:], o
     if !destination_path(s.output,result_path) || !destination_path(s.golden,golden_path) || result_path[..] == golden_path[..] {
         write_stderr("visual tests need separate output and golden directories\n"); return 1;
     }
+    var ids = PathSet {};
+    if s.last {
+        if !read_file(str(result_path,"/review.json"),s.results) || !review_page(result_path,s.results,ids) {
+            write_stderr(str("could not reopen ",result_path,"/review.json\n")); return 1;
+        }
+        return serve_review(s.port,ids,result_path,golden_path);
+    }
     if !env("PEN_VISUAL_WORK",s.scratch) || s.scratch.len == 0 {
         write_stderr("use the pen launcher to create the scenario directory\n"); return 1;
     }
@@ -274,9 +293,10 @@ fn cmd_test_visual(s: VisualOptions&, opts: const RunOpts&, path: const u8[:], o
     if s.gpu && !finish_device() { return 1; }
     if !ok { return 1; }
     if !ensure_directory(s.output) || !write_file_atomic(str(s.output,"/review.json"),s.results) ||
-       !review_page(s.output,s.results) {
+       !review_page(s.output,s.results,ids) {
         write_stderr("could not write visual review\n"); return 1;
     }
     write_stderr(str("\n",s.passed," passed, ",s.failed," failed, ",s.updated," written\nreview: ",s.output,"/review.html\n"));
+    if s.review { return serve_review(s.port,ids,result_path,golden_path); }
     return if s.failed == 0 { 0 } else { 1 };
 }

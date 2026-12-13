@@ -10,6 +10,7 @@
 #   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
+#   bash pen-goose/build.sh --http       # Linux loopback device for visual review
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
@@ -25,6 +26,7 @@ aot_extra=()
 check_only=0
 desktop=0
 gpu=0
+http=0
 guest_aot=0
 max_pages=524288
 entry=main
@@ -38,6 +40,7 @@ for arg in "$@"; do
     --check) check_only=1 ;;
     --desktop) desktop=1 ;;
     --gpu) gpu=1 ;;
+    --http) http=1 ;;
     --guest-aot) guest_aot=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
@@ -194,6 +197,16 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
     "${CC:-cc}" "$opt_flag" "$here/out/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$here/out/pen-guest.new"
     mv "$here/out/pen-guest.new" "$here/out/pen-guest"
     ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$here/out/test-compiler"
+  fi
+fi
+
+if [[ "$http" == 1 && "$entry" == main ]]; then
+  if [[ "$check_only" == 1 ]]; then
+    "$GOOSEW" --check "$here/src/socket_device.goose"
+  else
+    "$GOOSEW" "$here/src/socket_device.goose" --target c "$opt_flag" -o "$here/out/socket.c"
+    "${CC:-cc}" "$opt_flag" "$here/out/socket.c" -lm -ldl -pthread -o "$here/out/pen-socket.new"
+    mv "$here/out/pen-socket.new" "$here/out/pen-socket"
   fi
 fi
 

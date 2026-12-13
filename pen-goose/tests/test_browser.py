@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import wave
 
+from audio import audio_blocks, bus_frames
+from mesh import make_frames
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -18,6 +20,9 @@ def compare(tmp, game, mode, script):
     env = dict(os.environ, PEN_LOCALE="pt-BR") if mode == "locale" else None
     subprocess.run([PEN_GOOSE, "run", game, "--data", tmp / "data", "--script", script,
                     "--shot", expected], check=True, env=env)
+    if mode in ("mix", "audio"):
+        raw = b"".join(struct.pack("<1600f", *chunk) for chunk in audio_blocks(game, 3))
+        expected.with_suffix(".f32").write_bytes(raw)
     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, mode], check=True)
 
 
@@ -36,6 +41,9 @@ if __name__ == "__main__":
             stream.writeframes(struct.pack("<2205h", *samples))
         make_guest(game, [], preferences=(0.5,), sounds=[(0, 0, 0.5, 0, 1, 24000, 0)])
         compare(tmp, game, "audio", "wait=1")
+
+        make_frames(game, *bus_frames())
+        compare(tmp, game, "mix", "wait=3")
 
         # Require the second frame to receive the translation as service data.
         # The base and fallback both differ from the regional translation.

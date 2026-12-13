@@ -190,11 +190,15 @@ Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembl
 
 The same Goose session and software renderer drive both players. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
 
-After building both targets, run `python3 pen-goose/tests/test_browser.py` with the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, checks nonzero audio samples and verifies that preferences reach local storage while game files stay in memory.
+After building both targets, run `python3 pen-goose/tests/test_browser.py` with the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory.
 
 ## Shared sound support
 
-Desktop and web use the same 48 kHz Goose mixer. It plays one-shots and persistent voices with start offsets, looping, gain, pitch, pan, fades, lowpass filters and bus gain. It reads mono or stereo integer and float WAV, evaluates bounded `.sound` recipes and accepts decoded Ogg Opus from the device. Compressed clips are decoded whole, up to five minutes per clip. The browser decodes at startup and Linux decodes on first use. Both retain PCM in memory. Slow frames can interrupt audio because each tick supplies 800 samples per channel.
+Desktop and web use the same 48 kHz Goose mixer. One-shots and persistent voices support start offsets, looping, pitch, fades and gliding controls. The mixer resamples at 32 taps per sample, renders 128 frames at a time and carries unused samples into the next device buffer. Each bus has lowpass filtering, three-band EQ, compression, sidechain ducking and reverb routing.
+
+Spatial sources use the listener or camera, distance and directional gain, Doppler shift, occlusion, optional binaural filtering and reverb zones. A partitioned stereo convolver handles generated rooms and the game's optional early reflection taps in extension `65004`. Six synth modes support envelopes, retriggers and a resonant filter. The granular mode mixes seeded, overlapping grains.
+
+The player reads mono or stereo integer and float WAV, evaluates bounded `.sound` recipes and accepts decoded Ogg Opus from the device. Compressed clips are decoded whole, up to five minutes per clip. The browser decodes at startup and Linux decodes on first use. Both retain PCM in memory. Slow frames can interrupt audio because each tick supplies 800 samples per channel.
 
 ## Regenerating the Goose protocol
 
@@ -215,7 +219,9 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_bloom.goose`, `gpu_effects.goose` | Bloom, sharpening and display-space post-processing |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
 | `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
-| `mixer.goose`, `recipe.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
+| `mixer.goose`, `recipe.goose`, `resample.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
+| `audio_dsp.goose`, `synth.goose` | Bus routing, filters, dynamics and procedural voices |
+| `spatial_audio.goose`, `rooms.goose`, `reverb.goose`, `convolution.goose` | Listener and source placement, reverb zones, impulse responses and stereo convolution |
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
@@ -298,4 +304,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. Local and screen-space reflections, live global illumination, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. Local and screen-space reflections, live global illumination, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

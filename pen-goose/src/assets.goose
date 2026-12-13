@@ -10,8 +10,17 @@ import math_ext;
 
 fn ensure_directory(path: const u8[:]) -> bool {
     if path.len == 0 || path == "." || path == "/" { return true; }
-    for ch, i in path {
-        if ch == '/' && i > 0 && path[i-1] != '/' && !make_dir(path[0..i]) { return false; }
+    if make_dir(path) { return true; }
+    // A package can have access to its own subtree without permission to
+    // inspect or create the directories above it. Start at the nearest
+    // existing parent, including when several components are missing.
+    var start = path.len;
+    while start > 0 {
+        start -= 1;
+        if path[start] == '/' && start > 0 && is_dir(path[..start]) { break; }
+    }
+    for i in start+1..path.len {
+        if path[i] == '/' && path[i-1] != '/' && !make_dir(path[..i]) { return false; }
     }
     return make_dir(path);
 }

@@ -68,8 +68,12 @@ fn sin_pure(x_in: f64) -> f64 {
         x = PI - x;
     }
     let x2 = x * x;
-    // Minimax / Taylor degree-13 polynomial on [0, PI/2]
-    var r = -1.0 / 6227020800.0;
+    // Small rotations of long-lived oscillators require an accurate
+    // cosine close to 1. Keep the sine series through degree 19.
+    var r = 1.0 / 121645100408832000.0;
+    r = r * x2 - 1.0 / 355687428096000.0;
+    r = r * x2 + 1.0 / 1307674368000.0;
+    r = r * x2 - 1.0 / 6227020800.0;
     r = r * x2 + 1.0 / 39916800.0;
     r = r * x2 - 1.0 / 362880.0;
     r = r * x2 + 1.0 / 5040.0;
@@ -310,4 +314,20 @@ fn mat4_normal(m: const Mat4&) -> Mat4 {
         out.m[i*4+2] = v.z/det;
     }
     return out;
+}
+
+// Reduce to the first octant and halve the angle twice. The series then
+// runs over [0,tan(pi/16)], including directions near the coordinate axes.
+fn atan2_pure(y: f64, x: f64) -> f64 {
+    let a = abs_f64(y); let b = abs_f64(x);
+    if a == 0.0 && b == 0.0 { return 0.0; }
+    var t = min_f64(a,b)/max_f64(a,b);
+    for _ in 2 { t /= 1.0+sqrt(1.0+t*t); }
+    let sq = t*t;
+    var s = 1.0/21.0;
+    for i in 10 { s = 1.0/(19.0-2.0*i)-s*sq; }
+    var angle = 4.0*t*s;
+    if a > b { angle = HALF_PI-angle; }
+    if x < 0.0 { angle = PI-angle; }
+    return if y < 0.0 { -angle } else { angle };
 }

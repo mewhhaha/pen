@@ -264,6 +264,10 @@ struct PacketLayout {
     buses_count: i64,
     voices_start: i64,
     voices_count: i64,
+    listener_start: i64,
+    panners_start: i64,
+    reverb_start: i64,
+    synth_start: i64,
     emitters_start: i64,
     emitters_count: i64,
     lights_start: i64,
@@ -314,6 +318,7 @@ fn empty_layout() -> PacketLayout {
         services_start: 0, services_count: 0, services_lanes: 0,
         buses_start: 0, buses_count: 0,
         voices_start: 0, voices_count: 0,
+        listener_start: 0, panners_start: 0, reverb_start: 0, synth_start: 0,
         emitters_start: 0, emitters_count: 0,
         lights_start: 0, lights_count: 0, probes_start: 0, reflections_start: 0, fog_start: 0,
         instances_start: 0, instances_count: 0,
@@ -764,6 +769,10 @@ fn validate_render_packet(
     lay.buses_count = buses_count;
     lay.voices_start = voices_start;
     lay.voices_count = voices_count;
+    lay.listener_start = listener_start;
+    lay.panners_start = panners_start;
+    lay.reverb_start = reverb_start;
+    lay.synth_start = synth_start;
     lay.emitters_start = emitters_start;
     lay.emitters_count = emitters_count;
     lay.lights_start = lights_start;

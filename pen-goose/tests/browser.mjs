@@ -28,10 +28,14 @@ try {
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.addInitScript(mode => {
     window.draws = 0;
-    window.heard = false;
+    window.samples = [];
     const play = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
-      if (this.buffer?.getChannelData(0).some(sample => Math.abs(sample) > 0.001)) window.heard = true;
+      if (this.buffer && window.samples.length < 4800) {
+        const l = this.buffer.getChannelData(0);
+        const r = this.buffer.getChannelData(1);
+        for (let i = 0; i < l.length; i++) window.samples.push(l[i], r[i]);
+      }
       return play.apply(this, args);
     };
     const draw = WebGL2RenderingContext.prototype.drawArrays;
@@ -47,9 +51,20 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
   await page.click('button');
   await page.waitForFunction(mode =>
-    (window.frame && (mode !== 'audio' || window.heard)) ||
+    (window.frame && (!['audio', 'mix'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
   assert.deepEqual(errors, []);
+  if (mode === 'audio' || mode === 'mix') {
+    const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
+    const samples = await page.evaluate(() => window.samples);
+    assert.equal(samples.length, pcm.length / 4);
+    assert.ok(samples.some(x => Math.abs(x) > 0.001));
+    for (let i = 0; i < samples.length; i++) {
+      const want = pcm.readFloatLE(i * 4);
+      assert.ok(Math.abs(samples[i] - want) < 0.000002, `sample ${i} in ${mode} got ${samples[i]}, expected ${want}`);
+    }
+    console.log(`[PASS] browser ${mode} matched ${samples.length} desktop audio samples`);
+  }
   if (mode === 'audio') {
     const stored = await page.evaluate(() => JSON.stringify(localStorage));
     assert.ok(stored.includes('preferences.json') && !stored.includes('game.wasm'), stored.slice(0, 256));

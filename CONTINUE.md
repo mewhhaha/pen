@@ -619,7 +619,7 @@ a6e922fa9621ec127bda49c854ce5b4eb1dea132834ada275b30e2c0abf7562e  before
 a2cb04a1755f1dc337123b75285243567345f19246bb6b907fbc5fc2d7f1c9ff  after
 ```
 
-Live reload. The [Linux candidates](pen-goose/QUALIFICATION.md) passed 48
+Live reload. Linux players at `23cb7a9` passed 48
 standalone checks including interpreted and compiled guest replacement.
 In Xvfb a rejected WGSL edit preserved the previous picture until correction.
 The film grain clock follows the initial validation frame and rewind moments.
@@ -629,3 +629,18 @@ ran a 720-frame Wchair development session with plugin `3e7dc1f0` and compiler
 One rejected edit and a successful replacement at frame 133 left 587 recorded
 frames. The current CLI replayed these with the compiled guest `4bf3d562`
 and WebGPU. The final hash `340ae0c89f1067b9` and 320×240 PNG matched live.
+
+Audio. The [Linux candidates](pen-goose/QUALIFICATION.md) passed stereo
+device tests against Rust mixer samples. Chromium matched 4,800 Linux
+samples each for a WAV and a synth mix. An offline comparison used the
+Rust mixer sources at `a4c2cb5`, 48 kHz, 800 stereo frames per packet.
+The Goose mixer was run on the same captured frames, using libopusfile
+to supply PCM for compressed tracks. RMS error fell from 0.01399 to
+below 0.00000001 for Gdev `04ccbc1d` (120 frames) and from 0.00919 to
+below 0.00000001 for Wchair `4bf3d562` (10). The six individual synth
+fixtures matched byte for byte. Offline runner SHA-256 digests
+
+```text
+a8b52db6f056d83350fc33d32c17db8c3274af08edb176582e9162600968ddd3  Rust reference
+751a357c179d07302aa54081487a122e1f121f8b8ddd0a100914a9f9f378f749  Goose mixer
+```

@@ -1,5 +1,6 @@
 """Verify the AOT device stream, SDL window, live input and packaged replay."""
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,31 +11,9 @@ import time
 import wave
 
 from services import make_guest, recorded_events
+from audio import PLAYER, audio_blocks, check_audio_reference
 from dev import check_dev_shaders
-from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE, PEN_GOOSE_DIR
-
-PLAYER = Path(PEN_GOOSE_DIR) / "out/player-bin"
-
-
-def audio_blocks(game, frames=3, rejected=False):
-    # Feed zero live events to the AOT player and inspect the actual device stream.
-    cmd = [PLAYER, "--allow-files", str(game), "--", "--window", "--game", game,
-           "--data", game / "data", "--size", "8x8", "--frames", str(frames)]
-    run = subprocess.run(cmd, input=bytes(4 * frames), capture_output=True, timeout=30)
-    assert run.returncode == 0, run.stderr
-    data = run.stdout
-    assert data[:8] == struct.pack("<II", 8, 8)
-    pos = 8
-    for _ in range(frames):
-        assert data[pos:pos+4] == struct.pack("<I", 1)
-        pos += 4
-        if rejected:
-            continue
-        assert data[pos:pos+4] == struct.pack("<I", 2)
-        pos += 4 + 8 * 8 * 4
-        yield struct.unpack_from("<1600f", data, pos)
-        pos += 6400
-    assert data[pos:] == bytes(4), run.stderr
+from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
 def check_mixer(tmp):
@@ -51,8 +30,13 @@ def check_mixer(tmp):
     voice = (17, 0, 0, 1, -1, 1, 24000, 0, 1, 0, 0, 0)
     make_guest(game, [], buses=[bus], voices=[voice])
     blocks = list(audio_blocks(game))
-    for block, level in zip(blocks, [0.25, -0.25, 0.25]):
-        assert set(block[::2]) == {level} and set(block[1::2]) == {0.0}
+    # The master glides from unity to 0.5 over a 20 ms time constant.
+    for index, chunk in enumerate(blocks):
+        sign = -1 if index == 1 else 1
+        for i, sample in enumerate(chunk[::2]):
+            target = sign*0.25*(1+math.exp(-(800*index+i)/960))
+            assert abs(sample-target) < 1e-6
+        assert set(chunk[1::2]) == {0.0}
     make_guest(game, [], voices=[(17, 3, *voice[2:])])
     assert not list(audio_blocks(game, rejected=True))
     recipe = dict(pen_sound=1, rate=8000, frames=8000, crossfade=400, seed=81, peak=0.7,
@@ -177,6 +161,7 @@ if __name__ == "__main__":
             gpu = sys.argv[1:] == ["--gpu"]
             if not gpu:
                 check_mixer(Path(tmp))
+                check_audio_reference(Path(tmp))
             mode = "--virtual-gpu" if gpu else "--virtual-display"
             subprocess.run(["xvfb-run", "-a", sys.executable, __file__, mode],
                            env={**os.environ, "SDL_VIDEODRIVER": "x11", "SDL_AUDIODRIVER": "dummy",

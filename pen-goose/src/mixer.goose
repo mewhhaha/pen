@@ -11,13 +11,13 @@ import math_ext;
 import window_wire;
 import recipe;
 
-struct SoundClip {
-    offset: i64 = 0,
-    frames: i64 = 0,
-    rate: i64 = 0,
-    channels: i64 = 1,
-    mono: bool = true,
-}
+import audio_dsp;
+import resample;
+import rooms;
+import reverb;
+import convolution;
+import synth;
+import spatial_audio;
 
 fn wav(raw: const u8[:], samples: f32[>..]&) -> SoundClip {
     let bad = SoundClip { rate: -1 };
@@ -70,45 +70,28 @@ fn wav(raw: const u8[:], samples: f32[>..]&) -> SoundClip {
     return bad;
 }
 
-struct FilterState {
-    x1: f64 = 0.0, x2: f64 = 0.0, y1: f64 = 0.0, y2: f64 = 0.0,
+struct Fade {
+    initial: f64 = 1.0, goal: f64 = 1.0,
+    start: i64 = 0, samples: f64 = 0.0,
 }
 
-struct Lowpass {
-    b: f64 = 1.0, a1: f64 = 0.0, a2: f64 = 0.0,
-    open: bool = true,
-    channels: FilterState[2] = [FilterState {}; 2],
-}
-
-fn set_cutoff(filter: Lowpass&, hz: f64) {
-    filter.open = hz >= AUDIO_OPEN;
-    if filter.open { return; }
-    if hz <= 0.0 { filter.b = 0.0; filter.a1 = 0.0; filter.a2 = 0.0; return; }
-    let theta = PI*hz/24000.0;
-    let alpha = sin_pure(theta)*0.7071067811865476;
-    let k = 1.0/(1.0+alpha);
-    let c = cos_pure(theta);
-    filter.b = (1.0-c)*0.5*k;
-    filter.a1 = -2.0*c*k;
-    filter.a2 = (1.0-alpha)*k;
-}
-
-fn filtered(filter: Lowpass&, ch: i64, x: f64) -> f64 {
-    let s = filter.channels[ch];
-    let y = if filter.open { x } else {
-        filter.b*(x+2.0*s.x1+s.x2)-filter.a1*s.y1-filter.a2*s.y2
-    };
-    filter.channels[ch] = FilterState { x,s.x1,y,s.y1 };
-    return y;
+fn fade_value(f: const Fade&, now: i64) -> f64 {
+    let n = now-f.start;
+    if n >= f.samples { return f.goal; }
+    return f.initial+(f.goal-f.initial)*(n/f.samples);
 }
 
 struct Playback {
     id: i64 = -1, clip: i64 = 0, bus: i64 = 0,
-    seen: bool = false, looping: bool = false,
-    position: f64 = 0.0, step: f64 = 0.0,
-    gain: f64 = 0.0, target: f64 = 0.0, pan: f64 = 0.0,
-    fade: f64 = 1.0, change: f64 = 0.0, release: f64 = 0.03,
+    seen: bool = false, looping: bool = false, ended: bool = false,
+    position: f64 = 0.0, pitch: Glide = Glide {},
+    gain: Glide = Glide {}, pan: Glide = Glide {}, send: Glide = Glide {},
+    panned: f32 = -2.0, gains: PanGains = PanGains {},
+    spatial: Placement = Placement {},
+    fade: Fade = Fade {}, release: f64 = 0.03,
     filter: Lowpass = Lowpass {},
+    // Pitch modulation often reads the last interpolant again.
+    cached: i64 = -1, sample: Stereo = Stereo {},
 }
 
 root struct Mixer {
@@ -116,10 +99,14 @@ root struct Mixer {
     web: bool = false,
     clips: SoundClip[>..] = [],
     samples: f32[>..] = [],
+    kernels: f32[>..] = [],
     playing: Playback[>..] = [],
-    filters: Lowpass[MAX_BUSES] = [Lowpass {}; MAX_BUSES],
-    volumes: f64[MAX_BUSES] = [1.0; MAX_BUSES],
-    buses: f64[>..] = [],
+    synths: Synth[>..] = [],
+    buses: MixBus[>..] = [],
+    reverb: Reverb = Reverb {},
+    room_a: Complex[>..] = [], room_b: Complex[>..] = [],
+    now: i64 = 0,
+    taken: i64 = MIX_QUANTUM,
 }
 
 fn opus_clip(web: bool, raw: u8[>..]&, samples: f32[>..]&) -> SoundClip {
@@ -160,86 +147,186 @@ fn load_sound(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i64) -> b
                 m.clips[id] = opus_clip(m.web,raw,m.samples);
             } else { m.clips[id] = wav(raw,m.samples); }
         }
+        prepare_rate(m.clips[id],m.kernels);
         if m.clips[id].rate < 0 { write_stderr(str("cannot decode sound ",file,"\n")); }
     }
     return m.clips[id].rate > 0;
 }
 
+fn fade_out(v: Playback&, now: i64) {
+    v.fade = Fade { fade_value(v.fade,now),0.0,now,v.release*MIX_RATE };
+}
+
+fn ensure_bus(m: Mixer&, index: i64) {
+    while m.buses.len <= index { m.buses.push(MixBus {}); }
+}
+
 // A voice with the same id, clip and bus keeps its cursor between packets.
 // An absent id fades out. A sound is a new playback on each published frame.
-fn schedule_clip(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], persistent: bool) {
+fn schedule_clip(m: Mixer&, assets: const u8[:], cat: const Catalog&, frame: const f32[:],
+                 lay: const PacketLayout&, space: const Acoustics&, i: i64, persistent: bool) {
+    let at = if persistent { lay.voices_start+i*VOICE_FLOATS } else { lay.sounds_start+i*SOUND_FLOATS };
+    let p = frame[at..];
     let base: i64 = if persistent { 1 } else { 0 };
     let clip = p[base+LANE_SOUND_CLIP] as i64;
     let bus = p[base+LANE_SOUND_BUS] as i64;
     if !load_sound(m,assets,cat,clip) { return; }
-    let rate = m.clips[clip].rate;
+    ensure_bus(m,bus);
     let id: i64 = if persistent { p[LANE_VOICE_ID] as i64 } else { -1 };
+    let placement = find_panner(frame,lay,id,if persistent { -1 } else { i });
+    let release = if persistent { max_f64(AUDIO_FADE_MS/1000.0,p[LANE_VOICE_FADE_OUT]) } else { 0.0 };
     var idx = m.playing.len;
     if persistent {
         for &v,i in m.playing {
             if v.id == id {
                 if v.seen { return; }
-                if v.clip == clip && v.bus == bus { idx = i; }
-                else { v.id = -2; }
+                if v.clip == clip && v.bus == bus && v.spatial.enabled == (placement >= 0) { idx = i; }
+                else {
+                    v.id = -1;
+                    v.release = release;
+                    fade_out(v,m.now);
+                }
                 break;
             }
         }
     }
-    let gain = p[base+LANE_SOUND_GAIN] as f64;
-    if idx == m.playing.len {
+    let fresh = idx == m.playing.len;
+    if fresh {
         if idx >= MAX_VOICES*2+MAX_SOUNDS*2 { return; }
-        var fresh = Playback { id: id, clip: clip, bus: bus, gain: gain };
-        if persistent {
-            fresh.position = max_f64(0.0,p[LANE_VOICE_START])*rate;
-            if p[LANE_VOICE_FADE_IN] > 0.0 {
-                fresh.fade = 0.0;
-                fresh.change = 1.0/(p[LANE_VOICE_FADE_IN]*48000.0);
-            }
-        }
-        m.playing.push(fresh);
+        m.playing.push(Playback { id: id, clip: clip, bus: bus });
     }
-    var v = m.playing[idx];
+    let v: Playback& = m.playing[idx];
     v.seen = true;
-    v.target = gain;
-    v.step = max_f64(0.0,p[base+LANE_SOUND_PITCH])*rate/48000.0;
-    v.pan = clamp_f64(p[base+LANE_SOUND_PAN],-1.0,1.0);
-    set_cutoff(v.filter,p[base+LANE_SOUND_LOWPASS]);
+    glide_to(v.gain,p[base+LANE_SOUND_GAIN],fresh);
+    glide_to(v.pitch,max_f64(0.0,p[base+LANE_SOUND_PITCH]),fresh);
+    glide_to(v.pan,clamp_f64(p[base+LANE_SOUND_PAN],-1.0,1.0),fresh);
+    glide_to(v.send,p[base+LANE_SOUND_REVERB],fresh);
+    var hz = clamp_f64(p[base+LANE_SOUND_LOWPASS],0.0,24000.0);
+    if placement >= 0 {
+        let cutoff = set_placement(v.spatial,frame[placement..],space,frame[lay.reverb_start..]);
+        hz = min_f64(hz,cutoff);
+    }
+    glide_to(v.filter.cutoff,hz,fresh);
     if persistent {
         v.looping = p[LANE_VOICE_LOOPING] == 1.0;
-        v.release = max_f64(0.03,p[LANE_VOICE_FADE_OUT]);
-        if v.change < 0.0 { v.change = (1.0-v.fade)/(48000.0*max_f64(0.03,p[LANE_VOICE_FADE_IN])); }
+        v.release = release;
+        let attack = p[LANE_VOICE_FADE_IN] as f64;
+        if fresh {
+            let length = m.clips[clip].frames as f64;
+            let position = (p[LANE_VOICE_START] as f64)*MIX_RATE;
+            v.position = if v.looping { position-floor(position/length)*length } else { max_f64(0.0,position) };
+            if attack > 0.0 { v.fade = Fade { 0.0,1.0,m.now,attack*MIX_RATE }; }
+        } else if v.fade.goal == 0.0 {
+            let seconds = max_f64(AUDIO_FADE_MS/1000.0,attack);
+            v.fade = Fade { fade_value(v.fade,m.now),1.0,m.now,seconds*MIX_RATE };
+        }
     }
-    m.playing[idx] = v;
 }
 
-fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], out: f64[:]) -> bool {
-    if !v.seen && v.id != -1 && v.change >= 0.0 { v.change = -v.fade/(48000.0*v.release); }
-    let angle = if clip.mono { (v.pan+1.0)*HALF_PI*0.5 } else if v.pan <= 0.0 { (v.pan+1.0)*HALF_PI } else { v.pan*HALF_PI };
-    let left = cos_pure(angle);
-    let right = sin_pure(angle);
-    let glide = 1.0-exp_pure(-1.0/(48.0*AUDIO_GLIDE_MS));
-    for i in WINDOW_SAMPLES {
-        if v.fade <= 0.0 && v.change < 0.0 { return false; }
+fn read_playhead(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels: const f32[:]) -> Stereo {
+    let index = v.position as! i64;
+    let frac = v.position-index;
+    let a = if v.cached == index { v.sample } else { sample_at(clip,data,kernels,index) };
+    if frac == 0.0 { return a; }
+    let next = if index+1 < clip.frames { index+1 } else if v.looping { 0 } else { index };
+    let b = sample_at(clip,data,kernels,next);
+    v.cached = next;
+    v.sample = b;
+    return Stereo { (a.l*(1.0-frac)+b.l*frac) as! f32, (a.r*(1.0-frac)+b.r*frac) as! f32 };
+}
+
+fn play_block(v: Playback&, clip: const SoundClip&, data: const f32[:], kernels: const f32[:],
+              out: MixBus&, now: i64, glide: f64, quantum_glide: f64) {
+    if v.ended { return; }
+    let placed = v.spatial.enabled;
+    let doppler = if placed { glide_step(v.spatial.doppler,quantum_glide) as f64 } else { 1.0 };
+    let step = (glide_step(v.pitch,quantum_glide) as f64)*doppler;
+    for i in MIX_QUANTUM {
         if v.position >= clip.frames {
-            if !v.looping { return v.seen && v.id >= 0; }
+            if !v.looping { v.ended = true; return; }
             v.position -= floor(v.position/clip.frames)*clip.frames;
-            if v.position < 0.0 || v.position >= clip.frames { v.position = 0.0; }
         }
-        let pos = v.position as! i64;
-        let frac = v.position-pos;
-        let next = if pos+1 < clip.frames { pos+1 } else if v.looping { 0 } else { pos };
-        let a = clip.offset+pos*clip.channels;
-        let b = clip.offset+next*clip.channels;
-        let l = filtered(v.filter,0,data[a]*(1.0-frac)+data[b]*frac);
-        let r = if clip.mono { l } else { filtered(v.filter,1,data[a+1]*(1.0-frac)+data[b+1]*frac) };
-        let gain = v.gain*v.fade;
-        out[i*2] += gain*(if clip.mono || v.pan > 0.0 { l*left } else { l+r*left });
-        out[i*2+1] += gain*(if clip.mono || v.pan <= 0.0 { r*right } else { r+l*right });
-        v.gain += (v.target-v.gain)*glide;
-        v.position += v.step;
-        v.fade = min_f64(1.0,v.fade+v.change);
+        if v.position < 0.0 || v.position >= clip.frames { v.position = 0.0; }
+        let x = read_playhead(v,clip,data,kernels);
+        v.position += step;
+        lowpass_step(v.filter,glide);
+        let fade = fade_value(v.fade,now+i) as! f32;
+        let gain = glide_step(v.gain,glide);
+        let pan = glide_step(v.pan,glide);
+        let wet = glide_step(v.send,glide);
+        var direct = gain;
+        if placed {
+            spatial_step(v.spatial,clip.mono,glide,i == 0);
+            let occ = glide_step(v.spatial.obstruction,glide);
+            direct *= v.spatial.gain*occ;
+            v.gains = v.spatial.pan;
+        } else if pan != v.panned {
+            v.panned = pan;
+            let phase: f32 = if clip.mono { (pan+1.0)*0.5 } else if pan <= 0.0 { pan+1.0 } else { pan };
+            let angle = phase*(HALF_PI as! f32);
+            v.gains = PanGains { cos_pure(angle) as! f32,sin_pure(angle) as! f32,pan > 0.0 };
+        }
+        let l = filtered(v.filter,0,x.l)*fade*direct;
+        let r = if clip.mono { l } else { filtered(v.filter,1,x.r)*fade*direct };
+        var left = if clip.mono || v.gains.rightward { l*v.gains.left } else { l+r*v.gains.left };
+        var right = if clip.mono || !v.gains.rightward { r*v.gains.right } else { r+l*v.gains.right };
+        if v.spatial.head.active {
+            let w = v.spatial.head.cursor;
+            left = ear_sample(v.spatial.head.left,w,left);
+            right = ear_sample(v.spatial.head.right,w,right);
+            v.spatial.head.cursor = (w+1)&63;
+        }
+        out.dry[i*2] += left;
+        out.dry[i*2+1] += right;
+        if placed {
+            // The room receives the undirected signal before obstruction
+            // and ear filtering, so the reflections retain both channels.
+            let mono: f32 = if clip.mono { x.l } else { (x.l+x.r)*0.5 };
+            let send: f32 = mono*fade*(gain*v.spatial.gain)*0.70710678*(wet*v.spatial.wet_scale);
+            out.send[i*2] += send;
+            out.send[i*2+1] += send;
+        } else {
+            out.send[i*2] += left*wet;
+            out.send[i*2+1] += right*wet;
+        }
     }
-    return true;
+}
+
+fn mix_quantum(m: Mixer&) {
+    let glide = 1.0-exp_pure(-1.0/(48.0*AUDIO_GLIDE_MS));
+    let quantum_glide = 1.0-exp_pure(-MIX_QUANTUM/(48.0*AUDIO_GLIDE_MS));
+    var rms: f64[MAX_BUSES] = [0.0; MAX_BUSES];
+    for &bus,i in m.buses {
+        rms[i] = bus.rms;
+        for j in MIX_STEREO { bus.dry[j] = 0.0; bus.send[j] = 0.0; }
+    }
+    for &v in m.playing {
+        play_block(v,m.clips[v.clip],m.samples,m.kernels,m.buses[v.bus],m.now,glide,quantum_glide);
+    }
+    if m.synths.len > 0 { synth_block(m.synths,m.buses); }
+    m.now += MIX_QUANTUM;
+    var at: i64 = 0;
+    while at < m.playing.len {
+        let v: Playback& = m.playing[at];
+        let leaving = v.fade.goal == 0.0;
+        if (leaving && m.now-v.fade.start >= v.fade.samples) || (v.ended && (leaving || v.id < 0)) {
+            m.playing[at] = m.playing[m.playing.len-1];
+            m.playing.resize(m.playing.len-1,Playback {});
+        } else { at += 1; }
+    }
+    let master: MixBus& = m.buses[0];
+    for i in 1..m.buses.len {
+        let b: MixBus& = m.buses[i];
+        process_bus(b,false,glide,rms[b.duck]);
+        for j in MIX_STEREO {
+            master.dry[j] += b.dry[j];
+            master.send[j] += b.send[j];
+        }
+    }
+    if m.reverb.latest == 0 { reverb_block(m.reverb,m.room_a,m.room_b,master.send); }
+    else { reverb_block(m.reverb,m.room_b,m.room_a,master.send); }
+    process_bus(master,true,glide,rms[master.duck]);
+    m.taken = 0;
 }
 
 fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
@@ -247,37 +334,36 @@ fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:
         m.revision = cat.revision;
         m.clips.clear();
         m.samples.clear();
+        m.kernels.clear();
         m.playing.clear();
     }
     if m.clips.len == 0 { m.clips.resize(cat.sounds.len,SoundClip {}); }
+    // The master already exists at unity when a game declares its first mix.
+    if m.buses.len == 0 { m.buses.push(MixBus { reverb: Glide { 1.0,1.0 } }); }
+    let space = room_at_listener(p,lay);
+    change_room(m.reverb,space.room);
+    let active = m.buses.len;
+    ensure_bus(m,lay.buses_count-1);
+    for &bus,i in m.buses {
+        if i < lay.buses_count {
+            bus_settings(bus,p[lay.buses_start+i*BUS_FLOATS..],i == 0,i >= active);
+        } else { bus_settings(bus,p[..0],i == 0,false); }
+    }
     for &v in m.playing { v.seen = false; }
-    for i in lay.voices_count { schedule_clip(m,assets,cat,p[lay.voices_start+i*VOICE_FLOATS..],true); }
-    for i in lay.sounds_count { schedule_clip(m,assets,cat,p[lay.sounds_start+i*SOUND_FLOATS..],false); }
-    let stride = WINDOW_SAMPLES*2;
-    var count = lay.buses_count;
-    for v in m.playing { if v.bus >= count { count = v.bus+1; } }
-    m.buses.clear();
-    m.buses.resize(stride*count,0.0);
-    var kept: i64 = 0;
-    for v in m.playing {
-        var current = v;
-        if play_block(current,m.clips[v.clip],m.samples,m.buses[v.bus*stride..(v.bus+1)*stride]) {
-            m.playing[kept] = current;
-            kept += 1;
-        }
+    for i in lay.voices_count { schedule_clip(m,assets,cat,p,lay,space,i,true); }
+    for &v in m.playing {
+        if v.id >= 0 && !v.seen && v.fade.goal != 0.0 { fade_out(v,m.now); }
     }
-    m.playing.resize(kept,Playback {});
-    for i in lay.buses_count {
-        let at = lay.buses_start+i*BUS_FLOATS;
-        m.volumes[i] = p[at+LANE_BUS_GAIN];
-        set_cutoff(m.filters[i],p[at+LANE_BUS_LOWPASS]);
-    }
+    for i in lay.sounds_count { schedule_clip(m,assets,cat,p,lay,space,i,false); }
+
+    let last_bus = synth_apply(m.synths,p[lay.synth_start..],p[HDR_SYNTH_COUNT] as i64);
+    ensure_bus(m,last_bus);
     pcm.clear();
-    for i in stride {
-        var sum = 0.0;
-        for bus in count {
-            sum += m.volumes[bus]*filtered(m.filters[bus],i%2,m.buses[bus*stride+i]);
+    for i in WINDOW_SAMPLES {
+        if m.taken == MIX_QUANTUM { mix_quantum(m); }
+        for ch in 2 {
+            binary::write_f32le(pcm,clamp_f32(m.buses[0].dry[m.taken*2+ch],-1.0,1.0));
         }
-        binary::write_f32le(pcm,clamp_f64(sum,-1.0,1.0) as! f32);
+        m.taken += 1;
     }
 }

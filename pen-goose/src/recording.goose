@@ -92,9 +92,13 @@ fn rec_push_save(rec: RecordingData&, state: const f32[:]) {
         rec.start_state.append(state);
         return;
     }
+    rec_push_load(rec, state, 0);
+}
+
+fn rec_push_load(rec: RecordingData&, state: const f32[:], kind: u32) {
     rec.frames[rec.frames.len - 1].load_count += 1;
     rec.loads.push(RecLoad {
-        kind: 0, schema: rec.schema as! u32, start: rec.load_states.len, len: state.len,
+        kind: kind, schema: rec.schema as! u32, start: rec.load_states.len, len: state.len,
     });
     rec.load_states.append(state);
 }

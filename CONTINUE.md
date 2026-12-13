@@ -404,3 +404,12 @@ renderer. The example used shared settings and two 320×240 frames. Gdev
 and Wchair used five 640×480 frames from a clean data directory. Playing
 the Rust recordings back through Goose reproduced each live final packet
 hash. This covers startup, scene capture and the initial asset notifications.
+
+The stamped-save build `3b998828bdc1e2c2d54957c662d0020380ee7cfd101c654d12d6722998c9be2b`
+matched the three live recordings again. Rust decoded and re-encoded both
+Goose v2 files byte for byte. Platform
+`264de9214a0a60582c6ce4aeb20de450a69433a4eeb37668962d3129a4b26bc5`
+with `cc8e9b28f4422ba3a864fe92bc6b0ec042f4200f98db0725ea684c544722f171`
+passed the example package, packet, recording and GPU checks. Session Wasm
+`842141b1142a5720907751dc94ad9abb12a2f88b613a80c39b9d040a7bec8e09`
+matched the 120-frame native Gdev reference in Chromium.

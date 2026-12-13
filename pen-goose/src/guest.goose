@@ -432,17 +432,23 @@ fn decode_save_file(bytes: const u8[:], state_out: f32[>..]&, err_out: u8[>..]&)
         return 0, false;
     }
     let ver = mem_r32(bytes, 8);
-    if ver != 1 {
+    var off: i64 = 20;
+    if ver == 2 {
+        if bytes.len < 32 || mem_r32(bytes, 28) > 8 {
+            err_out.append("invalid GDEVSAVE stamp");
+            return 0, false;
+        }
+        off = 32 + (mem_r32(bytes, 28) as i64) * 8;
+    } else if ver != 1 {
         err_out.append("unsupported GDEVSAVE version");
         return 0, false;
     }
     let schema = mem_r32(bytes, 12) as i64;
     let count = mem_r32(bytes, 16) as i64;
-    if schema < 1 || schema > MAX_STATE_FLOATS || count < 0 || count > MAX_STATE_FLOATS || 20 + count * 4 != bytes.len {
+    if schema < 1 || schema > MAX_STATE_FLOATS || count < 0 || count > MAX_STATE_FLOATS || off + count * 4 != bytes.len {
         err_out.append("corrupt GDEVSAVE payload");
         return 0, false;
     }
-    var off: i64 = 20;
     for _ in count {
         let f = binary::f32_of_bits(mem_r32(bytes, off));
         if !is_finite_f32(f) {

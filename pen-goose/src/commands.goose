@@ -22,6 +22,7 @@ import gltf;
 import codegen;
 import services;
 import settings;
+import saves;
 import kernels;
 
 const MOMENT_INTERVAL: i64 = 30;
@@ -141,16 +142,6 @@ fn read_script(opts: const RunOpts&, sc: ScriptRunner&) -> bool {
     return true;
 }
 
-fn restore_game(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, state: const f32[:]) -> bool {
-    let schema = sess.schema;
-    if !session_stop(sess, m, vm) { return false; }
-    if !session_open(sess, m, vm) || sess.schema != schema { return false; }
-    var response: f32[>..] = [];
-    if !session_request(sess, m, vm, OP_RESTORE, state, response) { return false; }
-    session_accept(sess);
-    return true;
-}
-
 fn replay_prepare(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: RecFrameSpan) -> bool {
     if !frame.restored { return true; }
     var empty: f32[>..] = [];
@@ -232,27 +223,31 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         has_mod = true;
     }
 
-    // Create initial world
+    var data_dir: u8[>..] = [];
+    if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
+    else { settings_directory(target_dir, data_dir); }
+    var quicksave: u8[>..] = [];
+    var edited: u8[>..] = [];
+    path_join(data_dir, "quicksave.bin", quicksave);
+    path_join(data_dir, "main.scene", edited);
     var empty_f32: f32[>..] = [];
-    var init_state: f32[>..] = [];
-    if !session_request(sess, game_mod, game_vm, OP_CREATE, empty_f32, init_state) {
-        write_stderr("error: Create failed: "); write_stderr(sess.err); write_stderr("\n");
-        return 1;
-    }
-    session_accept(sess);
-
-    // Optional startup scene
-    if scene_path.len > 0 && file_exists(scene_path) {
-        var sraw: u8[>..] = [];
-        if read_file(scene_path, sraw) {
-            var slanes: f32[>..] = [];
-            var serr: u8[>..] = [];
-            let ssc, sok = decode_save_file(sraw, slanes, serr);
-            if sok && ssc == sess.schema {
-                var sresp: f32[>..] = [];
-                if session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, slanes, sresp) {
-                    session_accept(sess);
+    var initial: f32[>..] = [];
+    var response: f32[>..] = [];
+    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, sess.schema, initial);
+    if opts.replay_file.len == 0 {
+        let op = if resumed { OP_RESTORE } else { OP_CREATE };
+        if !session_request(sess, game_mod, game_vm, op, initial, response) {
+            write_stderr("error: could not initialize game: "); write_stderr(sess.err); write_stderr("\n");
+            return 1;
+        }
+        session_accept(sess);
+        if !resumed && sess.has_scenes {
+            let path = if file_exists(edited) { edited[..] } else { scene_path[..] };
+            if read_saved(path, sess.schema, initial) {
+                if !session_request(sess, game_mod, game_vm, OP_LOAD_SCENE, initial, response) {
+                    write_stderr("error: startup scene refused\n"); return 1;
                 }
+                session_accept(sess);
             }
         }
     }
@@ -274,7 +269,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
             write_stderr("error: recording schema mismatch\n");
             return 1;
         }
-        if !restore_game(sess, game_mod, game_vm, history.start_state) {
+        if !session_request(sess, game_mod, game_vm, OP_RESTORE, history.start_state, response) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
@@ -305,7 +300,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         // GameRuntime::new validates a zero-time startup frame before
         // capturing the first moment. It never enters the input recording.
         var starting: EventRecord[>..] = [];
-        starting.push(ev_make(EV_SESSION_STARTED, 0.0, 0.0, 0.0, 0.0));
+        starting.push(ev_make(EV_SESSION_STARTED, if resumed { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0));
         var input: f32[>..] = [];
         var output: f32[>..] = [];
         if !encode_input_frame(0.0, opts.width, opts.height, starting, empty_f32, input) ||
@@ -351,9 +346,6 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
 
     var svcs = HostServices {};
     services_init(svcs, assets_dir);
-    var data_dir: u8[>..] = [];
-    if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
-    else { settings_directory(target_dir, data_dir); }
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};
@@ -557,6 +549,14 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
                 }
             } else {
                 rec_push_frame(history, input_pkt);
+                if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) {
+                    let ok, loaded = player_requests(sess, game_mod, game_vm, history, lay, quicksave, edited, scene_path);
+                    if !ok { return 1; }
+                    if loaded {
+                        services_forget(svcs);
+                        kernel_fence(kh);
+                    }
+                }
                 if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
                     var msnap: f32[>..] = [];
                     if !session_request(sess, game_mod, game_vm, OP_SNAPSHOT, empty_f32, msnap) {

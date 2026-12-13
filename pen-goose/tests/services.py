@@ -18,16 +18,18 @@ def packet(lanes):
     return "".join(f"\\{b:02x}" for b in raw)
 
 
-def make_guest(game, requests, finish="i32.const 0", preferences=()):
+def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=()):
     header = [4670534, 1] + [0] * 264
     header[11] = len(preferences)
+    for flag in flags:
+        header[flag] = 1
     body = []
     for rid, service, op, numbers, values in requests:
         body.extend([rid, service, op, *numbers, len(values), *values])
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
     source = source.replace("FINISH", finish)
-    source = source.replace("HANDSHAKE", packet([4670544, 2, 1, 0]))
+    source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
     source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
     source = source.replace("FRAME", packet([2, *header, *preferences, *body]))
     wat = game / "services.wat"
@@ -215,3 +217,44 @@ def check_services(pen, tmp):
     subprocess.run([*command, "--replay", rec], capture_output=True, check=True)
     assert before == {p: p.read_bytes() for p in settings.iterdir()}
     print("[PASS] saved settings, overrides, remapping by name and read-only replay")
+
+    # Game-issued saves use a version 2 stamp. An existing version 1 file
+    # (e.g. a script save) must survive in the backup chain.
+    make_guest(game, [], flags=[12])
+    slot = settings / "quicksave.bin"
+    old = b"GDEVSAVE" + struct.pack("<III", 1, 1, 0)
+    slot.write_bytes(old)
+    subprocess.run([*command, "--frames", "1"], capture_output=True, check=True)
+    latest = slot.read_bytes()
+    assert latest[:20] == b"GDEVSAVE" + struct.pack("<III", 2, 1, 0)
+    assert struct.unpack_from("<IQ", latest, 28) == (1, fnv(old))
+    assert (settings / "backups/quicksave.2.bin").read_bytes() == old
+    subprocess.run([*command, "--frames", "9"], capture_output=True, check=True)
+    assert struct.unpack_from("<I", slot.read_bytes(), 28)[0] == 8
+    for i in range(1, 6):
+        backup = settings / f"backups/quicksave.{i}.bin"
+        assert backup.exists()
+        if i == 1:
+            assert slot.read_bytes() == backup.read_bytes()
+        else:
+            assert struct.unpack_from("<Q", newer, 32)[0] == fnv(backup.read_bytes())
+        newer = backup.read_bytes()
+    subprocess.run([pen, "inspect", slot], capture_output=True, check=True)
+    slot.write_bytes(latest[:28] + struct.pack("<I", 9) + bytes(72))
+    assert subprocess.run([pen, "inspect", slot], capture_output=True).returncode
+    print("[PASS] stamped player saves, backup rotation and bounded lineage")
+
+    # A recorded scene load and a quickload are replayed in order even on a
+    # machine with no player files. Neither may be persisted during replay.
+    slot.unlink()
+    make_guest(game, [], flags=[12, 13, 14, 15])
+    subprocess.run([*command, "--frames", "2", "--record-input", rec], check=True, capture_output=True)
+    raw = rec.read_bytes()
+    assert struct.unpack_from("<III", raw, 20) == (1, 1, 0)
+    count, = struct.unpack_from("<I", raw, 32)
+    assert struct.unpack_from("<8I", raw, 36 + 4 * count) == (0, 2, 1, 1, 0, 0, 1, 0)
+    assert (settings / "main.scene").read_bytes()[:12] == b"GDEVSAVE\x02\0\0\0"
+    fresh = settings / "empty"
+    subprocess.run([pen, "run", game, "--data", fresh, "--replay", rec], check=True, capture_output=True)
+    assert not fresh.exists()
+    print("[PASS] embedded scene and quicksave loads replay without player data")

@@ -87,14 +87,6 @@ fn read_replay(raw: const u8[:], rec: RecordingData&, err: u8[>..]&) -> bool {
     return rec_decode(raw[item.offset..item.offset+item.size], rec, err);
 }
 
-fn ensure_directory(path: const u8[:]) -> bool {
-    if path.len == 0 || path == "." || path == "/" { return true; }
-    for ch, i in path {
-        if ch == '/' && i > 0 && path[i-1] != '/' && !make_dir(path[0..i]) { return false; }
-    }
-    return make_dir(path);
-}
-
 fn cmd_report(file: const u8[:], dest: const u8[:]) -> i64 {
     var bytes: u8[>..] = [];
     var entries: ReportEntry[4] = [ReportEntry {}; 4];

@@ -58,6 +58,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
 | `services.goose` | Live platform queries, action bindings and capture, preferences, locale tables, captions and recorded answers |
+| `saves.goose` | Version 2 player saves, scene files, lineage and five rotating backups |
 | `settings.goose` | Game and engine preferences, persisted action mappings and environment overrides |
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
@@ -84,6 +85,12 @@ To compare built games, pass one or both checkout paths. The test copies each gu
 ```sh
 python3 pen-goose/tests/compare_games.py --rust-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
 ```
+
+## Saves and scenes
+
+A live session resumes a compatible `quicksave.bin` from the data directory. Otherwise it starts a new world and prefers the player's `main.scene` over the bundled scene. Game-requested writes use stamped GDEVSAVE v2, retain up to eight ancestor identifiers and rotate five copies in `backups/`. Scripted `save=FILE` snapshots remain v1. Both formats work with `inspect` and `load=FILE`. The standalone host preserves an unrecognized local version before replacing it. The native platform also diagnoses cloud conflicts at startup.
+
+Accepted scene and save loads are embedded in recordings. Playback reads the recorded state and leaves the player's saves untouched.
 
 ## Bug reports and paused stepping
 

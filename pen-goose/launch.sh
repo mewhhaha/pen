@@ -25,8 +25,8 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile) ;;
-    test-guest|test-squid|run|build|bench|packets|test|diverge|-*)
+    compile|build|export) ;;
+    test-guest|test-squid|run|bench|packets|test|diverge|-*)
       project=0
       for arg in "$@"; do
         if [[ $arg == --project || ( $arg == --game && ( $1 == test-guest || $1 == test-squid ) ) ]]; then project=1; fi
@@ -96,6 +96,14 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      executable)
+        # Goose writes files itself. The bundled host has no chmod import.
+        field output || exit 1
+        if [[ $output == /*/.pen-build-*/?* && -f $output && ! -L $output ]] && chmod 755 -- "$output"; then
+          reply 0
+        else
+          reply 1
+        fi ;;
       snapshot)
         field output && field count || exit 1
         [[ $count =~ ^[0-9]+$ ]] || exit 1

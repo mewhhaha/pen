@@ -4,6 +4,9 @@ import std;
 import os;
 import json;
 import assets;
+import game_identity;
+import staging;
+import plugins;
 import asset_graph;
 import scene_assets;
 import mesh_pack;
@@ -25,6 +28,8 @@ fn package_error(s: const u8[:]) -> bool {
 // size of the game. Publish the temporary archive only after its trailer.
 root struct Package {
     temp: u8[>..] = [],
+    folder: u8[>..] = [],
+    loose: bool = false,
     bytes: u8[>..] = [],
     index: u8[>..] = [],
     written: i64 = 0,
@@ -39,6 +44,24 @@ fn package_flush(out: Package&) -> bool {
 }
 
 fn package_member(out: Package&, name: const u8[:], data: const u8[:], mode: i64) -> bool {
+    if out.folder.len != 0 {
+        if out.loose && !starts_with(name,"game/") { return false; }
+        let rel = if out.loose { name[5..] } else { name };
+        if !safe_relative(rel) { return package_error("invalid package member name"); }
+        let path = str(out.folder,"/",rel);
+        if !ensure_directory(path_dir(path)) || !write_file(path,data) { return package_error(str("cannot write ",rel)); }
+        if mode == 493 {
+            var pipe: u8[>..] = [];
+            if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" {
+                return package_error("use the pen launcher to mark executables in a native folder");
+            }
+            child_request("executable",1,1);
+            pipe_field(path);
+            if child_reply() != 0 { return package_error(str("cannot mark executable ",rel)); }
+        }
+        out.written += data.len;
+        return true;
+    }
     let offset = out.written+out.bytes.len;
     if !tar_member(out.bytes,name,data,mode,0) { return package_error(str("ustar path too long: ",name)); }
     if out.web {
@@ -62,7 +85,7 @@ fn package_file(out: Package&, src: const u8[:], name: const u8[:], executable: 
 fn package_asset(out: Package&, dir: const u8[:], key: const u8[:]) -> bool {
     let path = str(dir,"/",key);
     let name = str("game/assets/",key);
-    if !ends_with(key,".mesh.json") { return package_file(out,path,name,false); }
+    if out.loose || !ends_with(key,".mesh.json") { return package_file(out,path,name,false); }
     var raw: u8[>..] = [];
     var packed: u8[>..] = [];
     if !read_file(path,raw) { return package_error(str("cannot read ",path)); }
@@ -75,10 +98,11 @@ fn package_asset(out: Package&, dir: const u8[:], key: const u8[:]) -> bool {
 
 fn package_assets(out: Package&, dir: const u8[:], wasm: const u8[:]) -> bool {
     var paths = AssetPaths {};
-    if !shipping_assets(dir,wasm,paths) { return package_error(str("cannot enumerate assets in ",dir)); }
+    let listed = if out.loose { asset_files(dir,paths) } else { shipping_assets(dir,wasm,paths) };
+    if !listed { return package_error(str("cannot enumerate assets in ",dir)); }
     for i in paths.keys.len {
         let key = asset_key(paths,i);
-        if paths.used[i] && key != "scenes.json" && !package_asset(out,dir,key) { return false; }
+        if (paths.used[i] || out.loose) && key != "scenes.json" && !package_asset(out,dir,key) { return false; }
     }
     return true;
 }
@@ -101,25 +125,49 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
-    let dest = if web { str(output,"/game.tar") } else { str(output) };
-    if !ensure_directory(path_dir(dest)) { return package_error("cannot create package directory"); }
-    var out = Package { web: web };
-    path_join(path_dir(dest),str(".pen-build-",random_seed()),out.temp);
-    if file_exists(out.temp) || !write_file_atomic(out.temp,"") { return package_error("cannot create temporary archive"); }
-    out.index.push('[');
-    if !package_files(out,dir,web,desktop,gpu,aot,checkout) || !rename_file(out.temp,dest) {
-        let _ = delete_file(out.temp);
-        return package_error(str("cannot publish ",dest));
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool,
+                checkout: bool, loose: bool) -> bool {
+    var out = Package { web: web, loose: loose };
+    if !web && !loose && ends_with(output,".tar") {
+        if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
+        path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
+        if file_exists(out.temp) || !write_file_atomic(out.temp,"") { return package_error("cannot create temporary archive"); }
+        if !package_files(out,dir,web,desktop,gpu,aot,checkout) || !rename_file(out.temp,output) {
+            let _ = delete_file(out.temp);
+            return package_error(str("cannot publish ",output));
+        }
+        return true;
     }
+    let root = if file_exists(dir) { path_dir(dir) } else { dir };
+    var stage = Staging {};
+    if !staging_open(stage,root,output) { return false; }
     if web {
+        path_join(stage.work,"game.tar",out.temp);
+        if !write_file(out.temp,"") { return staging_finish(stage,false); }
+        out.index.push('[');
+    } else { out.folder.append(stage.work); }
+    var built = package_files(out,dir,web,desktop,gpu,aot,checkout);
+    if built && web {
         out.index.push(']');
         var exe: u8[>..] = [];
         arg(0,exe);
-        return export_site(str(path_dir(exe),"/browser"),output,out.index);
+        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index);
     }
-    print("built ",output," (",out.written," bytes)");
-    return true;
+    return staging_finish(stage,built);
+}
+
+fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool {
+    var play: u8[>..] = [];
+    if !read_file(str(host,"/play"),play) || !package_member(out,"play",play,493) {
+        return package_error("cannot package player launcher");
+    }
+    if out.folder.len == 0 { return true; }
+    let reserved: const u8[:][13] = ["game","pen","play","pen-window","pen-window-gpu","pen-guest",
+        "module.sha256","guest.so","aot.sh","libpen-aot-callback.so","libpen-gpu-callbacks.so",
+        "libwgpu_native.so","LICENSE.WGPU"];
+    for item in reserved { if name == item { return true; } }
+    if name == "data" || name == "player-bin" { return true; }
+    return package_member(out,name,play,493);
 }
 
 fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
@@ -133,7 +181,7 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
     var exe: u8[>..] = [];
     arg(0,exe);
     if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
-    if !web && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
+    if !web && !out.loose && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
     if desktop {
         if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
         if gpu {
@@ -144,24 +192,22 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
         }
     }
     if aot && !package_aot(out,path_dir(exe),wasm) { return false; }
-    if desktop || aot {
-        var play: u8[>..] = [];
-        if !read_file(str(path_dir(exe),"/play"),play) || !package_member(out,"play",play,493) {
-            return package_error("cannot package desktop launcher");
-        }
-    }
     if !aot && !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     let base = path_dir(assets_dir);
-    let meta = str(dir,"/game.json");
-    if !checkout && file_exists(meta) {
-        if !package_file(out,meta,"game/game.json",false) { return false; }
-    } else {
-        var manifest: u8[>..] = [];
-        if read_file(str(dir,"/pen.json"),manifest) {
-            if !package_member(out,"game/game.json",raw_field(manifest,"game"),420) { return false; }
-        }
+    let source = if file_exists(dir) { base } else { dir };
+    var name: u8[>..] = [];
+    var metadata: u8[>..] = [];
+    var reports: u8[>..] = [];
+    if !game_identity(source,checkout,name,metadata,reports) {
+        return package_error("invalid game identity or reports configuration");
     }
+    if !web && !out.loose && (desktop || aot || out.folder.len > 0) &&
+       !package_launcher(out,path_dir(exe),name) { return false; }
+    if !package_member(out,"game/game.json",metadata,420) { return false; }
+    if reports.len > 0 && !package_member(out,"game/reports.json",reports,420) { return false; }
+    let presets = str(base,"/presets.json");
+    if file_exists(presets) && !package_file(out,presets,"game/presets.json",false) { return false; }
     if file_exists(scene) && !package_file(out,scene,"game/main.scene",false) { return false; }
     let text_path = str(base,"/text.json");
     if file_exists(text_path) {
@@ -191,6 +237,7 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
     }
     if !package_assets(out,assets_dir,wasm) { return false; }
     if scanned && !package_member(out,"game/assets/scenes.json",hints,420) { return false; }
+    if out.folder.len > 0 { return true; }
     out.bytes.resize(out.bytes.len+1024,0);
     return package_flush(out);
 }
@@ -213,6 +260,5 @@ fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:]) -> bool
             return package_error(str("cannot export ",name));
         }
     }
-    print("built browser player in ",dest);
     return true;
 }

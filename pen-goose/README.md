@@ -117,9 +117,22 @@ The game must expose the normal Pen session over one `pen:guest/1` or Squid ABI 
 
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 
-## Shipping a Linux game
+## Exporting and shipping a game
 
-The default build creates a separate `out/player-bin` with the run command and its runtime dependencies. The CLI packages that executable, the guest Wasm, game metadata, assets, translations and optional scene into a ustar archive. Compile first if the game only has sources. The archive uses the architecture of the local player. For example, from the repository root, run
+Run these commands from the Pen repository. `--project` compiles the checkout through its language plugin. Use `--game` to package an existing bundle directly.
+
+```sh
+pen-goose/out/pen export --project "$GAME" --out "$GAME/dist/loose"
+pen-goose/out/pen check "$GAME/dist/loose"
+pen-goose/out/pen build --game "$GAME/dist/loose" --out "$GAME/dist/player"
+"$GAME/dist/player/play" --frames 5 --shot frame.png
+```
+
+`export` writes the guest, loose assets including unused files, game metadata, scene, translations and presets for verification. The game metadata excludes plugin settings and compiler grants. Neither exporting nor packaging sends reports to a configured endpoint.
+
+`build` defaults to the current checkout and writes a Linux player to `.pen/package`. The browser default is `.pen/web-export`. A native folder has a `play` launcher and a second launcher named after the game when the name is available. Both start in the package directory. Choose an output under `.pen`, `dist` or `target` inside a checkout, or choose a separate directory outside. Pen stages the output alongside its destination and replaces it on success. A rebuild keeps the player's `data` directory. Keep other personal files outside the output tree.
+
+An output ending in `.tar` creates a Linux ustar archive. The build uses the local `out/player-bin` and targets its architecture.
 
 ```sh
 pen-goose/out/pen build --game "$GAME" --out game.tar

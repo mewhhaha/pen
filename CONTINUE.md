@@ -709,3 +709,12 @@ CLI `d594e9fa35c8af4667fae5d8f75a506c5b9215d0bd132ebcbf9da7512887e094`
 also passed the independent packing fixture and browser suite after
 allowing externally supplied bundles that require live events to ship
 without startup hints. A checkout still requires a successful scene scan.
+
+Folder builds and verification exports. CLI
+`0c1f065a07825511a25c47b759f603843b5845064e176632b6723e582198d061`
+passed standalone, Xvfb and Chromium checks. With the matching Squid
+plugin and compiler it exported Wchair `4bf3d562` unchanged from a fresh
+copy of the checkout. The named AOT folder launcher, its replay and the
+loose interpreter agreed on the two-frame hash `8beef6ef1c1bbbb6` and PNG.
+The live input recordings matched byte for byte. Tests cover a rejected
+replacement, nested checkout paths and preserved saves.

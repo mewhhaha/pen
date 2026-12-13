@@ -45,6 +45,8 @@ fn print_usage() {
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
+    print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu] --game DIR --out SITE  Export a static browser player");
@@ -127,7 +129,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
-    if str_eq(cur, "build") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
+    if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
@@ -393,15 +395,24 @@ fn cli_main() -> i64 {
         }
         return 0;
     }
-    if str_eq(cmd, "build") {
-        if opts.game_dir.len == 0 || out_path.len == 0 {
-            write_stderr("error: build requires --game DIR or --project DIR and --out PATH\n"); return 2;
+    if cmd[..] == "build" || cmd[..] == "export" {
+        let loose = cmd[..] == "export";
+        if opts.game_dir.len == 0 { opts.game_dir.push('.'); opts.checkout = true; }
+        if out_path.len == 0 {
+            if loose { write_stderr("error: export requires --out DIR\n"); return 2; }
+            let root = if file_exists(opts.game_dir) { path_dir(opts.game_dir) } else { opts.game_dir[..] };
+            path_join(root,if web { ".pen/web-export" } else { ".pen/package" },out_path);
         }
         if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
-        if web && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
+        if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 2; }
+        if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
-        if !prepare_game(opts) { return 1; }
-        return if package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout) { 0 } else { 1 };
+        let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
+        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose);
+        finish_compilation();
+        if !built { return 1; }
+        print(if loose { "exported " } else { "built " },out_path);
+        return 0;
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

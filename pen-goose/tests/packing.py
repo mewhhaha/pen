@@ -78,3 +78,69 @@ def check_packing(tmp, run, pen):
         for path in files.glob("*.mesh.json"):
             assert t.extractfile("game/assets/" + path.name).read() == path.read_bytes()
     print("[PASS] shipping graph, WGSL includes, literal Wasm references, skin, LODs, morphs and repackaging")
+
+
+def check_publication(pen, project, compiled):
+    """Build the same plugin checkout three ways, including failed replacements."""
+    import subprocess
+
+    def invoke(*args, failure=None, binary=pen):
+        result = subprocess.run([binary, *args], cwd=project, text=True, capture_output=True, timeout=30)
+        if failure is None:
+            assert result.returncode == 0, result
+        else:
+            assert result.returncode != 0 and failure in result.stderr, result
+
+    manifest = project / "pen.json"
+    initial = manifest.read_bytes()
+    config = json.loads(initial)
+    config["game"] = {"name": "Sample Quest", "title": "Sample Quest!", "players": 2}
+    config["reports"] = {"endpoint": "https://example.invalid/reports"}
+    manifest.write_text(json.dumps(config))
+    (project / "src/presets.json").write_text('{"default": []}')
+    asset = project / "src/assets/unused.json"
+    asset.write_text("{}")
+    output = project / "dist/bundle"
+    invoke("export", "--out", output)
+    assert (output / "game.wasm").read_bytes() == compiled
+    assert (output / "assets/unused.json").read_bytes() == b"{}"
+    assert (output / "assets/scenes.json").is_file()
+    assert json.loads((output / "game.json").read_text()) == config["game"]
+    assert json.loads((output / "reports.json").read_text()) == config["reports"]
+    assert json.loads((output / "presets.json").read_text()) == {"default": []}
+    assert not (output / "src").exists() and not (output / "pen.json").exists()
+    invoke("check", output)
+    invoke("build")
+    folder = project / ".pen/package"
+    assert not (folder / "game/assets/unused.json").exists()
+    assert (folder / "game/game.wasm").read_bytes() == compiled
+    assert json.loads((folder / "game/game.json").read_text()) == config["game"]
+    launcher = folder / config["game"]["name"]
+    invoke("--frames", "2", "--shot", "first.png", binary=launcher)
+    first = (folder / "first.png").read_bytes()
+    sentinel = folder / "data/progress"
+    sentinel.parent.mkdir(exist_ok=True)
+    sentinel.write_bytes(b"keep this")
+    # Fail while staging after some files have already been written.
+    config["reports"]["endpoint"] = "file:///ignored"
+    manifest.write_text(json.dumps(config))
+    invoke("build", failure="reports")
+    assert sentinel.read_bytes() == b"keep this" and (folder / "first.png").read_bytes() == first
+    config["reports"]["endpoint"] = "http://localhost:9000"
+    manifest.write_text(json.dumps(config))
+    invoke("build")
+    assert sentinel.read_bytes() == b"keep this"
+    assert not (folder / "first.png").exists()
+    invoke("--frames", "2", "--shot", "next.png", binary=launcher)
+    assert (folder / "next.png").read_bytes() == first
+    assert not list((project / ".pen").glob(".pen-build-*"))
+
+    alias = project / "alias"
+    alias.symlink_to(project / "src", target_is_directory=True)
+    for path in (project / "src/assets", project / "alias/anything", project / "dist/../src"):
+        invoke("export", "--out", path, failure="overlaps")
+    invoke("export", "--out", project.parent, failure="contains the checkout")
+    assert asset.read_text() == "{}"
+    alias.unlink()
+    manifest.write_bytes(initial)
+    print("[PASS] plugin export, named folder player, rebuild rollback, saves and checkout path protection")

@@ -8,6 +8,8 @@ import subprocess
 import tarfile
 import time
 
+from packing import check_publication
+
 
 def check_plugins(pen, tmp):
     root = Path(tmp) / "language"
@@ -174,6 +176,7 @@ def check_compiler(pen, tmp, game):
         assert archive.extractfile("game/game.wasm").read() == expected
     assert stale.read_bytes() == b"stale"
     stale.unlink()
+    check_publication(pen, project, expected)
 
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")

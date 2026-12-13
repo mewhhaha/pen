@@ -823,7 +823,6 @@ these scenarios are below.
 f0b3b9ee8f683c707f1d8afe39f8e62b3c627d00e7771e38136d264d7a43b986  Showcase
 ```
 
-
 On those three games, CLI
 `403f025776691177636d4309ab2b5bba135df4d65798d9d707ac201b6a185871`
 matched all nine Goose shots between the interpreter and AOT. Metering,
@@ -832,5 +831,9 @@ Citadel and Showcase shots to 4.04 and 7.21 out of 255 against fresh Rust
 images. CLI
 `7cc3700fc85f063eb8d7e1601ab77c66dae73179b97c8b253b54ef3a16851e5c`
 also restores the initial exposure on playback. Both opening shots now
-match live Goose pixels exactly from the recorded inputs. The largest
-remaining outliers include ground decals.
+match live Goose pixels exactly from the recorded inputs. Adding
+decals reduced the opening errors to 3.13 and 6.06 and Citadel's action
+shot from 7.54 to 4.09. CLI
+`5a7fcdd084eada4946b17c2ec869547a2a045657ae5ce76124b551c174de765c`
+also rejects singular projector matrices and out-of-range opacity. Native
+and Chromium agree on the multisampled decal fixture.

@@ -11,7 +11,7 @@ import tempfile
 import wave
 
 from audio import audio_blocks, bus_frames, check_opus_streams
-from mesh import frame, make_frames, large_mesh_textures, prepare_mesh
+from mesh import decal_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -19,7 +19,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode == "webgpu" else []
+    gpu = ["--gpu"] if mode in ("webgpu", "decals") else []
     subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
     with tarfile.open(site / "game.tar") as archive:
         saved = archive.extractfile("game/assets/saved.json")
@@ -84,3 +84,6 @@ if __name__ == "__main__":
                 view[181:195] = [1, 0, -6, 0, 3, 1, 0.1, 0.9, 0, -10, 6, 0.18, 0, 0]
             make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")
+            marks = tmp / "decal-game"
+            decal_fixture(marks, 4)
+            compare(tmp, marks, "decals", "wait=2")

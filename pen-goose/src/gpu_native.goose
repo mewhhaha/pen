@@ -354,6 +354,10 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
     };
     var alpha = comp;
     if mode == G_ALPHA || mode == G_TRANSLUCENT { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
+    if mode == G_MULTIPLY {
+        comp.srcFactor = WGPUBlendFactor_Dst;
+        comp.dstFactor = WGPUBlendFactor_Zero;
+    }
     if mode == G_OPAQUE { comp.dstFactor = WGPUBlendFactor_Zero; }
     if mode == G_CONSTANT {
         comp.srcFactor = WGPUBlendFactor_Constant;
@@ -404,7 +408,9 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
     var depth = WGPUDepthStencilState { stencilReadMask: 0xffffffff, stencilWriteMask: 0xffffffff };
     depth.format = next_word(r);
     if depth.format != 0 {
-        depth.depthCompare = next_word(r);
+        let comparison = next_word(r);
+        depth.depthCompare = comparison&255;
+        let mask = comparison>>G_STENCIL_SHIFT;
         depth.depthWriteEnabled = next_word(r);
         depth.depthBias = next_word(r) as! i32;
         depth.depthBiasSlopeScale = next_float(r);
@@ -414,6 +420,12 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
                 compare: WGPUCompareFunction_Always,
                 failOp: WGPUStencilOperation_Keep, depthFailOp: WGPUStencilOperation_Keep,
                 passOp: WGPUStencilOperation_Replace };
+            if mask != 0 {
+                depth.stencilReadMask = mask;
+                depth.stencilWriteMask = 0;
+                depth.stencilFront.compare = WGPUCompareFunction_Equal;
+                depth.stencilFront.passOp = WGPUStencilOperation_Keep;
+            }
             depth.stencilBack = depth.stencilFront;
         }
         desc.depthStencil = gpu_address(depth);
@@ -530,10 +542,16 @@ fn gpu_begin_pass(d: GpuDevice&, r: GpuReader&) -> bool {
     if z != 0 {
         depth.view = gpu_view(d,z);
         depth.depthLoadOp = next_word(r);
-        depth.depthStoreOp = WGPUStoreOp_Store;
+        if depth.depthLoadOp == G_READ_ONLY {
+            depth.depthReadOnly = 1;
+            depth.depthLoadOp = 0;
+        } else { depth.depthStoreOp = WGPUStoreOp_Store; }
         depth.depthClearValue = next_float(r);
         depth.stencilLoadOp = next_word(r);
-        if depth.stencilLoadOp != 0 { depth.stencilStoreOp = WGPUStoreOp_Store; }
+        if depth.stencilLoadOp == G_READ_ONLY {
+            depth.stencilReadOnly = 1;
+            depth.stencilLoadOp = 0;
+        } else if depth.stencilLoadOp != 0 { depth.stencilStoreOp = WGPUStoreOp_Store; }
         desc.depthStencilAttachment = gpu_address(depth);
     }
     d.pass = wgpuCommandEncoderBeginRenderPass(d.encoder,desc);

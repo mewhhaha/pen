@@ -23,6 +23,7 @@ import gpu_insets;
 import gpu_depth;
 import gpu_opaque;
 import gpu_outdoors;
+import gpu_decals;
 import scene_lights;
 
 struct MeshBuffers {
@@ -87,6 +88,8 @@ root struct GpuScene {
     scene_group: u32 = 0,
     opaque: OpaqueScene = OpaqueScene {},
     outdoors: OutdoorScene = OutdoorScene {},
+    decals: DecalLayer = DecalLayer {},
+    pbr_decals: DecalLayer = DecalLayer {},
     translucent: bool = false,
     overlays: bool = false,
     empty_lights: u32 = 0,
@@ -375,6 +378,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.scene_group = 0;
     s.opaque = OpaqueScene {};
     s.outdoors = OutdoorScene {};
+    s.decals = DecalLayer {};
+    s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
     s.local = DepthMaps {};
     s.contact = DepthMaps {};
@@ -794,7 +799,8 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         z = layer.view;
         screen = s.contact.array;
     }
-    if (s.translucent || atmosphere_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0) && s.opaque.color == 0 {
+    if (s.translucent || atmosphere_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
+        lay.decals_count > 0 || lay.pbr_decals_count > 0) && s.opaque.color == 0 {
         opaque_init(g,s.opaque,s.depth,s.samples,s.color,s.empty_volume,s.clear);
         changed = true;
     }
@@ -816,7 +822,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     }
 }
 
-fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:]) {
+fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:], decals: const DecalBatch[:]) {
     let color = if s.samples > 1 { s.multisample } else { s.color };
     let resolve: u32 = if s.samples > 1 { s.color } else { 0 };
     g_words(g,[G_BEGIN,1,color,resolve,2]);
@@ -829,6 +835,7 @@ fn mesh_pass(g: GpuFrame&, s: const GpuScene&, p: const f32[:]) {
         if pass == 1 {
             outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
+            decal_pass(g,decals,color,resolve,s.depth);
             if s.translucent || atmosphere_enabled(p) {
                 opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p);
             }
@@ -936,7 +943,10 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         shadow_passes(g,s,p,lay);
         if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
         outdoor_prepare(g,s.outdoors,s.samples,p,lay);
-        mesh_pass(g,s,p);
+        var batches: DecalBatch[>..] = [];
+        decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);
+        decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,batches);
+        mesh_pass(g,s,p,batches);
         if g.history_only {
             if s.post.pipeline == 0 { display_init(g,s.post,s.color,s.clear,s.depth,s.samples); }
             meter_picture(g,s.post.meter,s.color,s.post.exposure,p);

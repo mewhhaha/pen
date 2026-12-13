@@ -265,6 +265,7 @@ fn web_blend(mode: u32) {
     w_dict();
     let dst = if mode == G_ADD { "one" } else { "one-minus-src-alpha" };
     if mode == G_CONSTANT { web_factors("color","constant","one-minus-constant"); }
+    else if mode == G_MULTIPLY { web_factors("color","dst","zero"); }
     else if mode == G_OPAQUE { web_factors("color","one","zero"); }
     else if mode == G_ALPHA || mode == G_TRANSLUCENT { web_factors("color","src-alpha",dst); }
     else { web_factors("color","one",dst); }
@@ -299,7 +300,7 @@ fn web_pipeline(id: u32, r: GpuReader&, compute: bool) {
     if prim == 5 { w_text("topology","triangle-strip"); }
     let cull = next_word(r);
     if cull == G_CULL_BACK { w_text("cullMode","back"); }
-    if cull == 2 { w_text("cullMode","front"); }
+    if cull == G_CULL_FRONT { w_text("cullMode","front"); }
     if next_word(r) == 2 { w_text("frontFace","cw"); }
     w_field("primitive");
     w_dict();
@@ -309,12 +310,19 @@ fn web_pipeline(id: u32, r: GpuReader&, compute: bool) {
     if depth != 0 {
         w_dict();
         w_text("format",web_format(depth));
-        w_text("depthCompare",web_compare(next_word(r)));
+        let comparison = next_word(r);
+        let mask = comparison>>G_STENCIL_SHIFT;
+        w_text("depthCompare",web_compare(comparison&255));
         w_flag("depthWriteEnabled",next_word(r) == 1);
         w_num("depthBias",next_word(r) as! i32);
         w_num("depthBiasSlopeScale",next_float(r));
         w_num("depthBiasClamp",next_float(r));
-        if depth == G_DEPTH_STENCIL {
+        if depth == G_DEPTH_STENCIL && mask != 0 {
+            w_num("stencilReadMask",mask);
+            w_num("stencilWriteMask",0);
+            w_dict(); w_text("compare","equal"); w_field("stencilFront");
+            w_dict(); w_text("compare","equal"); w_field("stencilBack");
+        } else if depth == G_DEPTH_STENCIL {
             w_dict(); w_text("passOp","replace"); w_field("stencilFront");
             w_dict(); w_text("passOp","replace"); w_field("stencilBack");
         }
@@ -391,11 +399,17 @@ fn web_pass(r: GpuReader&) {
     if depth != 0 {
         w_dict();
         w_view_ref("view",depth);
-        w_text("depthLoadOp",web_load(next_word(r)));
-        w_text("depthStoreOp","store");
-        w_num("depthClearValue",next_float(r));
+        let load = next_word(r);
+        let clear = next_float(r);
+        if load == G_READ_ONLY { w_flag("depthReadOnly",true); }
+        else {
+            w_text("depthLoadOp",web_load(load));
+            w_text("depthStoreOp","store");
+            w_num("depthClearValue",clear);
+        }
         let stencil = next_word(r);
-        if stencil != 0 {
+        if stencil == G_READ_ONLY { w_flag("stencilReadOnly",true); }
+        else if stencil != 0 {
             w_text("stencilLoadOp",web_load(stencil));
             w_text("stencilStoreOp","store");
         }

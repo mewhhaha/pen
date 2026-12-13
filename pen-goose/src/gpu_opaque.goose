@@ -38,6 +38,10 @@ struct OpaqueScene {
 }
 
 fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
+    sampled_variant(source,samples,code,false,false);
+}
+
+fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, decal: bool, paint: bool) {
     var pos: i64 = 0;
     while pos < source.len {
         let start = find(source[pos..],"${");
@@ -54,7 +58,12 @@ fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
         else if key == "samples" { code.append(str(samples)); }
         else if key == "depth_clear" { code.append("1.0"); }
         else if key == "nearer_op" { code.append("min"); }
-        else if key == "empty_cond" { code.append("depth >= 1.0"); }
+        else if key == "sample_param" {
+            if samples == 4 { code.append(", @builtin(sample_index) sample_idx: u32"); }
+        }
+        else if key == "sample_arg" { code.append(if samples == 4 { "i32(sample_idx)" } else { "0" }); }
+        else if key == "paint" { code.append(if paint { "true" } else { "false" }); }
+        else if key == "empty_cond" { code.append(if !decal { "depth >= 1.0" } else { "d >= 1.0" }); }
         else if key == "share" { code.append(if samples == 4 { "0.25" } else { "1.0" }); }
         else if key == "common" { code.append(embed_file("../../crates/pen-render/src/shaders/atmosphere_common.wgsl")); }
         else if key == "volume" { code.append(embed_file("../../crates/pen-render/src/shaders/volume_common.wgsl")); }

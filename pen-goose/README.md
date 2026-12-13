@@ -247,6 +247,8 @@ Inside the extracted GPU package use `./play --gpu`. Without that flag the same 
 
 The physical sky path builds transmittance and scattering tables, then draws clouds against scene depth. Terrain heightmaps, water and foliage arrive through packet extensions 65001–65003. Automatic exposure meters the HDR image before the HUD. Headless runs that request pictures also submit intermediate frames when the meter needs them. These submissions stay on the GPU and do not read pixels back. Camera cuts reset adaptation.
 
+Materials opt into decals with `"decals": true`. The renderer batches projected boxes by material, uses the stencil to select receivers, and reads depth without changing the surface. Lit decals multiply the surface color. Unlit decals paint over it. Physically based decals can combine color, normal, occlusion, roughness, metallic and emission.
+
 Translucent surfaces draw back to front and sample the opaque picture at multiple resolutions and the nearest depth. Overlay meshes remain faintly visible through nearer objects. The final image can use bloom, FXAA, sharpening, grain, flare, depth outlines and stencil-masked color shifts. Insets have their own cameras and can appear between sprite layers. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
 
 Use the optional Pillow-based comparison to check a prebuilt bundle against Rust Pen. Supply a new directory to keep the screenshots, absolute difference image, logs and recordings. The command checks recording equality first and reports mean absolute RGB error in 8-bit levels. Use `--max-mean 0` to require exact RGB or `--gdev` for the 105-frame gameplay sequence.
@@ -329,6 +331,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_scene.goose`, `scene_data.goose`, `gpu_atlas.goose`, `gpu_post.goose` | 3D passes, camera and draw buffers, skinning, field patches, texture packing and display transform |
 | `gpu_depth.goose`, `scene_lights.goose`, `gpu_opaque.goose`, `gpu_insets.goose` | Shadow cameras, depth resolves, occlusion, atmosphere, translucent backgrounds and overlay views |
 | `gpu_environment.goose`, `gpu_volume.goose` | Sky reflections, light probes and temporal fog grids |
+| `gpu_decals.goose` | Projected paint, multiplicative and physically based decals on marked surfaces |
 | `gpu_sky.goose`, `gpu_outdoors.goose` | Atmospheric scattering, cloud marching, terrain, water and foliage |
 | `gpu_post.goose`, `gpu_bloom.goose`, `gpu_effects.goose` | Metering, exposure adaptation, bloom, sharpening and display-space post-processing |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |

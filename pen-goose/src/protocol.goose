@@ -398,6 +398,26 @@ fn invertible_transform(p: const f32[:], matrix: i64) -> bool {
     return abs_f64(a*(e*i-f*h)-d*(b*i-c*h)+g*(b*f-c*e)) >= 1.0e-12;
 }
 
+// A projected box may carry perspective, so the upper three rows alone
+// cannot establish whether the inverse exists.
+fn invertible_projector(p: const f32[:], at: i64) -> bool {
+    let model = mat4_from_f32(p,at);
+    let m = model.m;
+    let s0 = m[0]*m[5]-m[4]*m[1];
+    let s1 = m[0]*m[6]-m[4]*m[2];
+    let s2 = m[0]*m[7]-m[4]*m[3];
+    let s3 = m[1]*m[6]-m[5]*m[2];
+    let s4 = m[1]*m[7]-m[5]*m[3];
+    let s5 = m[2]*m[7]-m[6]*m[3];
+    let c5 = m[10]*m[15]-m[14]*m[11];
+    let c4 = m[9]*m[15]-m[13]*m[11];
+    let c3 = m[9]*m[14]-m[13]*m[10];
+    let c2 = m[8]*m[15]-m[12]*m[11];
+    let c1 = m[8]*m[14]-m[12]*m[10];
+    let c0 = m[8]*m[13]-m[12]*m[9];
+    return abs_f64(s0*c5-s1*c4+s2*c3+s3*c2-s4*c1+s5*c0) >= 1.0e-12;
+}
+
 fn valid_draw_target(p: const f32[:], insets: i64, inset_at: i64, draw_at: i64) -> bool {
     let index,ok = check_count(p,inset_at,p[HDR_INSET_COUNT] as! i64);
     if !ok { return false; }
@@ -609,6 +629,18 @@ fn validate_render_packet(
        !valid_records(packet,ribbon_start,ribbon_count,RIBBON_FLOATS,BOUNDS_RIBBON,cat) ||
        !valid_records(packet,pbr_decal_start,pbr_decal_count,PBR_DECAL_FLOATS,BOUNDS_PBR_DECAL,cat) {
         err_out.append("invalid decal, sprite or effect"); return lay;
+    }
+    for i in decals_count {
+        let at = decals_start+i*DECAL_FLOATS;
+        let opacity = packet[at+LANE_DECAL_OPACITY];
+        if opacity < 0.0 || opacity > 1.0 || !invertible_transform(packet,at+LANE_DECAL_TRANSFORM) {
+            err_out.append("invalid decal transform or opacity"); return lay;
+        }
+    }
+    for i in pbr_decal_count {
+        if !invertible_projector(packet,pbr_decal_start+i*PBR_DECAL_FLOATS+LANE_PBR_DECAL_TRANSFORM) {
+            err_out.append("invalid PBR decal transform"); return lay;
+        }
     }
     if !valid_records(packet,sounds_start,sounds_count,SOUND_FLOATS,BOUNDS_SOUND,cat) ||
        !valid_records(packet,buses_start,buses_count,BUS_FLOATS,BOUNDS_BUS,cat) ||

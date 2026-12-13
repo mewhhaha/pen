@@ -465,6 +465,74 @@ def check_lighting_layers(tmp, run):
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
 
 
+def decal_fixture(game, samples):
+    """The middle strip has two overlapping paint coats. Keep draw order within one material."""
+    prepare_mesh(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"],
+        "materials": ["plain.json", "receive.json", "multiply.json", "paint.json"], "sounds": [],
+    }))
+    (assets / "plain.json").write_text('{"shader":"mesh.wgsl", "aberration":true}')
+    (assets / "receive.json").write_text('{"shader":"mesh.wgsl", "aberration":true, "decals":true, "ormTexture":"orm.png"}')
+    (assets / "mesh.wgsl").write_text("""
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p, 1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f {
+          // Avoid a UNORM tie at 127.5 across devices.
+          return vec4f(0.75, 128.0/255.0, 0.25, 1.0);
+        }
+    """)
+    (assets / "white.png").write_bytes(png(1, 1, 8, 6, bytes([0, 255, 255, 255, 255])))
+    for name, mode, color in (("multiply", "lit", [0.5, 1, 0, 1]), ("paint", "unlit", [0, 1, 0, 1])):
+        (assets / f"{name}.json").write_text(json.dumps({
+            "shader": "mesh.wgsl", "texture": "white.png", "lighting": mode, "color": color,
+        }))
+
+    def box(x, mirrored=False, z=0.5):
+        return [-0.16 if mirrored else 0.16, 0, 0, 0,
+                0, 0, 0.25, 0, 0, -0.5, 0, 0, x, 0, z, 1]
+
+    header = frame(False)[:266]
+    header[8], header[235] = 0, 0
+    header[157:159] = [0, 0]
+    header[59:62] = [0, 0, 1]
+    header[67] = samples
+    header[6], header[263] = 4, 2
+    draw = [0, 0, *IDENTITY, *([0]*6)]
+    ordinary = [3, *box(-0.2), 0.5, 2, *box(-0.6), 1, 3, *box(-0.2), 0.5, 2, *box(0, z=1.5), 1]
+    pbr = [3, *box(0.2, True), 1, 1, 1, 1, 1, 0.25, 0, 0.125, 0.8,
+           2, *box(0.6), 1, 1, 1, 1, 1, 0.25, 0, 0.875, 0.8]
+    first = [*header, *draw, *ordinary, *pbr]
+    second = first.copy()
+    second[267] = 1
+    make_frames(game, first, second, first)
+    return first, second
+
+
+def check_decals(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"decals-{samples}"
+        first, second = decal_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+        a, b, c = [shot_pixels(game / f"{name}.png") for name in "abc"]
+        assert a == c
+        plain = (191, 128, 64)
+        for x, target in [(64, (96, 128, 0)), (128, (48, 223, 16)), (160, plain),
+                          (192, (32, 32, 32)), (256, (223, 223, 223))]:
+            for data, color in ((a, plain), (b, target)):
+                i = (120*320+x)*4
+                rgb = tuple(data[i:i+3])
+                assert all(abs(v-e) <= 1 for v, e in zip(rgb, color)), (samples, x, rgb, color)
+    # The upper 3x3 remains invertible, but a zero bottom row has no 4x4 inverse.
+    first[-26+16] = 0
+    second[266+24+17] = 1.5
+    make_frames(game, first, second)
+    assert "rejected=2" in run(game, "--frames", "2").stdout
+    print("[PASS] stencil-masked decal receivers, multiplicative and paint batches, mirrored PBR boxes at 1× and 4× MSAA")
+
+
 def check_outdoors(tmp, run):
     game = tmp / "landscape"
     prepare_mesh(game)

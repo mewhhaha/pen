@@ -30,6 +30,15 @@ try {
     window.draws = 0;
     window.samples = [];
     window.dispatches = 0;
+    if (mode === 'decals') {
+      window.receivers = 0;
+      const begin = GPUCommandEncoder.prototype.beginRenderPass;
+      GPUCommandEncoder.prototype.beginRenderPass = function (...args) {
+        const attachment = args[0].depthStencilAttachment;
+        if (attachment?.depthReadOnly && attachment.stencilReadOnly) window.receivers++;
+        return begin.apply(this, args);
+      };
+    }
     if (mode === 'webgpu') {
       const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
       GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
@@ -53,7 +62,7 @@ try {
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'keyboard' ? 5 : ['locale', 'webgpu'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'keyboard' ? 5 : ['locale', 'webgpu', 'decals'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -62,6 +71,7 @@ try {
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
   assert.deepEqual(errors, []);
+  if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');
   if (mode === 'webgpu') assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');

@@ -1,0 +1,647 @@
+// A small WebGPU command consumer for Linux. Only Goose's native FFI
+// touches handles. It receives data and WGSL, never game file paths.
+import std;
+import os;
+import binary;
+import webgpu_abi;
+import gpu_wire;
+import window_wire;
+
+extern "libc.so.6" {
+    fn copy_pixels(out: u8&, address: u64, count: u64) -> u64 = "memcpy";
+    fn dlopen(name: const u8&, mode: i32) -> u64;
+    fn dlsym(lib: u64, name: const u8&) -> u64;
+    fn dlclose(lib: u64) -> i32;
+}
+extern "libpen-gpu-callbacks.so" {
+    fn gpu_init_callbacks(argc: i32, argv: u64) = "goose_init";
+    fn gpu_exit_callbacks() = "goose_exit";
+}
+extern "libwgpu_native.so" {
+    fn wgpuCreateInstance(desc: u64) -> u64;
+    fn wgpuInstanceRequestAdapter(ins: u64, opts: const WGPURequestAdapterOptions&, cb: WGPURequestAdapterCallbackInfo) -> WGPUFuture;
+    fn wgpuAdapterGetLimits(adapter: u64, limits: WGPULimits&) -> u32;
+    fn wgpuAdapterRequestDevice(adapter: u64, desc: const WGPUDeviceDescriptor&, cb: WGPURequestDeviceCallbackInfo) -> WGPUFuture;
+    fn wgpuDeviceGetQueue(device: u64) -> u64;
+    fn wgpuQueueRelease(queue: u64);
+    fn wgpuDeviceRelease(device: u64);
+    fn wgpuAdapterRelease(adapter: u64);
+    fn wgpuInstanceRelease(ins: u64);
+    fn wgpuDeviceCreateBuffer(device: u64, desc: const WGPUBufferDescriptor&) -> u64;
+    fn wgpuDeviceCreateTexture(device: u64, desc: const WGPUTextureDescriptor&) -> u64;
+    fn wgpuTextureCreateView(texture: u64, desc: const WGPUTextureViewDescriptor&) -> u64;
+    fn wgpuDeviceCreateSampler(device: u64, desc: const WGPUSamplerDescriptor&) -> u64;
+    fn wgpuDeviceCreateShaderModule(device: u64, desc: const WGPUShaderModuleDescriptor&) -> u64;
+    fn wgpuDeviceCreateBindGroupLayout(device: u64, desc: const WGPUBindGroupLayoutDescriptor&) -> u64;
+    fn wgpuDeviceCreateBindGroup(device: u64, desc: const WGPUBindGroupDescriptor&) -> u64;
+    fn wgpuDeviceCreatePipelineLayout(device: u64, desc: const WGPUPipelineLayoutDescriptor&) -> u64;
+    fn wgpuDeviceCreateRenderPipeline(device: u64, desc: const WGPURenderPipelineDescriptor&) -> u64;
+    fn wgpuDeviceCreateCommandEncoder(device: u64, desc: u64) -> u64;
+    fn wgpuQueueWriteBuffer(queue: u64, buffer: u64, offset: u64, data: const u8&, size: u64);
+    fn wgpuQueueWriteTexture(queue: u64, dest: const WGPUTexelCopyTextureInfo&, data: const u8&, size: u64,
+                            layout: const WGPUTexelCopyBufferLayout&, extent: const WGPUExtent3D&);
+    fn wgpuCommandEncoderBeginRenderPass(enc: u64, desc: const WGPURenderPassDescriptor&) -> u64;
+    fn wgpuCommandEncoderCopyTextureToBuffer(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyBufferInfo&, size: const WGPUExtent3D&);
+    fn wgpuCommandEncoderCopyTextureToTexture(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyTextureInfo&, size: const WGPUExtent3D&);
+    fn wgpuRenderPassEncoderSetPipeline(pass: u64, pipeline: u64);
+    fn wgpuRenderPassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
+    fn wgpuRenderPassEncoderSetVertexBuffer(pass: u64, idx: u32, buffer: u64, offset: u64, size: u64);
+    fn wgpuRenderPassEncoderSetIndexBuffer(pass: u64, buffer: u64, fmt: u32, offset: u64, size: u64);
+    fn wgpuRenderPassEncoderSetViewport(pass: u64, x: f32, y: f32, width: f32, height: f32, low: f32, high: f32);
+    fn wgpuRenderPassEncoderSetScissorRect(pass: u64, x: u32, y: u32, width: u32, height: u32);
+    fn wgpuRenderPassEncoderDraw(pass: u64, vertices: u32, instances: u32, first: u32, firstInstance: u32);
+    fn wgpuRenderPassEncoderDrawIndexed(pass: u64, indices: u32, instances: u32, first: u32, baseVertex: i32, firstInstance: u32);
+    fn wgpuRenderPassEncoderEnd(pass: u64);
+    fn wgpuCommandEncoderFinish(enc: u64, desc: u64) -> u64;
+    fn wgpuQueueSubmit(queue: u64, count: u64, commands: const u64&);
+    fn wgpuBufferMapAsync(buffer: u64, mode: u64, offset: u64, size: u64, cb: WGPUBufferMapCallbackInfo) -> WGPUFuture;
+    fn wgpuDevicePoll(device: u64, wait: u32, index: u64) -> u32;
+    fn wgpuBufferGetConstMappedRange(buffer: u64, offset: u64, size: u64) -> u64;
+    fn wgpuBufferUnmap(buffer: u64);
+    fn wgpuBufferRelease(buffer: u64);
+    fn wgpuTextureViewRelease(view: u64);
+    fn wgpuTextureRelease(texture: u64);
+    fn wgpuSamplerRelease(sampler: u64);
+    fn wgpuShaderModuleRelease(shader: u64);
+    fn wgpuBindGroupLayoutRelease(layout: u64);
+    fn wgpuBindGroupRelease(group: u64);
+    fn wgpuPipelineLayoutRelease(layout: u64);
+    fn wgpuRenderPipelineRelease(pipeline: u64);
+    fn wgpuRenderPassEncoderRelease(pass: u64);
+    fn wgpuCommandEncoderRelease(enc: u64);
+    fn wgpuCommandBufferRelease(command: u64);
+}
+
+struct DeviceResource {
+    kind: u32 = 0,
+    handle: u64 = 0,
+    view: u64 = 0,
+}
+
+root struct GpuDevice {
+    callbacks: u64 = 0,
+    on_map: u64 = 0,
+    instance: u64 = 0,
+    adapter: u64 = 0,
+    device: u64 = 0,
+    queue: u64 = 0,
+    error: u64 = 0,
+    encoder: u64 = 0,
+    pass: u64 = 0,
+    readback: u64 = 0,
+    capacity: u64 = 0,
+    objects: DeviceResource[>..] = [],
+}
+
+fn gpu_device_open(d: GpuDevice&) -> bool {
+    gpu_init_callbacks(0,0);
+    d.callbacks = dlopen("libpen-gpu-callbacks.so\0"[0],2);
+    if d.callbacks == 0 { return false; }
+    d.on_map = dlsym(d.callbacks,"pen_gpu_map\0"[0]);
+    let request = dlsym(d.callbacks,"pen_gpu_request\0"[0]);
+    let error = dlsym(d.callbacks,"pen_gpu_error\0"[0]);
+    if request == 0 || error == 0 || d.on_map == 0 { return false; }
+    d.instance = wgpuCreateInstance(0);
+    if d.instance == 0 { return false; }
+
+    var result: u64[2] = [0;2];
+    let opts = WGPURequestAdapterOptions {
+        powerPreference: WGPUPowerPreference_HighPerformance,
+        backendType: WGPUBackendType_Vulkan,
+    };
+    let cb = WGPURequestAdapterCallbackInfo {
+        mode: WGPUCallbackMode_AllowSpontaneous, callback: request, userdata1: gpu_address(result[0]),
+    };
+    let _ = wgpuInstanceRequestAdapter(d.instance,opts,cb);
+    if result[0] != WGPURequestAdapterStatus_Success || result[1] == 0 { return false; }
+    d.adapter = result[1];
+
+    var limits = WGPULimits {};
+    if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
+    let desc = WGPUDeviceDescriptor {
+        requiredLimits: gpu_address(limits),
+        uncapturedErrorCallbackInfo: WGPUUncapturedErrorCallbackInfo { callback: error, userdata1: gpu_address(d.error) },
+    };
+    result[0] = 0;
+    result[1] = 0;
+    let device_cb = WGPURequestDeviceCallbackInfo {
+        mode: WGPUCallbackMode_AllowSpontaneous, callback: request, userdata1: gpu_address(result[0]),
+    };
+    let _ = wgpuAdapterRequestDevice(d.adapter,desc,device_cb);
+    if result[0] != WGPURequestDeviceStatus_Success || result[1] == 0 { return false; }
+    d.device = result[1];
+    d.queue = wgpuDeviceGetQueue(d.device);
+    d.objects.push(DeviceResource {});
+    return d.queue != 0;
+}
+
+fn release_resource(r: DeviceResource) {
+    if r.view != 0 { wgpuTextureViewRelease(r.view); }
+    if r.handle == 0 { return; }
+    if r.kind == G_BUFFER { wgpuBufferRelease(r.handle); }
+    if r.kind == G_TEXTURE { wgpuTextureRelease(r.handle); }
+    if r.kind == G_SAMPLER { wgpuSamplerRelease(r.handle); }
+    if r.kind == G_SHADER { wgpuShaderModuleRelease(r.handle); }
+    if r.kind == G_LAYOUT { wgpuBindGroupLayoutRelease(r.handle); }
+    if r.kind == G_GROUP { wgpuBindGroupRelease(r.handle); }
+    if r.kind == G_PIPELINE { wgpuRenderPipelineRelease(r.handle); }
+}
+
+fn gpu_device_close(d: GpuDevice&) {
+    if d.pass != 0 { wgpuRenderPassEncoderRelease(d.pass); }
+    if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
+    for obj in d.objects { release_resource(obj); }
+    if d.readback != 0 { wgpuBufferRelease(d.readback); }
+    if d.queue != 0 { wgpuQueueRelease(d.queue); }
+    if d.device != 0 { wgpuDeviceRelease(d.device); }
+    if d.adapter != 0 { wgpuAdapterRelease(d.adapter); }
+    if d.instance != 0 { wgpuInstanceRelease(d.instance); }
+    if d.callbacks != 0 { let _ = dlclose(d.callbacks); }
+    gpu_exit_callbacks();
+}
+
+struct GpuReader {
+    bytes: const u8[:],
+    pos: i64 = 0,
+}
+
+fn next_word(r: GpuReader&) -> u32 {
+    if r.pos+4 > r.bytes.len { abort("truncated GPU instruction"); }
+    let v = binary::u32le(r.bytes,r.pos);
+    r.pos += 4;
+    return v;
+}
+
+fn next_float(r: GpuReader&) -> f32 { return binary::f32_of_bits(next_word(r)); }
+
+fn next_blob(r: GpuReader&) -> const u8[:] {
+    let n = next_word(r) as i64;
+    let at = r.pos;
+    if n > r.bytes.len-at { abort("truncated GPU data"); }
+    r.pos += n;
+    return r.bytes[at..at+n];
+}
+
+fn next_string(r: GpuReader&) -> WGPUStringView {
+    let bytes = next_blob(r);
+    if bytes.len == 0 { return WGPUStringView {}; }
+    return WGPUStringView { data: gpu_address(bytes[0]), length: bytes.len as u64 };
+}
+
+fn next_count(r: GpuReader&, limit: i64) -> i64 {
+    let n = next_word(r) as i64;
+    if n > limit { abort("oversized GPU descriptor"); }
+    return n;
+}
+
+fn gpu_object(d: const GpuDevice&, id: u32) -> DeviceResource {
+    if id == 0 || (id as i64) >= d.objects.len { abort("invalid GPU object"); }
+    return d.objects[id as i64];
+}
+
+fn gpu_handle(d: const GpuDevice&, id: u32, kind: u32) -> u64 {
+    let obj = gpu_object(d,id);
+    if obj.kind != kind || obj.handle == 0 { abort("wrong GPU resource type"); }
+    return obj.handle;
+}
+
+fn gpu_view(d: const GpuDevice&, id: u32) -> u64 {
+    let obj = gpu_object(d,id);
+    if obj.view == 0 { abort("missing GPU view"); }
+    return obj.view;
+}
+
+fn gpu_resource(d: GpuDevice&, id: u32, res: DeviceResource) {
+    if id == 0 || id >= 1048576 { abort("invalid GPU register"); }
+    let at = id as i64;
+    if at >= d.objects.len { d.objects.resize(at+1,DeviceResource {}); }
+    release_resource(d.objects[at]);
+    d.objects[at] = res;
+}
+
+fn gpu_make_texture(d: const GpuDevice&, r: GpuReader&) -> DeviceResource {
+    var desc = WGPUTextureDescriptor {};
+    desc.size.width = next_word(r);
+    desc.size.height = next_word(r);
+    desc.size.depthOrArrayLayers = next_word(r);
+    desc.mipLevelCount = next_word(r);
+    desc.sampleCount = next_word(r);
+    desc.format = next_word(r);
+    desc.usage = next_word(r) as u64;
+    let dim = next_word(r);
+    desc.dimension = if dim == G_D3 { WGPUTextureDimension_3D } else { WGPUTextureDimension_2D };
+    let tex = wgpuDeviceCreateTexture(d.device,desc);
+    let view_desc = WGPUTextureViewDescriptor {
+        format: desc.format, dimension: dim, aspect: WGPUTextureAspect_All,
+        mipLevelCount: desc.mipLevelCount,
+        arrayLayerCount: if dim == G_D3 { 1 } else { desc.size.depthOrArrayLayers },
+    };
+    return DeviceResource { kind: G_TEXTURE, handle: tex, view: wgpuTextureCreateView(tex,view_desc) };
+}
+
+fn gpu_make_view(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let tex = gpu_handle(d,next_word(r),G_TEXTURE);
+    var desc = WGPUTextureViewDescriptor {};
+    desc.format = next_word(r);
+    desc.dimension = next_word(r);
+    desc.aspect = next_word(r);
+    desc.baseMipLevel = next_word(r);
+    desc.mipLevelCount = next_word(r);
+    desc.baseArrayLayer = next_word(r);
+    desc.arrayLayerCount = next_word(r);
+    return wgpuTextureCreateView(tex,desc);
+}
+
+fn gpu_make_sampler(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let mode = next_word(r);
+    let filter = next_word(r);
+    var desc = WGPUSamplerDescriptor {
+        addressModeU: mode, addressModeV: mode, addressModeW: mode,
+        minFilter: filter, magFilter: filter, lodMaxClamp: 32.0,
+    };
+    desc.mipmapFilter = next_word(r);
+    desc.compare = next_word(r);
+    desc.maxAnisotropy = next_word(r) as! u16;
+    return wgpuDeviceCreateSampler(d.device,desc);
+}
+
+fn gpu_make_shader(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let code = WGPUShaderSourceWGSL {
+        chain: WGPUChainedStruct { sType: WGPUSType_ShaderSourceWGSL }, code: next_string(r),
+    };
+    let desc = WGPUShaderModuleDescriptor { nextInChain: gpu_address(code) };
+    return wgpuDeviceCreateShaderModule(d.device,desc);
+}
+
+fn gpu_make_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let n = next_count(r,256);
+    var entries: WGPUBindGroupLayoutEntry[>..] = [];
+    for _ in n {
+        var entry = WGPUBindGroupLayoutEntry {};
+        entry.binding = next_word(r);
+        entry.visibility = next_word(r) as u64;
+        let kind = next_word(r);
+        let dim = next_word(r);
+        let opts = next_word(r);
+        if kind == G_BIND_UNIFORM || kind == G_BIND_STORAGE || kind == G_BIND_MUTABLE {
+            entry.buffer.type_ = WGPUBufferBindingType_Uniform;
+            if kind == G_BIND_STORAGE { entry.buffer.type_ = WGPUBufferBindingType_ReadOnlyStorage; }
+            if kind == G_BIND_MUTABLE { entry.buffer.type_ = WGPUBufferBindingType_Storage; }
+            entry.buffer.hasDynamicOffset = opts;
+        } else if kind == G_BIND_SAMPLER || kind == G_BIND_COMPARE || kind == G_BIND_NEAREST {
+            entry.sampler.type_ = WGPUSamplerBindingType_Filtering;
+            if kind == G_BIND_COMPARE { entry.sampler.type_ = WGPUSamplerBindingType_Comparison; }
+            if kind == G_BIND_NEAREST { entry.sampler.type_ = WGPUSamplerBindingType_NonFiltering; }
+        } else if kind == G_BIND_WRITE {
+            entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+            entry.storageTexture.format = opts;
+            entry.storageTexture.viewDimension = dim;
+        } else {
+            entry.texture.sampleType = WGPUTextureSampleType_Float;
+            if kind == G_BIND_DEPTH { entry.texture.sampleType = WGPUTextureSampleType_Depth; }
+            if kind == G_BIND_FLOAT { entry.texture.sampleType = WGPUTextureSampleType_UnfilterableFloat; }
+            entry.texture.viewDimension = dim;
+            entry.texture.multisampled = opts;
+        }
+        entries.push(entry);
+    }
+    var desc = WGPUBindGroupLayoutDescriptor { entryCount: n as u64 };
+    if n > 0 { desc.entries = gpu_address(entries[0]); }
+    return wgpuDeviceCreateBindGroupLayout(d.device,desc);
+}
+
+fn gpu_make_group(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let layout = gpu_handle(d,next_word(r),G_LAYOUT);
+    let n = next_count(r,256);
+    var entries: WGPUBindGroupEntry[>..] = [];
+    for _ in n {
+        var entry = WGPUBindGroupEntry {};
+        entry.binding = next_word(r);
+        let res = gpu_object(d,next_word(r));
+        let offset = next_word(r);
+        let size = next_word(r);
+        if res.kind == G_BUFFER {
+            entry.buffer = res.handle;
+            entry.offset = offset as u64;
+            entry.size = if size == 0 { 0xffffffffffffffff } else { size as u64 };
+        } else if res.kind == G_SAMPLER { entry.sampler = res.handle; }
+        else if res.view != 0 { entry.textureView = res.view; }
+        else { abort("invalid group resource"); }
+        entries.push(entry);
+    }
+    var desc = WGPUBindGroupDescriptor { layout: layout, entryCount: n as u64 };
+    if n > 0 { desc.entries = gpu_address(entries[0]); }
+    return wgpuDeviceCreateBindGroup(d.device,desc);
+}
+
+fn gpu_make_pipeline_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    let count = next_count(r,16);
+    var groups: u64[16] = [0;16];
+    for i in count { groups[i] = gpu_handle(d,next_word(r),G_LAYOUT); }
+    let desc = WGPUPipelineLayoutDescriptor { bindGroupLayoutCount: count as u64, bindGroupLayouts: gpu_address(groups[0]) };
+    return wgpuDeviceCreatePipelineLayout(d.device,desc);
+}
+
+fn gpu_blend_state(mode: u32) -> WGPUBlendState {
+    var comp = WGPUBlendComponent {
+        operation: WGPUBlendOperation_Add,
+        srcFactor: WGPUBlendFactor_One,
+        dstFactor: if mode == G_ADD { WGPUBlendFactor_One } else { WGPUBlendFactor_OneMinusSrcAlpha },
+    };
+    let alpha = comp;
+    if mode == G_ALPHA { comp.srcFactor = WGPUBlendFactor_SrcAlpha; }
+    return WGPUBlendState { color: comp, alpha: alpha };
+}
+
+fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
+    var desc = WGPURenderPipelineDescriptor {};
+    desc.vertex.module_ = gpu_handle(d,next_word(r),G_SHADER);
+    desc.vertex.entryPoint = next_string(r);
+    var fragment = WGPUFragmentState {};
+    let fs = next_word(r);
+    if fs != 0 {
+        fragment.module_ = gpu_handle(d,fs,G_SHADER);
+        fragment.entryPoint = next_string(r);
+    }
+    desc.layout = gpu_make_pipeline_layout(d,r);
+    let buffers = next_count(r,16);
+    var streams: WGPUVertexBufferLayout[16] = [WGPUVertexBufferLayout {};16];
+    var attributes: WGPUVertexAttribute[64] = [WGPUVertexAttribute {};64];
+    var num: i64 = 0;
+    for i in buffers {
+        streams[i].stepMode = next_word(r);
+        streams[i].arrayStride = next_word(r) as u64;
+        let n = next_count(r,64-num);
+        streams[i].attributeCount = n as u64;
+        if n > 0 { streams[i].attributes = gpu_address(attributes[num]); }
+        for _ in n {
+            attributes[num].format = next_word(r);
+            attributes[num].offset = next_word(r) as u64;
+            attributes[num].shaderLocation = next_word(r);
+            num += 1;
+        }
+    }
+    desc.vertex.bufferCount = buffers as u64;
+    if buffers != 0 { desc.vertex.buffers = gpu_address(streams[0]); }
+    desc.primitive.topology = next_word(r);
+    desc.primitive.cullMode = next_word(r);
+    desc.primitive.frontFace = next_word(r);
+    desc.multisample.count = next_word(r);
+    desc.multisample.mask = 0xffffffff;
+    var depth = WGPUDepthStencilState { stencilReadMask: 0xffffffff, stencilWriteMask: 0xffffffff };
+    depth.format = next_word(r);
+    if depth.format != 0 {
+        depth.depthCompare = next_word(r);
+        depth.depthWriteEnabled = next_word(r);
+        depth.depthBias = next_word(r) as! i32;
+        depth.depthBiasSlopeScale = next_float(r);
+        depth.depthBiasClamp = next_float(r);
+        desc.depthStencil = gpu_address(depth);
+    }
+    let colors = next_count(r,8);
+    var targets: WGPUColorTargetState[8] = [WGPUColorTargetState {};8];
+    var blends: WGPUBlendState[8] = [WGPUBlendState {};8];
+    for i in colors {
+        targets[i].format = next_word(r);
+        let mode = next_word(r);
+        if mode != G_REPLACE {
+            blends[i] = gpu_blend_state(mode);
+            targets[i].blend = gpu_address(blends[i]);
+        }
+        targets[i].writeMask = next_word(r) as u64;
+    }
+    if fs != 0 {
+        fragment.targetCount = colors as u64;
+        if colors != 0 { fragment.targets = gpu_address(targets[0]); }
+        desc.fragment = gpu_address(fragment);
+    }
+    let pipeline = wgpuDeviceCreateRenderPipeline(d.device,desc);
+    wgpuPipelineLayoutRelease(desc.layout);
+    return pipeline;
+}
+
+fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
+    let id = next_word(r);
+    var obj = DeviceResource { kind: op };
+    if op == G_BUFFER {
+        let size = next_word(r) as u64;
+        let usage = next_word(r) | WGPUBufferUsage_CopyDst;
+        let desc = WGPUBufferDescriptor { usage: usage as u64, size: size };
+        obj.handle = wgpuDeviceCreateBuffer(d.device,desc);
+    } else if op == G_TEXTURE { obj = gpu_make_texture(d,r); }
+    else if op == G_VIEW { obj.view = gpu_make_view(d,r); }
+    else if op == G_SAMPLER { obj.handle = gpu_make_sampler(d,r); }
+    else if op == G_SHADER { obj.handle = gpu_make_shader(d,r); }
+    else if op == G_LAYOUT { obj.handle = gpu_make_layout(d,r); }
+    else if op == G_GROUP { obj.handle = gpu_make_group(d,r); }
+    else if op == G_PIPELINE { obj.handle = gpu_make_pipeline(d,r); }
+    else { return false; }
+    gpu_resource(d,id,obj);
+    return obj.handle != 0 || obj.view != 0;
+}
+
+fn gpu_write_texels(d: const GpuDevice&, r: GpuReader&) {
+    var dest = WGPUTexelCopyTextureInfo { aspect: WGPUTextureAspect_All };
+    dest.texture = gpu_handle(d,next_word(r),G_TEXTURE);
+    dest.mipLevel = next_word(r);
+    dest.origin.z = next_word(r);
+    var size = WGPUExtent3D { depthOrArrayLayers: 1 };
+    size.width = next_word(r);
+    size.height = next_word(r);
+    let stride = next_word(r);
+    let data = next_blob(r);
+    let layout = WGPUTexelCopyBufferLayout { bytesPerRow: stride, rowsPerImage: size.height };
+    if data.len > 0 { wgpuQueueWriteTexture(d.queue,dest,data[0],data.len as u64,layout,size); }
+}
+
+fn gpu_begin_pass(d: GpuDevice&, r: GpuReader&) -> bool {
+    if d.pass != 0 { return false; }
+    let count = next_count(r,8);
+    var colors: WGPURenderPassColorAttachment[8] = [WGPURenderPassColorAttachment {};8];
+    var desc = WGPURenderPassDescriptor { colorAttachmentCount: count as u64 };
+    for i in count {
+        colors[i].view = gpu_view(d,next_word(r));
+        colors[i].depthSlice = 0xffffffff;
+        let resolve = next_word(r);
+        if resolve != 0 { colors[i].resolveTarget = gpu_view(d,resolve); }
+        colors[i].loadOp = next_word(r);
+        colors[i].storeOp = WGPUStoreOp_Store;
+        colors[i].clearValue.r = next_float(r);
+        colors[i].clearValue.g = next_float(r);
+        colors[i].clearValue.b = next_float(r);
+        colors[i].clearValue.a = next_float(r);
+    }
+    if count > 0 { desc.colorAttachments = gpu_address(colors[0]); }
+    let z = next_word(r);
+    var depth = WGPURenderPassDepthStencilAttachment {};
+    if z != 0 {
+        depth.view = gpu_view(d,z);
+        depth.depthLoadOp = next_word(r);
+        depth.depthStoreOp = WGPUStoreOp_Store;
+        depth.depthClearValue = next_float(r);
+        depth.stencilLoadOp = next_word(r);
+        if depth.stencilLoadOp != 0 { depth.stencilStoreOp = WGPUStoreOp_Store; }
+        desc.depthStencilAttachment = gpu_address(depth);
+    }
+    d.pass = wgpuCommandEncoderBeginRenderPass(d.encoder,desc);
+    return d.pass != 0;
+}
+
+fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
+    if d.pass == 0 { return false; }
+    if op == G_END {
+        wgpuRenderPassEncoderEnd(d.pass);
+        wgpuRenderPassEncoderRelease(d.pass);
+        d.pass = 0;
+    } else if op == G_SET_PIPELINE {
+        wgpuRenderPassEncoderSetPipeline(d.pass,gpu_handle(d,next_word(r),G_PIPELINE));
+    } else if op == G_SET_GROUP {
+        let group = next_word(r);
+        let id = gpu_handle(d,next_word(r),G_GROUP);
+        let count = next_count(r,16);
+        var offsets: u32[16] = [0;16];
+        for i in count { offsets[i] = next_word(r); }
+        var ptr: u64 = 0;
+        if count > 0 { ptr = gpu_address(offsets[0]); }
+        wgpuRenderPassEncoderSetBindGroup(d.pass,group,id,count as u64,ptr);
+    } else if op == G_VERTEX || op == G_INDEX {
+        let index = next_word(r);
+        let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+        let offset = next_word(r) as u64;
+        let size = next_word(r) as u64;
+        if op == G_INDEX { wgpuRenderPassEncoderSetIndexBuffer(d.pass,buffer,index,offset,size); }
+        else { wgpuRenderPassEncoderSetVertexBuffer(d.pass,index,buffer,offset,size); }
+    } else if op == G_DRAW || op == G_DRAW_INDEXED {
+        let count = next_word(r);
+        let instances = next_word(r);
+        let first = next_word(r);
+        let start = next_word(r);
+        if op == G_DRAW { wgpuRenderPassEncoderDraw(d.pass,count,instances,first,start); }
+        else { wgpuRenderPassEncoderDrawIndexed(d.pass,count,instances,first,next_word(r) as! i32,start); }
+    } else if op == G_VIEWPORT {
+        let x = next_float(r);
+        let y = next_float(r);
+        let w = next_float(r);
+        let h = next_float(r);
+        wgpuRenderPassEncoderSetViewport(d.pass,x,y,w,h,0.0,1.0);
+    } else if op == G_SCISSOR {
+        let x = next_word(r);
+        let y = next_word(r);
+        let w = next_word(r);
+        let h = next_word(r);
+        wgpuRenderPassEncoderSetScissorRect(d.pass,x,y,w,h);
+    } else { return false; }
+    return true;
+}
+
+fn gpu_submit(d: GpuDevice&) -> bool {
+    let command = wgpuCommandEncoderFinish(d.encoder,0);
+    wgpuCommandEncoderRelease(d.encoder);
+    d.encoder = 0;
+    if command == 0 { return false; }
+    if d.error == 0 { wgpuQueueSubmit(d.queue,1,command); }
+    wgpuCommandBufferRelease(command);
+    return d.error == 0;
+}
+
+fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&) -> bool {
+    let id = gpu_handle(d,next_word(r),G_TEXTURE);
+    let width = next_word(r);
+    let height = next_word(r);
+    if width == 0 || height == 0 || width > 16384 || height > 16384 { return false; }
+    let stride = (width*4 + 255) & 0xffffff00;
+    let length = (stride as u64)*(height as u64);
+    if d.capacity < length {
+        if d.readback != 0 { wgpuBufferRelease(d.readback); }
+        let desc = WGPUBufferDescriptor { usage: (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst) as u64, size: length };
+        d.readback = wgpuDeviceCreateBuffer(d.device,desc);
+        if d.readback == 0 { return false; }
+        d.capacity = length;
+    }
+    let src = WGPUTexelCopyTextureInfo { texture: id, aspect: WGPUTextureAspect_All };
+    let dest = WGPUTexelCopyBufferInfo {
+        buffer: d.readback, layout: WGPUTexelCopyBufferLayout { bytesPerRow: stride, rowsPerImage: height },
+    };
+    let size = WGPUExtent3D { width: width, height: height, depthOrArrayLayers: 1 };
+    wgpuCommandEncoderCopyTextureToBuffer(d.encoder,src,dest,size);
+    if !gpu_submit(d) { return false; }
+    var result: u64 = 0;
+    let cb = WGPUBufferMapCallbackInfo {
+        mode: WGPUCallbackMode_AllowProcessEvents, callback: d.on_map, userdata1: gpu_address(result),
+    };
+    let _ = wgpuBufferMapAsync(d.readback,WGPUMapMode_Read as u64,0,length,cb);
+    let _ = wgpuDevicePoll(d.device,1,0);
+    if result != WGPUMapAsyncStatus_Success { return false; }
+    let address = wgpuBufferGetConstMappedRange(d.readback,0,length);
+    let ok = address != 0;
+    if ok {
+        let packed = (width as i64)*4;
+        pixels.resize(packed*(height as i64),0);
+        if width*4 == stride {
+            let _ = copy_pixels(pixels[0],address,length);
+        } else {
+            for y in height as i64 {
+                let row = address + (y as u64)*(stride as u64);
+                let _ = copy_pixels(pixels[y*packed],row,packed as u64);
+            }
+        }
+    }
+    wgpuBufferUnmap(d.readback);
+    return ok;
+}
+
+fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&) -> bool {
+    pixels.clear();
+    var r = GpuReader { bytes: input };
+    d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
+    if d.encoder == 0 { return false; }
+    while r.pos < input.len {
+        let op = next_word(r);
+        if op >= G_BUFFER && op <= G_COMPUTE {
+            if !gpu_create(d,r,op) { return false; }
+        } else if op == G_DROP {
+            gpu_resource(d,next_word(r),DeviceResource {});
+        } else if op == G_UPLOAD {
+            let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+            let offset = next_word(r);
+            let data = next_blob(r);
+            if data.len > 0 { wgpuQueueWriteBuffer(d.queue,buffer,offset as u64,data[0],data.len as u64); }
+        } else if op == G_TEXELS {
+            gpu_write_texels(d,r);
+        } else if op == G_BEGIN {
+            if !gpu_begin_pass(d,r) { return false; }
+        } else if op == G_COPY {
+            let src = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
+            let dst = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
+            var size = WGPUExtent3D { depthOrArrayLayers: 1 };
+            size.width = next_word(r);
+            size.height = next_word(r);
+            wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
+        } else if op == G_READ {
+            if d.pass != 0 || !gpu_read_picture(d,r,pixels) { return false; }
+            return r.pos == input.len && d.error == 0;
+        } else if !gpu_pass_op(d,r,op) { return false; }
+        if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
+    }
+    return false;
+}
+
+fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
+    if !read_exact(input,4) { return false; }
+    let n = binary::u32le(input,0);
+    if n > 1073741824 || !read_exact(input,n as i64) { return false; }
+    if d.device == 0 && !gpu_device_open(d) {
+        write_stderr("cannot open a Vulkan WebGPU adapter\n");
+        send_word(0);
+        return false;
+    }
+    if !gpu_execute(d,input,output) {
+        write_stderr("WebGPU command failed\n");
+        send_word(0);
+        return false;
+    }
+    send_word(output.len as u32);
+    write_stdout(output);
+    flush_stdout();
+    return true;
+}

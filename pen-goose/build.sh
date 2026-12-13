@@ -9,6 +9,7 @@
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
 #   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
+#   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
@@ -23,6 +24,7 @@ opt_flag="-O2"
 aot_extra=()
 check_only=0
 desktop=0
+gpu=0
 guest_aot=0
 max_pages=524288
 entry=main
@@ -35,6 +37,7 @@ for arg in "$@"; do
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
     --desktop) desktop=1 ;;
+    --gpu) gpu=1 ;;
     --guest-aot) guest_aot=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
@@ -154,12 +157,16 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   fi
 fi
 
+if [[ "$gpu" == 1 && "$entry" == main ]]; then
+  GOOSEW="$GOOSEW" opt_flag="$opt_flag" check_only="$check_only" desktop="$desktop" bash "$here/gpu-build.sh"
+fi
+
 if [[ "$desktop" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then
-    "$GOOSEW" --check "$here/src/window.goose"
+    "$GOOSEW" --check "$here/src/window_device.goose"
   else
     echo "pen-goose: building the Goose SDL2 device via native FFI"
-    "$GOOSEW" "$here/src/window.goose" --target c "$opt_flag" -o "$here/out/window.c"
+    "$GOOSEW" "$here/src/window_device.goose" --target c "$opt_flag" -o "$here/out/window.c"
     "${CC:-cc}" "$opt_flag" "$here/out/window.c" -lm -ldl -pthread -o "$here/out/pen-window.new"
     mv "$here/out/pen-window.new" "$here/out/pen-window"
   fi

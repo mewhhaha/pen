@@ -185,7 +185,7 @@ fn paste_text(bytes: u8[>..]&) {
     flush_stdout();
 }
 
-fn main() {
+fn window_loop<Render>() {
     var bytes: u8[>..] = [];
     if !read_exact(bytes,8) { exit(1); }
     let w = integer(bytes,0);
@@ -230,6 +230,8 @@ fn main() {
             let n = binary::u32le(bytes,0) as i64;
             if n <= 0 || n > MAX_OPUS_BYTES || !read_exact(bytes,n) { break; }
             decode_opus(bytes);
+        } else if kind == WINDOW_GPU {
+            if !Render(bytes) { break; }
         } else if kind == WINDOW_SHOW {
             if !read_exact(bytes,(w as i64)*h*4) { break; }
             if SDL_UpdateTexture(texture,0,bytes[0],w*4) != 0 || SDL_RenderClear(renderer) != 0 ||

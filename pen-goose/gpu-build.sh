@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Called by build.sh. The platform library and its ABI declarations come
+# from one release. Only generated C from Goose reaches the C compiler.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+out="$here/out"
+src="$out/gpu-src"
+version=v29.0.1.1
+cache="$here/toolchain/wgpu-$version"
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;;
+  Linux-aarch64) sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;;
+  *) echo "pen-goose: --gpu needs 64-bit Linux on x86 or ARM" >&2; exit 1 ;;
+esac
+archive="wgpu-linux-$(uname -m)-release.zip"
+mkdir -p "$src" "$cache"
+if [[ ! -f "$cache/$archive" ]]; then
+  curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/$version/$archive" -o "$cache/$archive.part"
+  mv "$cache/$archive.part" "$cache/$archive"
+fi
+echo "$sha  $cache/$archive" | sha256sum --check --quiet
+python3 - "$cache/$archive" "$src" <<'PY'
+from pathlib import Path
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    for name in ("include/webgpu/webgpu.h", "lib/libwgpu_native.so"):
+        Path(sys.argv[2], Path(name).name).write_bytes(archive.read(name))
+PY
+
+# Use a private import directory for the generated records. The regular
+# CLI, browser and software player never import the native FFI declarations.
+cp "$here"/src/*.goose "$src/"
+python3 "$here/tools/webgpu_abi.py" "$src/webgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
+devices=(gpu_device)
+if [[ $desktop == 1 ]]; then devices+=(window_gpu); fi
+if [[ $check_only == 1 ]]; then
+  "$GOOSEW" --check "$src/gpu_callbacks.goose"
+  for name in "${devices[@]}"; do "$GOOSEW" --check "$src/$name.goose"; done
+  exit 0
+fi
+echo "pen-goose: building the WebGPU device with wgpu-native $version"
+"$GOOSEW" "$src/gpu_callbacks.goose" --target c "$opt_flag" --shared --standalone \
+  --header "$src/callbacks.h" -o "$src/callbacks.c"
+"${CC:-cc}" "$opt_flag" -fPIC -shared "$src/callbacks.c" -ldl -lm -pthread -o "$out/libpen-gpu-callbacks.so.new"
+mv -f "$out/libpen-gpu-callbacks.so.new" "$out/libpen-gpu-callbacks.so"
+mv -f "$src/libwgpu_native.so" "$out/libwgpu_native.so"
+cp "$here/LICENSE.WGPU" "$out/"
+for name in "${devices[@]}"; do
+  target=pen-gpu
+  if [[ $name == window_gpu ]]; then target=pen-window-gpu; fi
+  "$GOOSEW" "$src/$name.goose" --target c "$opt_flag" -o "$src/$name.c"
+  "${CC:-cc}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$out/$target.new"
+  mv -f "$out/$target.new" "$out/$target"
+done

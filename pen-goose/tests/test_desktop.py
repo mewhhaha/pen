@@ -94,18 +94,19 @@ def check_clipboard(tmp):
     print("[PASS] opt-in Unicode clipboard, recorded replies and headless replay")
 
 
-def check_device(tmp):
+def check_device(tmp, gpu=False):
     # Run inside an isolated X server. No interaction with the user's desktop.
     from PIL import Image, ImageChops, ImageGrab
     game, _ = ensure_rust_guest_bundle(tmp)
     archive = tmp / "example.tar"
-    subprocess.run([PEN_GOOSE, "build", "--desktop", "--game", game, "--out", archive], check=True)
+    flags = ["--gpu"] if gpu else []
+    subprocess.run([PEN_GOOSE, "build", "--desktop", *flags, "--game", game, "--out", archive], check=True)
     target = tmp / "package"
     target.mkdir()
     subprocess.run(["tar", "xf", archive, "-C", target], check=True)
     rec = target / "demo.penrec"
     final = target / "last.png"
-    cmd = ["./play", "--size", "320x240", "--frames", "90", "--shot", final.name,
+    cmd = ["./play", *flags, "--size", "320x240", "--frames", "90", "--shot", final.name,
            "--record-input", rec.name]
     with subprocess.Popen(cmd, cwd=target, stderr=subprocess.PIPE, text=True) as proc:
         try:
@@ -136,7 +137,7 @@ def check_device(tmp):
     assert any(ev[:2] == (1, 1114369) for ev in events), events[:20]
     assert any(ev[:2] == (2, 1114369) for ev in events)
     assert any(ev[0] == 5 and ev[2:4] == (40, 60) for ev in events)
-    replay = subprocess.run([PEN_GOOSE, "run", game, "--size", "320x240", "--replay", rec,
+    replay = subprocess.run([PEN_GOOSE, "run", game, *flags, "--size", "320x240", "--replay", rec,
                              "--shot", tmp / "replay.png"], text=True, capture_output=True, check=True)
     assert replay.stdout.split("fnv1a=")[1].split()[0] in log
     assert final.read_bytes() == (tmp / "replay.png").read_bytes()
@@ -157,16 +158,21 @@ def check_device(tmp):
         finally:
             if dev.poll() is None:
                 dev.kill()
-    print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay")
+    print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay", *flags)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
-        if sys.argv[1:] == ["--virtual-display"]:
+        if sys.argv[1:] == ["--virtual-gpu"]:
+            check_device(Path(tmp), gpu=True)
+        elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
             check_clipboard(Path(tmp))
         else:
-            check_mixer(Path(tmp))
-            subprocess.run(["xvfb-run", "-a", sys.executable, __file__, "--virtual-display"],
+            gpu = sys.argv[1:] == ["--gpu"]
+            if not gpu:
+                check_mixer(Path(tmp))
+            mode = "--virtual-gpu" if gpu else "--virtual-display"
+            subprocess.run(["xvfb-run", "-a", sys.executable, __file__, mode],
                            env={**os.environ, "SDL_VIDEODRIVER": "x11", "SDL_AUDIODRIVER": "dummy",
                                 "SDL_RENDER_DRIVER": "software"}, check=True, timeout=60)

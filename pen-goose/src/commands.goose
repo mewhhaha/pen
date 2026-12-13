@@ -18,6 +18,8 @@ import recording;
 import bugreport;
 import png;
 import render;
+import gpu;
+import window_wire;
 import gltf;
 import codegen;
 import services;
@@ -85,6 +87,7 @@ root struct RunOpts {
     height: i64 = 640,
     frames: i64 = -1,
     headless: bool = true,
+    gpu: bool = false,
     browser: bool = false,
     clipboard: bool = false,
     verbose: bool = false,
@@ -179,10 +182,16 @@ fn replay_loads(
 // =========================================================================
 
 fn render_picture(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: const AssetStore&,
-                  retained: const RetainedScene&, services: const HostServices&) {
-    render_packet(fb, packet, lay, assets, retained);
+                  retained: const RetainedScene&, services: const HostServices&,
+                  dir: const u8[:], graphics: GpuFrame&, use_gpu: bool) -> bool {
+    render_packet(fb, packet, lay, assets, retained, !use_gpu);
+    if use_gpu && !gpu_present(graphics,dir,assets,packet,lay,fb.width,fb.height,fb.rgba) {
+        write_stderr("error: WebGPU frame failed\n");
+        return false;
+    }
     if services.simulate >= 0 { filter_picture(fb, services.simulate, 1.0, true); }
     else { filter_picture(fb, services.pref_color_filter, services.pref_filter_strength, false); }
+    return true;
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
@@ -348,6 +357,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     }
 
     var fb = Framebuffer {};
+    var graphics = GpuFrame {};
     let need_render = !opts.headless || opts.shots_dir.len > 0 || opts.shot_file.len > 0;
     if need_render {
         fb_init(fb, opts.width, opts.height);
@@ -589,7 +599,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
         if !opts.headless && last_lay.valid && sess.published && (!sc.paused || sc.advancing) {
             prepare_frame_assets(assets_dir,cat,asset_store,last_pkt,last_lay,retained);
-            render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs);
+            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
             if !Display(true,events,fb.rgba,cat,last_pkt,last_lay,assets_dir) { break; }
         }
         if sc.has_shot && last_lay.valid {
@@ -607,7 +617,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 fb_init(fb, opts.width, opts.height);
             }
             prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-            render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
+            if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
@@ -627,7 +637,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             fb_init(fb, opts.width, opts.height);
         }
         prepare_frame_assets(assets_dir, cat, asset_store, last_pkt, last_lay, retained);
-        render_picture(fb, last_pkt, last_lay, asset_store, retained, svcs);
+        if !render_picture(fb,last_pkt,last_lay,asset_store,retained,svcs,assets_dir,graphics,opts.gpu) { return 1; }
         if save_fb_png(fb, opts.shot_file) {
             shots_written += 1;
         }
@@ -653,6 +663,12 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     let summary = str("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
+    if opts.headless && opts.gpu {
+        // Wait for the device to release stdin before switching back to CLI output.
+        send_word(0);
+        var ack: u8[>..] = [];
+        if !read_exact(ack,4) || binary::u32le(ack,0) != 0 { return 1; }
+    }
     if opts.headless { print(summary); } else { write_stderr(str(summary,"\n")); }
     return 0;
 }

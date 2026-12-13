@@ -1,0 +1,58 @@
+"""Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
+from pathlib import Path
+import tempfile
+
+from images import VERTEX, check_images, shot_pixels
+from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
+
+
+def check_programs(tmp, bundle):
+    assets = bundle / "assets"
+    shader = assets / "fill.wgsl"
+    parts = assets / "parts"
+    parts.mkdir()
+    (parts / "color.wgsl").write_text("""
+        #include "pen/transfer.wgsl"
+        //#include "../value.wgsl"
+        fn value() -> vec4f { return vec4f(srgb_encode(srgb_decode(rgb)),1); }
+    """)
+    (assets / "value.wgsl").write_text("const rgb = vec3f(0.6, 0.4, 0.8);")
+    shader.write_text(VERTEX + """
+        /* Hidden directives must stay dormant.
+        //#include "../missing.wgsl"
+        */
+        //#include "parts/color.wgsl"
+        #include "./value.wgsl" // loaded once
+        @fragment fn fragment(c: Corner) -> @location(0) vec4f { return value(); }
+    """)
+    # Odd widths exercise the alignment of the device copy buffer. Two
+    # captures exercise reusing a compiled pipeline on a new set of sprites.
+    cmd = [PEN_GOOSE, "run", str(bundle), "--gpu", "--size", "321x240", "--shots", str(tmp),
+           "--script", "shot=first wait=3 shot=second"]
+    result = run(cmd)
+    assert "shots=2" in result.stdout, result
+    for name in ("first.png", "second.png"):
+        raw = shot_pixels(tmp / name)
+        begin = (321*40+90)*4
+        assert tuple(raw[begin:begin+4]) == (153, 102, 204, 255)
+    for code, reason in [
+        ('#include "parts/../fill.wgsl"', "cycle"),
+        ('//#include "../game.json"', "invalid WGSL include"),
+        ('#include "pen/missing.wgsl"', "unknown engine shader"),
+        ('@vertex fn vertex( {', "WebGPU"),
+    ]:
+        shader.write_text(code)
+        error = run(cmd, check=False)
+        assert error.returncode and reason in error.stderr, error
+    print("[PASS] custom WGSL, shared modules, bad includes, shader diagnostics and padded rows")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
+        tmp = Path(tmp)
+        bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        check_images(tmp, bundle, lambda game, shot: run([
+            PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240",
+            "--frames", "1", "--shot", str(shot),
+        ]))
+        check_programs(tmp, bundle)

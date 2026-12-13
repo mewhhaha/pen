@@ -9,6 +9,7 @@ const WINDOW_SHOW: u32 = 2;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;
+const WINDOW_GPU: u32 = 6;
 const WINDOW_CLIPBOARD_FAILED: u32 = 0xffffffff;
 const WINDOW_CLIPBOARD_BYTES: i64 = 4*MAX_SERVICE_DATA;
 const MAX_OPUS_BYTES: i64 = 67108864;

@@ -7,6 +7,16 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
+  local gpu=0
+  if [[ ${1:-} == run || ${1:-} == -* ]]; then
+    for arg in "$@"; do
+      if [[ $arg == --gpu ]]; then gpu=1; fi
+    done
+    if ((gpu)) && [[ ! -x "$dir/pen-gpu" ]]; then
+      echo "Build the device with just pen-goose --gpu first" >&2
+      exit 1
+    fi
+  fi
   case "${1:-}" in
     compile) ;;
     test-guest|test-squid|run|build|bench|packets|test|diverge|-*)
@@ -14,7 +24,7 @@ run_cli() {
       for arg in "$@"; do
         if [[ $arg == --project || ( $arg == --game && ( $1 == test-guest || $1 == test-squid ) ) ]]; then project=1; fi
       done
-      if [[ $project == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
+      if [[ $project == 0 && $gpu == 0 ]]; then exec "${pen[@]}" "$@"; fi ;;
     *) exec "${pen[@]}" "$@" ;;
   esac
   for arg in "$@"; do
@@ -52,7 +62,7 @@ run_cli() {
     rm -rf -- "$work"
   }
   trap cleanup_children EXIT
-  coproc HOST { PEN_LAUNCH_PIPE=1 exec "${pen[@]}" "$@"; }
+  coproc HOST { PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   if [[ ${1:-} == compile ]]; then
     for arg in "$@"; do
@@ -160,6 +170,7 @@ run_cli() {
   cleanup_children
   trap - EXIT INT TERM
   # After closing the compiler, the host may run a game or package it.
+  if ((gpu)); then "$dir/pen-gpu" <&3 >&4; fi
   cat <&3
   exec 3<&- 4>&-
   wait "$pid"

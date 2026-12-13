@@ -104,6 +104,21 @@ cd dist/game
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
 
+## WebGPU on Linux
+
+`just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
+
+```sh
+just pen-goose --desktop --gpu
+pen-goose/out/pen run "$GAME" --gpu --size 640x480 --script "wait=4 shot=frame"
+pen-goose/out/pen desktop "$GAME" --gpu
+pen-goose/out/pen build --desktop --gpu --game "$GAME" --out gpu.tar
+python3 pen-goose/tests/test_gpu.py
+python3 pen-goose/tests/test_desktop.py --gpu
+```
+
+Inside the extracted GPU package use `./play --gpu`. Without that flag the same package plays in software. A headless run renders requested screenshots. The WebGPU path executes sprite WGSL, including local and built-in `#include` modules, over the software 3D picture. Each frame crosses a pipe for GPU commands and readback. The renderer owns the material cache, binding layouts, draw order and copied uniform data. Only the device sees native WebGPU handles.
+
 ## Linux desktop
 
 Run `just pen-goose --desktop` to build the AOT host and the optional device executable. The latter uses `goosew`’s native FFI backend, a system C compiler (`CC`), SDL2 and libopusfile. On Debian or Ubuntu the runtime packages are `libsdl2-2.0-0` and `libopusfile0`. Use a compiled checkout or a bundle.
@@ -154,6 +169,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `main.goose` | CLI parser and command dispatcher (`--game`, `compile`, `build`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
 | `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux and web packaging |
 | `browser.goose`, `web.vert`, `web.frag` | Browser input, audio output and WebGL presentation |
+| `gpu.goose`, `wgsl.goose`, `gpu_wire.goose` | Material shaders, local and built-in includes, batched draws and device instructions |
+| `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
 | `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
 | `mixer.goose`, `recipe.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
@@ -216,4 +233,4 @@ Steam, URL and reporting requests return unavailable. Clipboard requests require
 
 ## Scope and limitations
 
-Both players use software rendering. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Arbitrary WGSL code, JPEG and GTEX v3 recipes require additional support. GPU effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. JPEG and GTEX v3 recipes require additional support. GPU mesh shaders and post effects, full spatial and synthesizer processing, reverb, bus dynamics, streaming audio, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

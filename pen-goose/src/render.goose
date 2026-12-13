@@ -392,6 +392,7 @@ fn render_packet(
     lay: const PacketLayout&,
     assets: const AssetStore&,
     retained: const RetainedScene&,
+    draw_sprites: bool,
 ) {
     let w = fb.width;
     let h = fb.height;
@@ -461,10 +462,12 @@ fn render_packet(
     }
 
     // 2D sprites pass
-    let decode = srgb_decode_table();
-    for i in lay.sprites_count {
-        let base = lay.sprites_start + i * SPRITE_FLOATS;
-        draw_sprite_2d(fb, packet, base, assets, decode);
+    if draw_sprites && lay.sprites_count > 0 {
+        let decode = srgb_decode_table();
+        for i in lay.sprites_count {
+            let base = lay.sprites_start + i * SPRITE_FLOATS;
+            draw_sprite_2d(fb, packet, base, assets, decode);
+        }
     }
 
     // 3D insets pass

@@ -16,7 +16,17 @@ fi
 for arg in "$@"; do
     if [[ $arg == --help ]]; then exec "${player[@]}" --help; fi
 done
-coproc DEVICE { exec "$dir/pen-window"; }
+device="$dir/pen-window"
+for arg in "$@"; do
+  if [[ $arg == --gpu ]]; then
+    device="$dir/pen-window-gpu"
+    if [[ ! -x "$device" ]]; then
+      echo "This player needs a --desktop --gpu build for WebGPU" >&2
+      exit 1
+    fi
+  fi
+done
+coproc DEVICE { exec "$device"; }
 pid=$DEVICE_PID
 exec 3<&"${DEVICE[0]}" 4>&"${DEVICE[1]}"
 status=0

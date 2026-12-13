@@ -51,6 +51,7 @@ fn print_usage() {
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
+    print("  --gpu                         Use WebGPU for WGSL sprite rendering (Linux run)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
     print("  --frames N                    Number of frames to run");
@@ -72,7 +73,10 @@ fn print_usage() {
 
 // Run once per command, even for a suite with many visual scenarios.
 fn prepare_game(opts: const RunOpts&) -> bool {
-    if !opts.checkout { return true; }
+    if !opts.checkout {
+        if opts.gpu { finish_compilation(); }
+        return true;
+    }
     let built = run_plugin(opts.game_dir,"","",false,true);
     finish_compilation();
     return built;
@@ -134,6 +138,16 @@ fn cli_main() -> i64 {
             print(PEN_GOOSE_VERSION);
             return 0;
         }
+        if cmd[..] == "run" && cur[..] == "--gpu" {
+            var marker: u8[>..] = [];
+            if !env("PEN_GPU_PIPE",marker) || marker[..] != "1" {
+                write_stderr("--gpu requires the pen launcher and a GPU device build\n");
+                return 2;
+            }
+            opts.gpu = true;
+            i += 1;
+            continue;
+        }
         if str_eq(cur, "--headless") {
             opts.headless = true;
             i += 1;
@@ -144,6 +158,7 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
         if cmd[..] == "compile" && cur[..] == "--watch" { compiler.watch = true; i += 1; continue; }
@@ -349,9 +364,10 @@ fn cli_main() -> i64 {
         if opts.game_dir.len == 0 || out_path.len == 0 {
             write_stderr("error: build requires --game DIR or --project DIR and --out PATH\n"); return 2;
         }
+        if opts.gpu && !desktop { write_stderr("error: --gpu packaging requires --desktop\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !prepare_game(opts) { return 1; }
-        return if package_game(opts.game_dir,out_path,web,desktop,opts.checkout) { 0 } else { 1 };
+        return if package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.checkout) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

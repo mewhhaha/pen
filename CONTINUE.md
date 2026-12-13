@@ -549,3 +549,11 @@ and 0.0011 for the Gdev opening
 `04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3`.
 Both stayed within 2/255. Wchair `4bf3d562` remained at 90.88 mean error.
 The software path recognizes sprite patterns, with no arbitrary WGSL.
+
+WebGPU sprites. The [Linux candidates](pen-goose/QUALIFICATION.md)
+passed the existing suite, 150 frame pairs, the custom WGSL tests and a
+90-frame packaged GPU replay under Xvfb. With `run --gpu`, every RGB
+pixel matched Rust for the two 640×480 sprite cases above. Wchair's
+`--project` and `--game` images matched each other. The compiler reported
+`f812d0ba1ebcc3a1e8c865c9d22afd1fc038f6d13289004e436e902678b3e451`
+and produced the same `4bf3d562` guest. Its meshes still use software.

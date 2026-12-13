@@ -41,16 +41,18 @@ jobs:
       - name: Example guest and service fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wabt libsdl2-2.0-0 libopusfile0 xvfb xauth xdotool python3-pil
+          sudo apt-get install -y --no-install-recommends wabt libsdl2-2.0-0 libopusfile0 xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
           rustup toolchain install --profile minimal
           rustup target add wasm32-unknown-unknown
       - name: Build with the pinned Linux releases and test
         run: |
-          bash pen-goose/build.sh --desktop --guest-aot
+          bash pen-goose/build.sh --desktop --guest-aot --gpu
           bash pen-goose/build.sh --session
           bash pen-goose/build.sh --web
           python3 pen-goose/tests/test_pen_goose.py --sessions
           /usr/bin/python3 pen-goose/tests/test_desktop.py
+          /usr/bin/python3 pen-goose/tests/test_gpu.py
+          /usr/bin/python3 pen-goose/tests/test_desktop.py --gpu
 
   linux:
     name: Linux build, clippy and tests

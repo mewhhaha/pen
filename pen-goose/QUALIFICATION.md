@@ -1,0 +1,15 @@
+# Linux x86-64 candidate
+
+These SHA-256 digests identify the tested executables for the current checkpoint.
+
+```text
+0c5ae2d5d2cbb9819e5c212311952a1362cf7c50d6316f3adb294a340654294f  pen-bin
+5d2ff8afbb7310f8bba4539f22eac917810862d2852f81ceb9ae32956b22a9e5  player-bin
+8cf5012cffb5c7e4989ed28d643a1de3602c3fd4f9171cf414d29ef2ff99f22d  browser/player.wasm
+64e5557e8d02cb250a6fcf645438b3bb99a105e07004023a1bd3efdc09593b96  pen-window
+5ca5a0b2da59eb6b85a374325c011de443a6c0fd8122a1b6ede6fce1115a6159  pen-gpu
+2fa248a3b4bf7cfe7469ef553db586c9c1590eb6e736bcc1b65af76bd35591ad  pen-window-gpu
+a6d8316dd7e56eccdd63b6c8100dc79d5c5f3bc9192e6d798907b660f9838448  libpen-gpu-callbacks.so
+be0d8270dd9d78e1039eeb413ee21be8a89776a752e56d6b0f57eefbbc2d749c  libwgpu_native.so
+643177602e7e01199b71a827779ef0daedca9aed1ddddcbb01927207a6cf57cd  test-aot
+```

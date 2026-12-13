@@ -95,13 +95,6 @@ fn check_count(packet: const f32[:], idx: i64, max_val: i64) -> i64, bool {
     return v as! i64, true;
 }
 
-fn check_flag(packet: const f32[:], idx: i64) -> bool, bool {
-    let v = packet[idx];
-    if v == 0.0 { return false, true; }
-    if v == 1.0 { return true, true; }
-    return false, false;
-}
-
 fn all_f32_finite(vals: const f32[:]) -> bool {
     for v in vals {
         if !is_finite_f32(v) { return false; }
@@ -336,16 +329,80 @@ fn empty_layout() -> PacketLayout {
     };
 }
 
-fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, end: i64) -> bool {
-    for v in p[HDR_SKY_ZENITH..HDR_SHADOW_VIEW] { if !is_finite_f32(v) { return false; } }
-    for v in p[HDR_FOG_EDGE..HDR_QUALITY_VOLUMETRICS] { if !is_finite_f32(v) { return false; } }
-    for v in p[probes..end] { if !is_finite_f32(v) { return false; } }
-    var total: i64 = 1;
-    for i in 3 {
-        let n,ok = check_count(p,HDR_PROBE_VOLUME_NX+i,MAX_PROBES);
-        if !ok { return false; }
-        total *= n;
+// All lane values have already passed the packet-wide finiteness check.
+// Record bounds include integer flags and catalog indices. Lengths and
+// offsets depending on other fields are checked in the section walkers.
+fn valid_records(p: const f32[:], first: i64, n: i64, width: i64, bounds: const i64[:], cat: const Catalog&) -> bool {
+    for record in n {
+        let base = first+record*width;
+        for i in bounds.len/2 {
+            var limit = bounds[i*2+1];
+            if limit == -1 { limit = cat.meshes.len-1; }
+            else if limit == -2 { limit = cat.materials.len-1; }
+            else if limit == -3 { limit = cat.sounds.len-1; }
+            let _,ok = check_count(p,base+bounds[i*2],limit);
+            if !ok { return false; }
+        }
     }
+    return true;
+}
+
+fn valid_solid_section(p: const f32[:], first: i64, end: i64, n: i64, cat: const Catalog&) -> bool {
+    var at = first;
+    for _ in n {
+        if at+SOLID_FLOATS > end { return false; }
+        let faces,ok = check_count(p,at,MAX_SOLID_FACES);
+        at += SOLID_FLOATS;
+        if !ok || at+faces*SOLID_FACE_FLOATS > end ||
+           !valid_records(p,at,faces,SOLID_FACE_FLOATS,BOUNDS_SOLID_FACE,cat) { return false; }
+        at += faces*SOLID_FACE_FLOATS;
+    }
+    return at == end;
+}
+
+fn valid_ui_section(p: const f32[:], first: i64, end: i64, n: i64, cat: const Catalog&) -> bool {
+    var at = first;
+    for _ in n {
+        if at+UI_NODE_FLOATS > end || !valid_records(p,at,1,UI_NODE_FLOATS,BOUNDS_UI_NODE,cat) { return false; }
+        let text = p[at+LANE_UI_NODE_TEXT_LENGTH] as! i64;
+        let name = p[at+LANE_UI_NODE_NAME_LENGTH] as! i64;
+        let description = p[at+LANE_UI_NODE_DESCRIPTION_LENGTH] as! i64;
+        if name+description > text { return false; }
+        at += UI_NODE_FLOATS+text;
+    }
+    return at == end;
+}
+
+fn valid_draw_data(p: const f32[:], matrix: i64, params: i64) -> bool {
+    if p[params] != 0.0 && p[params] != 4.0 { return false; }
+    return invertible_transform(p,matrix);
+}
+
+fn invertible_transform(p: const f32[:], matrix: i64) -> bool {
+    let a = p[matrix] as f64;
+    let b = p[matrix+1] as f64;
+    let c = p[matrix+2] as f64;
+    let d = p[matrix+4] as f64;
+    let e = p[matrix+5] as f64;
+    let f = p[matrix+6] as f64;
+    let g = p[matrix+8] as f64;
+    let h = p[matrix+9] as f64;
+    let i = p[matrix+10] as f64;
+    return abs_f64(a*(e*i-f*h)-d*(b*i-c*h)+g*(b*f-c*e)) >= 1.0e-12;
+}
+
+fn valid_draw_target(p: const f32[:], insets: i64, inset_at: i64, draw_at: i64) -> bool {
+    let index,ok = check_count(p,inset_at,p[HDR_INSET_COUNT] as! i64);
+    if !ok { return false; }
+    var n = p[HDR_DRAW_COUNT] as! i64;
+    if index > 0 { n = p[insets+(index-1)*INSET_FLOATS+LANE_INSET_DRAWS] as! i64; }
+    let _,valid = check_count(p,draw_at,n-1);
+    return valid;
+}
+
+fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, end: i64) -> bool {
+    var total: i64 = 1;
+    for i in 3 { total *= p[HDR_PROBE_VOLUME_NX+i] as! i64; }
     if total > 0 && p[HDR_PROBE_VOLUME_SPACING] <= 0.0 { return false; }
     if reflections != probes && total*PROBE_FLOATS != reflections-probes { return false; }
     var at = reflections;
@@ -381,17 +438,10 @@ fn valid_lighting(p: const f32[:], first: i64, lights: i64, cascades: i64) -> bo
             if !(p[at+j] >= -1.0 && p[at+j] <= 1.0) { return false; }
         }
     }
-    let texels,a = check_count(p,HDR_SHADOW_TEXELS,8192);
-    let _,b = check_count(p,HDR_SHADOW_FILTER,2);
-    let _,c = check_count(p,HDR_SHADOW_CONTACT,64);
-    let _,d = check_count(p,HDR_SHADOW_LOCAL,16);
-    let _,e = check_count(p,HDR_SHADOW_LOCAL_TEXELS,4096);
-    if !a || !b || !c || !d || !e || (texels > 0 && cascades == 0) { return false; }
-    for i in 16 { if !is_finite_f32(p[HDR_SHADOW_VIEW+i]) { return false; } }
+    if p[HDR_SHADOW_TEXELS] > 0.0 && cascades == 0 { return false; }
     var previous: f32 = 0.0;
     for i in cascades {
         let at = first+lights*LIGHT_FLOATS+i*CASCADE_FLOATS;
-        for j in CASCADE_FLOATS { if !is_finite_f32(p[at+j]) { return false; } }
         for j in [1,2,3,4,6,7,8,9,11] { if p[at+j] != 0.0 { return false; } }
         let far = p[at+LANE_CASCADE_FAR];
         if p[at] <= 0.0 || p[at+5] <= 0.0 || p[at+15] != 1.0 ||
@@ -401,22 +451,15 @@ fn valid_lighting(p: const f32[:], first: i64, lights: i64, cascades: i64) -> bo
     return true;
 }
 
-fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, materials: i64) -> bool {
+fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, cat: const Catalog&) -> bool {
     var at = start;
     for _ in count {
-        if at+FIELD_FLOATS > end { return false; }
-        let _,ok0 = check_count(p,at+LANE_FIELD_MATERIAL,materials-1);
-        let w,ok1 = check_count(p,at+LANE_FIELD_WIDTH,MAX_FIELD);
-        let h,ok2 = check_count(p,at+LANE_FIELD_HEIGHT,MAX_FIELD);
-        let x,ok3 = check_count(p,at+LANE_FIELD_X,w);
-        let y,ok4 = check_count(p,at+LANE_FIELD_Z,h);
-        let cols,ok5 = check_count(p,at+LANE_FIELD_COLUMNS,w-x);
-        let rows,ok6 = check_count(p,at+LANE_FIELD_ROWS,h-y);
-        if !ok0 || !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 { return false; }
-        at += FIELD_FLOATS;
-        if at+cols*rows > end { return false; }
-        for i in cols*rows { if !is_finite_f32(p[at+i]) { return false; } }
-        at += cols*rows;
+        if at+FIELD_FLOATS > end || !valid_records(p,at,1,FIELD_FLOATS,BOUNDS_FIELD,cat) { return false; }
+        let cols = p[at+LANE_FIELD_COLUMNS] as! i64;
+        let rows = p[at+LANE_FIELD_ROWS] as! i64;
+        if cols+(p[at+LANE_FIELD_X] as! i64) > (p[at+LANE_FIELD_WIDTH] as! i64) ||
+           rows+(p[at+LANE_FIELD_Z] as! i64) > (p[at+LANE_FIELD_HEIGHT] as! i64) { return false; }
+        at += FIELD_FLOATS+cols*rows;
     }
     return at == end;
 }
@@ -435,6 +478,10 @@ fn validate_render_packet(
     }
     if !all_f32_finite(packet) {
         err_out.append("game returned a nonfinite float32 lane");
+        return lay;
+    }
+    if !valid_records(packet,0,1,PACKET_HEADER_FLOATS,BOUNDS_HEADER,cat) {
+        err_out.append("game returned an invalid header count or flag");
         return lay;
     }
     let state_lanes, ok0 = check_count(packet, HDR_STATE_COUNT, MAX_STATE_FLOATS);
@@ -528,6 +575,49 @@ fn validate_render_packet(
         return lay;
     }
 
+    if !valid_records(packet,draws_start,draws_count,DRAW_FLOATS,BOUNDS_DRAW,cat) ||
+       !valid_records(packet,insets_start,insets_count,INSET_FLOATS,BOUNDS_INSET,cat) ||
+       !valid_records(packet,inset_draws_start,inset_draws_count,DRAW_FLOATS,BOUNDS_DRAW,cat) {
+        err_out.append("invalid draw, inset or catalog reference"); return lay;
+    }
+    if !valid_records(packet,decals_start,decals_count,DECAL_FLOATS,BOUNDS_DECAL,cat) ||
+       !valid_records(packet,sprites_start,sprites_count,SPRITE_FLOATS,BOUNDS_SPRITE,cat) ||
+       !valid_records(packet,emitters_start,emitters_count,EMITTER_FLOATS,BOUNDS_EMITTER,cat) ||
+       !valid_records(packet,ribbon_start,ribbon_count,RIBBON_FLOATS,BOUNDS_RIBBON,cat) ||
+       !valid_records(packet,pbr_decal_start,pbr_decal_count,PBR_DECAL_FLOATS,BOUNDS_PBR_DECAL,cat) {
+        err_out.append("invalid decal, sprite or effect"); return lay;
+    }
+    if !valid_records(packet,sounds_start,sounds_count,SOUND_FLOATS,BOUNDS_SOUND,cat) ||
+       !valid_records(packet,buses_start,buses_count,BUS_FLOATS,BOUNDS_BUS,cat) ||
+       !valid_records(packet,voices_start,voices_count,VOICE_FLOATS,BOUNDS_VOICE,cat) ||
+       !valid_records(packet,panners_start,panners_count,PANNER_FLOATS,BOUNDS_PANNER,cat) ||
+       !valid_records(packet,synth_start,synth_count,SYNTH_VOICE_FLOATS,BOUNDS_SYNTH_VOICE,cat) ||
+       !valid_records(packet,reverb_start,reverb_count,REVERB_ZONE_FLOATS,BOUNDS_REVERB_ZONE,cat) {
+        err_out.append("invalid sound, bus or voice"); return lay;
+    }
+    if !valid_records(packet,lights_start,lights_count,LIGHT_FLOATS,BOUNDS_LIGHT,cat) ||
+       !valid_records(packet,area_start,area_count,AREA_LIGHT_FLOATS,BOUNDS_AREA_LIGHT,cat) ||
+       !valid_records(packet,refl_probes_start,refl_probes_count,REFLECTION_PROBE_FLOATS,BOUNDS_REFLECTION_PROBE,cat) ||
+       !valid_records(packet,fog_vol_start,fog_vol_count,FOG_VOLUME_FLOATS,BOUNDS_FOG_VOLUME,cat) {
+        err_out.append("invalid light or volume"); return lay;
+    }
+    if !valid_records(packet,cam_target_start,cam_target_count,CAMERA_TARGET_FLOATS,BOUNDS_CAMERA_TARGET,cat) ||
+       !valid_records(packet,video_start,video_count,VIDEO_STREAM_FLOATS,BOUNDS_VIDEO_STREAM,cat) ||
+       !valid_records(packet,haptic_start,haptic_count,HAPTIC_FLOATS,BOUNDS_HAPTIC,cat) {
+        err_out.append("invalid camera, video or haptic request"); return lay;
+    }
+    if !valid_records(packet,instances_start,instances_count,INSTANCE_FLOATS,BOUNDS_INSTANCE,cat) {
+        err_out.append("invalid retained identity, order or asset reference"); return lay;
+    }
+    if !valid_records(packet,inst_rem_start,inst_rem_count,INSTANCE_REMOVAL_FLOATS,BOUNDS_INSTANCE_REMOVAL,cat) {
+        err_out.append("invalid retained removal identity"); return lay;
+    }
+    if !valid_solid_section(packet,solids_start,decals_start,solids_count,cat) {
+        err_out.append("game returned invalid solid faces"); return lay;
+    }
+    if !valid_ui_section(packet,ui_start,services_start,ui_count,cat) {
+        err_out.append("game returned invalid interface nodes"); return lay;
+    }
     if !valid_environment(packet,probes_start,refl_probes_start,fog_vol_start,listener_start) {
         err_out.append("game returned invalid sky, probes or fog");
         return lay;
@@ -536,130 +626,66 @@ fn validate_render_packet(
         err_out.append("game returned invalid lights or shadow maps");
         return lay;
     }
-    if !valid_field_section(packet,fields_start,ui_start,fields_count,cat.materials.len) {
+    if !valid_field_section(packet,fields_start,ui_start,fields_count,cat) {
         err_out.append("game returned an invalid field patch");
         return lay;
     }
-    if !valid_service_section(packet, services_start, buses_start, services_count) {
+    if !valid_service_section(packet, services_start, buses_start, services_count, cat) {
         err_out.append("game returned an invalid service section");
         return lay;
     }
-    var extras_lanes: i64 = 0;
-    for i in draws_count {
-        let base = draws_start + i * DRAW_FLOATS;
-        if cat.meshes.len == 0 {
-            err_out.append("game drew a mesh with no meshes in the catalog");
-            return lay;
-        }
-        let _, m_ok = check_count(packet, base, cat.meshes.len - 1);
-        if !m_ok {
-            err_out.append("draw mesh index out of catalog range");
-            return lay;
-        }
-        if cat.materials.len == 0 {
-            err_out.append("game used a material with no materials in the catalog");
-            return lay;
-        }
-        let _, mat_ok = check_count(packet, base + LANE_DRAW_MATERIAL, cat.materials.len - 1);
-        if !mat_ok {
-            err_out.append("draw material index out of catalog range");
-            return lay;
-        }
-        let ex, ex_ok = check_count(packet, base + LANE_DRAW_EXTRA, MAX_DRAW_EXTRA);
-        if !ex_ok {
-            err_out.append("invalid draw extra count");
-            return lay;
-        }
-        extras_lanes += ex * 4;
-    }
     var inset_total: i64 = 0;
     for i in insets_count {
-        let base = insets_start+i*INSET_FLOATS;
-        let n,ok = check_count(packet,base+LANE_INSET_DRAWS,MAX_DRAWS);
-        let _,valid = check_count(packet,base+LANE_INSET_AFTER_SPRITES,MAX_SPRITES);
-        if !ok || !valid || !is_finite_f32(packet[base+LANE_INSET_PIXEL_SIZE]) {
-            err_out.append("game returned an invalid inset");
-            return lay;
-        }
-        for lane in LANE_INSET_DRAWS {
-            if !is_finite_f32(packet[base+lane]) {
-                err_out.append("game returned nonfinite inset values");
-                return lay;
-            }
-        }
-        inset_total += n;
+        inset_total += packet[insets_start+i*INSET_FLOATS+LANE_INSET_DRAWS] as! i64;
     }
     if inset_total != inset_draws_count {
         err_out.append("game returned inset draws that do not match");
         return lay;
     }
-    for i in inset_draws_count {
-        let base = inset_draws_start + i * DRAW_FLOATS;
-        let _,mesh_ok = check_count(packet,base+LANE_DRAW_MESH,cat.meshes.len-1);
-        let _,mat_ok = check_count(packet,base+LANE_DRAW_MATERIAL,cat.materials.len-1);
-        if !mesh_ok || !mat_ok {
-            err_out.append("inset mesh or material index out of catalog range");
+    var extras_lanes: i64 = 0;
+    for i in draws_count+inset_draws_count {
+        let base = if i < draws_count { draws_start+i*DRAW_FLOATS }
+                   else { inset_draws_start+(i-draws_count)*DRAW_FLOATS };
+        if !valid_draw_data(packet,base+LANE_DRAW_TRANSFORM,base+LANE_DRAW_PARAMETERS) {
+            err_out.append("invalid draw transform or parameters");
             return lay;
         }
-        let ex, ex_ok = check_count(packet, base + LANE_DRAW_EXTRA, MAX_DRAW_EXTRA);
-        if !ex_ok {
-            err_out.append("invalid inset draw extra count");
-            return lay;
-        }
-        extras_lanes += ex * 4;
-    }
-    for i in sprites_count {
-        let base = sprites_start + i * SPRITE_FLOATS;
-        if cat.materials.len == 0 {
-            err_out.append("game drew a sprite with no materials in the catalog");
-            return lay;
-        }
-        let _, mat_ok = check_count(packet, base + LANE_SPRITE_MATERIAL, cat.materials.len - 1);
-        if !mat_ok {
-            err_out.append("sprite material index out of catalog range");
-            return lay;
-        }
-    }
-    for i in sounds_count {
-        let base = sounds_start + i * SOUND_FLOATS;
-        if cat.sounds.len == 0 {
-            err_out.append("game played a sound with no sounds in the catalog");
-            return lay;
-        }
-        let _, s_ok = check_count(packet, base, cat.sounds.len - 1);
-        if !s_ok {
-            err_out.append("sound clip index out of catalog range");
-            return lay;
-        }
-        let _, bus_ok = check_count(packet,base+LANE_SOUND_BUS,MAX_BUSES-1);
-        if !bus_ok { err_out.append("invalid sound bus"); return lay; }
-    }
-    for i in buses_count {
-        let _, ok = check_count(packet,buses_start+i*BUS_FLOATS+LANE_BUS_DUCK_BUS,MAX_BUSES-1);
-        if !ok { err_out.append("invalid duck bus"); return lay; }
-    }
-    for i in voices_count {
-        let base = voices_start+i*VOICE_FLOATS;
-        let _, id_ok = check_count(packet,base+LANE_VOICE_ID,MAX_VOICE_ID);
-        let _, bus_ok = check_count(packet,base+LANE_VOICE_BUS,MAX_BUSES-1);
-        let _, clip_ok = check_count(packet,base+LANE_VOICE_CLIP,cat.sounds.len-1);
-        let _, loop_ok = check_count(packet,base+LANE_VOICE_LOOPING,1);
-        if !id_ok || !bus_ok || cat.sounds.len == 0 || !clip_ok || !loop_ok {
-            err_out.append("invalid voice");
-            return lay;
-        }
+        extras_lanes += 4*(packet[base+LANE_DRAW_EXTRA] as! i64);
     }
     for i in instances_count {
-        let base = instances_start + i * INSTANCE_FLOATS;
-        if cat.meshes.len == 0 || cat.materials.len == 0 {
-            err_out.append("instance references missing catalog entries");
+        let base = instances_start+i*INSTANCE_FLOATS;
+        if !valid_draw_data(packet,base+LANE_INSTANCE_TRANSFORM,base+LANE_INSTANCE_PARAMETERS) {
+            err_out.append("invalid retained transform or parameters");
             return lay;
         }
-        let _, m_ok = check_count(packet, base + LANE_INSTANCE_MESH, cat.meshes.len - 1);
-        let _, mat_ok = check_count(packet, base + LANE_INSTANCE_MATERIAL, cat.materials.len - 1);
-        if !m_ok || !mat_ok {
-            err_out.append("instance mesh/material index out of catalog range");
-            return lay;
+    }
+    for i in poses_count {
+        let at = poses_start+i*POSE_FLOATS;
+        let _,clip_ok = check_count(packet,at+LANE_POSE_CLIP,65535);
+        if !clip_ok || !valid_draw_target(packet,insets_start,at+LANE_POSE_INSET,at+LANE_POSE_DRAW) ||
+           packet[at+LANE_POSE_WEIGHT] < 0.0 {
+            err_out.append("invalid pose or pose target"); return lay;
+        }
+    }
+    for i in bone_count {
+        let at = bone_start+i*BONE_MATRIX_FLOATS;
+        let _,ok = check_count(packet,at+LANE_BONE_MATRIX_JOINT,1023);
+        if !ok || !valid_draw_target(packet,insets_start,at+LANE_BONE_MATRIX_INSET,at+LANE_BONE_MATRIX_DRAW) {
+            err_out.append("invalid bone matrix or joint target"); return lay;
+        }
+    }
+    for i in morph_count {
+        let at = morph_start+i*MORPH_WEIGHT_FLOATS;
+        let _,ok = check_count(packet,at+LANE_MORPH_WEIGHT_TARGET,255);
+        if !ok || !valid_draw_target(packet,insets_start,at+LANE_MORPH_WEIGHT_INSET,at+LANE_MORPH_WEIGHT_DRAW) {
+            err_out.append("invalid morph weight or target"); return lay;
+        }
+    }
+    for i in motion_count {
+        let at = motion_start+i*MOTION_FLOATS;
+        let _,ok = check_count(packet,at+LANE_MOTION_DRAW,draws_count-1);
+        if !ok {
+            err_out.append("invalid motion matrix or draw target"); return lay;
         }
     }
 
@@ -700,22 +726,6 @@ fn validate_render_packet(
     }
     if packet.len != extensions_end {
         err_out.append("game returned oversized frame packet");
-        return lay;
-    }
-
-    let save_req, f0 = check_flag(packet, HDR_SAVE_REQUESTED);
-    let load_req, f1 = check_flag(packet, HDR_LOAD_REQUESTED);
-    let sc_save, f2 = check_flag(packet, HDR_SCENE_SAVE_REQUESTED);
-    let sc_load, f3 = check_flag(packet, HDR_SCENE_LOAD_REQUESTED);
-    let ckpt, f4 = check_flag(packet, HDR_CHECKPOINT_REQUESTED);
-    let undo, f5 = check_flag(packet, HDR_UNDO_REQUESTED);
-    let redo, f6 = check_flag(packet, HDR_REDO_REQUESTED);
-    let exit_req, f7 = check_flag(packet, HDR_EXIT_REQUESTED);
-    let ret_en, f8 = check_flag(packet, HDR_RETAINED_ENABLED);
-    let ret_rst, f9 = check_flag(packet, HDR_RETAINED_RESET);
-    let ret_aft, f10 = check_count(packet, HDR_RETAINED_AFTER, 100000);
-    if !f0 || !f1 || !f2 || !f3 || !f4 || !f5 || !f6 || !f7 || !f8 || !f9 || !f10 {
-        err_out.append("game returned an invalid header flag");
         return lay;
     }
 
@@ -773,17 +783,17 @@ fn validate_render_packet(
     lay.extras_start = extras_start;
     lay.extras_end = extras_end;
     lay.extensions_count = ext_count;
-    lay.save_requested = save_req;
-    lay.load_requested = load_req;
-    lay.scene_save_requested = sc_save;
-    lay.scene_load_requested = sc_load;
-    lay.checkpoint_requested = ckpt;
-    lay.undo_requested = undo;
-    lay.redo_requested = redo;
-    lay.exit_requested = exit_req;
-    lay.retained_enabled = ret_en;
-    lay.retained_reset = ret_rst;
-    lay.retained_after = ret_aft;
+    lay.save_requested = packet[HDR_SAVE_REQUESTED] == 1.0;
+    lay.load_requested = packet[HDR_LOAD_REQUESTED] == 1.0;
+    lay.scene_save_requested = packet[HDR_SCENE_SAVE_REQUESTED] == 1.0;
+    lay.scene_load_requested = packet[HDR_SCENE_LOAD_REQUESTED] == 1.0;
+    lay.checkpoint_requested = packet[HDR_CHECKPOINT_REQUESTED] == 1.0;
+    lay.undo_requested = packet[HDR_UNDO_REQUESTED] == 1.0;
+    lay.redo_requested = packet[HDR_REDO_REQUESTED] == 1.0;
+    lay.exit_requested = packet[HDR_EXIT_REQUESTED] == 1.0;
+    lay.retained_enabled = packet[HDR_RETAINED_ENABLED] == 1.0;
+    lay.retained_reset = packet[HDR_RETAINED_RESET] == 1.0;
+    lay.retained_after = packet[HDR_RETAINED_AFTER] as! i64;
     return lay;
 }
 
@@ -892,18 +902,14 @@ struct ServiceReqEntry {
 
 // A request only stores offsets into the host's copied render packet.
 // Validate the entire section before any request can have side effects.
-fn valid_service_section(packet: const f32[:], start: i64, end: i64, count: i64) -> bool {
-    var cur = start;
+fn valid_service_section(p: const f32[:], start: i64, end: i64, count: i64, cat: const Catalog&) -> bool {
+    var at = start;
     for _ in count {
-        if cur + SERVICE_REQUEST_FLOATS > end { return false; }
-        let _, id_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_REQUEST, MAX_SERVICE_ID);
-        let _, svc_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_SERVICE, SERVICE_COUNT - 1);
-        let _, op_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_OPERATION, MAX_SERVICE_OPERATION);
-        let n, len_ok = check_count(packet, cur + LANE_SERVICE_REQUEST_VALUE_COUNT, MAX_SERVICE_DATA);
-        if !id_ok || !svc_ok || !op_ok || !len_ok { return false; }
-        cur += SERVICE_REQUEST_FLOATS + n;
+        if at+SERVICE_REQUEST_FLOATS > end ||
+           !valid_records(p,at,1,SERVICE_REQUEST_FLOATS,BOUNDS_SERVICE_REQUEST,cat) { return false; }
+        at += SERVICE_REQUEST_FLOATS+(p[at+LANE_SERVICE_REQUEST_VALUE_COUNT] as! i64);
     }
-    return cur == end;
+    return at == end;
 }
 
 fn service_request(packet: const f32[:], cur: i64) -> ServiceReqEntry {

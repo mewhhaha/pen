@@ -19,6 +19,7 @@
   (func (export "main") (param externref)
     (local $reply i32) (local $op f32) (local $seen i32)
     (local $frames i32)
+    (local.set $reply (i32.const 4))
     (loop $next
       (local.set $op (f32.load offset=8
         (call $exchange (local.get 0) (local.get $reply))))
@@ -41,6 +42,6 @@
           (local.set $frames (i32.add (local.get $frames) (i32.const 1)))
           (if (i32.eq (local.get $frames) (i32.const 3)) (then SECOND_LIVE_FRAME))))
       br $next))
-  (data (i32.const 0) "HANDSHAKE")
+  (data (i32.const 4) "HANDSHAKE")
   (data (i32.const 16384) "STARTUP")
   (data (i32.const 64) "FRAME"))

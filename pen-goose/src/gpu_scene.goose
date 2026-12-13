@@ -8,6 +8,7 @@ import assets;
 import protocol;
 import math_ext;
 import render;
+import retained_scene;
 import gpu;
 import gpu_wire;
 import scene_data;
@@ -582,13 +583,7 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
 
 fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
                 lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
-    var order: i64[>..] = [];
-    for obj,index in retained.slots { if obj.alive { order.push(index); } }
-    sort(order) { i,j =>
-        retained.slots[i].order < retained.slots[j].order ||
-        (retained.slots[i].order == retained.slots[j].order && i < j)
-    };
-    let n = lay.draws_count+order.len+lay.inset_draws_count;
+    let n = lay.draws_count+retained.order.len+lay.inset_draws_count;
     if n > 2*MAX_DRAWS+MAX_INSTANCES { return false; }
     if n > s.draws_capacity {
         var capacity: i64 = 64;
@@ -611,7 +606,7 @@ fn mesh_prepare(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore
     s.main_count = 0;
     for i in lay.draws_count+1 {
         if i == lay.retained_after {
-            for id in order {
+            for id in retained.order {
                 let obj = retained.slots[id];
                 let end: i64 = if obj.override_params { 4 } else { 0 };
                 if !mesh_add(g,s,dir,assets,obj.mesh,obj.mat,obj.model,obj.parameters[0..end],p[0..0],0,false) { return false; }

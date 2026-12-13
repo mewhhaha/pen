@@ -8,6 +8,7 @@ import protocol;
 import packets;
 import assets;
 import texture;
+import retained_scene;
 
 root struct Framebuffer {
     width: i64 = 0,
@@ -21,71 +22,6 @@ fn fb_init(fb: Framebuffer&, w: i64, h: i64) {
     fb.height = h;
     fb.rgba.resize(w * h * 4, 0);
     fb.depth.resize(w * h, 1.0);
-}
-
-// Retained instance slot table (tracks incremental instance updates/removals).
-struct RetainedInst {
-    id_lo: u32,
-    id_hi: u32,
-    mesh: i64,
-    mat: i64,
-    model: Mat4,
-    order: i64,
-    override_params: bool,
-    parameters: f32[4],
-    alive: bool,
-}
-
-root struct RetainedScene {
-    slots: RetainedInst[>..] = [],
-}
-
-fn retained_apply(scene: RetainedScene&, packet: const f32[:], lay: const PacketLayout&) {
-    if !lay.retained_enabled || lay.retained_reset {
-        scene.slots.clear();
-    }
-    if !lay.retained_enabled { return; }
-    // Apply removals
-    for i in lay.instance_removals_count {
-        let base = lay.instance_removals_start + i * INSTANCE_REMOVAL_FLOATS;
-        let lo = (packet[base + LANE_INSTANCE_REMOVAL_ID_LOW] as! i64) as! u32;
-        let hi = (packet[base + LANE_INSTANCE_REMOVAL_ID_HIGH] as! i64) as! u32;
-        for &s in scene.slots {
-            if s.alive && s.id_lo == lo && s.id_hi == hi {
-                s.alive = false;
-            }
-        }
-    }
-    // Apply upserts
-    for i in lay.instances_count {
-        let base = lay.instances_start + i * INSTANCE_FLOATS;
-        let lo = (packet[base + LANE_INSTANCE_ID_LOW] as! i64) as! u32;
-        let hi = (packet[base + LANE_INSTANCE_ID_HIGH] as! i64) as! u32;
-        let mesh = packet[base + LANE_INSTANCE_MESH] as! i64;
-        let mat = packet[base + LANE_INSTANCE_MATERIAL] as! i64;
-        let model = mat4_from_f32(packet, base + LANE_INSTANCE_TRANSFORM);
-        let pcnt = packet[base + LANE_INSTANCE_PARAMETERS] as! i64;
-        let order = packet[base + LANE_INSTANCE_ORDER] as! i64;
-        var params: f32[4] = [0.0;4];
-        if pcnt == 4 {
-            for j in 4 { params[j] = packet[base+LANE_INSTANCE_PARAMETERS+1+j]; }
-        }
-        var updated = false;
-        for &s in scene.slots {
-            if s.alive && s.id_lo == lo && s.id_hi == hi {
-                s.mesh = mesh; s.mat = mat; s.model = model;
-                s.order = order; s.override_params = pcnt == 4; s.parameters = params;
-                updated = true;
-                break;
-            }
-        }
-        if !updated {
-            scene.slots.push(RetainedInst {
-                id_lo: lo, id_hi: hi, mesh: mesh, mat: mat, model: model,
-                order: order, override_params: pcnt == 4, parameters: params, alive: true,
-            });
-        }
-    }
 }
 
 fn edge_fn(ax: f64, ay: f64, bx: f64, by: f64, px: f64, py: f64) -> f64 {
@@ -375,9 +311,7 @@ fn prepare_frame_assets(
         ensure_mesh_loaded(assets_dir, cat, assets, mesh_idx);
     }
     for s in retained.slots {
-        if s.alive {
-            ensure_mesh_loaded(assets_dir, cat, assets, s.mesh);
-        }
+        ensure_mesh_loaded(assets_dir, cat, assets, s.mesh);
     }
     for i in lay.inset_draws_count {
         let mesh_idx = packet[lay.inset_draws_start + i * DRAW_FLOATS + LANE_DRAW_MESH] as! i64;
@@ -446,17 +380,19 @@ fn render_packet(
         var lcol = v3(packet[HDR_LIGHT_COLOR], packet[HDR_LIGHT_COLOR + 1], packet[HDR_LIGHT_COLOR + 2]);
         if lcol.x + lcol.y + lcol.z <= 0.001 { lcol = v3(0.9, 0.9, 0.85); }
 
-        for i in lay.draws_count {
+        for i in lay.draws_count+1 {
+            if i == lay.retained_after {
+                for slot in retained.order {
+                    let s = retained.slots[slot];
+                    draw_mesh_3d(fb, assets, s.mesh, s.mat, s.model, vp, ambient, ldir, lcol, 0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
+                }
+            }
+            if i == lay.draws_count { break; }
             let base = lay.draws_start + i * DRAW_FLOATS;
             let mesh_idx = packet[base + LANE_DRAW_MESH] as! i64;
             let mat_idx = packet[base + LANE_DRAW_MATERIAL] as! i64;
             let model = mat4_from_f32(packet, base + LANE_DRAW_TRANSFORM);
             draw_mesh_3d(fb, assets, mesh_idx, mat_idx, model, vp, ambient, ldir, lcol, 0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
-        }
-        for s in retained.slots {
-            if s.alive {
-                draw_mesh_3d(fb, assets, s.mesh, s.mat, s.model, vp, ambient, ldir, lcol, 0.0, 0.0, w as f64, h as f64, 0, 0, w, h);
-            }
         }
     }
 

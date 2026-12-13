@@ -194,7 +194,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `settings.goose` | Game and engine preferences, persisted action mappings and environment overrides |
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
 | `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
-| `packets.goose` and `protocol.goose` | Generated `protocol/schema.json` constants, key codes, input frame encoder, 266-lane render packet decoder/validator, `service::KERNEL` canonicalization, and canonical FNV-1a hash |
+| `packets.goose` and `protocol.goose` | Generated schema constants, integer bounds, key codes, input frame encoder and 266-lane render packet decoder |
+| `retained_scene.goose` and `canonical.goose` | Transactional retained updates, ordered draws, previous transforms and resolved frame hashes |
 | `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
 | `texture.goose` & `png.goose` | GTEX v2 mip chains, non-interlaced PNG textures, PNG encoding and pixel comparisons |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, lazy zero-DOM streaming mesh JSON loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`) |
@@ -218,6 +219,12 @@ To compare built games, pass one or both checkout paths. The test copies each gu
 ```sh
 python3 pen-goose/tests/compare_games.py --rust-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
 ```
+
+## Frame hashes and retained scenes
+
+`packets DIR` writes the exact input and output packets. Each line in `hashes.txt` contains the frame index, input SHA-256, output SHA-256 and the simulation's FNV-1a hash. For an ordinary frame the last value hashes the packet with kernel requests removed and exposure cuts cleared. For a retained frame it hashes the resolved scene in schema order. A reset and a delta with the same result can have different packet bytes and identical simulation hashes. Inspecting a single `.f32` file can only give the packet hash, since the earlier updates are unavailable.
+
+The first retained frame of a new instance requires a reset. The host checks the entire edit before changing the published scene. It inserts the retained draws in order at `retained_after`, breaking ties by the full 32-bit identity. An invalid edit leaves the previous picture and identities available. The next guest request reports that the frame was rejected.
 
 ## Saves and scenes
 

@@ -15,7 +15,7 @@ const HOST_CAP_TOKEN: u64 = 1;
 fn guest_read_f32_array(vm: const WasmVm&, ptr_u: u64, out: f32[>..]&, err: u8[>..]&) -> bool {
     out.clear();
     let addr = (ptr_u & 0xffff_ffff) as i64;
-    if addr < 0 || (addr & 3) != 0 || addr + 4 > vm.mem.len {
+    if addr < 4 || (addr & 3) != 0 || addr + 4 > vm.mem.len {
         err.append("invalid_abi: guest array header out of bounds or unaligned");
         return false;
     }
@@ -54,7 +54,7 @@ fn guest_write_f32_array(
     }
     let ptr_u = res[0] & 0xffff_ffff;
     let addr = ptr_u as i64;
-    if addr < 0 || (addr & 3) != 0 || addr + (total_bytes as i64) > vm.mem.len {
+    if addr < 4 || (addr & 3) != 0 || addr + (total_bytes as i64) > vm.mem.len {
         err.append("invalid_abi: guest allocate returned out-of-bounds pointer");
         return 0, false;
     }

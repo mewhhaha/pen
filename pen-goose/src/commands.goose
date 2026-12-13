@@ -18,6 +18,8 @@ import recording;
 import bugreport;
 import png;
 import render;
+import retained_scene;
+import canonical;
 import gpu;
 import gpu_scene;
 import window_wire;
@@ -160,7 +162,7 @@ fn replay_prepare(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: R
 }
 
 fn replay_loads(
-    sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
+    retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, rec: const RecordingData&, idx: i64,
 ) -> bool {
     let frame = rec.frames[idx];
     for i in frame.load_count {
@@ -169,6 +171,7 @@ fn replay_loads(
         let state = rec.load_states[item.start..item.start + item.len];
         if item.kind == 0 {
             if !restore_game(sess, m, vm, state) { return false; }
+            retained.started = false;
         } else {
             var response: f32[>..] = [];
             if !session_request(sess, m, vm, OP_LOAD_SCENE, state, response) { return false; }
@@ -333,13 +336,12 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             write_stderr("error: startup frame failed: "); write_stderr(sess.err); write_stderr("\n");
             return 1;
         }
-        let first = validate_render_packet(output, sess.schema, cat, err);
-        if !first.valid || first.state_lanes > 0 {
+        let first = validate_scene(retained,output, sess.schema, cat, err);
+        if !first.valid {
             write_stderr("error: invalid startup frame: "); write_stderr(err); write_stderr("\n");
             return 1;
         }
         session_accept(sess);
-        retained_apply(retained, output, first);
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         startup_loading = output[HDR_LOADING] != 0.0;
         history.schema = sess.schema;
@@ -381,10 +383,11 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
 
     var events: EventRecord[>..] = [];
     var input_pkt: f32[>..] = [];
-    var render_pkt: f32[>..] = [];
-    var last_pkt: f32[>..] = [];
+    var front: f32[>..] = [];
+    var back: f32[>..] = [];
+    var render_pkt: f32[>..]& = back;
+    var last_pkt: f32[>..]& = front;
     var last_lay = empty_layout();
-    var last_hash: u64 = 0;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
@@ -406,6 +409,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
+            if rf.restored { retained.started = false; }
             input_pkt.clear();
             for i in rf.input_len {
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
@@ -430,11 +434,10 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 }
                 services_forget(svcs);
                 kernel_fence(kh);
-                retained.slots.clear();
+                retained_clear(retained);
                 if opts.gpu { mesh_forget(gpu_scene); }
                 last_lay = empty_layout();
                 last_pkt.clear();
-                last_hash = 0;
                 if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
                 for idx in mom.frame_idx..target {
                     let rf = history.frames[idx];
@@ -442,23 +445,23 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
+                    if rf.restored { retained.started = false; }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
                     if !session_request(sess, game_mod, game_vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
                         return 1;
                     }
                     var rverr: u8[>..] = [];
-                    let rlay = validate_render_packet(render_pkt, sess.schema, cat, rverr);
+                    let rlay = validate_scene(retained,render_pkt, sess.schema, cat, rverr);
                     if rlay.valid {
                         session_accept(sess);
-                        retained_apply(retained, render_pkt, rlay);
                         if opts.gpu { mesh_updates(gpu_scene,render_pkt,rlay,inp[0]); }
-                        last_pkt.clear();
-                        last_pkt.append(render_pkt);
+                        let previous: f32[>..]& = last_pkt;
+                        last_pkt .= render_pkt;
+                        render_pkt .= previous;
                         last_lay = rlay;
-                        last_hash = hash_canonical_render_packet(render_pkt);
                     }
-                    if !replay_loads(sess, game_mod, game_vm, history, idx) {
+                    if !replay_loads(retained,sess, game_mod, game_vm, history, idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
@@ -485,7 +488,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                         path.append(data_dir);
                         format(path, "/reports/report-", time_ns(), ".penbug");
                     }
-                    if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, last_hash) {
+                    if !write_report(path, wasm_bytes, history, tl, bytes, rejected_frames, hash_published_frame(last_pkt,last_lay,retained)) {
                         write_stderr("error: could not write bug report\n"); return 1;
                     }
                     write_stderr(str("bug report written to ", path,"\n"));
@@ -503,6 +506,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 }
                 services_forget(svcs);
                 kernel_fence(kh);
+                retained.started = false;
                 rec_push_save(history, state);
                 let at = history.frames.len;
                 if tl.moments[tl.moments.len - 1].frame_idx == at {
@@ -547,10 +551,9 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                 return 1;
             }
             var verr: u8[>..] = [];
-            let lay = validate_render_packet(render_pkt, sess.schema, cat, verr);
+            let lay = validate_scene(retained,render_pkt, sess.schema, cat, verr);
             if lay.valid {
                 session_accept(sess);
-                retained_apply(retained, render_pkt, lay);
                 if opts.gpu { mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]); }
                 if !replay_mode {
                     services_answer_frame(svcs, render_pkt, lay, cat);
@@ -559,10 +562,12 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
                     kernel_submit(kh, game_mod, k_vm, render_pkt, lay);
                 }
                 services_rendered(svcs, render_pkt, lay, cat, dt);
-                last_pkt.clear();
-                for v in render_pkt { last_pkt.push(v); }
+                // Keep the published packet intact until another frame is
+                // accepted. Only a report or the final summary needs its hash.
+                let previous: f32[>..]& = last_pkt;
+                last_pkt .= render_pkt;
+                render_pkt .= previous;
                 last_lay = lay;
-                last_hash = hash_canonical_render_packet(render_pkt);
             } else {
                 // Session Protocol v2: renderer rejection sends published=0 on next request; no rollback.
                 rejected_frames += 1;
@@ -575,14 +580,15 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
             }
             frames_run += 1;
             if replay_mode {
-                if !replay_loads(sess, game_mod, game_vm, history, fidx) {
+                if !replay_loads(retained,sess, game_mod, game_vm, history, fidx) {
                     write_stderr("error: could not apply recorded load\n");
                     return 1;
                 }
             } else {
                 rec_push_frame(history, input_pkt);
                 if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) {
-                    let ok, loaded = player_requests(sess, game_mod, game_vm, history, lay, quicksave, edited, scene_path);
+                    let ok, loaded = player_requests(retained, sess, game_mod, game_vm, history, lay,
+                                                      quicksave, edited, scene_path);
                     if !ok { return 1; }
                     if loaded {
                         services_forget(svcs);
@@ -667,7 +673,7 @@ fn run_game<Display>(opts: const RunOpts&) -> i64 {
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];
-    append_hex_u64(hhex, last_hash);
+    append_hex_u64(hhex, hash_published_frame(last_pkt,last_lay,retained));
     let summary = str("frames=", frames_run, " schema=", sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
@@ -775,6 +781,7 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
     var input_pkt: f32[>..] = [];
     var render_pkt: f32[>..] = [];
     var hashes_txt: u8[>..] = [];
+    var retained = RetainedScene {};
     var written: i64 = 0;
 
     for i in total_frames {
@@ -799,7 +806,7 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
             return 1;
         }
         var verr: u8[>..] = [];
-        let lay = validate_render_packet(render_pkt, sess.schema, cat, verr);
+        let lay = validate_scene(retained,render_pkt, sess.schema, cat, verr);
         if !lay.valid {
             write_stderr("error: invalid frame packet: "); write_stderr(verr); write_stderr("\n");
             return 1;
@@ -818,7 +825,7 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
 
         let in_sha = sha256_f32_le(input_pkt);
         let out_sha = sha256_f32_le(render_pkt);
-        let fnv = hash_canonical_render_packet(render_pkt);
+        let fnv = hash_published_frame(render_pkt,lay,retained);
         format(hashes_txt, i, " ");
         append_sha256_hex(hashes_txt, in_sha);
         hashes_txt.push(' ');
@@ -1092,6 +1099,8 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
     var inp: f32[>..] = [];
     var out_a: f32[>..] = [];
     var out_b: f32[>..] = [];
+    var retained_a = RetainedScene {};
+    var retained_b = RetainedScene {};
     for i in rec.frames.len {
         let rf = rec.frames[i];
         if i > 0 && (!replay_prepare(sess_a, mod_a, vm_a, rf) || !replay_prepare(sess_b, mod_b, vm_b, rf)) {
@@ -1106,17 +1115,18 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
         }
         var err_a: u8[>..] = [];
         var err_b: u8[>..] = [];
-        let layout_a = validate_render_packet(out_a, sess_a.schema, cat, err_a);
-        let layout_b = validate_render_packet(out_b, sess_b.schema, cat, err_b);
+        if rf.restored { retained_a.started = false; retained_b.started = false; }
+        let layout_a = validate_scene(retained_a,out_a, sess_a.schema, cat, err_a);
+        let layout_b = validate_scene(retained_b,out_b, sess_b.schema, cat, err_b);
         if layout_a.valid { session_accept(sess_a); }
         if layout_b.valid { session_accept(sess_b); }
-        if !replay_loads(sess_a, mod_a, vm_a, rec, i) || !replay_loads(sess_b, mod_b, vm_b, rec, i) {
+        let ha = if layout_a.valid { hash_published_frame(out_a,layout_a,retained_a) } else { 0 as u64 };
+        let hb = if layout_b.valid { hash_published_frame(out_b,layout_b,retained_b) } else { 0 as u64 };
+        if !replay_loads(retained_a,sess_a, mod_a, vm_a, rec, i) || !replay_loads(retained_b,sess_b, mod_b, vm_b, rec, i) {
             write_stderr("error: could not apply recorded loads in both guests\n");
             return 1;
         }
-        let ha = hash_canonical_render_packet(out_a);
-        let hb = hash_canonical_render_packet(out_b);
-        if ha != hb {
+        if layout_a.valid != layout_b.valid || ha != hb {
             var ah: u8[>..] = []; var bh: u8[>..] = [];
             append_hex_u64(ah, ha); append_hex_u64(bh, hb);
             print("DIVERGED at frame ", i, ": a=", ah, " b=", bh);

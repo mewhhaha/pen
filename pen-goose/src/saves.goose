@@ -5,6 +5,7 @@ import os;
 import assets;
 import guest;
 import protocol;
+import retained_scene;
 import wasm_dec;
 import math_ext;
 import packets;
@@ -102,7 +103,7 @@ fn restore_game(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, state: con
 // Apply accepted live requests in Pen order. Embed each successful load
 // in the recording so replay can proceed without accessing player files.
 fn player_requests(
-    sess: PenSession&, m: const WasmModule&, vm: WasmVm&, history: RecordingData&,
+    retained: RetainedScene&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, history: RecordingData&,
     lay: const PacketLayout&, quicksave: const u8[:], edited: const u8[:], bundled: const u8[:],
 ) -> bool, bool {
     var loaded = false;
@@ -139,6 +140,7 @@ fn player_requests(
             if !restore_game(sess, m, vm, state) {
                 write_stderr("error: quicksave load failed\n"); return false, loaded;
             }
+            retained.started = false;
             rec_push_save(history, state);
         }
         loaded = true;

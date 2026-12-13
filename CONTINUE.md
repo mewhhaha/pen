@@ -574,7 +574,7 @@ translucency. The same 640×480 comparisons measured 0.463 for Wchair and
 a spotlight, and verify mipmapped scene color and nearest depth at 1×
 and 4× MSAA.
 
-Lighting and post-processing. The [Linux candidates](pen-goose/QUALIFICATION.md)
+Lighting and post-processing. The Linux players at `38684a6`
 also pass the two-tier volume, resident probe, sky cube, transparency,
 occluded overlay and display effect tests. The same 40 checks, 150 packet
 pairs with final snapshots, Xvfb replays and Chromium tests passed. At
@@ -583,3 +583,12 @@ error was 0.312/255 for Wchair and 0.253/255 for Gdev gameplay. Respectively
 6,205 and 2,086 pixels still differed by more than five levels in one channel.
 These measurements use the NVIDIA Vulkan adapter and the same guest and Rust
 reference identities above.
+
+Retained scenes. The [Linux candidates](pen-goose/QUALIFICATION.md)
+passed 43 checks, both 90-frame Xvfb replays and headless Chromium.
+A separate Rust check used `pen-protocol` and `pen-runtime/src/instances.rs`
+from this tree. All 150 hashes matched, including the ten Wchair frames
+that previously hashed the incoming updates. Packet files and final
+snapshots also matched. At 640×480 the two opening screens still matched
+every pixel. Mean absolute RGB errors were 0.312/255 on Wchair and
+0.253/255 on Gdev gameplay.

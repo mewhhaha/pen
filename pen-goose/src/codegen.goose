@@ -73,6 +73,95 @@ fn emit_layout(out: u8[>..]&, prefix: const u8[:], fields: json::Node?) -> i64 {
     return offset;
 }
 
+// In canonical order a group's members all appear at its first field.
+// In wire order new members can be appended anywhere in the header.
+fn header_group(name: const u8[:]) -> const u8[:] {
+    for c,i in name { if c == '.' { return name[..i]; } }
+    return name;
+}
+
+fn emit_canonical_header(out: u8[>..]&, header: const json::Node&, width: i64) {
+    var emitted: bool[>..] = [];
+    emitted.resize(width,false);
+    var order: i64[>..] = [];
+    var first = header.first;
+    var start: i64 = 0;
+    while first {
+        let kind,_ = json::as_string(json::member(first,"kind"));
+        if !emitted[start] && !str_eq(kind,"magic") && !str_eq(kind,"size") {
+            let group = header_group(first.key);
+            var field: const json::Node? = first;
+            var at = start;
+            while field {
+                let n = field_width(field);
+                if str_eq(group,header_group(field.key)) {
+                    emitted[at] = true;
+                    for j in n { order.push(at+j); }
+                }
+                at += n;
+                field .= field.next;
+            }
+        }
+        start += field_width(first);
+        first .= first.next;
+    }
+    format(out,"\nconst CANONICAL_HEADER: i64[",order.len,"] = [");
+    for at,i in order {
+        if i%16 == 0 { out.append("\n    "); } else { out.push(' '); }
+        format(out,at);
+        if i+1 < order.len { out.push(','); }
+    }
+    out.append("\n];\n");
+}
+
+// Pairs of lane offset and inclusive upper bound for integer-valued
+// fields. Catalog references depend on the loaded game. Counts bounded
+// by another field also get a relative check in the variable-section walk.
+fn emit_bounds(out: u8[>..]&, name: const u8[:], fields: json::Node?) -> bool {
+    if !fields { return false; }
+    var rules: i64[>..] = [];
+    var at: i64 = 0;
+    var field = fields.first;
+    while field {
+        let kind,_ = json::as_string(json::member(field,"kind"));
+        if str_eq(kind,"flag") {
+            rules.push(at);
+            rules.push(1);
+        } else if str_eq(kind,"reference") {
+            let target,_ = json::as_string(json::member(field,"to"));
+            rules.push(at);
+            if str_eq(target,"mesh") { rules.push(-1); }
+            else if str_eq(target,"material") { rules.push(-2); }
+            else if str_eq(target,"sound") { rules.push(-3); }
+            else { return false; }
+        } else if str_eq(kind,"count") || str_eq(kind,"children") || str_eq(kind,"tail") {
+            let limit = json::member(field,"max");
+            let value,number = json::as_i64(limit);
+            let nested,named = json::as_i64(json::member(limit,"value"));
+            let _,relative = json::as_string(limit);
+            rules.push(at);
+            if number { rules.push(value); }
+            else if named { rules.push(nested); }
+            else if relative { rules.push(16777215); }
+            else { return false; }
+        }
+        at += field_width(field);
+        field .= field.next;
+    }
+    if rules.len > 0 {
+        format(out,"const BOUNDS_",name,": i64[",rules.len,"] = [");
+        for value,i in rules {
+            if i > 0 { out.append(","); }
+            if i%16 == 0 && rules.len > 16 { out.append("\n    "); }
+            else if i > 0 { out.push(' '); }
+            format(out,value);
+        }
+        if rules.len > 16 { out.push('\n'); }
+        out.append("];\n");
+    }
+    return true;
+}
+
 fn emit_record(out: u8[>..]&, rec: json::Node?) -> bool {
     if !rec { return false; }
     let name, ok = json::as_string(json::member(rec, "constant"));
@@ -93,7 +182,8 @@ fn emit_record(out: u8[>..]&, rec: json::Node?) -> bool {
     }
     if width <= 0 { return false; }
     emit_number(out, "", name, "_FLOATS", width);
-    return true;
+    if rest { return emit_bounds(out,name,json::member(rec,"head")); }
+    return emit_bounds(out,name,json::member(rec,"fields"));
 }
 
 fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
@@ -182,6 +272,9 @@ fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
     let width = emit_layout(out, "HDR_", header);
     if width < 1 { return false; }
     emit_number(out, "", "PACKET_HEADER_FLOATS", "", width);
+    out.append("// Integer field offset, upper bound. -1 mesh, -2 material, -3 sound catalog index.\n");
+    if !emit_bounds(out,"HEADER",header) { return false; }
+    emit_canonical_header(out,header,width);
 
     var section = sections.first;
     while section {

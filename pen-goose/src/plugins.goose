@@ -155,18 +155,6 @@ fn plugin_text(mem: const u8[:], p: i64) -> const u8[:], bool {
     return text, valid;
 }
 
-fn plugin_path(path: const u8[:]) -> bool {
-    if path.len == 0 || path.len > 4096 { return false; }
-    var start: i64 = 0;
-    for i in path.len+1 {
-        if i == path.len || path[i] == '/' {
-            if i == start || path[start..i] == "." || path[start..i] == ".." { return false; }
-            start = i+1;
-        } else if path[i] < 32 || path[i] == '\\' || path[i] == ':' { return false; }
-    }
-    return true;
-}
-
 struct Generated {
     path: StrSpan,
     data: StrSpan,
@@ -188,7 +176,7 @@ fn plugin_outputs(mem: const u8[:], p: i64, pool: u8[>..]&, files: Generated[>..
         for i in n {
             let at = base+i*stride;
             let name, valid = plugin_text(mem,at);
-            if !valid || !plugin_path(name) { return plugin_error("invalid generated file path"); }
+            if !valid || !safe_relative(name) { return plugin_error("invalid generated file path"); }
             for f in files {
                 if pool[f.path.start..f.path.start+f.path.len] == name { return plugin_error("duplicate generated file"); }
             }
@@ -229,19 +217,6 @@ fn apply_outputs(dir: const u8[:], pool: const u8[:], files: const Generated[:],
     return !stale;
 }
 
-fn raw_field(text: const u8[:], key: const u8[:]) -> const u8[:] {
-    var r = json::reader(text);
-    var first: i64 = 0;
-    var last: i64 = 0;
-    json::each_member(r) {
-        let begin = r.pos;
-        json::skip(r);
-        if it == key { first = begin; last = r.pos; }
-    }
-    if first == last { return "{}"; }
-    return text[first..last];
-}
-
 fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], check: bool, compile: bool) -> bool {
     var path: u8[>..] = [];
     path_join(dir,"pen.json",path);
@@ -252,7 +227,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     let root, err = json::parse(manifest,nodes,decoded);
     if !root { return plugin_error(err); }
     let name, selected = json::as_string(json::member(json::member(root,"compiler"),"plugin"));
-    if !selected || !plugin_path(name) || contains(name,'/') { return plugin_error("missing or invalid compiler.plugin"); }
+    if !selected || !safe_relative(name) || contains(name,'/') { return plugin_error("missing or invalid compiler.plugin"); }
     let config = json::member(json::member(root,"plugins"),name);
     if !config || !json_is_obj(config) { return plugin_error(str("missing plugin configuration for ", name)); }
     let wasm, explicit = json::as_string(json::member(config,"wasm"));
@@ -533,7 +508,7 @@ fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&) -> bool {
 
 fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: const u8[:],
     settings: const u8[:], grants: const u8[:], output: const u8[:], timeout: i64) -> bool {
-    if !plugin_path(entry) { return plugin_error("invalid compiler.entry"); }
+    if !safe_relative(entry) { return plugin_error("invalid compiler.entry"); }
     compiler.enabled = true;
     compiler.timeout = timeout;
     compiler.grants.append(grants);

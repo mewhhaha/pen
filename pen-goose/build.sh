@@ -31,6 +31,7 @@ for arg in "$@"; do
     --check) check_only=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
+    --player) entry=player; output=player ;;
     --session) entry=session; output=session; max_pages=262144 ;;
     --sync-protocol) entry=generate; output=generate ;;
     *)
@@ -164,6 +165,8 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
 chmod +x "$here/out/${output}-bin"
 
+if [[ "$entry" == player ]]; then exit 0; fi
+
 if [[ "$entry" == session ]]; then
   cp "$here/web/guest.mjs" "$here/out/guest.mjs"
   echo "pen-goose: built $here/out/session.wasm and $here/out/session-bin"
@@ -173,6 +176,8 @@ fi
 if [[ "$entry" == generate ]]; then
   exec "$here/out/generate-bin" --allow-files "$repo_root" -- "$repo_root/protocol/schema.json" "$here/src/packets.goose"
 fi
+
+bash "$here/build.sh" "$@" --player
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.

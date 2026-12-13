@@ -172,6 +172,45 @@ def make_squid_tests_wasm(path):
         f.write(b"\x00asm\x01\x00\x00\x00" + type_sec + func_sec + exp_sec + code_sec + custom_sec)
 
 
+def check_player(tmp, bundle):
+    # Package a checkout, including a nested asset whose path needs the ustar prefix.
+    project = Path(tmp) / "player-project"
+    runtime = project / ".pen/runtime"
+    runtime.mkdir(parents=True)
+    shutil.copyfile(Path(bundle) / "game.wasm", runtime / "game.wasm")
+    assets = project / "src/assets"
+    shutil.copytree(Path(bundle) / "assets", assets)
+    asset = assets / ("sub" * 24) / ("asset" * 8)
+    asset.parent.mkdir()
+    asset.write_bytes(b"nested")
+    (project / "pen.json").write_text(json.dumps({
+        "game": {"name": "sample"}, "compiler": {"plugin": "unavailable"},
+        "plugins": {"unavailable": {"run": {"program": "local-path"}}},
+    }))
+    (project / "src/main.sq").write_text("private source")
+    archive = Path(tmp) / "game.tar"
+    dest = Path(tmp) / "extracted"
+    dest.mkdir()
+    run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)])
+    with tarfile.open(archive) as package:
+        expected = {"pen", "game/game.json", "game/game.wasm"}
+        expected.update("game/assets/" + f.relative_to(assets).as_posix()
+                        for f in assets.rglob("*") if f.is_file())
+        assert set(package.getnames()) == expected
+        assert package.getmember("pen").mode == 0o755
+        package.extractall(dest, filter="data")
+    assert json.loads((dest / "game/game.json").read_text()) == {"name": "sample"}
+    assert (dest / "game/assets" / asset.relative_to(assets)).read_bytes() == b"nested"
+    assert b"pen:plugin/compiler" not in (dest / "pen").read_bytes()
+    player = ["./pen", "--allow-files", ".", "--", "--data", "data"]
+    live = run([*player, "--frames", "4", "--size", "320x240", "--record-input", "live.penrec",
+                "--shot", "live.png"], cwd=dest)
+    replay = run([*player, "--size", "320x240", "--replay", "live.penrec", "--shot", "replay.png"], cwd=dest)
+    assert "frames=4" in live.stdout and "frames=4" in replay.stdout
+    assert (dest / "live.png").read_bytes() == (dest / "replay.png").read_bytes()
+    print("[PASS] standalone Linux player, archive contents, recording and replay")
+
+
 def main():
     assert os.path.isfile(PEN_GOOSE_WASM), f"missing {PEN_GOOSE_WASM}; run pen-goose/build.sh"
     assert os.path.isfile(PEN_GOOSE_BIN), f"missing {PEN_GOOSE_BIN}; run pen-goose/build.sh"
@@ -462,6 +501,7 @@ def main():
         check_services(PEN_GOOSE, tmp)
         check_plugins(PEN_GOOSE, tmp)
         check_compiler(PEN_GOOSE, tmp, game_wasm)
+        check_player(tmp, bundle_dir)
 
         # 13. Host services & kernel metadata inspection
         gdev_wasm = os.path.join(os.path.dirname(REPO_ROOT), "gdev", ".pen", "runtime", "game.wasm")

@@ -1,0 +1,92 @@
+// The developer CLI and the shipping player share the same run flags.
+import std;
+import os;
+import text_util;
+import commands;
+
+fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
+    var sep: i64 = -1;
+    for i in s.len {
+        if s[i] == 'x' || s[i] == 'X' { sep = i; break; }
+    }
+    if sep <= 0 || sep + 1 >= s.len { return 0, 0, false; }
+    let w, okw = parse_int(s[0..sep]);
+    let h, okh = parse_int(s[sep + 1..s.len]);
+    if !okw || !okh || w < 1 || h < 1 || w > 8192 || h > 8192 { return 0, 0, false; }
+    return w, h, true;
+}
+
+// Number of arguments consumed, zero for an unknown flag, -1 on error.
+fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
+    let argc = arg_count();
+    var next_arg: u8[>..] = [];
+    if str_eq(cur, "--data") {
+        if i + 1 >= argc { write_stderr("error: missing value for --data\n"); return -1; }
+        opts.data_dir.clear();
+        arg(i + 1, opts.data_dir);
+        return 2;
+    }
+    if str_eq(cur, "--mod") {
+        if i + 1 >= argc { write_stderr("error: missing value for --mod\n"); return -1; }
+        opts.mod_path.clear();
+        arg(i + 1, opts.mod_path);
+        return 2;
+    }
+    if str_eq(cur, "--size") {
+        if i + 1 >= argc { write_stderr("error: missing value for --size\n"); return -1; }
+        next_arg.clear();
+        arg(i + 1, next_arg);
+        let w, h, ok = parse_size_arg(next_arg);
+        if !ok { write_stderr("error: invalid --size WxH\n"); return -1; }
+        opts.width = w;
+        opts.height = h;
+        size_set = true;
+        return 2;
+    }
+    if str_eq(cur, "--frames") {
+        if i + 1 >= argc { write_stderr("error: missing value for --frames\n"); return -1; }
+        next_arg.clear();
+        arg(i + 1, next_arg);
+        let n, ok = parse_int(next_arg);
+        if !ok || n < 0 { write_stderr("error: invalid --frames N\n"); return -1; }
+        opts.frames = n;
+        return 2;
+    }
+    if str_eq(cur, "--script") {
+        if i + 1 >= argc { write_stderr("error: missing value for --script\n"); return -1; }
+        if opts.script_text.len > 0 { opts.script_text.push(' '); }
+        arg(i + 1, opts.script_text);
+        return 2;
+    }
+    if str_eq(cur, "--script-file") {
+        if i + 1 >= argc { write_stderr("error: missing value for --script-file\n"); return -1; }
+        opts.script_file.clear();
+        arg(i + 1, opts.script_file);
+        return 2;
+    }
+    if str_eq(cur, "--shots") {
+        if i + 1 >= argc { write_stderr("error: missing value for --shots\n"); return -1; }
+        opts.shots_dir.clear();
+        arg(i + 1, opts.shots_dir);
+        return 2;
+    }
+    if str_eq(cur, "--shot") {
+        if i + 1 >= argc { write_stderr("error: missing value for --shot\n"); return -1; }
+        opts.shot_file.clear();
+        arg(i + 1, opts.shot_file);
+        return 2;
+    }
+    if str_eq(cur, "--record-input") {
+        if i + 1 >= argc { write_stderr("error: missing value for --record-input\n"); return -1; }
+        opts.record_file.clear();
+        arg(i + 1, opts.record_file);
+        return 2;
+    }
+    if str_eq(cur, "--replay") {
+        if i + 1 >= argc { write_stderr("error: missing value for --replay\n"); return -1; }
+        opts.replay_file.clear();
+        arg(i + 1, opts.replay_file);
+        return 2;
+    }
+    return 0;
+}

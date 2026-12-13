@@ -23,3 +23,28 @@ fn json_is_obj(n: const json::Node&) -> bool {
     }
     return false;
 }
+
+fn safe_relative(path: const u8[:]) -> bool {
+    if path.len == 0 || path.len > 4096 { return false; }
+    var start: i64 = 0;
+    for i in path.len+1 {
+        if i == path.len || path[i] == '/' {
+            if i == start || path[start..i] == "." || path[start..i] == ".." { return false; }
+            start = i+1;
+        } else if path[i] < 32 || path[i] == '\\' || path[i] == ':' { return false; }
+    }
+    return true;
+}
+
+fn raw_field(text: const u8[:], key: const u8[:]) -> const u8[:] {
+    var r = json::reader(text);
+    var first: i64 = 0;
+    var last: i64 = 0;
+    json::each_member(r) {
+        let begin = r.pos;
+        json::skip(r);
+        if it == key { first = begin; last = r.pos; }
+    }
+    if first == last { return "{}"; }
+    return text[first..last];
+}

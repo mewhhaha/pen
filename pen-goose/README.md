@@ -48,6 +48,21 @@ The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the chec
 
 This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The generator gets logging and an insecure random seed, with no file or process imports. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
 
+## Shipping a Linux game
+
+The default build creates a separate `out/player-bin` with the run command and its runtime dependencies. The CLI packages that executable, the guest Wasm, game metadata, assets, translations and optional scene into a ustar archive. Compile first if the game only has sources. The archive uses the architecture of the local player. For example, from the repository root, run
+
+```sh
+pen-goose/out/pen build --game "$GAME" --out game.tar
+mkdir -p dist/game
+tar xf game.tar -C dist/game
+cd dist/game
+./pen --allow-files . -- --data data --frames 5 --record-input demo.penrec --shot frame.png
+./pen --allow-files . -- --data data --replay demo.penrec
+```
+
+The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep local files out of the assets and locales directories, since the archive includes their non-hidden contents. Package creation currently buffers the full archive in memory.
+
 ## Regenerating the Goose protocol
 
 Run `just sync-protocol goose` after a change to `protocol/schema.json`. It builds the Goose generator independently of the host, so it works even when `src/packets.goose` is missing. To check the committed constants without writing them, run `pen-goose/out/pen codegen --out pen-goose/src/packets.goose --check` from the repository root. The default `just sync-protocol` continues to run the Rust and Squid generator.
@@ -57,6 +72,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | Module | Responsibility |
 | --- | --- |
 | `main.goose` | CLI parser and command dispatcher (`--game`, `run`, `bench`, `packets`, `inspect`, `test-guest`, `test`, `diverge`, `new`, `check`, `gltf`, `codegen`) |
+| `player.goose`, `options.goose`, `package.goose` | Shipping entry point, shared runtime flags and Linux game packaging |
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |

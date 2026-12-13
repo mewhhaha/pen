@@ -10,6 +10,8 @@ import codegen;
 import commands;
 import bugreport;
 import plugins;
+import options;
+import package;
 
 const PEN_GOOSE_VERSION: const u8[:] = "pen-goose 0.1.8 (Goose + wtime-aot)";
 
@@ -30,6 +32,7 @@ fn print_usage() {
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
@@ -56,18 +59,6 @@ fn print_usage() {
     print("  --help, -h                    Print this help");
 }
 
-fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
-    var sep: i64 = -1;
-    for i in s.len {
-        if s[i] == 'x' || s[i] == 'X' { sep = i; break; }
-    }
-    if sep <= 0 || sep + 1 >= s.len { return 0, 0, false; }
-    let w, okw = parse_int(s[0..sep]);
-    let h, okh = parse_int(s[sep + 1..s.len]);
-    if !okw || !okh || w < 1 || h < 1 || w > 8192 || h > 8192 { return 0, 0, false; }
-    return w, h, true;
-}
-
 fn cli_main() -> i64 {
     let argc = arg_count();
     if argc <= 1 {
@@ -87,7 +78,6 @@ fn cli_main() -> i64 {
     var size_set = false;
 
     var cur: u8[>..] = [];
-    var next_arg: u8[>..] = [];
     var i: i64 = 1;
 
     // First non-flag token may be a known subcommand.
@@ -100,7 +90,7 @@ fn cli_main() -> i64 {
         print(PEN_GOOSE_VERSION);
         return 0;
     }
-    if str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
+    if str_eq(cur, "build") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "gltf") || str_eq(cur, "codegen") {
@@ -149,84 +139,9 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
-        if str_eq(cur, "--data") {
-            if i + 1 >= argc { write_stderr("error: missing value for --data\n"); return 2; }
-            opts.data_dir.clear();
-            arg(i + 1, opts.data_dir);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--mod") {
-            if i + 1 >= argc { write_stderr("error: missing value for --mod\n"); return 2; }
-            opts.mod_path.clear();
-            arg(i + 1, opts.mod_path);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--size") {
-            if i + 1 >= argc { write_stderr("error: missing value for --size\n"); return 2; }
-            next_arg.clear();
-            arg(i + 1, next_arg);
-            let w, h, ok = parse_size_arg(next_arg);
-            if !ok { write_stderr("error: invalid --size WxH\n"); return 2; }
-            opts.width = w;
-            opts.height = h;
-            size_set = true;
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--frames") {
-            if i + 1 >= argc { write_stderr("error: missing value for --frames\n"); return 2; }
-            next_arg.clear();
-            arg(i + 1, next_arg);
-            let n, ok = parse_int(next_arg);
-            if !ok || n < 0 { write_stderr("error: invalid --frames N\n"); return 2; }
-            opts.frames = n;
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--script") {
-            if i + 1 >= argc { write_stderr("error: missing value for --script\n"); return 2; }
-            if opts.script_text.len > 0 { opts.script_text.push(' '); }
-            arg(i + 1, opts.script_text);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--script-file") {
-            if i + 1 >= argc { write_stderr("error: missing value for --script-file\n"); return 2; }
-            opts.script_file.clear();
-            arg(i + 1, opts.script_file);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--shots") {
-            if i + 1 >= argc { write_stderr("error: missing value for --shots\n"); return 2; }
-            opts.shots_dir.clear();
-            arg(i + 1, opts.shots_dir);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--shot") {
-            if i + 1 >= argc { write_stderr("error: missing value for --shot\n"); return 2; }
-            opts.shot_file.clear();
-            arg(i + 1, opts.shot_file);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--record-input") {
-            if i + 1 >= argc { write_stderr("error: missing value for --record-input\n"); return 2; }
-            opts.record_file.clear();
-            arg(i + 1, opts.record_file);
-            i += 2;
-            continue;
-        }
-        if str_eq(cur, "--replay") {
-            if i + 1 >= argc { write_stderr("error: missing value for --replay\n"); return 2; }
-            opts.replay_file.clear();
-            arg(i + 1, opts.replay_file);
-            i += 2;
-            continue;
-        }
+        let consumed = run_option(opts,cur,i,size_set);
+        if consumed < 0 { return 2; }
+        if consumed > 0 { i += consumed; continue; }
         if str_eq(cur, "--other") {
             if i + 1 >= argc { write_stderr("error: missing value for --other\n"); return 2; }
             opts.other_wasm.clear();
@@ -360,6 +275,12 @@ fn cli_main() -> i64 {
             return 1;
         }
         return 0;
+    }
+    if str_eq(cmd, "build") {
+        if opts.game_dir.len == 0 || out_path.len == 0 {
+            write_stderr("error: build requires --game DIR --out GAME.tar\n"); return 2;
+        }
+        return if package_game(opts.game_dir,out_path) { 0 } else { 1 };
     }
     if str_eq(cmd, "compile") {
         if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }

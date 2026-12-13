@@ -149,9 +149,21 @@ fn put_octal(field: u8[:], value: i64) {
 }
 
 fn add_member(out: u8[>..]&, index: i64, data: const u8[:], timestamp: i64) {
+    let _ = tar_member(out,report_name(index),data,420,timestamp);
+}
+
+fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, timestamp: i64) -> bool {
     var header: u8[512] = [0; 512];
-    for ch, i in report_name(index) { header[i] = ch; }
-    put_octal(header[100..108], 420);
+    var start: i64 = 0;
+    if name.len > 100 {
+        for i in min(name.len,156) {
+            if name[i] == '/' && name.len-i-1 <= 100 { start = i+1; break; }
+        }
+        if start == 0 { return false; }
+        copy_from(header[345..345+start-1],name[..start-1]);
+    }
+    copy_from(header[0..name.len-start],name[start..]);
+    put_octal(header[100..108], mode);
     put_octal(header[108..116], 0);
     put_octal(header[116..124], 0);
     put_octal(header[124..136], data.len);
@@ -166,6 +178,7 @@ fn add_member(out: u8[>..]&, index: i64, data: const u8[:], timestamp: i64) {
     out.append(header);
     out.append(data);
     out.resize((out.len + 511) / 512 * 512, 0);
+    return true;
 }
 
 fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&, tl: const Timeline&,

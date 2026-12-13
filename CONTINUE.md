@@ -404,3 +404,12 @@ Gdev yielded `708c08760e503ae4a4f9de20cb53921c3bd72e72730e4cb45dcef0891055b49f`
 and Wchair yielded the earlier hash. Both reproduced the modules tested
 with host `a3f182d0e638f045f0a9a32b7ddcf9a8560f5e7140efbfbd7f237fbaf8e45ee5`
 against Rust Pen above. All 120 and 10 frame pairs and snapshots matched.
+
+CLI `3b9f82a5c8324e88c5e70273f9c9687c7cc64da70c3295d7f1f311bce142760c`
+and player `5e97db7a2e3d18bde17da158ea3d008540780a681d3f27807d361561e5621c44`
+passed the standalone suite including both compiler fixtures. A sibling
+compiler rebuild (`d5fc8fbe66361e5f8e59cc860f4bab7eecac04e89a732823818aba01e7ecfe00`)
+produced the same game modules. The CLI matched Rust on all 130 frames
+and both snapshots. Each extracted Linux player matched the previous
+Goose CLI's five-frame recording and 640×480 PNG and replayed the same
+packet hash. The archive comparison does not establish GPU parity.

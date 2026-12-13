@@ -10,6 +10,7 @@ import wasm_vm;
 import text_util;
 import protocol;
 import guest;
+import generator;
 
 // Bundled goosew host import, provided by the pinned wtime-aot runtime.
 extern fn gs_os_realpath(path: const u8[:], out: u8[:]) -> i64 = "gs_os_realpath";
@@ -92,6 +93,9 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
         mem_w64(vm.mem, p, random_seed());
         mem_w64(vm.mem, p+8, random_seed());
         return true;
+    }
+    if ns == "pen:plugin/guest@0.4.0" && name == "run-u32-packet" {
+        return plugin_generator(vm,m,a);
     }
     if compiler.enabled { return compiler_import(vm,m,ns,name); }
     return plugin_error(str("unsupported import ", ns, ".", name));
@@ -311,10 +315,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
 // The resource representation stays in the reactor for method calls.
 root struct Compiler {
     enabled: bool = false,
-    spawned: bool = false,
-    closed: bool = false,
-    waited: bool = false,
-    code: i64 = -1,
+    children: bool[>..] = [],
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
     cache: u8[>..] = [],
@@ -333,31 +334,44 @@ fn pipe_field(s: const u8[:]) {
     write_stdout(zero);
 }
 
-fn close_input() {
-    if compiler.spawned && !compiler.closed {
-        compiler.closed = true;
-        pipe_field("0");
+// The launcher multiplexes a separate input and output for each child.
+// End the command stream before writing ordinary CLI output.
+fn finish_compilation() {
+    compiler.enabled = false;
+    var marker: u8[>..] = [];
+    if env("PEN_LAUNCH_PIPE",marker) && marker[..] == "1" {
+        pipe_field("");
         flush_stdout();
     }
 }
 
-// Release the launcher's binary pipe before writing normal command output.
-// An in-VM plugin never sent a child request, so send an empty directory.
-fn finish_compilation() {
-    compiler.enabled = false;
-    if compiler.spawned {
-        close_input();
-    } else {
-        var marker: u8[>..] = [];
-        if env("PEN_LAUNCH_PIPE",marker) && marker[..] == "1" {
-            pipe_field("");
-            flush_stdout();
-        }
+fn child_request(op: const u8[:], handle: i64, ms: i64) {
+    pipe_field(op);
+    pipe_field(str(handle));
+    pipe_field(str(max(ms,1)));
+}
+
+// Every reply begins with nine ASCII digits. Data follows only for
+// successful reads and diagnostic tails.
+const CHILD_TIMEOUT: i64 = 999999999;
+
+fn child_payload(bytes: u8[>..]&, size: i64) -> bool {
+    while bytes.len < size {
+        let start = bytes.len;
+        if !read_stdin(bytes,size-start) || bytes.len == start { return false; }
     }
+    return bytes.len == size;
+}
+
+fn child_reply() -> i64 {
+    flush_stdout();
+    var code: u8[>..] = [];
+    if !child_payload(code,9) { return -1; }
+    let value,ok = parse_int(code);
+    return if ok { value } else { -1 };
 }
 
 fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
-    if compiler.spawned { return plugin_error("only one child process per invocation is supported"); }
     var marker: u8[>..] = [];
     if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("process requires the pen launcher"); }
     let p = u32v(a[0]) as i64;
@@ -395,29 +409,62 @@ fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
         if !ok || contains(s,0) || vector.len+s.len > 1048576 { return false; }
         vector.append(s); vector.push(0);
     }
+    compiler.children.push(true);
+    child_request("spawn",compiler.children.len,compiler.timeout*1000);
     pipe_field(compiler.root_dir);
-    pipe_field(str(compiler.timeout));
     pipe_field(str(argc+count+1));
     write_stdout(vector); flush_stdout();
-    compiler.spawned = true;
     return true;
 }
 
 // Imported lists are allocated with the reactor's realloc while its
 // exported function is suspended. The copied bytes belong to the plugin.
-fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:]) -> bool {
+fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {
     let idx = mod_find_export(m,"cabi_realloc",0);
     if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import || m.funcs[idx].param_slots != 4 ||
        m.funcs[idx].res_slots != 1 || at+8 > vm.mem.len { return false; }
-    let args: u64[4] = [0,0,1,data.len as u64];
+    let args: u64[4] = [0,0,stride as u64,data.len as u64];
     var out: u64[>..] = [];
     if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
     let p = u32v(out[0]) as i64;
     if p+data.len > vm.mem.len { return false; }
     copy_from(vm.mem[p..p+data.len],data);
     mem_w32(vm.mem,at,p as! u32);
-    mem_w32(vm.mem,at+4,data.len as! u32);
+    mem_w32(vm.mem,at+4,(data.len/stride) as! u32);
     return true;
+}
+
+// Canonical wasm32 result<list<u32>, call-error>. The largest case is
+// trapped(string, option<trap-info>), occupying 48 bytes including tags.
+fn plugin_generator(vm: WasmVm&, m: const WasmModule&, a: const u64[:]) -> bool {
+    if a.len != 7 { return false; }
+    let wasm = u32v(a[0]) as i64;
+    let size = u32v(a[1]) as i64;
+    let name = u32v(a[2]) as i64;
+    let n = u32v(a[3]) as i64;
+    let input = u32v(a[4]) as i64;
+    let words = u32v(a[5]) as i64;
+    let at = u32v(a[6]) as i64;
+    if wasm+size > vm.mem.len || name+n > vm.mem.len || input+words*4 > vm.mem.len ||
+       input%4 != 0 || at%4 != 0 || at+48 > vm.mem.len { return false; }
+    var out = GeneratorResult {};
+    generator_call(vm.mem[wasm..wasm+size],vm.mem[name..name+n],
+                   vm.mem[input..input+words*4],vm.deadline_ns,out);
+    if out.error_kind < 0 {
+        vm.mem[at] = 0;
+        return return_bytes(vm,m,at+4,out.data,4);
+    }
+    vm.mem[at] = 1;
+    vm.mem[at+4] = out.error_kind as u8;
+    if out.error_kind == 2 { return true; }
+    if !return_bytes(vm,m,at+8,out.data) { return false; }
+    if out.error_kind == 0 { return true; }
+    vm.mem[at+16] = if out.kind.len > 0 { 1 } else { 0 };
+    if out.kind.len == 0 { return true; }
+    mem_w32(vm.mem,at+36,out.unit);
+    mem_w32(vm.mem,at+40,out.start);
+    mem_w32(vm.mem,at+44,out.end);
+    return return_bytes(vm,m,at+20,out.kind) && return_bytes(vm,m,at+28,out.message);
 }
 
 fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: const u8[:]) -> bool {
@@ -444,53 +491,71 @@ fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: con
     if name == "spawn" && a.len == 7 && at+12 <= vm.mem.len {
         if !start_program(vm.mem,a) { return false; }
         vm.mem[at] = 0;
-        mem_w32(vm.mem,at+4,1);
+        mem_w32(vm.mem,at+4,compiler.children.len as u32);
         return true;
     }
-    if !compiler.spawned || a[0] != 1 { return plugin_error("invalid child handle"); }
+    let id = u32v(a[0]) as i64;
+    if id == 0 || id > compiler.children.len || !compiler.children[id-1] {
+        return plugin_error("invalid child handle");
+    }
+    let remaining = max((vm.deadline_ns-clock_ns()+999999)/1000000,1);
     if name == "[method]child.close-input" || name == "[resource-drop]child" || name == "[method]child.kill" {
-        close_input();
+        if name == "[resource-drop]child" {
+            compiler.children[id-1] = false;
+            child_request("drop",id,remaining);
+        } else {
+            child_request(if name == "[method]child.kill" { "kill" } else { "close" },id,remaining);
+        }
+        flush_stdout();
         return true;
     }
-    if name == "[method]child.write" && a.len == 4 && at+12 <= vm.mem.len && !compiler.closed {
+    if name == "[method]child.write" && a.len == 4 && at+12 <= vm.mem.len {
         let p = u32v(a[1]) as i64;
         let n = u32v(a[2]) as i64;
         if p+n > vm.mem.len { return false; }
         if n > 0 {
+            child_request("write",id,remaining);
             pipe_field(str(n));
             write_stdout(vm.mem[p..p+n]);
-            flush_stdout();
+            if child_reply() != 0 { return plugin_error("compiler input closed or timed out"); }
         }
         vm.mem[at] = 0;
         return true;
     }
     if name == "[method]child.read" && a.len == 5 && at+16 <= vm.mem.len {
         let n = min(u32v(a[1]) as i64,1048576);
-        var bytes: u8[>..] = [];
-        if n == 0 || !read_stdin(bytes,n) || bytes.len == 0 {
-            vm.mem[at] = 1; vm.mem[at+4] = 0;
+        let ms = if a[2] == 0 { remaining } else { min(remaining,u32v(a[3]) as i64) };
+        child_request("read",id,ms);
+        pipe_field(str(n));
+        let size = child_reply();
+        if size == CHILD_TIMEOUT && ms >= remaining { return plugin_error("compiler call exceeded deadline"); }
+        if size == 0 || size == CHILD_TIMEOUT {
+            vm.mem[at] = 1;
+            vm.mem[at+4] = if size == 0 { 0 } else { 1 };
             return true;
         }
+        if size < 0 || size > n { return false; }
+        var bytes: u8[>..] = [];
+        if !child_payload(bytes,size) { return false; }
         vm.mem[at] = 0;
         return return_bytes(vm,m,at+4,bytes);
     }
     if name == "[method]child.wait" && a.len == 4 && at+8 <= vm.mem.len {
-        if !compiler.closed { vm.mem[at] = 0; return true; }
-        if !compiler.waited {
-            var code: u8[>..] = [];
-            if read_stdin(code,3) {
-                let v, ok = parse_int(code);
-                if ok && code.len == 3 { compiler.code = v; }
-            }
-            compiler.waited = true;
-        }
-        vm.mem[at] = if compiler.code < 0 { 0 } else { 1 };
-        mem_w32(vm.mem,at+4,compiler.code as! u32);
+        let ms = if a[1] == 0 { remaining } else { min(remaining,u32v(a[2]) as i64) };
+        child_request("wait",id,ms);
+        let code = child_reply();
+        if code < 0 { return false; }
+        vm.mem[at] = if code > 255 { 0 } else { 1 };
+        mem_w32(vm.mem,at+4,code as u32);
         return true;
     }
     if name == "[method]child.error-tail" && a.len == 2 && at+8 <= vm.mem.len {
-        mem_w64(vm.mem,at,0);
-        return true;
+        child_request("tail",id,remaining);
+        let size = child_reply();
+        if size < 0 || size > 65536 { return false; }
+        var bytes: u8[>..] = [];
+        if !child_payload(bytes,size) { return false; }
+        return return_bytes(vm,m,at,bytes);
     }
     return plugin_error(str("unsupported process method ",name));
 }
@@ -569,11 +634,6 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
 fn begin_compiler_call(vm: WasmVm&) {
     vm.deadline_ns = clock_ns()+compiler.timeout*1000000000;
     vm.next_poll = vm.steps+1;
-    if compiler.spawned && !compiler.closed { pipe_field("begin"); flush_stdout(); }
-}
-
-fn end_compiler_call() {
-    if compiler.spawned && !compiler.closed { pipe_field("idle"); flush_stdout(); }
 }
 
 fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i64 {
@@ -588,7 +648,6 @@ fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i6
     }
     let handle = mem_r32(vm.mem,opened+4);
     if !plugin_post(vm,m,OPEN_SESSION,opened) { return -1; }
-    end_compiler_call();
     return if compiler.session != 0 { compiler.session as i64 } else { handle as i64 };
 }
 
@@ -600,7 +659,6 @@ fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, coun
     if result < 0 { return false; }
     let built = build_result(vm.mem,result,wasm,diagnostics);
     let released = plugin_post(vm,m,BUILD_SESSION,result);
-    end_compiler_call();
     return released && built;
 }
 

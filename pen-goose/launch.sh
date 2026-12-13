@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The AOT runtime exposes files and standard streams, but no spawn primitive.
-# For compile, wire one process to Pen's pipes. The Goose host has already
+# Connect granted compiler processes to Pen. The Goose host has already
 # resolved the grant and sends a NUL-delimited argument vector, never shell text.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
@@ -20,61 +20,114 @@ run_cli() {
   for arg in "$@"; do
     case "$arg" in --help|-h|-V|--version) exec "${pen[@]}" "$@";; esac
   done
+  # Keep each granted process on its own pipes. A plugin can leave its main
+  # compiler open while another builds a generator. No shell command strings.
+  local work id op ms limit cwd count value i fd size status n worker end
+  local -a readers=() writers=() workers=() argv=()
+  local timed_out=999999999
+  work="$(mktemp -d /var/tmp/pen-children-XXXXXXXX)"
+  close_input() {
+    if [[ -n ${writers[id]:-} ]]; then
+      fd=${writers[id]}
+      exec {fd}>&-
+      unset 'writers[id]'
+    fi
+  }
+  stop_child() {
+    close_input
+    if [[ -n ${workers[id]:-} && ! -f $work/$id.status ]]; then
+      kill -TERM "${workers[id]}" 2>/dev/null || true
+      wait "${workers[id]}" 2>/dev/null || true
+    fi
+    unset 'workers[id]'
+    if [[ -n ${readers[id]:-} ]]; then
+      fd=${readers[id]}
+      exec {fd}<&-
+      unset 'readers[id]'
+    fi
+  }
+  cleanup_children() {
+    for id in "${!workers[@]}"; do stop_child; done
+    rm -rf -- "$work"
+  }
+  trap cleanup_children EXIT
   coproc HOST { PEN_LAUNCH_PIPE=1 exec "${pen[@]}" "$@"; }
-  pid=$HOST_PID
+  local pid=$HOST_PID
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   field() { IFS= read -r -d '' "$1" <&3; }
-  if field cwd && [[ -n $cwd ]] && field seconds && field count; then
-    [[ $cwd == /* && $seconds =~ ^[0-9]+$ && $count =~ ^[0-9]+$ ]] || exit 1
-    argv=()
-    for ((i=0;i<count;i++)); do field value; argv+=("$value"); done
-    # The plugin can make many builds in one compiler session. Separate
-    # timing signals from binary input, including while a pipe is blocked.
-    alarm_dir="$(mktemp -d)"
-    mkfifo "$alarm_dir/calls"
-    exec 6<>"$alarm_dir/calls"
-    rm "$alarm_dir/calls"
-    rmdir "$alarm_dir"
-    # Leave the compiler as the sole writer so an early exit wakes any
-    # outstanding read, even when the host still has its write end open.
-    exec 5> >(
-      exec >&4 4>&- 3<&-
-      cd -- "$cwd" || exit 1
-      timeout -k 1 0 env -i -- "${argv[@]}" 6>&- <&0 &
-      worker=$!
-      (
-        deadline=(-t "$seconds")
-        while read -r "${deadline[@]}" event <&6; do
-          case $event in
-            begin) deadline=(-t "$seconds") ;;
-            idle) deadline=() ;;
-            stop) exit 0 ;;
-          esac
-        done
-        echo "plugin: compiler call exceeded ${seconds}s" >&2
-        kill -TERM "$worker" 2>/dev/null || true
-      ) </dev/null >/dev/null &
-      timer=$!
-      status=0
-      wait "$worker" || status=$?
-      echo stop >&6
-      wait "$timer"
-      printf '%03d' "$status"
-    )
-    writer=${HOST[1]}
-    exec {writer}>&- 4>&-
-    while field size; do
-      case $size in
-        begin|idle) echo "$size" >&6 ;;
-        0) break ;;
-        *)
-          [[ $size =~ ^[1-9][0-9]*$ ]] || break
-          head -c "$size" <&3 >&5 || break ;;
-      esac
-    done
-    echo begin >&6
-    exec 5>&- 6>&-
-  fi
+  reply() { printf '%09d' "$1" >&4; }
+  send_bytes() {
+    n=$(stat -c %s "$work/data")
+    reply "$n"
+    if ((n)); then cat "$work/data" >&4; fi
+  }
+  while field op && [[ -n $op ]]; do
+    field id && field ms || exit 1
+    [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
+    printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
+    case $op in
+      spawn)
+        field cwd && field count || exit 1
+        [[ $cwd == /* && $count =~ ^[0-9]+$ ]] || exit 1
+        argv=()
+        for ((i=0;i<count;i++)); do field value; argv+=("$value"); done
+        mkfifo "$work/in" "$work/out"
+        (
+          exec 3<&- 4>&-
+          for fd in "${writers[@]}" "${readers[@]}"; do exec {fd}>&-; done
+          cd -- "$cwd" || exit 1
+          exec timeout -k 1 0 env -i -- "${argv[@]}" 2> >(tee "$work/$id.err" >&2)
+        ) <"$work/in" >"$work/out" &
+        workers[id]=$!
+        exec {fd}>"$work/in"
+        writers[id]=$fd
+        exec {fd}<"$work/out"
+        readers[id]=$fd
+        rm "$work/in" "$work/out" ;;
+      write)
+        field size
+        [[ $size =~ ^[0-9]+$ ]] || exit 1
+        # Drain the frame before writing, even if the child has exited.
+        head -c "$size" <&3 >"$work/data"
+        if [[ -n ${writers[id]:-} ]] && timeout "$limit" cat "$work/data" >&"${writers[id]}"; then reply 0
+        else reply 1; fi ;;
+      read)
+        field size
+        [[ $size =~ ^[0-9]+$ ]] || exit 1
+        status=0
+        # WIT reads return up to max bytes. Waiting for the entire size
+        # would deadlock a child waiting for its next input after a short reply.
+        if ((size)); then
+          timeout "$limit" dd bs="$size" count=1 status=none <&"${readers[id]}" >"$work/data" || status=$?
+        else
+          : >"$work/data"
+        fi
+        if [[ $status == 124 && ! -s $work/data ]]; then reply "$timed_out"
+        else send_bytes; fi ;;
+      close) close_input ;;
+      kill) [[ -f $work/$id.status ]] || kill -TERM "${workers[id]}" 2>/dev/null || true ;;
+      drop) stop_child ;;
+      wait)
+        worker=${workers[id]}
+        if [[ ! -f $work/$id.status ]]; then
+          end=$(( $(date +%s%3N) + ms ))
+          while kill -0 "$worker" 2>/dev/null; do
+            if (( $(date +%s%3N) >= end )); then reply "$timed_out"; continue 2; fi
+            sleep 0.01
+          done
+          status=0
+          wait "$worker" || status=$?
+          echo "$status" >"$work/$id.status"
+        fi
+        reply "$(<"$work/$id.status")" ;;
+      tail)
+        tail -c 65536 "$work/$id.err" >"$work/data"
+        send_bytes ;;
+      *) exit 1 ;;
+    esac
+  done
+  cleanup_children
+  trap - EXIT
   # After closing the compiler, the host may run a game or package it.
   cat <&3
   exec 3<&- 4>&-

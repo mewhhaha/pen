@@ -59,6 +59,59 @@ def check_plugins(pen, tmp):
     invoke(failure="deadline exceeded")
     print("[PASS] Wasm plugin selection, settings, post-return, freshness, paths, version and deadline")
 
+    # A compiler plugin can generate virtual source with a nested Wasm module.
+    # A fresh mutable global and non-float bits must survive two round trips.
+    def generator(body, *, imports="", tag=5, trap=False, error=None):
+        guest = f'''(module {imports}
+            (memory (export "squid:memory") 1)
+            (global $used (mut i32) (i32.const 0))
+            (func (export "squid:reset") (param i32) (result i32) i32.const 0)
+            (func (export "squid:allocate") (param i32) (result i32) i32.const 4096)
+            (func (export "generate") (param i32) (result i32)
+              global.get $used if unreachable end i32.const 1 global.set $used {body}))'''
+        module = root / "generator.wasm"
+        subprocess.run(["wat2wasm", "-", "-o", module], input=guest, text=True, check=True)
+        def section(payload):
+            return bytes([0, len(payload)]) + payload
+        data = module.read_bytes() + section(b"\x09squid:abi\x08\x01\x08generate" + bytes([tag, 5, 0]))
+        if trap:
+            data += section(b"\x0bsquid:traps\x01" + struct.pack("<IBIIII", 1, 1, 4, 12, 34, 4) + b"oops")
+        encoded = "".join(f"\\{b:02x}" for b in data)
+        reactor = wat.replace("(module", '''(module
+          (import "pen:plugin/guest@0.4.0" "run-u32-packet"
+            (func $run (param i32 i32 i32 i32 i32 i32 i32)))
+          (data (i32.const 256) "generate")
+          (data (i32.const 512) "''' + encoded + '")')
+        call = f'''i32.const 288 i32.const 0xffc00123 i32.store
+            i32.const 512 i32.const {len(data)} i32.const 256 i32.const 8
+            i32.const 288 i32.const 1 i32.const 320 call $run'''
+        if error is None:
+            call += '''
+              i32.const 320 i32.load8_u if unreachable end
+              i32.const 328 i32.load i32.const 1 i32.ne if unreachable end
+              i32.const 324 i32.load i32.load i32.const 0xffc00123 i32.ne if unreachable end'''
+            call = call + "\n" + call
+        else:
+            call += f'''
+              i32.const 320 i32.load8_u i32.eqz if unreachable end
+              i32.const 324 i32.load8_u i32.const {error} i32.ne if unreachable end'''
+            if trap:
+                call += '''
+                  i32.const 336 i32.load8_u i32.eqz if unreachable end
+                  i32.const 348 i32.load i32.load i32.const 0x73706f6f i32.ne if unreachable end
+                  i32.const 356 i32.load i32.const 4 i32.ne if unreachable end
+                  i32.const 360 i32.load i32.const 12 i32.ne if unreachable end
+                  i32.const 364 i32.load i32.const 34 i32.ne if unreachable end'''
+        compile_wat(reactor.replace("i32.const 40 local.get", call + "\n i32.const 40 local.get"))
+        invoke()
+
+    generator("local.get 0")
+    generator("local.get 0", imports='(import "env" "no" (func))', error=0)
+    generator("local.get 0", tag=6, error=0)
+    generator("i32.const 65532 i32.const 3 i32.store i32.const 65532", error=0)
+    generator("i32.const 772 i32.const 1 i32.store unreachable", error=1, trap=True)
+    print("[PASS] Stage-0 guest isolation, U32 round trip, ABI checks and trap provenance")
+
     component = os.getenv("PEN_TEST_COMPONENT")
     if component:
         project["plugins"]["sample"] = {"wasm": str(Path(component).resolve())}
@@ -152,6 +205,16 @@ def check_compiler(pen, tmp, game):
     source.write_bytes(bytes(library / ".." / neighbor.name))
     invoke(failure="path unavailable")
     print("[PASS] compiler imports, canonical checkout and explicit library read roots")
+
+    source.write_bytes(expected)
+    config["compiler"]["settings"] = {"echo": True}
+    config["plugins"]["sample"]["run"] = {"echo": "/bin/cat"}
+    manifest.write_text(json.dumps(config))
+    invoke()
+    assert output.read_bytes() == expected
+    del config["compiler"]["settings"]
+    manifest.write_text(json.dumps(config))
+    print("[PASS] simultaneous plugin children, binary short reads and independent shutdown")
 
     modes = [()]
     if Path(pen).resolve().with_name("test-aot").is_file():

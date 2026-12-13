@@ -501,3 +501,14 @@ passed the compiler and library import checks. Plugin `3e7dc1f0` with
 squidc-goose `b387c16b9ac0bf6887eded660dbbe7dcf740bdccecbf55dcec571eb477b2231e`
 rebuilt Wchair as `4bf3d562` and ran two frames. Gdev's hud_storage and
 rejected/actor_and_home_ids passed via AOT.
+
+Stage-0 checkpoint. CLI
+`ec246c58d26397fbf45991a9fec7e3f7074db1245bb65bf62854104973008060`
+passed 38 standalone checks and both Gdev smoke cases. With plugin
+`3e7dc1f0` and compiler `b387c16b`, the WGSL generator fixture from
+`crates/pen-plugins/tests/squid.rs` returned 10 and then 37 after editing
+the input and recompiling. Node called the two Wasm exports directly.
+The respective module digests were
+`29325c4dfa017b9d20dfcb3f78023eb21aa0de60748d7d29cddb44a8b64be87f`
+and `093d015e79a502d78f2e9d889e5bb99a95b5b822addd449af8b0aecbfd5cfff4`.
+This tests separate compiler invocations. Watch mode remains open.

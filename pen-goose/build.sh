@@ -145,6 +145,15 @@ resolve_wtime_aot() {
 
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
+# The offline review page shares the reference player's style and controls.
+for part in STYLE SCRIPT; do
+  awk -v part="$part" '
+    $0 ~ ("^const " part ": &str = r#\"") { emit=1; sub(/^[^"]*"/,"") }
+    emit && /^"#;$/ { found=1; exit }
+    emit {print}
+    END {if (!found) exit 1}
+  ' "$repo_root/crates/pen/src/review.rs" > "$here/out/review-$part.html"
+done
 # Some of the shared shaders are literals in the reference renderer.
 # Extract these at build time so only WGSL goes into the player.
 extract_shader() {

@@ -805,3 +805,21 @@ with launcher
 passed all 1,461 Gdev cases in 229 modules with four AOT workers and all 16
 checkout-owned Cargo tests. The names and rejection reasons matched the
 previous full run. That candidate predates the session driver.
+
+Visual tests. CLI
+`d859939e6e0ddc40d458e2a77981e633f0eb24bd2b62b373a64f23ca7540b3e8`
+and launcher
+`26b116d2604759cad12c866afa53dcab9d3ae1e102a3473e5f5cf520401f5b6d`
+passed 64 checks. The browser, Xvfb players and both guest modes passed
+the packet and replay checks. On isolated copies of the updated example
+sources, Bounce matched Rust's three images and offline review page.
+Citadel and Showcase matched the opening input recordings and six
+failure statuses against existing goldens. Their rendered pixels still
+differ substantially. Fixed-packet probes identify automatic exposure
+and physical sky as the first large contributors.
+
+```text
+70b5c04cad53ea27faa609e2583769e304ee844cd080fdfb2b88cdef6e0ed613  Bounce
+6490b8d1f5793a750464debff788b0ae2cdf06d9fa5a7f87d429c3cbffcae102  Citadel
+f0b3b9ee8f683c707f1d8afe39f8e62b3c627d00e7771e38136d264d7a43b986  Showcase
+```

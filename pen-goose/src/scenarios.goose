@@ -292,11 +292,7 @@ fn session_tests(root: const u8[:], output: const u8[:], update: bool) -> i64 {
         passed += p;
         failed += f;
     }
-    if gpu {
-        send_word(0);
-        var ack: u8[>..] = [];
-        if !read_exact(ack,4) || binary::u32le(ack,0) != 0 { return 1; }
-    }
+    if gpu && !finish_device() { return 1; }
     write_stderr(str("guest tests: ",passed," passed, ",failed," failed\n"));
     return if failed == 0 { 0 } else { 1 };
 }

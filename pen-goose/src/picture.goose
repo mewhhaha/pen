@@ -18,6 +18,11 @@ fn compare_picture(w: i64, h: i64, actual: const u8[:], expected: const u8[:],
         write_stderr("cannot compare pictures with different dimensions or invalid PNG data\n");
         return PictureDifference {},false;
     }
+    return compare_rgba(w,h,actual,golden,difference);
+}
+
+fn compare_rgba(w: i64, h: i64, actual: const u8[:], golden: const u8[:],
+                difference: const u8[:]) -> PictureDifference,bool {
     var preview: u8[>..] = [];
     preview.resize(actual.len,255);
     var largest: i64 = 0;

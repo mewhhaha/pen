@@ -137,6 +137,28 @@ pen-goose/out/pen test-guest --aot --project "$GAME"
 
 The same Goose CLI discovers and validates tests, then stages the modules in a private directory under `/var/tmp` and closes the compiler. This mode gives the CLI a 4 GiB cumulative output budget for staging. The launcher invokes `wtime-aot --cdylib` once per module. Each test runs in a fresh process with a timeout. The worker uses Goose native FFI via `goosew --target c` and the system C compiler to call the library. It copies array reports before invocation cleanup. No Rust Pen runtime or language-specific test tool is required. The interpreter remains available without the native worker.
 
+### Visual comparisons
+
+Run `pen test` from a checkout to compile once and read `tests/visual/scenarios.json`. To test a compiled game directly, pass both the scenario file and `--game DIR`. The plugin supplies the checkout's game and Pen reads its named events. Each scenario starts from the game's initial scene with its own temporary saves. A script can take several shots.
+
+```json
+{
+  "size": [480, 320],
+  "fps": 60,
+  "threshold": 0.01,
+  "scenarios": {
+    "roll": {
+      "about": "Hold right, then release",
+      "script": ["shot=start", "down=ArrowRight wait=45 up=ArrowRight wait=15 shot=end"]
+    }
+  }
+}
+```
+
+The runner compares RGB channels with the images under `golden/SCENARIO` beside the scenario file. The threshold is the root mean square error on a 0–1 scale. Use `--software` to request a fallback adapter and `software_threshold` to set its tolerance. A build without a device uses the software rasterizer. Missing or resized images, excessive error and scenarios without a shot fail the run.
+
+Open `.pen/visual/review.html` to see the actual images, reference copies and fourfold differences. The same results are in `review.json`. Set `--out DIR` and `--golden DIR` to change those directories. Each `--only TEXT` adds a substring to the selection. Use `--update` with that selection to replace its reference images.
+
 ### Session scenarios
 
 An explicit scenario file can drive a separate game through a numeric callback. Build the WebGPU device with `just pen-goose --gpu` and run

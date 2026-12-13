@@ -20,6 +20,7 @@ struct GpuImage {
 }
 
 struct GpuProgram {
+    unavailable: bool = false,
     shader: u32 = 0,
     sprite: u32 = 0,
     stages: VertexStages = VertexStages {},
@@ -109,14 +110,22 @@ fn g_compute(g: GpuFrame&, shader: u32, entry: const u8[:], layouts: const u32[:
 
 fn g_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64) -> u32 {
     if key < 0 || key >= g.programs.len { return 0; }
+    if g.programs[key].unavailable { return 0; }
     if g.programs[key].shader == 0 {
         let span = assets.dependencies[key];
         let name = assets.dependency_names[span.start..span.start+span.len];
         var code: u8[>..] = [];
         if !load_wgsl(dir,name,code) { return 0; }
-        let shader = g_shader(g,code);
-        g.programs[key].shader = shader;
-        g.programs[key].stages = vertex_stages(code);
+        let stages = vertex_stages(code);
+        // Keep a failed material out of the command stream. The other
+        // meshes can still be shown while the shader is being repaired.
+        if !stages.vertex && !stages.persistent && !stages.instanced && !stages.skinned {
+            write_stderr(str("shader ",name," has no vertex entry point\n"));
+            g.programs[key].unavailable = true;
+            return 0;
+        }
+        g.programs[key].stages = stages;
+        g.programs[key].shader = g_shader(g,code);
     }
     return g.programs[key].shader;
 }

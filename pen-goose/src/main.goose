@@ -22,6 +22,7 @@ import package;
 import pipeline;
 import checkout;
 import scenarios;
+import visual;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -91,7 +92,10 @@ fn print_usage() {
     print("  --schema FILE                 Schema JSON path for codegen (default protocol/schema.json)");
     print("  --out PATH                    Output file/directory for codegen or gltf");
     print("  --check                       Verify generated output freshness in codegen");
-    print("  --update                      Update golden PNGs in visual test");
+    print("  --fps RATE                    Fixed simulation rate for scripted runs");
+    print("  --only TEXT                   Select visual scenarios by name (repeatable)");
+    print("  --golden DIR                  Reference PNGs for visual and session tests");
+    print("  --update                      Write the selected screenshots as golden PNGs");
     print("  --version, -V                 Print version");
     print("  --help, -h                    Print this help");
 }
@@ -129,6 +133,7 @@ fn cli_main() -> i64 {
     var check_flag = false;
     var assets_only = false;
     var update_flag = false;
+    var suite = VisualOptions {};
     var size_set = false;
 
     var cur: u8[>..] = [];
@@ -230,6 +235,11 @@ fn cli_main() -> i64 {
             opts.aot = true;
             i += 1;
             continue;
+        }
+        if cmd[..] == "test" {
+            let used = visual_option(suite,cur,i);
+            if used < 0 { return 2; }
+            if used > 0 { i += used; continue; }
         }
         if cmd[..] == "bench" {
             let used = bench_option(timing,cur,i);
@@ -418,7 +428,7 @@ fn cli_main() -> i64 {
             path_join(base, "tests/visual/scenarios.json", spath);
         }
         if !prepare_game(opts) { return 1; }
-        return cmd_test_visual(opts, spath, update_flag);
+        return cmd_test_visual(suite,opts,spath,out_path,update_flag);
     }
     if str_eq(cmd, "diverge") {
         if opts.replay_file.len == 0 && pos_args.len > 0 {

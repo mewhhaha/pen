@@ -580,7 +580,12 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     if g.bytes.len >= G_CHUNK { Flush(g); }
     let m = assets.materials[mat];
     let shader = g_program(g,dir,assets,m.shader_id);
-    if shader == 0 { write_stderr(str("cannot load shader for mesh material ",mat,"\n")); return false; }
+    if shader == 0 {
+        if !g.trial && m.shader_id >= 0 && m.shader_id < g.programs.len && g.programs[m.shader_id].unavailable {
+            return true;
+        }
+        write_stderr(str("cannot load shader for mesh material ",mat,"\n")); return false;
+    }
     mesh_material<Flush>(g,s,dir,assets,mat);
     let skinned = bones != 0 && s.meshes[mesh].skin != 0 && g.programs[m.shader_id].stages.skinned;
     let overlay = m.overlay && !inset;

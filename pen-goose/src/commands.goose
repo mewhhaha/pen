@@ -74,6 +74,8 @@ root struct RunOpts {
     width: i64 = 960,
     height: i64 = 640,
     frames: i64 = -1,
+    fps: f64 = 60.0,
+    visual: bool = false,
     deadline_ns: i64 = 0,
     headless: bool = true,
     gpu: bool = false,
@@ -177,6 +179,13 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
 fn display_filter(fb: Framebuffer&, services: const HostServices&) {
     if services.simulate >= 0 { filter_picture(fb, services.simulate, 1.0, true); }
     else { filter_picture(fb, services.pref_color_filter, services.pref_filter_strength, false); }
+}
+
+// Wait for the device to release stdin before switching back to CLI output.
+fn finish_device() -> bool {
+    send_word(0);
+    var ack: u8[>..] = [];
+    return read_exact(ack,4) && binary::u32le(ack,0) == 0;
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
@@ -483,7 +492,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
         var cap_strip: i64 = 0;
-        let dt = if reset_time || reloaded { 0.0 } else { 1.0 / 60.0 };
+        let dt = if reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
 
         if replay_mode {
             let rf = history.frames[fidx];
@@ -748,6 +757,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 var fname: u8[>..] = [];
                 fname.append(sc.shot_name);
                 if !ends_with(fname, ".png") { fname.append(".png"); }
+                if opts.visual && !visual_file(fname) {
+                    write_stderr(str("invalid visual shot name: ",fname,"\n"));
+                    return 1;
+                }
                 path_join(opts.shots_dir, fname, spath);
             } else {
                 spath.append(sc.shot_name);
@@ -756,6 +769,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if save_fb_png(fb, spath) {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
+            } else {
+                write_stderr(str("error: could not write ",spath,"\n"));
+                return 1;
             }
         }
 
@@ -790,7 +806,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
         return 1;
     }
-    if driven { return 0; }
+    if driven || opts.visual { return 0; }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];
@@ -798,12 +814,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     let summary = str("frames=", frames_run, " schema=", active.sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
-    if opts.headless && opts.gpu {
-        // Wait for the device to release stdin before switching back to CLI output.
-        send_word(0);
-        var ack: u8[>..] = [];
-        if !read_exact(ack,4) || binary::u32le(ack,0) != 0 { return 1; }
-    }
+    if opts.headless && opts.gpu && !finish_device() { return 1; }
     if opts.headless { print(summary); } else { write_stderr(str(summary,"\n")); }
     return 0;
 }
@@ -1164,107 +1175,4 @@ fn cmd_new(dir: const u8[:], name_in: const u8[:], plugin: const u8[:], entry: c
 
     print("created new Pen project in ", dir, " (name=", name, ")");
     return 0;
-}
-
-// =========================================================================
-// `pen test` (golden-image visual scenario runner)
-// =========================================================================
-
-fn cmd_test_visual(opts: const RunOpts&, scenarios_path: const u8[:], update_goldens: bool) -> i64 {
-    var raw: u8[>..] = [];
-    if !read_file(scenarios_path, raw) {
-        write_stderr("error: cannot read scenarios file: "); write_stderr(scenarios_path); write_stderr("\n");
-        return 1;
-    }
-    var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
-    let root, perr = json::parse(raw, doc, dec);
-    if !root || !json_is_arr(root) {
-        write_stderr("error: scenarios file must be a JSON array: "); write_stderr(perr); write_stderr("\n");
-        return 1;
-    }
-
-    let base_dir = path_dir(scenarios_path);
-    var golden_dir: u8[>..] = [];
-    var out_dir: u8[>..] = [];
-    path_join(base_dir, "golden", golden_dir);
-    path_join(base_dir, "out", out_dir);
-    let _ = make_dir(golden_dir);
-    let _ = make_dir(out_dir);
-
-    var passed: i64 = 0;
-    var failed: i64 = 0;
-    var cur .= root.first;
-    while cur {
-        if json_is_obj(cur) {
-            let nnode = json::member(cur, "name");
-            let snode = json::member(cur, "script");
-            if nnode && snode {
-                let sname, nok = json::as_string(nnode);
-                let stxt, sok = json::as_string(snode);
-                if nok && sok {
-                    var sub = RunOpts {};
-                    sub.game_dir.append(opts.game_dir);
-                    sub.checkout = opts.checkout;
-                    sub.aot = opts.aot;
-                    sub.mod_path.append(opts.mod_path);
-                    sub.width = opts.width;
-                    sub.height = opts.height;
-                    sub.script_text.append(stxt);
-                    var shot_out: u8[>..] = [];
-                    var fname: u8[>..] = [];
-                    format(fname, sname, ".png");
-                    path_join(out_dir, fname, shot_out);
-                    sub.shot_file.append(shot_out);
-
-                    let rc = cmd_run(sub);
-                    if rc != 0 {
-                        print("FAIL ", sname, " (run failed)");
-                        failed += 1;
-                    } else {
-                        var gpath: u8[>..] = [];
-                        path_join(golden_dir, fname, gpath);
-                        if update_goldens {
-                            var img: u8[>..] = [];
-                            if read_file(shot_out, img) && write_file(gpath, img) {
-                                print("UPDATED ", sname, " -> ", gpath);
-                                passed += 1;
-                            } else {
-                                print("FAIL ", sname, " (cannot write golden)");
-                                failed += 1;
-                            }
-                        } else {
-                            var a_raw: u8[>..] = [];
-                            var b_raw: u8[>..] = [];
-                            if !read_file(shot_out, a_raw) || !read_file(gpath, b_raw) {
-                                print("FAIL ", sname, " (missing golden ", gpath, "; run with --update)");
-                                failed += 1;
-                            } else {
-                                var a_px: u8[>..] = [];
-                                var b_px: u8[>..] = [];
-                                let w1, h1, ok1 = png_decode_rgba(a_raw, a_px);
-                                let w2, h2, ok2 = png_decode_rgba(b_raw, b_px);
-                                if !ok1 || !ok2 {
-                                    print("FAIL ", sname, " (PNG decode error)");
-                                    failed += 1;
-                                } else {
-                                    let d = diff_rgba_images(w1, h1, a_px, w2, h2, b_px, 2);
-                                    if d.same_size && d.mismatched_pixels == 0 {
-                                        print("PASS ", sname, " (max_diff=", d.max_channel_diff, ")");
-                                        passed += 1;
-                                    } else {
-                                        print("FAIL ", sname, " (mismatched=", d.mismatched_pixels, " max_diff=", d.max_channel_diff, ")");
-                                        failed += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        cur .= cur.next;
-    }
-    print("visual tests: ", passed, " passed, ", failed, " failed");
-    return if failed == 0 { 0 } else { 1 };
 }

@@ -18,7 +18,12 @@ run_cli() {
       if ((scenario)); then
         if [[ -x "$dir/pen-gpu" ]]; then gpu=1; fi
       else aot=0; fi ;;
-    run|packets|bench|test|diverge|build|-*)
+    test)
+      if [[ -x "$dir/pen-gpu" ]]; then gpu=1; fi
+      for arg in "$@"; do
+        case "$arg" in --software) software=1 ;; --aot) aot=1 ;; --last) gpu=0 ;; esac
+      done ;;
+    run|packets|bench|diverge|build|-*)
       for arg in "$@"; do
         if [[ $arg == --aot ]]; then aot=1; fi
       done ;;
@@ -33,8 +38,8 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|tool|check|test-guest|test-squid) ;;
-    run|bench|packets|test|diverge|-*)
+    compile|build|export|assets|tool|check|test|test-guest|test-squid) ;;
+    run|bench|packets|diverge|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
       if (( !gpu && !aot )); then
@@ -79,14 +84,18 @@ run_cli() {
     for id in "${!workers[@]}"; do stop_child; done
   }
   cleanup_launch() {
+    local work=$1 aot=$2
     cleanup_children
     if ((aot)); then aot_stop; fi
     rm -rf -- "$work"
   }
   if ((aot)); then source "$dir/aot.sh"; fi
-  trap cleanup_launch EXIT
+  # An errexit can unwind the local scope before EXIT runs.
+  local cleanup_command
+  printf -v cleanup_command 'cleanup_launch %q %q' "$work" "$aot"
+  trap "$cleanup_command" EXIT
   if ((aot)); then aot_prepare "$work"; fi
-  coproc HOST { PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
+  coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
     touch "$work/stop"
@@ -264,12 +273,12 @@ run_cli() {
   cleanup_children
   trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
-  if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4; fi
+  if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1; fi
   cat <&3
   exec 3<&- 4>&-
   local launch_status=0
   wait "$pid" || launch_status=$?
-  cleanup_launch
+  cleanup_launch "$work" "$aot"
   trap - EXIT
   return "$launch_status"
 }

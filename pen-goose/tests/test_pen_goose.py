@@ -24,6 +24,7 @@ from retained import check_retained
 from packets import check_packets_and_bench
 from services import check_services
 from scenarios import check_scenarios
+from visual import check_visual
 from plugins import check_plugins, check_compiler, check_checkout_tool
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -369,22 +370,7 @@ def main():
         assert run([PEN_GOOSE, "run", bundle_dir, "--replay", copy], check=False).returncode != 0
         print("[PASS] branched recordings, embedded saves and truncated replay")
 
-        # 6. Golden visual scenario test runner (`pen test --update` + `pen test`)
-        vis_dir = os.path.join(tmp, "visual")
-        os.makedirs(vis_dir, exist_ok=True)
-        scen_path = os.path.join(vis_dir, "scenarios.json")
-        with open(scen_path, "w") as f:
-            json.dump(
-                [
-                    {"name": "idle", "script": "wait=5 quit"},
-                    {"name": "move_right", "script": "down=ArrowRight wait=25 up=ArrowRight quit"},
-                ],
-                f,
-            )
-        run([PEN_GOOSE, "test", scen_path, "--game", bundle_dir, "--size", "320x240", "--update"])
-        rt = run([PEN_GOOSE, "test", scen_path, "--game", bundle_dir, "--size", "320x240"])
-        assert "2 passed, 0 failed" in rt.stdout
-        print("[PASS] golden visual scenario tests (update + verify)")
+        check_visual(PEN_GOOSE, bundle_dir, tmp)
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)
 

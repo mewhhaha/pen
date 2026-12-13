@@ -1,3 +1,4 @@
+import std;
 import json;
 
 fn str_eq(a: const u8[:], b: const u8[:]) -> bool {
@@ -60,4 +61,14 @@ fn str_eq_ci(a: const u8[:], b: const u8[:]) -> bool {
         if ascii_lower_byte(a[i]) != ascii_lower_byte(b[i]) { return false; }
     }
     return true;
+}
+
+// A shot owns its own PNG and the matching golden and difference previews.
+fn visual_component(name: const u8[:]) -> bool {
+    return name.len <= 240 && safe_relative(name) && !contains(name,'/');
+}
+
+fn visual_file(name: const u8[:]) -> bool {
+    return name.len > 4 && visual_component(name) && ends_with(name,".png") &&
+           !ends_with(name,".golden.png") && !ends_with(name,".diff.png");
 }

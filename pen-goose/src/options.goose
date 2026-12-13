@@ -3,6 +3,7 @@ import std;
 import os;
 import text_util;
 import commands;
+import math_ext;
 
 fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
     var sep: i64 = -1;
@@ -46,6 +47,14 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         opts.width = w;
         opts.height = h;
         size_set = true;
+        return 2;
+    }
+    if cur == "--fps" {
+        if i+1 >= argc { write_stderr("error: missing --fps value\n"); return -1; }
+        arg(i+1,next_arg);
+        let fps,ok = parse_flt(next_arg);
+        if !ok || !is_finite_f64(fps) || fps <= 0.0 { write_stderr("error: invalid --fps\n"); return -1; }
+        opts.fps = fps;
         return 2;
     }
     if str_eq(cur, "--frames") {

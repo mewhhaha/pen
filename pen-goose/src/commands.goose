@@ -142,7 +142,7 @@ fn read_script(opts: const RunOpts&, sc: ScriptRunner&) -> bool {
 
 fn restore_game(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, state: const f32[:]) -> bool {
     let schema = sess.schema;
-    session_stop(sess, m, vm);
+    if !session_stop(sess, m, vm) { return false; }
     if !session_open(sess, m, vm) || sess.schema != schema { return false; }
     var response: f32[>..] = [];
     if !session_request(sess, m, vm, OP_RESTORE, state, response) { return false; }
@@ -579,7 +579,10 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         }
     }
 
-    session_stop(sess, game_mod, game_vm);
+    if !session_stop(sess, game_mod, game_vm) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];
@@ -760,7 +763,10 @@ fn cmd_packets(opts: const RunOpts&) -> i64 {
         return 1;
     }
 
-    session_stop(sess, game_mod, game_vm);
+    if !session_stop(sess, game_mod, game_vm) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
     print("wrote ", written, " frame packet pairs to ", opts.packets_dir, " (schema=", sess.schema, ")");
     return 0;
 }
@@ -829,7 +835,10 @@ fn cmd_bench(opts: const RunOpts&) -> i64 {
         }
     }
 
-    session_stop(sess, game_mod, game_vm);
+    if !session_stop(sess, game_mod, game_vm) {
+        write_stderr("error: "); write_stderr(sess.err); write_stderr("\n");
+        return 1;
+    }
     if times.len == 0 {
         print("bench: 0 measured frames");
         return 0;
@@ -1031,13 +1040,14 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
             var ah: u8[>..] = []; var bh: u8[>..] = [];
             append_hex_u64(ah, ha); append_hex_u64(bh, hb);
             print("DIVERGED at frame ", i, ": a=", ah, " b=", bh);
-            session_stop(sess_a, mod_a, vm_a);
-            session_stop(sess_b, mod_b, vm_b);
+            let _ = session_stop(sess_a, mod_a, vm_a);
+            let _ = session_stop(sess_b, mod_b, vm_b);
             return 1;
         }
     }
-    session_stop(sess_a, mod_a, vm_a);
-    session_stop(sess_b, mod_b, vm_b);
+    let done_a = session_stop(sess_a, mod_a, vm_a);
+    let done_b = session_stop(sess_b, mod_b, vm_b);
+    if !done_a || !done_b { return 1; }
     print("IDENTICAL across all ", rec.frames.len, " frames");
     return 0;
 }

@@ -397,16 +397,20 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
 
     if str_eq(name, "squid:abi") {
         let ver = r_uleb(src, r) as! i64;
-        if !r.bad {
-            m.abi_kind = ABI_SQUID;
-            m.abi_version = ver;
+        if r.bad || m.abi_kind == ABI_SQUID || (ver != 2 && ver != 3 && ver != 8) {
+            mod_fail(m, "invalid_abi: duplicate or unsupported squid:abi");
+            return;
         }
+        m.abi_kind = ABI_SQUID;
+        m.abi_version = ver;
         return;
     }
     if str_eq(name, "squid:invocation") {
-        if p_end - p_start == 1 && src[p_start] == 1 {
-            m.has_invocation_finish = true;
+        if m.has_invocation_finish || p_end - p_start != 1 || src[p_start] != 1 {
+            mod_fail(m, "invalid_abi: invalid squid:invocation");
+            return;
         }
+        m.has_invocation_finish = true;
         return;
     }
     if str_eq(name, "squid:tests") {
@@ -1256,6 +1260,50 @@ fn compile_func_body(
     return true;
 }
 
+// Lifecycle exports take zero or one i32 and return zero or one i32.
+fn hook_signature(m: const WasmModule&, idx: i64, param: bool, result: bool) -> bool {
+    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
+    let ty = m.types[m.funcs[idx].type_idx];
+    if param {
+        if ty.param_len != 1 || m.type_pool[ty.param_start] != VT_I32 { return false; }
+    } else if ty.param_len != 0 { return false; }
+    if result { return ty.res_len == 1 && m.type_pool[ty.res_start] == VT_I32; }
+    return ty.res_len == 0;
+}
+
+fn check_lifecycle(m: WasmModule&) -> bool {
+    let finish = mod_find_export(m, "squid:finish_invocation", 0);
+    if m.has_invocation_finish != (finish >= 0) ||
+       (m.has_invocation_finish && (m.abi_version != 8 || !hook_signature(m, finish, false, true))) {
+        mod_fail(m, "invalid_abi: squid:finish_invocation must match squid:invocation on ABI 8");
+        return false;
+    }
+    if m.abi_kind != ABI_SQUID { return true; }
+    if m.abi_version == 3 &&
+       (!hook_signature(m, mod_find_export(m, "squid:ownership_enter", 0), false, false) ||
+        !hook_signature(m, mod_find_export(m, "squid:ownership_leave", 0), true, false)) {
+        mod_fail(m, "invalid_abi: missing or invalid ownership hooks");
+        return false;
+    }
+    for span in m.custom_names {
+        let name = mod_str(m, span);
+        if str_eq(name, "squid:tasks") {
+            mod_fail(m, "unsupported_abi: retired squid:tasks");
+            return false;
+        }
+        if m.abi_version == 8 && (str_eq(name, "squid:ownership") || str_eq(name, "squid:cycles") ||
+            str_eq(name, "squid:memory-profile") || str_eq(name, "squid:cleanup_data")) {
+            mod_fail(m, "invalid_abi: counted runtime section on ABI 8");
+            return false;
+        }
+        if m.abi_version != 8 && (str_eq(name, "squid:kernels") || str_eq(name, "squid:processes")) {
+            mod_fail(m, "invalid_abi: kernels and processes require ABI 8");
+            return false;
+        }
+    }
+    return true;
+}
+
 fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
     m.ok = false;
     m.err.clear();
@@ -1287,6 +1335,7 @@ fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
         var r = Rdr { pos: s_start, end: s_end, bad: false };
         if sid == 0 {
             parse_custom_section(src, s_start, s_end, m);
+            if m.err.len > 0 { return false; }
         } else if sid == 1 {
             // Type section
             let cnt = r_uleb(src, r) as! i64;
@@ -1585,6 +1634,7 @@ fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
         }
     }
 
+    if !check_lifecycle(m) { return false; }
     m.ok = true;
     return true;
 }

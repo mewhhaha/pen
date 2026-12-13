@@ -1898,3 +1898,14 @@ fn vm_call_nested(
     }
     return st;
 }
+
+// Hooks run outside the suspended main call. Never continue a session or
+// reuse a kernel worker after a hook traps or calls back into the host.
+fn vm_hook(vm: WasmVm&, m: const WasmModule&, idx: i64, value: u64) -> bool {
+    if idx < 0 { return true; }
+    if idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
+    var args: u64[>..] = [];
+    if m.funcs[idx].param_slots == 1 { args.push(value); }
+    var results: u64[>..] = [];
+    return vm_call_nested(vm, m, idx, args, results) == VM_DONE;
+}

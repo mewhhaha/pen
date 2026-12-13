@@ -389,3 +389,11 @@ offline on plain and Brotli servers. Vulkan recordings matched for both games.
 Gdev's frame matched. Wchair's image varied even between Rust runs.
 Use `PEN_WTIME_AOT=0` for the Wasmtime control because the installed wtime-aot
 does not accept this checkout's guest compilation flag `--cdylib`.
+
+After the lifecycle checks, the standalone binary
+`0c4ee308200c8c07ffbcf95721b8c5b0ce2d500a1b0665ac22432a759a66f36a`
+and session worker `606ac69a0e7a0185fe0a69846b683a49044eaf95fb24eb0bd057a65e83405aaa`
+each matched the same native reference for 120 Gdev frames, 10 Wchair
+frames and both snapshots. Chromium with the updated session Wasm
+`979159e88bfba634e0ece69edcf9778e9182edff827f64c56e591560b705934a`
+matched Gdev again. The earlier hashes identify the GPU and offline runs.

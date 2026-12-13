@@ -74,6 +74,7 @@ root struct PenSession {
     alloc_func: i64 = -1,
     reset_func: i64 = -1,
     finish_func: i64 = -1,
+    leave_func: i64 = -1,
     schema: i64 = 0,
     has_scenes: bool = false,
     published: bool = true,
@@ -120,10 +121,13 @@ fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: con
 // Reuse the compiled module, with fresh globals and linear memory on restore.
 fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     sess.abi_kind = m.abi_kind;
+    sess.leave_func = -1;
     if sess.abi_kind == ABI_PEN_GUEST_1 {
         sess.main_func = mod_find_export(m, "pen:main", 0);
         sess.alloc_func = mod_find_export(m, "pen:allocate", 0);
         sess.reset_func = mod_find_export(m, "pen:reset", 0);
+        if sess.alloc_func < 0 { sess.alloc_func = mod_find_export(m, "squid:allocate", 0); }
+        if sess.reset_func < 0 { sess.reset_func = mod_find_export(m, "squid:reset", 0); }
         sess.finish_func = -1;
     } else if sess.abi_kind == ABI_SQUID {
         sess.main_func = mod_find_export(m, "main", 0);
@@ -131,11 +135,15 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         if sess.alloc_func < 0 { sess.alloc_func = mod_find_export(m, "pen:allocate", 0); }
         sess.reset_func = mod_find_export(m, "squid:reset", 0);
         sess.finish_func = mod_find_export(m, "squid:finish_invocation", 0);
+        if !hook_signature(m, sess.reset_func, true, true) {
+            sess.err.append("invalid_abi: missing or invalid squid:reset");
+            return false;
+        }
     } else {
         sess.err.append("unsupported guest ABI (expected pen:guest/1 or squid:abi)");
         return false;
     }
-    if sess.main_func < 0 || sess.alloc_func < 0 {
+    if sess.main_func < 0 || sess.main_func >= m.funcs.len || !hook_signature(m, sess.alloc_func, true, true) {
         sess.err.append("guest missing required main or allocate export");
         return false;
     }
@@ -145,6 +153,17 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         return false;
     }
 
+    if m.abi_kind == ABI_SQUID && m.abi_version == 3 {
+        sess.leave_func = mod_find_export(m, "squid:ownership_leave", 0);
+        if !vm_hook(vm, m, mod_find_export(m, "squid:ownership_enter", 0), 0) {
+            sess.err.append("guest ownership enter failed");
+            return false;
+        }
+    }
+    if !vm_hook(vm, m, sess.reset_func, 0) {
+        sess.err.append("guest arena reset failed");
+        return false;
+    }
     // Launch main() up to its initial handshake host call.
     let f = m.funcs[sess.main_func];
     vm_ensure_stack(vm, f.local_slots + 64);
@@ -245,10 +264,12 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
             sess.err.append(vm.trap_msg);
             return false;
         }
-        if sess.finish_func >= 0 {
-            var ea: u64[>..] = [];
-            var er: u64[>..] = [];
-            let _ = vm_call_nested(vm, m, sess.finish_func, ea, er);
+        if !vm_hook(vm, m, sess.leave_func, 0) || !vm_hook(vm, m, sess.finish_func, 0) ||
+           !vm_hook(vm, m, sess.reset_func, 0) ||
+           (sess.leave_func >= 0 && (!vm_hook(vm, m, sess.leave_func, 2) || !vm_hook(vm, m, sess.reset_func, 0))) {
+            sess.err.append("guest cleanup failed: ");
+            sess.err.append(vm.trap_msg);
+            return false;
         }
         return true;
     }
@@ -271,12 +292,13 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
     return true;
 }
 
-fn session_stop(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) {
+fn session_stop(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if sess.alive {
         var empty: f32[>..] = [];
         var out: f32[>..] = [];
-        let _ = session_request(sess, m, vm, OP_STOP, empty, out);
+        return session_request(sess, m, vm, OP_STOP, empty, out);
     }
+    return true;
 }
 
 // =========================================================================

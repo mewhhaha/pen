@@ -17,13 +17,14 @@ def packet(lanes):
     return "".join(f"\\{b:02x}" for b in raw)
 
 
-def make_guest(game, requests):
+def make_guest(game, requests, finish="i32.const 0"):
     header = [4670534, 1] + [0] * 264
     body = []
     for rid, service, op, numbers, values in requests:
         body.extend([rid, service, op, *numbers, len(values), *values])
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
+    source = source.replace("FINISH", finish)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, 0]))
     source = source.replace("FRAME", packet([2, *header, *body]))
     wat = game / "services.wat"
@@ -38,7 +39,8 @@ def make_guest(game, requests):
                 b"\x03add\x01" + fixed * 2 + struct.pack("<QQQ", 0, 0, 17) +
                 context + b"\x07prepare\x05clear")
     with wasm.open("ab") as out:
-        out.write(b"\0\x0b\x09squid:abi\x08")
+        out.write(b"\0\x0d\x09squid:abi\x08\0\0")
+        out.write(b"\0\x12\x10squid:invocation\x01")
         out.write(bytes([0, len(manifest)]) + manifest)
 
 
@@ -121,6 +123,47 @@ def check_services(pen, tmp):
     run, frames = simulate(pen, game, [requests[0], (2, 16, 0, zeros, [])])
     assert "rejected=2" in run.stdout and not frames[1], (run.stdout, frames)
     print("[PASS] invalid service section rejected before dispatch")
+
+    # A worker whose cleanup traps must never publish an otherwise valid
+    # result. The game has its own globals and can still shut down normally.
+    make_guest(game, requests, "(if (f32.ne (global.get $delta) (f32.const 0)) (then unreachable)) i32.const 0")
+    rec = game / "failure.penrec"
+    subprocess.run([pen, "run", game, "--frames", "2", "--record-input", rec],
+                   env=dict(os.environ, PEN_KERNELS="1"), check=True, capture_output=True)
+    failed = list(recorded_events(rec))[1]
+    answer = failed.index((13, 2, 0, 12, 3))
+    assert failed[answer + 1] == (14, 0, 2, 11, 0), failed
+    make_guest(game, [], "unreachable")
+    result = subprocess.run([pen, "run", game, "--frames", "1"], capture_output=True)
+    assert result.returncode and b"guest cleanup failed" in result.stderr, result
+    with (game / "game.wasm").open("ab") as out:
+        out.write(b"\0\x12\x10squid:invocation\x01")
+    result = subprocess.run([pen, "run", game, "--frames", "1"], capture_output=True)
+    assert result.returncode and b"invalid squid:invocation" in result.stderr, result
+    print("[PASS] failed game and kernel cleanup, duplicate invocation section")
+
+    # ABI 3 must enter before the first allocation and leave normally before
+    # teardown. A failed leave must propagate all the way to the command.
+    wat = game / "services.wat"
+    wasm = game / "game.wasm"
+    counted = wat.read_text().replace(
+        '(func (export "squid:finish_invocation") (result i32) unreachable)',
+        """(global $entered (mut i32) (i32.const 0))
+        (func (export "squid:ownership_enter")
+          (global.set $entered (i32.const 1)))
+        (func (export "squid:ownership_leave") (param i32)
+          (if (i32.eqz (local.get 0))
+            (then (global.set $entered (i32.const 0)))
+            (else (if (global.get $entered) (then unreachable))))
+          LEAVE)""").replace('i32.const 32768)', '(if (i32.eqz (global.get $entered)) (then unreachable)) i32.const 32768)')
+    for leave in ["", "unreachable"]:
+        wat.write_text(counted.replace("LEAVE", leave))
+        subprocess.run(["wat2wasm", wat, "-o", wasm], check=True)
+        with wasm.open("ab") as out:
+            out.write(b"\0\x0d\x09squid:abi\x03\0\0")
+        result = subprocess.run([pen, "run", game, "--frames", "1"], capture_output=True)
+        assert bool(result.returncode) == bool(leave), result
+    print("[PASS] ABI 3 ownership enter, leave and teardown")
 
     # The Rust and browser hosts share this exact digest in
     # crates/pen-runtime/src/simulation/conformance.rs.

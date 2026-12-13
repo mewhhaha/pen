@@ -29,7 +29,8 @@ fn read_bytes(n: i64) -> bool {
 fn receive() -> bool {
     if !read_bytes(4) { return false; }
     let size = mem_r32(incoming, 0) as i64;
-    let limit = if program.alive { (MAX_STATE_FLOATS + 2) * 4 } else { 268435456 };
+    // A frame can include a full state after its header and five-lane events.
+    let limit = if program.alive { (2 + FRAME_HEADER_FLOATS + MAX_EVENTS * 5 + MAX_STATE_FLOATS) * 4 } else { 268435456 };
     if size < 8 || size > limit || !read_bytes(size) { return false; }
     if !program.alive {
         return session_start(program, module_data, machine, incoming);

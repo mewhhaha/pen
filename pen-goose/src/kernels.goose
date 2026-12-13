@@ -514,6 +514,15 @@ fn kh_insert_lru(
     return KERR_NONE;
 }
 
+// On a failed lifecycle call discard the entire isolated VM, including
+// any context it installed. The next request must get a fresh instance.
+fn kh_hook(kh: KernelHost&, m: const WasmModule&, vm: WasmVm&, idx: i64, req_id: u32, kid: u32) -> bool {
+    if vm_hook(vm, m, idx, 0) { return true; }
+    kh.worker_ready = false;
+    kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, kid);
+    return false;
+}
+
 fn kh_exec_batch(
     kh: KernelHost&,
     m: const WasmModule&,
@@ -538,7 +547,6 @@ fn kh_exec_batch(
         kh.installed_kid = -1;
         kh.worker_ready = true;
     }
-    var ea: u64[>..] = [];
     var er: u64[>..] = [];
     // Install prepared context if needed
     if km.has_ctx && lru_idx >= 0 {
@@ -550,9 +558,9 @@ fn kh_exec_batch(
                 if prev.has_ctx {
                     let clr_fn = mod_find_export(m, mod_str(m, prev.clear_export_span), 0);
                     if clr_fn >= 0 {
-                        if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
-                        let _ = vm_call_nested(kwm, m, clr_fn, ea, er);
-                        if kh.finish_func >= 0 { let _ = vm_call_nested(kwm, m, kh.finish_func, ea, er); }
+                        if !kh_hook(kh, m, kwm, kh.reset_func, req_id, km.id) { return; }
+                        if !kh_hook(kh, m, kwm, clr_fn, req_id, km.id) { return; }
+                        if !kh_hook(kh, m, kwm, kh.finish_func, req_id, km.id) { return; }
                     }
                 }
             }
@@ -561,7 +569,7 @@ fn kh_exec_batch(
                 kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
                 return;
             }
-            if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
+            if !kh_hook(kh, m, kwm, kh.reset_func, req_id, km.id) { return; }
             let ctx_words = kh.lru_words[entry.words_start..entry.words_start + entry.words_len];
             var c_arg: u64 = 0;
             if km.ctx_schema.wire_tag == VTYPE_ARRAY_U32 || km.ctx_schema.wire_tag == VTYPE_ARRAY_F32 {
@@ -582,8 +590,8 @@ fn kh_exec_batch(
                 kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
                 return;
             }
-            if kh.finish_func >= 0 { let _ = vm_call_nested(kwm, m, kh.finish_func, ea, er); }
-            if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
+            if !kh_hook(kh, m, kwm, kh.finish_func, req_id, km.id) { return; }
+            if !kh_hook(kh, m, kwm, kh.reset_func, req_id, km.id) { return; }
             kh.installed_kid = km.id as i64;
             kh.installed_rev = entry.revision;
         }
@@ -600,7 +608,7 @@ fn kh_exec_batch(
         kh_push_batch_err(kh, req_id, SERVICE_STATUS_UNAVAILABLE, KERR_UNAVAILABLE, km.id);
         return;
     }
-    if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
+    if !kh_hook(kh, m, kwm, kh.reset_func, req_id, km.id) { return; }
     let in_ptr, okp = kh_write_u32_packet(kwm, m, kh.alloc_func, items);
     if !okp {
         kh.worker_ready = false;
@@ -621,8 +629,8 @@ fn kh_exec_batch(
         kh_push_batch_err(kh, req_id, SERVICE_STATUS_FAILED, KERR_EXECUTION_FAILED, km.id);
         return;
     }
-    if kh.finish_func >= 0 { let _ = vm_call_nested(kwm, m, kh.finish_func, ea, er); }
-    if kh.reset_func >= 0 { let _ = vm_call_nested(kwm, m, kh.reset_func, ea, er); }
+    if !kh_hook(kh, m, kwm, kh.finish_func, req_id, km.id) { return; }
+    if !kh_hook(kh, m, kwm, kh.reset_func, req_id, km.id) { return; }
 
     var encoded: f32[>..] = [];
     let ec = kh_encode_outputs(m, km.out_schema, item_count as i64, raw_out, encoded);

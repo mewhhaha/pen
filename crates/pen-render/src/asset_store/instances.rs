@@ -30,6 +30,12 @@ fn unit_scale() -> f32 {
 }
 
 impl MeshInstances {
+    #[cfg(feature = "mesh-json")]
+    pub(super) fn check_recipe_input(&self) -> Result<()> {
+        ensure!(self.data.is_empty() && self.scale == 1.0, "instance recipe cannot also have data or a scale");
+        Ok(())
+    }
+
     pub fn count(&self) -> u32 {
         u32::try_from(self.data.len() / INSTANCE_FLOATS).expect("validated instance count")
     }
@@ -63,10 +69,7 @@ impl Mesh {
         if let Some(instances) = &mut instances {
             #[cfg(feature = "mesh-json")]
             if let Some(recipe) = &instances.recipe {
-                ensure!(
-                    instances.data.is_empty() && instances.scale == 1.0,
-                    "instance recipe cannot also have data or a scale"
-                );
+                instances.check_recipe_input()?;
                 instances.data = recipe.generate()?;
             }
             ensure!(self.skin.is_none(), "a mesh cannot have both a skin and persistent instances");

@@ -138,8 +138,22 @@ impl Node {
     }
 }
 
+/// Keep the random stream and graph scratch space across browser turns.
+pub(super) struct Generation {
+    rng: Random,
+    random: Vec<f64>,
+    values: Vec<f64>,
+    pub output: Vec<f32>,
+}
+
 impl Recipe {
     pub fn generate(&self) -> Result<Vec<f32>> {
+        let mut state = self.start()?;
+        while !self.advance(&mut state)? {}
+        Ok(state.output)
+    }
+
+    pub fn start(&self) -> Result<Generation> {
         ensure!(self.version == 1, "unsupported instance recipe version");
         ensure!(
             (1..=16).contains(&self.stride) && self.inputs.len().is_multiple_of(self.stride),
@@ -175,15 +189,29 @@ impl Recipe {
             };
             ensure!(valid, "invalid instance recipe node {index}");
         }
-        let mut rng = Random::new(self.seed);
-        let random: Vec<_> = (0..self.random_draws).map(|_| rng.sample()).collect();
-        let mut values = vec![0.0; self.nodes.len()];
-        let mut out = Vec::with_capacity(count * 20);
+        Ok(Generation {
+            rng: Random::new(self.seed),
+            random: Vec::with_capacity(self.random_draws),
+            values: vec![0.0; self.nodes.len()],
+            output: Vec::with_capacity(count * self.output.len()),
+        })
+    }
+
+    /// Stop at record boundaries. Wide graphs do fewer records per batch.
+    pub fn advance(&self, state: &mut Generation) -> Result<bool> {
+        let Generation { rng, random, values, output: out } = state;
+        if random.len() < self.random_draws {
+            let count = (self.random_draws - random.len()).min(32_768);
+            random.extend((0..count).map(|_| rng.sample()));
+            return Ok(false);
+        }
+        let offset = out.len() / self.output.len() * self.stride;
+        let batch = 65_536 / self.nodes.len().max(self.output.len());
         let index = |v: f64, len: usize| -> Result<usize> {
             ensure!(v >= 0.0 && v < len as f64 && v.fract() == 0.0, "instance recipe lookup outside its data");
             Ok(v as usize)
         };
-        for row in self.inputs.chunks_exact(self.stride) {
+        for row in self.inputs[offset..].chunks_exact(self.stride).take(batch) {
             for (i, node) in self.nodes.iter().enumerate() {
                 let value = match *node {
                     Node::Constant { value } => value,
@@ -227,7 +255,7 @@ impl Recipe {
                 out.push(value);
             }
         }
-        Ok(out)
+        Ok(out.len() / self.output.len() == self.inputs.len() / self.stride)
     }
 }
 
@@ -308,6 +336,20 @@ mod tests {
         json!({"positions":[0,0,0,1,0,0,0,1,0],"normals":[0,0,1,0,0,1,0,0,1],"uvs":[0,0,1,0,0,1],"indices":[0,1,2],"lods":[],
           "instances":{"min":[0,0,0],"max":[1,1,1],"recipe":{"version":1,"seed":7319,"random_draws":5,"stride":1,"inputs":[0,1,2],"tables":[],
             "nodes":[{"op":"input","lane":0},{"op":"random","index":0}],"output":vec![1;20]}}})
+    }
+
+    #[test]
+    fn generation_resumes_across_random_and_record_boundaries() {
+        let mut recipe: Recipe = serde_json::from_value(fixture()["instances"]["recipe"].take()).unwrap();
+        recipe.random_draws = 80_000;
+        recipe.inputs = (0..10_000).rev().map(|n| f64::from(n * 8)).collect();
+        let mut rng = Random::new(recipe.seed);
+        let samples: Vec<_> = (0..recipe.random_draws).map(|_| rng.sample() as f32).collect();
+        let records = recipe.generate().unwrap();
+        assert_eq!(records.len(), 10_000 * 20);
+        for (record, &index) in records.as_chunks::<20>().0.iter().zip(&recipe.inputs) {
+            assert_eq!(*record, [samples[index as usize]; 20]);
+        }
     }
 
     #[test]

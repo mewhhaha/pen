@@ -155,7 +155,20 @@ pipelines at startup. Meshes and textures still load on demand. The wgpu 30
 adapter in `shader/browser.rs` relies on one pipeline per loader job. Run
 `crates/pen-web/tests/pacing.mjs` after backend changes.
 
-In local 1600×900 headless runs of the Gnorp export from me@8179568, the
+The browser now admits one streamed or built-in render pipeline per repaint
+and up to three in flight. Its instance recipe evaluator yields to the page
+after about 3 ms, checking between batches. A backend can still delay a
+repaint for the duration of a single GPU compile. Measure event-loop timers
+and repaint gaps separately, with the same driver cache settings.
+
+In paired Chromium 158 runs at 1600×900 under heavy CPU contention,
+Gnorp (me@09633b0) went from 1 to 105 canvas acquisitions between
+title grass download and upload, with identical GPU buffer bytes. The
+longest main-thread task in that interval fell from 3,153 to 560 ms.
+Time to data-ready rose from 18.5 to 22.7 seconds. These timings depend
+on system load and include work unrelated to grass.
+
+Before startup pacing, in 1600×900 headless runs from me@8179568, the
 longest gap between `data-frame` updates at the tutorial reveal dropped from
 776 to 60 ms in Chromium 158 and 12,371 to 67 ms in Firefox 159 with the
 NVIDIA disk cache disabled for Firefox. The first menu capture moved from

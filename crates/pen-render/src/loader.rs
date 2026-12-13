@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use crate::asset_store::{AssetKind, Material, parse_material, parse_mesh, validate_asset_key};
+use crate::asset_store::{AssetKind, Material, load_mesh, parse_material, validate_asset_key};
 use crate::built_in::BuiltIn;
 use crate::compressed::{self, LevelReader};
 use crate::mesh_cache::{MeshCache, PreparedMesh, prepare_mesh_deferred};
@@ -443,7 +443,7 @@ impl Worker {
             }
             Job::BuiltIn(which, depth_mode) => {
                 let context = self.context.with_depth_mode(depth_mode);
-                let result = shader::checked(device, || which.compile(&context)).await;
+                let result = shader::checked_pipeline(device, || which.compile(&context)).await;
                 self.send(Message::BuiltIn { which, depth_mode, result });
             }
             Job::Culling => {
@@ -572,9 +572,8 @@ impl Worker {
         };
         let device = &self.context.device;
         match kind {
-            AssetKind::Mesh => {
-                self.send(loaded(parse_mesh(&bytes).map(|mesh| Loaded::Mesh(Box::new(prepare_mesh_deferred(mesh))))))
-            }
+            AssetKind::Mesh => self
+                .send(loaded(load_mesh(&bytes).await.map(|mesh| Loaded::Mesh(Box::new(prepare_mesh_deferred(mesh)))))),
             AssetKind::Material => {
                 let material = self.material(key, parse_material(&bytes));
                 self.send(loaded(material.map(|m| Loaded::Material(Box::new(m)))));

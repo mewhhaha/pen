@@ -2,7 +2,8 @@
 //! wgpu 30 exposes the WebGPU device but only a synchronous pipeline builder.
 //! Reuse its descriptor conversion and handle wrapping on either side of the
 //! browser's async call. Only loader jobs creating one pipeline use this path.
-use js_sys::{Function, Object, Reflect};
+use futures_util::{future::select_all, lock::Mutex};
+use js_sys::{Function, Object, Promise, Reflect};
 use wasm_bindgen::{JsCast, JsValue, closure::ScopedClosure};
 use wasm_bindgen_futures::JsFuture;
 
@@ -24,6 +25,24 @@ fn redirect<T>(device: &Object, build: &impl Fn() -> T, mut create: impl FnMut(J
 }
 
 pub(crate) async fn pipeline<T>(device: &wgpu::Device, build: impl Fn() -> T) -> Result<T, String> {
+    // On backends that compile on the presentation queue, wait for a
+    // repaint before starting more work. Other backends can keep a few
+    // asynchronous compiles in flight without flooding the driver.
+    static START: Mutex<()> = Mutex::new(());
+    static SLOTS: [Mutex<()>; 3] = [const { Mutex::new(()) }; 3];
+    let turn = START.lock().await;
+    let (_slot, _, _) = select_all(SLOTS.iter().map(Mutex::lock)).await;
+    if let Some(window) = web_sys::window() {
+        let repaint = Promise::new(&mut |resolve, reject| {
+            if let Err(error) = window.request_animation_frame(&resolve) {
+                let _ = reject.call1(&JsValue::UNDEFINED, &error);
+            }
+        });
+        let _ = JsFuture::from(repaint).await;
+    } else {
+        crate::platform::yield_now().await;
+    }
+    drop(turn);
     let Some(web) = device.as_webgpu() else {
         return super::checked(device, build).await;
     };

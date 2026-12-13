@@ -34,9 +34,12 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem('pen.preferences', JSON.stringify([1,1,0.5,0,0,0,1,1,0,0.8,1,0.6,0,0]));
     const probe = globalThis.pacing = { inRepaint: false, draws: [], hold: false, held: [], acquireDelay: 0, frameOperation: 0 };
+    probe.compiles = [];
+    probe.activeCompiles = 0;
     const raf = requestAnimationFrame;
     globalThis.requestAnimationFrame = callback => raf.call(globalThis, time => {
       probe.inRepaint = true;
+      probe.paintTime = time;
       setTimeout(() => { probe.inRepaint = false; }, 0);
       callback(time);
     });
@@ -59,11 +62,13 @@ try {
     // not need it must still reach the canvas before we let it become ready.
     const compile = GPUDevice.prototype.createRenderPipelineAsync;
     GPUDevice.prototype.createRenderPipelineAsync = async function(descriptor) {
+      probe.compiles.push({ time: probe.paintTime, active: ++probe.activeCompiles });
       const pipeline = await compile.call(this, descriptor);
       if (!probe.releasePipeline) {
         probe.startDraw = probe.draws.length;
         await new Promise(resolve => { probe.releasePipeline = resolve; });
       }
+      probe.activeCompiles--;
       return pipeline;
     };
     const done = GPUQueue.prototype.onSubmittedWorkDone;
@@ -75,6 +80,10 @@ try {
   await page.waitForFunction(() => pacing.releasePipeline && pacing.draws.length >= pacing.startDraw + 3, null, { timeout: 60000 });
   await page.evaluate(() => pacing.releasePipeline());
   await page.waitForFunction(() => document.querySelector('canvas')?.getAttribute('aria-busy') === 'false', null, { timeout: 120000 });
+  const compiles = await page.evaluate(() => pacing.compiles);
+  assert.ok(compiles.length > 1, 'exercise a backlog of streamed shaders');
+  assert.ok(compiles.every(c => c.active <= 3), 'bound outstanding pipeline builds even while one is held');
+  assert.equal(new Set(compiles.map(c => c.time)).size, compiles.length, 'give the browser a repaint between starts');
   const answer = async () => {
     await page.waitForFunction(() => document.querySelector('canvas').hasAttribute('data-devtools-answer'));
     const result = JSON.parse(await page.locator('canvas').getAttribute('data-devtools-answer'));

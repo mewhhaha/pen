@@ -14,6 +14,7 @@ import bugreport;
 import plugins;
 import options;
 import package;
+import pipeline;
 
 fn print_version() { print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)"); }
 
@@ -45,6 +46,7 @@ fn print_usage() {
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
+    print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
@@ -129,6 +131,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
+    if cur[..] == "assets" { return assets_command(); }
     if str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||

@@ -81,6 +81,20 @@ A replacement starts in a separate guest instance. Pen checks the state schema, 
 
 A successful build switch starts a new recording and rewind history at the restored state so that every recorded frame belongs to the same executable. Use `run --replay` for playback. Stop development with Ctrl+C.
 
+### Asset recipes
+
+```sh
+pen-goose/out/pen assets --project "$CHECKOUT" --check
+pen-goose/out/pen assets --project "$CHECKOUT" --only icons --only textures
+pen-goose/out/pen assets --project "$CHECKOUT" --watch
+```
+
+`assets` reads `pipeline.json`, orders the recipes by which outputs they consume and runs one at a time. With no selector it brings all steps up to date. A repeated `--only STEP` selects individual steps in dependency order. A check reports unknown builds separately and fails on stale files. A normal build can restore missing or changed outputs from the cache. Use `--cache DIR` or `PEN_ASSET_CACHE` to share a cache with Rust Pen. The default is `$XDG_CACHE_HOME/pen/assets` or `~/.cache/pen/assets`.
+
+External recipes use `just` in the checkout. The Linux launcher uses `setsid` to stop a running recipe with the watcher. Use trusted checkouts. An `atlas` step packs PNG sprites in Goose and writes an atlas map, one or more PNG pages and optional Squid frame constants. Configure it with `out`, `squid`, `maxSize`, `extrude`, `spacing`, `trim` and `powerOfTwo`.
+
+`dev` starts this watcher when a checkout has a pipeline. Use `--no-pipeline` to disable it. The watcher establishes a baseline, then rebuilds when source content changes, including edits that arrive during another build. Restart the watcher to pick up a new pipeline definition.
+
 ### Guest tests
 
 Use the project’s language plugin to discover tests, build each module with temporary source overlays and run the exports. The test build leaves the published game and source files in place. A test plugin can list and read files inside the trusted checkout during discovery.

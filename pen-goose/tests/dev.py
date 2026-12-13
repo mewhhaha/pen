@@ -61,6 +61,13 @@ def check_dev(pen, tmp, window=False, gpu=False):
     config["plugins"] = {"sample": {"wasm": "sample.wasm"}}
     manifest.write_text(json.dumps(config))
     source = project / "src/input.bin"
+    authored = project / "authored.bin"
+    if not window:
+        authored.write_bytes(counter(tmp))
+        (project / "Justfile").write_text("derive:\n    cp authored.bin src/input.bin\n")
+        (project / "pipeline.json").write_text(json.dumps({"recipes": [
+            {"recipe": "derive", "sources": ["authored.bin"], "outputs": ["src/input.bin"]},
+        ]}))
     (project / "game.wasm").write_bytes(b"obsolete")
     log = Path(tmp) / "dev.log"
     rec = Path(tmp) / "dev.penrec"
@@ -70,8 +77,11 @@ def check_dev(pen, tmp, window=False, gpu=False):
     for mode in modes:
         source.write_bytes(counter(tmp))
         args = [pen, "dev", "--project", project, "--size", "128x96", "--record-input", rec, *mode]
+        live_recipe = not window and not mode
         if not window:
             args.append("--headless")
+            if not live_recipe:
+                args.append("--no-pipeline")
         if gpu:
             args.append("--gpu")
 
@@ -84,9 +94,12 @@ def check_dev(pen, tmp, window=False, gpu=False):
             raise AssertionError(log.read_text())
 
         with log.open("wb") as stream:
-            session = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=stream, start_new_session=True)
+            env = dict(os.environ, PEN_ASSET_CACHE=str(project / ".pen/cache"))
+            session = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=stream, start_new_session=True, env=env)
             try:
                 wait_for("watching for changes")
+                if live_recipe:
+                    wait_for("pipeline: watching 1 recipes")
                 source.write_bytes(b"?")
                 wait_for("build rejected")
                 source.write_bytes(counter(tmp, schema=2))
@@ -95,8 +108,12 @@ def check_dev(pen, tmp, window=False, gpu=False):
                 wait_for("game refused")
                 source.write_bytes(counter(tmp, bad_frame=True))
                 wait_for("reload rejected", 3)
-                source.write_bytes(counter(tmp, version=2))
+                (authored if live_recipe else source).write_bytes(counter(tmp, version=2))
                 wait_for("game reloaded at frame")
+                if live_recipe:
+                    assert "assets: derive: built" in log.read_text()
+                else:
+                    assert "pipeline: watching" not in log.read_text()
                 source.write_bytes(counter(tmp, version=3, finish=True))
                 stdout, _ = session.communicate(timeout=15)
                 assert session.returncode == 0, log.read_text()

@@ -718,3 +718,14 @@ copy of the checkout. The named AOT folder launcher, its replay and the
 loose interpreter agreed on the two-frame hash `8beef6ef1c1bbbb6` and PNG.
 The live input recordings matched byte for byte. Tests cover a rejected
 replacement, nested checkout paths and preserved saves.
+
+Asset pipeline. CLI
+`84d543a3a767b4c4d56e2a4a96127eb0ecf3c38791334d90ba5ca7194ed5a21f`
+passed 54 local checks including a live recipe that replaced the game.
+Rust and Goose restored each other's Gdev text tables. Their 41-step
+check reports matched. Three alternating checks against a copied cache
+took median 6.37 s before sharing digests and using 32-bit rotations,
+2.96 s after and 0.71 s in Rust. Twelve atlas comparisons covered 495
+sprites and 56 pages. The decoded pixels, JSON, Squid declarations and
+cache keys matched. PNG compression differs. The current Linux binary
+hashes are in `pen-goose/QUALIFICATION.md`.

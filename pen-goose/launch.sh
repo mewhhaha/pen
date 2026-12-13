@@ -25,7 +25,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export) ;;
+    compile|build|export|assets) ;;
     test-guest|test-squid|run|bench|packets|test|diverge|-*)
       project=0
       for arg in "$@"; do
@@ -41,7 +41,7 @@ run_cli() {
   # compiler open while another builds a generator. No shell command strings.
   local work id op ms limit cwd count value i fd size status n worker end
   local -a readers=() writers=() workers=() argv=() roots=() exclude=()
-  local output digest
+  local output digest recipe_pid=''
   local timed_out=999999999
   work="$(mktemp -d /var/tmp/pen-children-XXXXXXXX)"
   close_input() {
@@ -77,9 +77,13 @@ run_cli() {
   if ((aot)); then aot_prepare "$work"; fi
   coproc HOST { PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
-  if [[ ${1:-} == compile ]]; then
+  request_stop() {
+    touch "$work/stop"
+    if [[ -n $recipe_pid ]]; then kill -TERM -- "-$recipe_pid" 2>/dev/null || true; fi
+  }
+  if [[ ${1:-} == compile || ${1:-} == assets ]]; then
     for arg in "$@"; do
-      if [[ $arg == --watch ]]; then trap 'touch "$work/stop"' INT TERM; fi
+      if [[ $arg == --watch ]]; then trap request_stop INT TERM; fi
     done
   fi
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
@@ -96,6 +100,51 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      metadata)
+        field count && [[ $count =~ ^[0-9]+$ ]] || exit 1
+        roots=()
+        for ((i=0;i<count;i++)); do
+          field value && [[ $value == /* ]] || exit 1
+          if [[ -d $value ]]; then roots+=("$value"); fi
+        done
+        if [[ -e $work/stop ]]; then reply "$timed_out"; continue; fi
+        : >"$work/data"
+        if ((${#roots[@]})); then
+          LC_ALL=C find "${roots[@]}" \( -name .pen -o -name .git \) -prune -o \
+            -type f -printf '%s %T@ %C@ %i %p\0' >"$work/data" 2>/dev/null || true
+        fi
+        send_bytes ;;
+      touch)
+        field value || exit 1
+        if [[ $value == */records/steps/*.json && -f $value && ! -L $value ]] && touch -c -- "$value"; then
+          reply 0
+        else
+          reply 1
+        fi ;;
+      installed)
+        field value || exit 1
+        if type -P -- "$value" >/dev/null; then reply 0; else reply 1; fi ;;
+      show|recipe)
+        field cwd && field value || exit 1
+        [[ $cwd == /* && $value != -* ]] || exit 1
+        if [[ $op == show ]]; then
+          if (cd -- "$cwd" && exec just --show "$value") </dev/null 3<&- 4>&- >"$work/data"; then
+            send_bytes
+          else
+            reply "$timed_out"
+          fi
+        else
+          status=0
+          (cd -- "$cwd" && exec setsid just "$value") </dev/null 3<&- 4>&- &
+          recipe_pid=$!
+          wait "$recipe_pid" || status=$?
+          if [[ -e $work/stop ]]; then
+            kill -TERM -- "-$recipe_pid" 2>/dev/null || true
+            wait "$recipe_pid" 2>/dev/null || true
+          fi
+          recipe_pid=''
+          reply "$status"
+        fi ;;
       executable)
         # Goose writes files itself. The bundled host has no chmod import.
         field output || exit 1

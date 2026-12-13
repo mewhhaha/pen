@@ -14,6 +14,7 @@ from pathlib import Path
 from images import check_images
 from packed import check_packed
 from packing import check_packing
+from pipeline import check_pipeline
 from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
@@ -393,6 +394,7 @@ def main():
         print("[PASS] new + check")
         check_packed(tmp, run, PEN_GOOSE)
         check_packing(tmp, run, PEN_GOOSE)
+        check_pipeline(PEN_GOOSE, tmp)
 
         # 9. glTF / GLB import
         glb_path = os.path.join(tmp, "tri.glb")

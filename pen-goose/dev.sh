@@ -4,6 +4,7 @@ set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
 game=.
 player=desktop
+pipeline=1
 args=()
 while (($#)); do
     case "$1" in
@@ -11,6 +12,7 @@ while (($#)); do
         if (($# < 2)) || [[ -z $2 ]]; then echo "missing --project directory" >&2; exit 2; fi
         game=$2
         shift 2 ;;
+      --no-pipeline) pipeline=0; shift ;;
       --headless) player=run; shift ;;
       --game|--dev-session|--replay)
         echo "dev uses a live checkout, use --project DIR" >&2; exit 2 ;;
@@ -24,9 +26,14 @@ while (($#)); do
 done
 work="$(mktemp -d /var/tmp/pen-dev-XXXXXXXX)"
 watcher=""
+recipes=""
 playing=""
 stop_dev() {
     touch "$work/stop"
+    if [[ -n $recipes ]]; then
+        kill -TERM "$recipes" 2>/dev/null || true
+        wait "$recipes" || true
+    fi
     if [[ -n $watcher ]]; then
         kill -TERM "$watcher" 2>/dev/null || true
         wait "$watcher" || true
@@ -37,6 +44,10 @@ stop_dev() {
 trap stop_dev EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if ((pipeline)) && [[ -f $game/pipeline.json ]]; then
+    "$dir/pen" assets --watch --project "$game" >&2 &
+    recipes=$!
+fi
 PEN_DEV_WORK="$work" "$dir/pen" compile --watch --project "$game" &
 watcher=$!
 # A previous build may be present even if the checkout no longer builds.

@@ -14,10 +14,6 @@ const SHA256_K: u32[64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-fn rotr_u32(x: u32, n: u32) -> u32 {
-    return (x >> n) | (x << (32 - n));
-}
-
 struct Sha256Digest {
     bytes: u8[32],
 }
@@ -44,30 +40,27 @@ fn sha256_bytes(data: const u8[:]) -> Sha256Digest {
 
     var pos: i64 = 0;
     while pos < total {
-        for i in 64 {
-            let idx = pos + i;
-            if idx < msg_len {
-                blk[i] = data[idx];
-            } else if idx == msg_len {
-                blk[i] = 0x80;
-            } else if idx >= total - 8 {
-                let shift = ((total - 1 - idx) * 8) as! u64;
-                blk[i] = ((bit_len >> shift) & 0xff) as! u8;
-            } else {
-                blk[i] = 0;
+        // Read complete blocks directly. Only the final one or two
+        // blocks need the 0x80 byte, zero padding and bit count.
+        if pos+64 <= msg_len {
+            for i in 16 { w[i] = binary::u32be(data,pos+i*4); }
+        } else {
+            for i in 64 {
+                let idx = pos+i;
+                if idx < msg_len { blk[i] = data[idx]; }
+                else if idx == msg_len { blk[i] = 0x80; }
+                else if idx >= total-8 {
+                    let shift = ((total-1-idx)*8) as! u64;
+                    blk[i] = ((bit_len >> shift) & 0xff) as! u8;
+                } else { blk[i] = 0; }
             }
+            for i in 16 { w[i] = binary::u32be(blk,i*4); }
         }
-        for i in 16 {
-            let j = i * 4;
-            w[i] = ((blk[j] as u32) << 24) |
-                   ((blk[j + 1] as u32) << 16) |
-                   ((blk[j + 2] as u32) << 8) |
-                   (blk[j + 3] as u32);
-        }
+        // Goose unsigned arithmetic wraps at the word width.
         for i in 16..64 {
-            let s0 = rotr_u32(w[i - 15], 7) ^ rotr_u32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            let s1 = rotr_u32(w[i - 2], 17) ^ rotr_u32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = ((w[i - 16] as u64 + s0 as u64 + w[i - 7] as u64 + s1 as u64) & 0xffff_ffff) as! u32;
+            let s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            let s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
         }
         var a = h0;
         var b = h1;
@@ -78,29 +71,29 @@ fn sha256_bytes(data: const u8[:]) -> Sha256Digest {
         var g = h6;
         var hh = h7;
         for i in 64 {
-            let s1 = rotr_u32(e, 6) ^ rotr_u32(e, 11) ^ rotr_u32(e, 25);
-            let ch = (e & f) ^ ((e ^ 0xffff_ffff) & g);
-            let t1 = ((hh as u64 + s1 as u64 + ch as u64 + SHA256_K[i] as u64 + w[i] as u64) & 0xffff_ffff) as! u32;
-            let s0 = rotr_u32(a, 2) ^ rotr_u32(a, 13) ^ rotr_u32(a, 22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = ((s0 as u64 + maj as u64) & 0xffff_ffff) as! u32;
+            let s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            let ch = g ^ (e & (f ^ g));
+            let t1 = hh + s1 + ch + SHA256_K[i] + w[i];
+            let s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            let maj = (a & b) ^ ((a ^ b) & c);
+            let t2 = s0 + maj;
             hh = g;
             g = f;
             f = e;
-            e = ((d as u64 + t1 as u64) & 0xffff_ffff) as! u32;
+            e = d + t1;
             d = c;
             c = b;
             b = a;
-            a = ((t1 as u64 + t2 as u64) & 0xffff_ffff) as! u32;
+            a = t1 + t2;
         }
-        h0 = ((h0 as u64 + a as u64) & 0xffff_ffff) as! u32;
-        h1 = ((h1 as u64 + b as u64) & 0xffff_ffff) as! u32;
-        h2 = ((h2 as u64 + c as u64) & 0xffff_ffff) as! u32;
-        h3 = ((h3 as u64 + d as u64) & 0xffff_ffff) as! u32;
-        h4 = ((h4 as u64 + e as u64) & 0xffff_ffff) as! u32;
-        h5 = ((h5 as u64 + f as u64) & 0xffff_ffff) as! u32;
-        h6 = ((h6 as u64 + g as u64) & 0xffff_ffff) as! u32;
-        h7 = ((h7 as u64 + hh as u64) & 0xffff_ffff) as! u32;
+        h0 = h0 + a;
+        h1 = h1 + b;
+        h2 = h2 + c;
+        h3 = h3 + d;
+        h4 = h4 + e;
+        h5 = h5 + f;
+        h6 = h6 + g;
+        h7 = h7 + hh;
         pos += 64;
     }
 

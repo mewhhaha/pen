@@ -70,20 +70,19 @@ def check_plugins(pen, tmp):
 
 def check_compiler(pen, tmp, game):
     project = Path(tmp) / "compiled with spaces"
-    project.mkdir()
-    plugin = project / "identity.wasm"
+    installed = Path(tmp) / "shared plugins"
+    installed.mkdir()
+    plugin = installed / "sample.wasm"
     manifest = project / "pen.json"
-    manifest.write_text(json.dumps({
-        "compiler": {"plugin": "sample", "entry": "input.bin"},
-        "plugins": {"sample": {"wasm": plugin.name}},
-    }))
-    source = project / "input.bin"
+    subprocess.run([pen, "new", project, "--plugin", "sample", "--entry", "src/input.bin"], check=True)
+    source = project / "src/input.bin"
     expected = Path(game).read_bytes()
     source.write_bytes(expected)
     subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", plugin], check=True)
 
     def invoke(*args, failure=None):
         result = subprocess.run([pen, "compile", "--project", project, *args],
+                                env={**os.environ, "PEN_PLUGINS": str(installed)},
                                 text=True, capture_output=True, timeout=10)
         if failure is None:
             assert result.returncode == 0, result.stderr
@@ -93,6 +92,13 @@ def check_compiler(pen, tmp, game):
     invoke()
     output = project / ".pen/runtime/game.wasm"
     assert output.read_bytes() == expected
+    # An explicit checkout path wins over a working installed compiler.
+    config = json.loads(manifest.read_text())
+    config["plugins"] = {"sample": {"wasm": "custom.wasm"}}
+    manifest.write_text(json.dumps(config))
+    invoke(failure="custom.wasm")
+    plugin.rename(project / "custom.wasm")
+    invoke()
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")
     assert output.read_bytes() == expected

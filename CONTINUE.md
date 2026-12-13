@@ -424,3 +424,14 @@ Chromium at 960×640. The Rust example matched frame five with keyboard
 input. A WAV fixture produced nonzero Web Audio samples and persisted
 preferences. Use `just pen-goose --web` and the browser test in
 [pen-goose/README.md](pen-goose/README.md#shipping-a-browser-game).
+
+CLI `47054e14d2cc5cc16d8c0c3738c700c5e55381e24f9dad4a79eaed6796d135b9`
+and Linux player `09348bb72882b02ab1019191781e70b7c226caa5a65e497b8be51d2ed1d5435f`
+passed 31 checks. With `PEN_PLUGINS` selecting the existing local component
+`3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720`
+and the `d5fc8fbe` compiler above, Goose regenerated both copied projects,
+passed Rust codegen checks, reproduced both guest hashes and matched
+all 130 frame pairs and snapshots. The local component is external to
+this PR. The PR base component `ed03cec4` emits `panic` where this compiler
+expects `@panic`. The older installed component `4742376d` lacks the render
+stream bindings required by the tested Ink checkout.

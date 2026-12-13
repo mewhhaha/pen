@@ -31,16 +31,28 @@ It produces:
 
 ## Language plugins
 
-`pen-goose/out/pen codegen --project DIR [--check]` selects `compiler.plugin` in the checkout’s `pen.json`. Set `plugins.NAME.wasm` to an absolute path or a path relative to the project. The default is `DIR/plugins/NAME.wasm`. Run from the Pen repository root or pass `--schema PATH`.
-
-Use `compile` to build once, then use `run` on the resulting Wasm. For example, with a built plugin in the project’s `plugins/` directory, run
+A project can ship a prebuilt `game.wasm` without any compiler. `pen new DIR` creates game metadata and starter assets without choosing a language. To select a language plugin when creating the project, pass both `--plugin NAME` and `--entry PATH`. For example, a plugin called `sample` that accepts a source file at `src/main.demo` would use
 
 ```sh
+pen-goose/out/pen new demo --plugin sample --entry src/main.demo
+```
+
+Supply the source file, the Wasm plugin and any settings it needs. Both `codegen --project DIR [--check]` and `compile --project DIR` read `compiler.plugin` from `pen.json`. Set `plugins.NAME.wasm` to an absolute or project-relative path to pin a specific module. Otherwise the CLI searches in order for
+
+1. `$PEN_PLUGINS/NAME.wasm`
+2. `plugins/NAME.wasm` beside the executable
+3. `plugins/target/wasm32-wasip2/release/pen_plugin_NAME.wasm` in a Pen development checkout, with hyphens converted to underscores
+4. `DIR/plugins/NAME.wasm`
+
+Use a plugin built for your language and library versions. For an existing checkout, run these commands from the Pen repository root or pass `--schema PATH` to codegen.
+
+```sh
+pen-goose/out/pen codegen --project "$GAME" --check
 pen-goose/out/pen compile --project "$GAME"
 pen-goose/out/pen run "$GAME" --frames 10
 ```
 
-`compiler.entry` selects the source entry. The repository default is `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`. A prebuilt game needs no compiler or plugin.
+`compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.
 
 An in-VM compiler can read the configured entry and return Wasm directly. For plugins that call a native compiler, Goose resolves the named `plugins.NAME.run` grant and accepts one child per invocation. The Linux launcher uses Bash pipes, `head`, `timeout` and `env` to start that program in the project root with the plugin’s argument vector and environment. The plugin owns the compiler protocol. The pipe supports exact-sized reads like those used by Squid. Timeouts apply to the process as a whole. Compiler stderr goes to the terminal. Independent read timeouts, process trees, general filesystem grants, source overlays, watch mode and Stage-0 generators remain open. Compile only trusted checkouts.
 

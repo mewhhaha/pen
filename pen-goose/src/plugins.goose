@@ -217,6 +217,39 @@ fn apply_outputs(dir: const u8[:], pool: const u8[:], files: const Generated[:],
     return !stale;
 }
 
+// A checkout can pin a module. Otherwise search the same installed and
+// development locations as Rust Pen, then the checkout's plugin directory.
+fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path: u8[>..]&) -> bool {
+    let source = json::member(config,"wasm");
+    if source {
+        let wasm, ok = json::as_string(source);
+        if !ok || wasm.len == 0 || contains(wasm,0) { return plugin_error("invalid plugin wasm path"); }
+        if wasm[0] == '/' { path.clear(); path.append(wasm); }
+        else { path_join(dir,wasm,path); }
+        return true;
+    }
+    let file = str(name,".wasm");
+    var installed: u8[>..] = [];
+    if env("PEN_PLUGINS",installed) && installed.len > 0 {
+        path_join(installed,file,path);
+        if file_exists(path) { return true; }
+    }
+    var exe: u8[>..] = [];
+    arg(0,exe);
+    let bin = path_dir(exe);
+    path_join(bin,str("plugins/",file),path);
+    if file_exists(path) { return true; }
+    if ends_with(bin,"/pen-goose/out") || bin == "pen-goose/out" {
+        var crate: u8[>..] = [];
+        for ch in name { crate.push(if ch == '-' { '_' } else { ch }); }
+        path_join(path_dir(path_dir(bin)),str("plugins/target/wasm32-wasip2/release/pen_plugin_",crate,".wasm"),path);
+        if file_exists(path) { return true; }
+    }
+    path_join(dir,str("plugins/",file),path);
+    if file_exists(path) { return true; }
+    return plugin_error(str("cannot find ",file,"; set PEN_PLUGINS or plugins.",name,".wasm in pen.json"));
+}
+
 fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], check: bool, compile: bool) -> bool {
     var path: u8[>..] = [];
     path_join(dir,"pen.json",path);
@@ -229,11 +262,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     let name, selected = json::as_string(json::member(json::member(root,"compiler"),"plugin"));
     if !selected || !safe_relative(name) || contains(name,'/') { return plugin_error("missing or invalid compiler.plugin"); }
     let config = json::member(json::member(root,"plugins"),name);
-    if !config || !json_is_obj(config) { return plugin_error(str("missing plugin configuration for ", name)); }
-    let wasm, explicit = json::as_string(json::member(config,"wasm"));
-    if explicit && wasm.len > 0 && wasm[0] == '/' { path.clear(); path.append(wasm); }
-    else if explicit { path_join(dir,wasm,path); }
-    else { path_join(dir,str("plugins/",name,".wasm"),path); }
+    if config && !json_is_obj(config) { return plugin_error(str("invalid plugin configuration for ", name)); }
+    if !locate_plugin(dir,name,config,path) { return false; }
     var bytes: u8[>..] = [];
     if !read_file(path,bytes) { return plugin_error(str("cannot read ", path)); }
     var schema: u8[>..] = [];

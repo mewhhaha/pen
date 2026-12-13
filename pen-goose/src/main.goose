@@ -30,6 +30,7 @@ fn print_usage() {
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
     print("  diverge RECORDING [OPTIONS]   Replay recording and check/bisect determinism");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
+    print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
     print("  check [--project DIR]         Lint pen.json, catalog.json, meshes, materials, shaders");
     print("  gltf FILE [--out DIR]         Import a .gltf or .glb file into Pen mesh/material JSON");
     print("  build --web --game DIR --out SITE  Export a static browser player");
@@ -74,6 +75,8 @@ fn cli_main() -> i64 {
     var schema_path: u8[>..] = [];
     var out_path: u8[>..] = [];
     var name_arg: u8[>..] = [];
+    var plugin_arg: u8[>..] = [];
+    var entry_arg: u8[>..] = [];
     var web = false;
     var check_flag = false;
     var update_flag = false;
@@ -163,6 +166,13 @@ fn cli_main() -> i64 {
             if i + 1 >= argc { write_stderr("error: missing value for --out\n"); return 2; }
             out_path.clear();
             arg(i + 1, out_path);
+            i += 2;
+            continue;
+        }
+        if cmd[..] == "new" && (cur[..] == "--plugin" || cur[..] == "--entry") {
+            if i+1 >= argc { write_stderr("error: missing plugin or entry value\n"); return 2; }
+            if cur[..] == "--plugin" { plugin_arg.clear(); arg(i+1,plugin_arg); }
+            else { entry_arg.clear(); arg(i+1,entry_arg); }
             i += 2;
             continue;
         }
@@ -257,7 +267,7 @@ fn cli_main() -> i64 {
     if str_eq(cmd, "new") {
         if pos_args.len == 0 { write_stderr("error: new requires DIR\n"); return 2; }
         let p0 = pos_args[0];
-        return cmd_new(pos_pool[p0.start..p0.start + p0.len], name_arg);
+        return cmd_new(pos_pool[p0.start..p0.start + p0.len], name_arg, plugin_arg, entry_arg);
     }
     if str_eq(cmd, "check") {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] }

@@ -1113,47 +1113,52 @@ fn cmd_diverge(opts: const RunOpts&) -> i64 {
 // `pen new DIR` (scaffold a minimal Pen project)
 // =========================================================================
 
-fn cmd_new(dir: const u8[:], name_in: const u8[:]) -> i64 {
+fn write_scaffold(dir: const u8[:], file: const u8[:], data: const u8[:]) -> bool {
+    let path = str(dir,"/",file);
+    if write_file(path,data) { return true; }
+    write_stderr(str("error: cannot write ",path,"\n"));
+    return false;
+}
+
+fn cmd_new(dir: const u8[:], name_in: const u8[:], plugin: const u8[:], entry: const u8[:]) -> i64 {
+    if (plugin.len > 0 || entry.len > 0) && (!safe_relative(plugin) || contains(plugin,'/') || !safe_relative(entry)) {
+        write_stderr("error: use --plugin NAME with --entry RELATIVE_PATH\n");
+        return 2;
+    }
     let name = if name_in.len > 0 { name_in } else { path_stem(dir) };
-    let _ = make_dir(dir);
-    var src_dir: u8[>..] = [];
-    var assets_dir: u8[>..] = [];
-    path_join(dir, "src", src_dir);
-    path_join(src_dir, "assets", assets_dir);
-    let _ = make_dir(src_dir);
-    let _ = make_dir(assets_dir);
+    let assets_dir = str(dir,"/src/assets");
+    if file_exists(str(dir,"/pen.json")) || is_dir(assets_dir) {
+        write_stderr("error: project or assets already exist\n");
+        return 1;
+    }
+    if !ensure_directory(assets_dir) {
+        write_stderr("error: cannot create assets directory\n");
+        return 1;
+    }
 
-    var pbuf: u8[>..] = [];
     var content: u8[>..] = [];
-
-    // pen.json
-    path_join(dir, "pen.json", pbuf);
-    content.clear();
     content.append("{\n  \"game\": { \"name\": ");
     json::format_string(content, name);
     content.append(", \"title\": ");
     json::format_string(content, name);
-    content.append(" },\n  \"compiler\": { \"entry\": \"src/main.sq\" }\n}\n");
-    if !write_file(pbuf, content) {
-        write_stderr("error: cannot write pen.json\n");
-        return 1;
+    content.append(" }");
+    if plugin.len > 0 {
+        content.append(",\n  \"compiler\": { \"plugin\": ");
+        json::format_string(content,plugin);
+        content.append(", \"entry\": ");
+        json::format_string(content,entry);
+        content.append(" }");
     }
-
-    // catalog.json
-    path_join(assets_dir, "catalog.json", pbuf);
-    let _ = write_file(pbuf, "{\n  \"meshes\": [\"quad.mesh.json\"],\n  \"materials\": [\"fill.material.json\"],\n  \"sounds\": []\n}\n");
-
-    // quad.mesh.json
-    path_join(assets_dir, "quad.mesh.json", pbuf);
-    let _ = write_file(pbuf, "{\n  \"positions\": [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1],\n  \"normals\": [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],\n  \"uvs\": [0, 0, 1, 0, 1, 1, 0, 1],\n  \"indices\": [0, 2, 1, 0, 3, 2]\n}\n");
-
-    // fill.material.json
-    path_join(assets_dir, "fill.material.json", pbuf);
-    let _ = write_file(pbuf, "{\n  \"shader\": \"fill.wgsl\",\n  \"color\": [1, 1, 1, 1],\n  \"lighting\": \"unlit\"\n}\n");
-
-    // fill.wgsl
-    path_join(assets_dir, "fill.wgsl", pbuf);
-    let _ = write_file(pbuf, "@fragment fn fragment() -> @location(0) vec4f { return vec4f(1.0, 1.0, 1.0, 1.0); }\n");
+    content.append("\n}\n");
+    if !write_scaffold(dir,"pen.json",content) { return 1; }
+    if !write_scaffold(assets_dir,"catalog.json",
+        "{\n  \"meshes\": [\"quad.mesh.json\"],\n  \"materials\": [\"fill.material.json\"],\n  \"sounds\": []\n}\n") { return 1; }
+    if !write_scaffold(assets_dir,"quad.mesh.json",
+        "{\n  \"positions\": [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1],\n  \"normals\": [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],\n  \"uvs\": [0, 0, 1, 0, 1, 1, 0, 1],\n  \"indices\": [0, 2, 1, 0, 3, 2]\n}\n") { return 1; }
+    if !write_scaffold(assets_dir,"fill.material.json",
+        "{\n  \"shader\": \"fill.wgsl\",\n  \"color\": [1, 1, 1, 1],\n  \"lighting\": \"unlit\"\n}\n") { return 1; }
+    if !write_scaffold(assets_dir,"fill.wgsl",
+        "@fragment fn fragment() -> @location(0) vec4f { return vec4f(1.0, 1.0, 1.0, 1.0); }\n") { return 1; }
 
     print("created new Pen project in ", dir, " (name=", name, ")");
     return 0;

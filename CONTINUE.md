@@ -2007,3 +2007,13 @@ of the same binary. Rust traces and recordings still matched on both
 games. The GPU, desktop and focused browser checks reported 59 passes,
 including 64 translucent draws reversing order. QEMU passed all four
 ARM64 checks. No change to the wtime pin.
+
+Goose Ultra against 11402b7. x64 7e72869e and ARM64 f2ff8265 use the
+same tier and storage limits as Rust for ray grids and temporal weights.
+Chromium switched from tier two to Ultra, allocated the full reservoir
+and matched native Goose within 6 levels (mean absolute error 0.040).
+Six grid cases, the native/session suite, all 58 GPU/desktop/QEMU checks,
+both packet freshness checks and formatting passed. Rust 945f18bc and
+Goose agreed on all 45 Wchair and 14 Gdev traces and recordings. Plugin
+30683251 passed the starter with Squid 97810de9 (compiler cdbe5184).
+Squid 0.15 rejected the upstream generator's panic call in lanes.sq.

@@ -211,7 +211,8 @@ if __name__ == "__main__":
         # no block compression must select the uncompressed fallback.
         query = struct.pack("<III", 6, 0x3fffffff, 0)
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
-        features, closed = struct.unpack("<II", answer)
+        features, budget, closed = struct.unpack("<III", answer)
+        assert 64 <= budget <= 128 * 1024 * 1024
         assert not closed and not (features & ~0x80000007)
         families = features & 7
         multi_draw = bool(features & 0x80000000)

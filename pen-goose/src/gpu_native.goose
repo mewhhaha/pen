@@ -148,6 +148,7 @@ root struct GpuDevice {
     instance: u64 = 0,
     adapter: u64 = 0,
     features: u32 = 0,
+    storage_budget: u32 = G_STORAGE_BUDGET,
     device: u64 = 0,
     queue: u64 = 0,
     error: u64 = 0,
@@ -613,6 +614,7 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
 
     var limits = WGPULimits {};
     if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
+    d.storage_budget = min(G_STORAGE_BUDGET as u64,min(limits.maxStorageBufferBindingSize,limits.maxBufferSize)) as u32;
     let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
                                WGPUFeatureName_TextureCompressionETC2];
     var required: u32[6] = [0; 6];
@@ -1543,7 +1545,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         gpu_adapter(d,output,size == G_QUERY_HARDWARE);
         return true;
     }
-    if size == G_QUERY_FEATURES { send_word(d.features); return true; }
+    if size == G_QUERY_FEATURES { send_word(d.features); send_word(d.storage_budget); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;

@@ -319,7 +319,11 @@ fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
     let reverse = camera_reversed(p[HDR_PROJECTION..HDR_PROJECTION+16],g.reversed_z);
     let change_depth = reverse != g.reversed_z;
     let change_pipelines = change_depth || samples != s.samples;
-    if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output) {
+    // A tier change can resize the reservoirs even at a fixed scene size.
+    let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
+    let rw,rh = ray_grid(w,h,g.storage_budget,tier);
+    let resize_rays = tier > 0 && s.tracing.w != 0 && (rw != s.tracing.w || rh != s.tracing.h);
+    if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output || resize_rays) {
         drop_targets(g,s,change_pipelines,!change_depth && same_output && temporal_enabled(p));
     }
     g.reversed_z = reverse;
@@ -1303,7 +1307,8 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         send_word(WINDOW_GPU);
         send_word(G_QUERY_FEATURES);
         var answer: u8[>..] = [];
-        if !read_exact(answer,4) { return false; }
+        if !read_exact(answer,8) { return false; }
+        g.storage_budget = binary::u32le(answer,4);
         let features = binary::u32le(answer,0);
         g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
         g.texture_families = features & ~G_FEATURE_MULTI_DRAW;

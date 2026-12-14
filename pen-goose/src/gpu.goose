@@ -97,6 +97,7 @@ root struct GpuFrame {
     stats: DrawStats = DrawStats {},
     native_bundles: bool = false,
     multi_draw: bool = false,
+    storage_budget: u32 = G_STORAGE_BUDGET,
     report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,

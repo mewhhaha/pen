@@ -615,7 +615,10 @@ if __name__ == "__main__":
             traced = tmp / "traced"
             ray_fixture(traced)
             compare(tmp, traced, "rays", "wait=2")
-            ray_fixture(tmp / "reuse", reservoirs=True)
+            # Changing tier without resizing must also replace the reduced ray grid.
+            a, b, c = ray_fixture(tmp / "reuse", reservoirs=True)
+            a[260] = 2
+            make_frames(tmp / "reuse", a, b, c, startup=a, save_clock=True)
             compare(tmp, tmp / "reuse", "reservoirs", "wait=2")
             spray = tmp / "spray"
             particle_fixture(spray, samples=4)

@@ -17,6 +17,9 @@ const G_QUERY_STARTUP: u32 = 0x3ffffffb;
 const G_QUERY_HARDWARE: u32 = 0x3ffffffc;
 const G_QUERY_ADAPTER: u32 = 0x3ffffffd;
 const G_CHECK_SHADER: u32 = 0x3ffffffe;
+// Returns feature bits followed by the storage binding budget in bytes.
+// Pen requests WebGPU's default limit, clamped to the available capacity.
+const G_STORAGE_BUDGET: u32 = 134217728;
 const G_QUERY_FEATURES: u32 = 0x3fffffff;
 // The low bits describe KTX compression families.
 const G_FEATURE_MULTI_DRAW: u32 = 0x80000000;

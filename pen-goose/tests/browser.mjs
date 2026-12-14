@@ -533,6 +533,15 @@ async function exercise() {
         return dispatch.apply(this, args);
       };
     }
+    if (mode === 'reservoirs') {
+      const create = GPUDevice.prototype.createBuffer;
+      GPUDevice.prototype.createBuffer = function (descriptor) {
+        if (descriptor.size === 960 * 640 * 64 && descriptor.usage & GPUBufferUsage.STORAGE) {
+          window.fullGrid = true;
+        }
+        return create.call(this, descriptor);
+      };
+    }
     if (['audio', 'mix', 'stream'].includes(mode)) {
       // Feed the reference sequence at exactly 60 Hz. After comparing
       // three blocks, hold all repaints and advance only the audio device.
@@ -880,6 +889,9 @@ async function exercise() {
     return a.findIndex((v,i) => i % 4 !== 3 && Math.abs(v - b[i]) > tolerance);
   }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance, ['particles', 'rays', 'reservoirs', 'shapes'].includes(mode)]);
   if (mode === 'rays' || mode === 'reservoirs') {
+    if (mode === 'reservoirs') {
+      assert.ok(await page.evaluate(() => window.fullGrid), 'Ultra kept the previous reduced ray grid');
+    }
     // GPU arithmetic changes the random directions sampled at a shadow edge.
     assert.ok(difference.peak <= 18 && difference.mean < 0.06, JSON.stringify(difference));
     console.log('[PASS] browser', mode, 'vs native Goose RGB', difference);

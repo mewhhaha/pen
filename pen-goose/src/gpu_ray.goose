@@ -1,4 +1,4 @@
-// The same half-resolution lighting passes run in the native and WebGPU players.
+// Native and browser players share the ray grid and lighting passes.
 import std;
 import packets;
 import protocol;
@@ -120,15 +120,21 @@ fn ray_shader(g: GpuFrame&) -> u32 {
     return g_shader(g,code);
 }
 
-fn ray_init(g: GpuFrame&, r: RayLighting&) {
-    var divisor: u32 = if g.scene_w > 128 || g.scene_h > 128 { 2 } else { 1 };
-    // Match the portable 128 MiB binding budget at 64 bytes per ray.
+// The largest reservoir uses 64 bytes per ray. Keep the same divisor
+// along both axes so odd viewports and reduced grids cover every pixel.
+fn ray_grid(width: u32, height: u32, budget: u32, tier: i64) -> u32,u32 {
+    let capacity = max(budget/64,1);
+    var divisor: u32 = if tier >= 3 || (width <= 128 && height <= 128) { 1 } else { 2 };
     while true {
-        r.w = (g.scene_w+divisor-1)/divisor;
-        r.h = (g.scene_h+divisor-1)/divisor;
-        if r.w*r.h <= 2097152 { break; }
+        let w = (width+divisor-1)/divisor;
+        let h = (height+divisor-1)/divisor;
+        if w*h <= capacity { return w,h; }
         divisor += 1;
     }
+}
+
+fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
+    r.w,r.h = ray_grid(g.scene_w,g.scene_h,g.storage_budget,tier);
     let w = r.w;
     let h = r.h;
     let t = G_BIND_FLOAT;
@@ -188,6 +194,8 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
     let motion = if reuse { r.reservoirs.motion } else { r.motion };
     var flags: u32 = if reset { 3 } else { 2 };
     if reuse { flags |= 4; }
+    let direct_alpha: f32 = if reuse { if stable { 0.045 } else { 0.10 } } else { 0.12 };
+    let gloss_alpha: f32 = if reuse && stable { 0.065 } else { 0.12 };
     let alpha: f32 = if stable { 0.025 } else { 0.05 };
     let limit: f32 = if stable { 48.0 } else { 32.0 };
     if multi {
@@ -204,10 +212,10 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
         if i > 0 { stage = f.wavelet[i-1]; step = 1 << ((i-1) as u32); }
         if multi {
             g_words(g,[G_UPLOAD,stage.uniform,0,80,w,h,step,flags]);
-            g_floats(g,[limit,0.015,0.9,4.0,alpha,alpha,0.12,0.0,4.0,4.5,4.0,0.0,128.0,1.0,0.0,0.0]);
+            g_floats(g,[limit,0.015,0.9,4.0,alpha,alpha,direct_alpha,0.0,4.0,4.5,4.0,0.0,128.0,1.0,0.0,0.0]);
         } else {
             g_words(g,[G_UPLOAD,stage.uniform,0,48,w,h,step,flags]);
-            g_floats(g,[0.12,32.0,0.015,0.9,4.0,128.0,1.0,4.0]);
+            g_floats(g,[gloss_alpha,32.0,0.015,0.9,4.0,128.0,1.0,4.0]);
         }
         if i == 0 {
             if multi {
@@ -234,10 +242,10 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
 fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const VelocityPass&, velocity: u32,
              p: const f32[:], lay: const PacketLayout&, offset: const f32[:], frame: u32,
              probe_data: u32, depth: u32, color: u32, samples: u32) {
-    if r.w == 0 { ray_init(g,r); }
+    let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
+    if r.w == 0 { ray_init(g,r,tier); }
     let w = r.w;
     let h = r.h;
-    let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
     let probes = p[HDR_QUALITY_DDGI] > 0.0;
     let ao = p[HDR_QUALITY_OCCLUSION] > 0.0;
     let view = mat4_from_f32(p,HDR_VIEW);
@@ -327,7 +335,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     var reflection = r.reflection;
     if bounce {
         if r.gloss.temporal.pipeline == 0 { filter_init(g,r.gloss,r.shader,w,h,false); }
-        let spec = ray_filter(g,r.gloss,r,false,!valid,false);
+        let spec = ray_filter(g,r.gloss,r,false,!valid,stable);
         reflection = r.gloss.colors[spec];
     }
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;

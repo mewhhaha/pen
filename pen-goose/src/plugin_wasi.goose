@@ -16,6 +16,8 @@ const WASI_POLL: i64 = 4;
 struct WasiHandle {
     kind: i64,
     wake: i64,
+    parent: i64 = -1,
+    subscriptions: i64 = 0,
 }
 root struct PluginWasi {
     handles: WasiHandle[>..] = [],
@@ -36,8 +38,8 @@ fn reset_wasi() {
     wasi.seeded = false;
 }
 
-fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0) -> bool {
-    let record = WasiHandle { kind: kind, wake: wake };
+fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0, parent: i64 = -1) -> bool {
+    let record = WasiHandle { kind, wake, parent };
     var slot = wasi.handles.len;
     if wasi.free.len != 0 {
         slot = wasi.free[wasi.free.len-1];
@@ -47,6 +49,7 @@ fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0) -> bool {
         if slot >= 65536 { return false; }
         wasi.handles.push(record);
     }
+    if parent >= 0 { wasi.handles[parent].subscriptions += 1; }
     vm_push(vm,(slot+1) as u64);
     return true;
 }
@@ -58,12 +61,20 @@ fn wasi_index(id: u64) -> i64 {
 }
 
 fn wasi_line(line: u8[>..]&, bytes: const u8[:]) {
-    for b in bytes {
+    // A newline in this write completes a line before the log limit
+    // can split it. Only an unterminated tail needs the size check.
+    var last: i64 = bytes.len;
+    while last > 0 && bytes[last-1] != '\n' { last -= 1; }
+    for b,i in bytes {
         if b != '\n' { line.push(b); }
-        if b == '\n' || line.len == LOG_LINE {
+        if b == '\n' || (i >= last && line.len >= LOG_LINE) {
             var end = line.len;
             while end > 0 && line[end-1] == '\r' { end -= 1; }
-            write_stderr(line[..end]);
+            // Match the native log's lossy UTF-8 conversion after
+            // assembling the line. A character can span two writes.
+            var message: u8[>..] = [];
+            each_utf8(line[..end]) { push_utf8(message,it); }
+            write_stderr(message);
             write_stderr("\n");
             line.clear();
         }
@@ -79,9 +90,10 @@ fn wasi_stream(vm: WasmVm&, name: const u8[:], a: const u64[:]) -> bool {
     if !input && stream != WASI_OUT && stream != WASI_ERR { return false; }
     if a.len == 1 {
         if (input && name == "[method]input-stream.subscribe") ||
-           (!input && name == "[method]output-stream.subscribe") { return wasi_handle(vm,WASI_POLL); }
+           (!input && name == "[method]output-stream.subscribe") { return wasi_handle(vm,WASI_POLL,0,slot); }
         if (input && (name == "[resource-drop]input-stream" || name == "input-stream_drop")) ||
            (!input && (name == "[resource-drop]output-stream" || name == "output-stream_drop")) {
+            if wasi.handles[slot].subscriptions != 0 { return false; }
             wasi.handles[slot].kind = 0;
             wasi.free.push(slot);
             return true;
@@ -91,19 +103,39 @@ fn wasi_stream(vm: WasmVm&, name: const u8[:], a: const u64[:]) -> bool {
     let at = u32v(a[a.len-1]) as i64;
     if at+12 > vm.mem.len { return false; }
     if input {
-        if a.len != 3 || (name != "[method]input-stream.read" && name != "[method]input-stream.blocking-read") { return false; }
+        if a.len != 3 { return false; }
+        let skip = name == "[method]input-stream.skip" || name == "[method]input-stream.blocking-skip";
+        if !skip && name != "[method]input-stream.read" && name != "[method]input-stream.blocking-read" { return false; }
+        if skip && at+16 > vm.mem.len { return false; }
+        // The u64 result of skip has stricter alignment than a byte list.
         vm.mem[at] = 1;
-        vm.mem[at+4] = 1; // err(stream-error.closed)
+        vm.mem[at+(if skip { 8 } else { 4 })] = 1; // err(stream-error.closed)
+        return true;
+    }
+    if a.len == 4 && (name == "[method]output-stream.splice" || name == "[method]output-stream.blocking-splice") {
+        let source = wasi_index(a[1]);
+        if source < 0 || wasi.handles[source].kind != WASI_IN || at+16 > vm.mem.len { return false; }
+        // A zero-length splice succeeds without reading the closed input.
+        if a[2] == 0 { vm.mem[at] = 0; mem_w64(vm.mem,at+8,0); }
+        else { vm.mem[at] = 1; vm.mem[at+8] = 1; }
         return true;
     }
     if a.len == 2 && name == "[method]output-stream.check-write" && at+16 <= vm.mem.len {
         mem_w64(vm.mem,at+8,LOG_LINE as u64);
     } else if a.len == 4 && (name == "[method]output-stream.write" || name == "[method]output-stream.blocking-write-and-flush") {
+        if name == "[method]output-stream.blocking-write-and-flush" && u32v(a[2]) > 4096 { return false; }
         let start = u32v(a[1]) as i64;
         let end = start+(u32v(a[2]) as i64);
         if end > vm.mem.len { return false; }
         if stream == WASI_OUT { wasi_line(wasi.output,vm.mem[start..end]); }
         else { wasi_line(wasi.error,vm.mem[start..end]); }
+    } else if a.len == 3 && (name == "[method]output-stream.write-zeroes" ||
+                            name == "[method]output-stream.blocking-write-zeroes-and-flush") {
+        if a[1] > LOG_LINE as u64 || (name != "[method]output-stream.write-zeroes" && a[1] > 4096) { return false; }
+        var zeros: u8[>..] = [];
+        zeros.resize(a[1] as i64,0);
+        if stream == WASI_OUT { wasi_line(wasi.output,zeros); }
+        else { wasi_line(wasi.error,zeros); }
     } else if a.len != 2 || (name != "[method]output-stream.flush" && name != "[method]output-stream.blocking-flush") {
         return false;
     }
@@ -135,6 +167,8 @@ fn wasi_poll(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[
             return true;
         }
         if name == "[resource-drop]pollable" || name == "pollable_drop" {
+            let parent = wasi.handles[slot].parent;
+            if parent >= 0 { wasi.handles[parent].subscriptions -= 1; }
             wasi.handles[slot].kind = 0;
             wasi.free.push(slot);
             return true;
@@ -223,7 +257,11 @@ fn wasi_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: const u
             return true;
         }
     }
-    if iface == "wasi:cli/environment" && (name == "get-environment" || name == "get-arguments") && at+8 <= vm.mem.len {
+    // WASI libc enumerates preopens even for a failed file lookup.
+    // Only the Pen files interface carries checkout grants.
+    if at+8 <= vm.mem.len && ((iface == "wasi:cli/environment" &&
+       (name == "get-environment" || name == "get-arguments")) ||
+       (iface == "wasi:filesystem/preopens" && name == "get-directories")) {
         mem_w64(vm.mem,at,0);
         return true;
     }

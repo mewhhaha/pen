@@ -1696,3 +1696,11 @@ ARM guest.so SHA-256 in the same order
 96bfae964c4bee532dbacb79dfc9013d095ed8e7f1685f6a3962ab40bba4897c
 8898be82b8e5df4b7c449857d20065c3b4416da17b3726a6b4b86d10a47d4ee1.
 Native x86-64 passed 150 CPU and 68 device checks.
+
+Plugin WASI. Two private wasm32-wasip2 builds of the stock plugin with
+a probe generator matched Rust Pen on generated files and log bytes.
+Filesystem probe 60b9877735917e6ece86ce072fcb2c861962fed4d83397db43dee8fc1630bbca
+and stream probe 0c02452e60886bcbce5fda48ba0abceef9b21599f48dc58844b91a66c287ee90.
+No preopened directories. The checked-in WAT covers the same calls and
+two failures. The documented stock compiler pairing passed all 14 plugin
+checks including separate discovery and compiler reactors.

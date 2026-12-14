@@ -361,8 +361,14 @@ def check_plugins(pen, tmp):
     wasi = Path(__file__).with_name("plugin_wasi.wat").read_text()
     compile_wat(wasi)
     result = invoke()
-    assert result.stderr.splitlines() == ["second", "first λ"], result
+    assert result.stderr.splitlines() == ["second", "first λ", "\0" * 5 + "�"], result
     assert "second" not in result.stdout and "first" not in result.stdout
+    compile_wat(wasi.replace("local.get $subscription call $release", "local.get $input call $close"))
+    invoke(failure="[resource-drop]input-stream")
+    compile_wat(wasi.replace("i64.const 3 i32.const 80 call $blocking-zero",
+                             "i64.const 4097 i32.const 80 call $blocking-zero"))
+    invoke(failure="blocking-write-zeroes-and-flush")
+    print("[PASS] WASI preopens, closed input, stream subscriptions, splice, zeroes and log encoding")
     # Block on the 60-second timer alone. Its wait must honor timeout=1.
     compile_wat(wasi.replace("i32.const 68 i32.load call $block", "i32.const 64 i32.load call $block"))
     invoke(failure="deadline exceeded")

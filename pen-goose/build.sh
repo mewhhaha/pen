@@ -239,12 +239,15 @@ if [[ "$entry" == browser ]]; then
     exit 1
   fi
   if [[ "$check_only" == 1 ]]; then
-    exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
+    exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_compact.goose"
   fi
   dest="$here/out/browser"
   mkdir -p "$dest"
-  "$GOOSEW" "$here/src/browser.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player.wasm"
+  for profile in "" "_compact"; do
+    "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
+      --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
+  done
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0

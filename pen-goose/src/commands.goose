@@ -754,8 +754,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         last_lay = rlay;
                     }
                     replacement.changed = false;
-                    if (rlay.valid && !follow_edits(active,spare,edits,rlay,replacement)) ||
-                       !replay_loads(active,spare,edits,replacement,history,idx) {
+                    if (rlay.valid && !follow_edits<Display>(active,spare,edits,rlay,replacement)) ||
+                       !replay_loads<Display>(active,spare,edits,replacement,history,idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
@@ -804,7 +804,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if sc.has_load && sc.paused && !sc.advancing {
                 var state: f32[>..] = [];
                 if read_saved(sc.load_path,active.sess.schema,state) &&
-                   apply_load(active,spare,edits,replacement,false,state) {
+                   apply_load<Display>(active,spare,edits,replacement,false,state) {
                     var snapshot: f32[>..] = [];
                     if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
                     let at = history.frames.len;
@@ -857,7 +857,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 if networking {
                     if !net_local(net,input_pkt) || !net_ready(net,link,tl,active.sess.published) { return 1; }
                     if net.wrong >= 0 {
-                        if !net_correct(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
+                        if !net_correct<Display>(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
                             write_stderr("net: could not correct the predicted input\n"); return 1;
                         }
                         mesh_forget(gpu_scene);
@@ -927,17 +927,17 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             frames_run += 1;
             exit_requested = lay.valid && lay.exit_requested;
             replacement.changed = false;
-            if lay.valid && !follow_edits(active,spare,edits,lay,replacement) {
+            if lay.valid && !follow_edits<Display>(active,spare,edits,lay,replacement) {
                 write_stderr("error: could not follow scene edit\n"); return 1;
             }
             if replay_mode || past {
-                if !replay_loads(active,spare,edits,replacement,history,fidx) {
+                if !replay_loads<Display>(active,spare,edits,replacement,history,fidx) {
                     write_stderr("error: could not apply recorded load\n"); return 1;
                 }
             } else {
                 rec_push_frame(history,input_pkt);
                 if !networking && lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
-                   !player_requests(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
+                   !player_requests<Display>(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
                 if sc.has_save {
                     var snapshot: f32[>..] = [];
                     if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
@@ -946,7 +946,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if !write_file(sc.save_path,bytes) { write_stderr("error: save write failed\n"); return 1; }
                 }
                 if sc.has_load {
-                    let _ = load_player_file(active,spare,edits,replacement,history,sc.load_path,false);
+                    let _ = load_player_file<Display>(active,spare,edits,replacement,history,sc.load_path,false);
                 }
             }
             reset_time = replacement.changed;
@@ -1055,7 +1055,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if !net_poll(net,link,true) { return 1; }
         }
         if net.wrong >= 0 {
-            if !net_correct(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
+            if !net_correct<Display>(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
                 write_stderr("net: final correction failed\n"); return 1;
             }
             mesh_forget(gpu_scene);

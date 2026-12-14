@@ -49,8 +49,16 @@ fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: Repla
     if result.valid { session_accept(game.sess); }
     result.hash = if result.valid { hash_published_frame(result.packet,layout,game.scene) } else { 0 as u64 };
     replacement.changed = false;
-    if result.valid && !follow_edits(game,null,edits,layout,replacement) { return false; }
-    if !replay_loads(game,null,edits,replacement,rec,i) { return false; }
+    if result.valid {
+        let edited = follow_edits(game,null,edits,layout,replacement) {
+            kind,events,rgba,catalog,frame,lay,path,graphics,renderer,store,retained => false
+        };
+        if !edited { return false; }
+    }
+    let loaded = replay_loads(game,null,edits,replacement,rec,i) {
+        kind,events,rgba,catalog,frame,lay,path,graphics,renderer,store,retained => false
+    };
+    if !loaded { return false; }
     var empty: f32[>..] = [];
     if !session_request(game.sess,game.code,game.vm,OP_SNAPSHOT,empty,result.state) { return false; }
     session_accept(game.sess);

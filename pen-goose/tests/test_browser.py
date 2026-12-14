@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import wave
 
+from edits import editor
 from audio import audio_blocks, bus_frames, check_opus_streams
 from mesh import diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
@@ -20,8 +21,14 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "animation") else []
-    subprocess.run([PEN_GOOSE, "build", "--web", *gpu, "--game", game, "--out", site], check=True)
+    gpu = ["--gpu"] if mode in ("undo", "webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "animation") else []
+    compact = mode in ("keyboard", "stream", "locale")
+    profile = ["--web-compact"] if compact else gpu
+    subprocess.run([PEN_GOOSE, "build", "--web", *profile, "--game", game, "--out", site], check=True)
+    assert not (site / "player_compact.wasm").exists()
+    if compact:
+        full = Path(PEN_GOOSE).parent / "browser/player.wasm"
+        assert (site / "player.wasm").stat().st_size < full.stat().st_size
     with tarfile.open(site / "game.tar") as archive:
         saved = archive.extractfile("game/assets/saved.json")
         assert saved and json.load(saved) == {"format": "ink-persist-v1" if mode == "audio" else "opaque"}
@@ -75,6 +82,9 @@ if __name__ == "__main__":
         compare(tmp, game, "locale", "wait=2")
 
         if "--gpu" in sys.argv:
+            scene = tmp / "scene"
+            editor(scene, [(32, "mark"), (240, "mark"), (None, "undo")])
+            compare(tmp, scene, "undo", "move=12,23 move=1,3 move=5,9 wait=3")
             mesh = tmp / "mesh"
             prepare_mesh(mesh)
             large_mesh_textures(mesh)

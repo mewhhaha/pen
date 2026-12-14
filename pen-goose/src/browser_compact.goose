@@ -1,0 +1,7 @@
+// There is no GPU device in a software-only export. Specializing the
+// display here also keeps the WebGPU code and shaders out of scene trials.
+import browser_player;
+
+fn main() {
+    run_browser(false) { graphics,renderer,assets,store,packet,layout,retained,width,height,rgba => false };
+}

@@ -136,7 +136,7 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool,
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, desktop: bool, gpu: bool, aot: bool,
                 checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool) -> bool {
     var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
     if !web && !loose && ends_with(output,".tar") {
@@ -175,7 +175,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool,
         out.index.push(']');
         var exe: u8[>..] = [];
         arg(0,exe);
-        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index);
+        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,compact);
     }
     return staging_finish(stage,built);
 }
@@ -300,9 +300,10 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
 }
 
 // Mount the same game files in the browser's standard MemoryFS in one fetch.
-fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:]) -> bool {
+fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], compact: bool) -> bool {
+    let player = if compact { "player_compact.wasm" } else { "player.wasm" };
     var files: u8[>..] = [];
-    if !file_exists(str(host,"/player.wasm")) || !list_dir(host,files) {
+    if !file_exists(str(host,"/",player)) || !list_dir(host,files) {
         return package_error("build the browser player with just pen-goose --web first");
     }
     if !write_file_atomic(str(dest,"/files.json"),index) { return package_error("cannot write game index"); }
@@ -311,9 +312,10 @@ fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:]) -> bool
         if i < files.len && files[i] != '\n' { continue; }
         let name = files[start..i];
         start = i+1;
-        if name.len == 0 || !(name == "index.html" || name == "LICENSE" || name == "player.wasm" || ends_with(name,".js")) { continue; }
+        if name.len == 0 || !(name == "index.html" || name == "LICENSE" || name == player || ends_with(name,".js")) { continue; }
         var bytes: u8[>..] = [];
-        if !read_file(str(host,"/",name),bytes) || !write_file_atomic(str(dest,"/",name),bytes) {
+        let target = if name == player { "player.wasm" } else { name };
+        if !read_file(str(host,"/",name),bytes) || !write_file_atomic(str(dest,"/",target),bytes) {
             return package_error(str("cannot export ",name));
         }
     }

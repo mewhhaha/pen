@@ -117,15 +117,6 @@ fn prepare_reload(active: LiveGame&, spare: LiveGame&, root_dir: const u8[:], wi
     return reload_state(spare,OP_SNAPSHOT,empty,start,err);
 }
 
-fn check_picture(dir: const u8[:], cat: const Catalog&, scene: const RetainedScene&,
-                 packet: const f32[:], layout: const PacketLayout&, width: i64, height: i64,
-                 use_gpu: bool, err: u8[>..]&) -> bool {
-    return trial_picture(dir,cat,scene,packet,layout,width,height,use_gpu,err) {
-        kind, events, rgba, catalog, frame, lay, path, graphics, renderer, store, retained =>
-        gpu_present(graphics,renderer,path,store,frame,lay,retained,width,height,rgba)
-    };
-}
-
 fn trial_picture<Display>(dir: const u8[:], cat: const Catalog&, scene: const RetainedScene&,
                  packet: const f32[:], layout: const PacketLayout&, width: i64, height: i64,
                  use_gpu: bool, err: u8[>..]&) -> bool {

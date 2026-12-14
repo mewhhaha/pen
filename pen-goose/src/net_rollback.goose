@@ -25,7 +25,7 @@ fn net_checkpoint(game: LiveGame&,tl: Timeline&,history: const RecordingData&,ed
     return true;
 }
 
-fn net_correct(net: NetSession&,game: LiveGame&,spare: LiveGame&,tl: Timeline&,history: RecordingData&,
+fn net_correct<Display>(net: NetSession&,game: LiveGame&,spare: LiveGame&,tl: Timeline&,history: RecordingData&,
                edits: EditHistory&,replacement: Replacement&,last: f32[>..]&,layout: PacketLayout&) -> bool {
     let first = net.wrong;
     if first < 0 { return true; }
@@ -59,7 +59,7 @@ fn net_correct(net: NetSession&,game: LiveGame&,spare: LiveGame&,tl: Timeline&,h
         }
         net.hashes[f%NET_HISTORY] = hash_published_frame(last,layout,game.scene);
         replacement.changed = false;
-        if lay.valid && !follow_edits(game,spare,edits,lay,replacement) { return false; }
+        if lay.valid && !follow_edits<Display>(game,spare,edits,lay,replacement) { return false; }
         if replacement.changed {
             last.clear(); last.append(replacement.packet); layout = replacement.layout;
         }

@@ -121,14 +121,20 @@ fn play_frames(game: LiveGame&,path: const u8[:],t: const Tunables&,frames: i64,
         let layout = validate_scene(game.scene,packet,game.sess.schema,game.cat,game.sess.err);
         if !layout.valid { return play_fail(result,PLAY_PACKET,i,game.sess.err); }
         session_accept(game.sess);
-        if !follow_edits(game,null,edits,layout,swap) { return play_fail(result,PLAY_TRAP,i,game.sess.err); }
+        let edited = follow_edits(game,null,edits,layout,swap) {
+            kind,events,rgba,catalog,frame,lay,path,graphics,renderer,store,retained => false
+        };
+        if !edited { return play_fail(result,PLAY_TRAP,i,game.sess.err); }
         play_services(platform,packet,layout,game.cat);
         if layout.save_requested {
             if !session_state_lanes(game,OP_SNAPSHOT,saved) { return false; }
             has_save = true;
         }
         if layout.load_requested && has_save {
-            if !apply_load(game,null,edits,swap,false,saved) { return play_fail(result,PLAY_TRAP,i,game.sess.err); }
+            let loaded = apply_load(game,null,edits,swap,false,saved) {
+                kind,events,rgba,catalog,frame,lay,path,graphics,renderer,store,retained => false
+            };
+            if !loaded { return play_fail(result,PLAY_TRAP,i,game.sess.err); }
             platform.pending_answers.clear();
         }
         if ((i+1)%30 == 0 || i+1 == frames) && !session_state_lanes(game,OP_SNAPSHOT,state) {

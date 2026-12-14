@@ -1043,3 +1043,7 @@ controls currently require a local session without scripts or streaming.
 Packet inspection matched Rust pen-runtime after retained scene updates on
 120 Gdev and 10 Wchair packets, including 260 comparisons. Repeating Gdev
 six times exercised capture buffer rotation. See pen-goose/QUALIFICATION.md.
+
+The compact software web player is 3,075,007 bytes. Chromium checked
+keyboard input and WebGPU undo after routing scene replacement through
+the active display. Both players are identified in pen-goose/QUALIFICATION.md.

@@ -49,11 +49,11 @@ def witness(entries, reset=False, moved=False):
 def invalid_sections():
     for slot, sizes, data, why in [
         (2, [1], [1], "state inside the guest"),
-        (4, [1, 1], [8], "solid faces"),
+        (4, [1, 1], [8], "solids[0].faces"),
         (6, [1], [3, *IDENTITY, 1], "decal"),
         (68, [2], [], "header"),
-        (159, [1, 24], [0] * 21 + [10, 0, 0], "interface nodes"),
-        (159, [1, 26], [0] * 21 + [2, 1, 2, 65, 66], "interface nodes"),
+        (159, [1, 24], [0] * 21 + [10, 0, 0], "ui[0].text"),
+        (159, [1, 26], [0] * 21 + [2, 1, 2, 65, 66], "ui[0].description_length"),
         (249, [1], [17, 0, 0, 0], "haptic"),
         (260, [99], [], "header"),
     ]:
@@ -87,7 +87,7 @@ def check_retained(pen, tmp):
         (scene(after=1), "insertion exceeds"),
         (scene(reset=True, removed=[3]), "unknown retained"),
         (bad_count, "parameters"),
-        (bad_id, "removal identity"),
+        (bad_id, "instance_removals[0]."),
         (bad_matrix, "transform"),
         (bad_joint, "bone matrix"),
         *invalid_sections(),

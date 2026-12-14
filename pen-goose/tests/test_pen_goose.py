@@ -43,7 +43,7 @@ from aot import check_game_aot
 from traps import check_traps
 from dev import check_dev
 from retained import check_retained
-from packets import check_packets_and_bench
+from packets import check_packet_errors, check_packets_and_bench
 from services import check_services, check_worker_package, check_worker_slots, fnv, recorded_events
 from shipping import check_optimization
 from scenarios import check_scenarios
@@ -545,6 +545,7 @@ def main():
         check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)
+        check_packet_errors(PEN_GOOSE, tmp)
 
         # 8. New + check
         new_dir = os.path.join(tmp, "new-game")

@@ -660,7 +660,7 @@ fn diagnostic_source(file: const u8[:], plan: const TestPlan&, index: i64,
     // A diagnostic must not confer a new file grant.
     var path: u8[>..] = [];
     if !readable_path(file,path) || !file_exists(path) { return false; }
-    return read_file(path,text) && !contains(text,0) && plugin_utf8(text);
+    return read_file(path,text) && !contains(text,0) && valid_utf8_bytes(text);
 }
 
 fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&,

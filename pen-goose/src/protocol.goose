@@ -7,6 +7,8 @@ import json;
 import binary;
 import math_ext;
 import sha256;
+import packet_origin;
+import frame_diagnostic;
 
 // Session Protocol v2 handshake & operation constants.
 const HANDSHAKE_MAGIC: f32 = 4670544.0; // 0x474450
@@ -361,7 +363,7 @@ fn valid_solid_section(p: const f32[:], first: i64, end: i64, n: i64, cat: const
         if at+SOLID_FLOATS > end { return false; }
         let faces,ok = check_count(p,at,MAX_SOLID_FACES);
         at += SOLID_FLOATS;
-        if !ok || at+faces*SOLID_FACE_FLOATS > end ||
+        if !ok || faces < 4 || at+faces*SOLID_FACE_FLOATS > end ||
            !valid_records(p,at,faces,SOLID_FACE_FLOATS,BOUNDS_SOLID_FACE,cat) { return false; }
         for i in faces {
             let base = at+i*SOLID_FACE_FLOATS;
@@ -531,7 +533,13 @@ fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, cat: c
 }
 
 // Validates a render packet against schema and catalog, matching pen_protocol::boundary::decode_raw.
-fn validate_render_packet(
+fn validate_render_packet(packet: const f32[:], schema: i64, cat: const Catalog&, err: u8[>..]&) -> PacketLayout {
+    let layout = decode_render_packet(packet,schema,cat,err);
+    if !layout.valid { explain_rejection(packet,schema,cat,err); }
+    return layout;
+}
+
+fn decode_render_packet(
     packet: const f32[:],
     expected_schema: i64,
     cat: const Catalog&,
@@ -794,6 +802,7 @@ fn validate_render_packet(
     }
     var extensions_end = extras_end;
     var ext_count: i64 = 0;
+    var seen_origin = false;
     if packet.len > extensions_end {
         if packet.len < extensions_end + 2 || packet[extensions_end] != EXTENSIONS_MARKER {
             err_out.append("game returned trailing non-extension lanes");
@@ -816,7 +825,15 @@ fn validate_render_packet(
                 err_out.append("invalid extension section");
                 return lay;
             }
-            if tag != PROVENANCE_TAG {
+            if tag == PROVENANCE_TAG {
+                if seen_origin { err_out.append("duplicate development provenance"); return lay; }
+                var ignored: u8[>..] = [];
+                if !read_packet_origin(packet[extensions_end+2..extensions_end+2+ln],extras_end,-1,ignored) {
+                    err_out.append("invalid development provenance");
+                    return lay;
+                }
+                seen_origin = true;
+            } else {
                 ext_count += 1;
             }
             extensions_end += 2 + ln;

@@ -714,7 +714,8 @@ def check_outdoors(tmp, run):
         return [65001, 12, 2, 2, 1, 1, x, -0.5, 1, 5, h, h, h, h]
 
     water = [65002, 17, 0.3, -0.1, 0, 8, 0, 1, 0.2, 0.04, 0, 0.2, 0.5, 0, 0.1, 0.3, 0.4, 0, 2]
-    first = header + [5260632, 4, 0, 1, 10] + patch(-1, 0.2) + patch(0, 0.9) + water
+    origin = b'{"version":1,"entries":[]}'
+    first = header + [5260632, 4, 0, len(origin), *origin] + patch(-1, 0.2) + patch(0, 0.9) + water
     second = header + [5260632, 3] + patch(-1, 0.9) + patch(0, 0.2) + water
     third = header + [5260632, 2] + patch(-1, 0.2) + patch(0, 0.9)
     make_frames(game, first, second, third)

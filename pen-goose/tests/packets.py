@@ -52,7 +52,8 @@ def check_packets_and_bench(pen, bundle, tmp):
     # Provenance is private. Unknown tags and invalid typed payloads are
     # still observable as their original numeric lanes.
     empty = scene(enabled=False)
-    typed = [*empty, 5260632, 3, 0, 0, 22, 6, 2, 1, 0.75, 4, 0, 0.5, 33, 1, 7]
+    origin = b'{"version":1,"entries":[{"first":52,"end":56,"object":"color"}]}'
+    typed = [*empty, 5260632, 3, 0, len(origin), *origin, 22, 6, 2, 1, 0.75, 4, 0, 0.5, 33, 1, 7]
     untyped = [*empty, 5260632, 1, 22, 3, 1.5, 1, 0]
     make_frames(game, typed, untyped)
     target = game / "pairs"
@@ -80,3 +81,54 @@ def check_packets_and_bench(pen, bundle, tmp):
     assert sorted(p.name for p in (target / "input").iterdir()) == ["00000.f32", "notes.f32"]
     assert [p.name for p in (target / "output").iterdir()] == ["00000.f32"]
     print("[PASS] named events, typed and raw game sections, and shorter recapture")
+
+
+def check_packet_errors(pen, tmp):
+    game = Path(tmp) / "diagnostics"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":["mesh"],"materials":["material"],"sounds":["sound"]}')
+    blank = scene(enabled=False)
+    broken = blank.copy()
+    broken[52] = float("nan")
+    label = {"first": 52, "end": 56, "object": "building:7:42", "system": "lighting",
+             "source": {"file": "src/świat.sq", "start": 19, "end": 47}}
+
+    def extension(*entries):
+        raw = json.dumps({"version": 1, "entries": entries}, ensure_ascii=False).encode()
+        return [0, len(raw), *raw]
+
+    def run(first, second, n):
+        make_frames(game, first, second)
+        result = subprocess.run([pen, "run", game, "--headless", "--frames", "2"],
+                                check=True, text=True, capture_output=True, timeout=30)
+        assert f"rejected={n}" in result.stdout, result
+        return result.stderr
+
+    origin = extension(label)
+    message = run([*broken, 5260632, 1, *origin], broken, 2)
+    assert message.count("header.clear.r at frame lane 52: expected a finite float32, got NaN") == 2, message
+    assert message.count("application provenance:") == 1, message
+    assert 'object "building:7:42" system "lighting" source "src/świat.sq":19..47 (UTF-8 bytes)' in message
+    for invalid in (
+        [2, *origin, *origin],
+        [1, *extension(label, label)],
+        [1, *extension(dict(label, end=len(blank) + 1))],
+        [1, *extension(dict(label, unexpected=1))],
+        [1, *extension(dict(label, system="é" * 129))],
+        [1, *extension(dict(label, source={"file": "src", "start": 3, "end": 1}))],
+        [1, 0, 0],
+    ):
+        message = run([*broken, 5260632, *invalid], [*blank, 5260632, *invalid], 2)
+        assert "application provenance:" not in message and ".provenance at frame lane " in message, message
+    # The first fault belongs to the inset, even though its child draw is
+    # stored later. The second refers to a missing vector element.
+    nested = [*blank, *([0] * 48), *([0] * 24)]
+    nested[9:11] = [1, 1]
+    nested[266 + 45] = 1
+    nested[266 + 48 + 2 + 4] = float("-inf")
+    truncated = [*blank, 0, 0, 1, 0, 0]
+    truncated[3] = 1
+    message = run(nested, truncated, 2)
+    assert "insets[0].draws[0].transform[4] at frame lane 320: expected a finite float32, got -inf" in message
+    assert "draws[0].transform[3] at frame lane 271: expected a finite float32, got missing" in message
+    print("[PASS] structural frame diagnostics and bounded packet-local source attribution")

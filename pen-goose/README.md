@@ -768,6 +768,10 @@ The JSON matches Rust Pen's format 1. The host loads the module once, starts a n
 
 ## Frame hashes and retained scenes
 
+On a structural rejection Pen reports the field path, absolute lane, expected value and actual value. For example, a nonfinite blue channel in the clear color is reported at `header.clear.b`, lane 54. The diagnostic walk runs only after a packet fails validation.
+
+A guest can include one private extension with tag 0. Its payload is a UTF-8 byte per lane encoding `{"version":1,"entries":[{"first":52,"end":56,"object":"sky"}]}`. Each entry covers a half-open range of absolute lanes before the extension block and supplies an object, system or source span. The source fields are `file`, `start` and `end` with UTF-8 byte offsets. Ranges must be sorted, disjoint and nonempty. The host rejects malformed metadata and uses only the current packet for attribution. The schema limits the payload to 16,384 bytes, 64 entries and 256 UTF-8 bytes per label.
+
 When a game sends extension sections, `packets` also writes `extensions.jsonl`. The host reads `protocol.sections` and `protocol.events` from the game's `pen.json`, in field declaration order. It decodes typed sections into records, emits unknown or mismatched sections as numeric lanes, and omits engine provenance. Use `--script "game=Jump,1.25,1"` for a declared event or `game=12,1.25,1` for a numeric tag. A shorter capture removes previous numbered packet files and the old section log.
 
 

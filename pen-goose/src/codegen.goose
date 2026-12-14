@@ -186,6 +186,163 @@ fn emit_record(out: u8[>..]&, rec: json::Node?) -> bool {
     return emit_bounds(out,name,json::member(rec,"fields"));
 }
 
+// Descriptors for the cold diagnostic walk. Keep the rendering fast path
+// on the compact BOUNDS tables above. Paths retain the wire field names.
+fn descriptor_limit(node: json::Node?) -> i64 {
+    let n,ok = json::as_i64(node);
+    if ok { return n; }
+    let value,valid = json::as_i64(json::member(node,"value"));
+    return if valid { value } else { -1 };
+}
+
+fn descriptor_offset(fields: const json::Node&, key: const u8[:]) -> i64 {
+    var at: i64 = 0;
+    var field = fields.first;
+    while field {
+        if field.key == key { return at; }
+        at += field_width(field);
+        field .= field.next;
+    }
+    return -1;
+}
+
+fn emit_descriptor_fields(out: u8[>..]&, name: const u8[:], fields: json::Node?) -> bool {
+    if !fields { return false; }
+    var field = fields.first;
+    var count: i64 = 0;
+    while field { count += 1; field .= field.next; }
+    if count == 0 { return true; }
+    format(out,"const PATHS_",name,": PacketField[",count,"] = [\n");
+    field .= fields.first;
+    var at: i64 = 0;
+    while field {
+        let kind,_ = json::as_string(json::member(field,"kind"));
+        let width = field_width(field);
+        format(out,"    PacketField { name: \"",field.key,"\", offset: ",at,", width: ",width,", kind: \"",kind,"\"");
+        if kind == "vector" {
+            let components = json::member(json::member(field,"type"),"components");
+            if !components { return false; }
+            var part = components.first;
+            out.append(", components: \"");
+            while part {
+                let key,ok = json::as_string(part);
+                if !ok || key.len != 1 { return false; }
+                out.append(key);
+                part .= part.next;
+            }
+            out.push('"');
+        } else if kind == "reference" {
+            let target,_ = json::as_string(json::member(field,"to"));
+            format(out,", target: \"",target,"\"");
+        } else if kind == "flag" {
+            out.append(", limit: 1");
+        } else if kind == "count" || kind == "children" || kind == "tail" {
+            let limit = json::member(field,"max");
+            let maximum = descriptor_limit(limit);
+            if maximum >= 0 { format(out,", limit: ",maximum); }
+            else {
+                // Relative bounds in variable records, e.g. width - x.
+                let expr,ok = json::as_string(limit);
+                if !ok { return false; }
+                var split = expr.len;
+                for ch,i in expr { if ch == ' ' { split = i; break; } }
+                let base = descriptor_offset(fields,expr[..split]);
+                if base < 0 || base >= at { return false; }
+                format(out,", relative: ",base);
+                if split < expr.len {
+                    if split+3 >= expr.len || expr[split..split+3] != " - " { return false; }
+                    let sub = descriptor_offset(fields,expr[split+3..]);
+                    if sub < 0 || sub >= at { return false; }
+                    format(out,", subtract: ",sub);
+                }
+            }
+            if kind == "tail" {
+                let unit,ok = json::as_i64(json::member(field,"unit"));
+                if !ok { return false; }
+                format(out,", unit: ",unit);
+            }
+        }
+        out.append(" },\n");
+        at += width;
+        field .= field.next;
+    }
+    out.append("];\n");
+    return true;
+}
+
+fn emit_descriptors(out: u8[>..]&, header: const json::Node&, sections: const json::Node&) -> bool {
+    out.append("\n// Field paths used only to explain a rejected packet.\n");
+    out.append("struct PacketField {\n    name: const u8[:], offset: i64, width: i64, kind: const u8[:],\n");
+    out.append("    components: const u8[:] = \"\", target: const u8[:] = \"\", limit: i64 = -1,\n");
+    out.append("    relative: i64 = -1, subtract: i64 = -1, unit: i64 = 1,\n}\n");
+    out.append("const PATHS_EMPTY: PacketField[0] = [];\nstruct PacketSection {\n    name: const u8[:], slot: i64, maximum: i64, lanes: i64 = -1, max_lanes: i64 = 0,\n");
+    out.append("    width: i64 = 1, fields: const PacketField[:] = PATHS_EMPTY,\n");
+    out.append("    truncated: const u8[:] = \"\", invalid: const u8[:] = \"\", mismatch: const u8[:] = \"\",\n}\n");
+    if !emit_descriptor_fields(out,"HEADER",header) { return false; }
+    var table: u8[>..] = [];
+    var count: i64 = 0;
+    var section = sections.first;
+    while section {
+        let kind,_ = json::as_string(json::member(section,"kind"));
+        let name,_ = json::as_string(json::member(section,"name"));
+        if kind != "trailing" {
+            var slot: i64 = -1;
+            var lanes: i64 = -1;
+            var field = header.first;
+            var at: i64 = 0;
+            while field {
+                let target,_ = json::as_string(json::member(field,"section"));
+                let of,_ = json::as_string(json::member(field,"of"));
+                if target == name {
+                    if kind == "variable" && of == "lanes" { lanes = at; }
+                    else { slot = at; }
+                }
+                at += field_width(field);
+                field .= field.next;
+            }
+            let maximum = descriptor_limit(json::member(section,"max"));
+            if slot < 0 || maximum < 0 { return false; }
+            format(table,"    PacketSection { name: \"",name,"\", slot: ",slot,", maximum: ");
+            let symbol,named = json::as_string(json::member(json::member(section,"max"),"limit"));
+            if named { table.append(symbol); } else { format(table,maximum); }
+            if kind == "variable" {
+                let n,ok = json::as_i64(json::member(section,"maxLanes"));
+                if lanes < 0 || !ok { return false; }
+                format(table,", lanes: ",lanes,", max_lanes: ",n);
+                let messages = json::member(section,"messages");
+                let reasons: const u8[:][3] = ["truncated","invalid","mismatch"];
+                for reason in reasons {
+                    let text,ok = json::as_string(json::member(messages,reason));
+                    if !ok { return false; }
+                    format(table,",\n        ",reason,": ");
+                    json::format_string(table,text);
+                }
+            }
+            if kind != "lanes" {
+                let rec = json::member(section,"record");
+                let key,_ = json::as_string(json::member(rec,"constant"));
+                format(table,", width: ",key,"_FLOATS");
+                let fields = json::member(rec,if kind == "variable" { "head" } else { "fields" });
+                if !fields { return false; }
+                if fields.first {
+                    format(table,", fields: PATHS_",key);
+                    if !json::member(section,"owner") && !emit_descriptor_fields(out,key,fields) { return false; }
+                }
+                let nested = json::member(json::member(rec,"rest"),"record");
+                if nested {
+                    let child,_ = json::as_string(json::member(nested,"constant"));
+                    if !emit_descriptor_fields(out,child,json::member(nested,"fields")) { return false; }
+                }
+            }
+            table.append(" },\n");
+            count += 1;
+        }
+        section .= section.next;
+    }
+    format(out,"const PACKET_SECTIONS: PacketSection[",count,"] = [\n",table,"];\n");
+    return true;
+}
+
 fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
     let limits = json::member(root, "limits");
     let enums = json::member(root, "enumerations");
@@ -315,6 +472,7 @@ fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
         } else if !str_eq(kind, "trailing") { return false; }
         section .= section.next;
     }
+    if !emit_descriptors(out,header,sections) { return false; }
     while out.len > 1 && out[out.len - 2] == '\n' { out.resize(out.len - 1, 0); }
     return true;
 }

@@ -108,3 +108,16 @@ recursive fn write_json_value(node: json::Node?, out: u8[>..]&, depth: i64, pret
     out.push(if obj { '}' } else { ']' });
     return true;
 }
+
+fn valid_utf8_bytes(mem: const u8[:]) -> bool {
+    // Reject malformed byte sequences, retaining literal U+FFFD.
+    var pos: i64 = 0;
+    var valid = true;
+    each_utf8(mem) {
+        if it == 0xfffd && (pos+3 > mem.len || mem[pos] != 0xef || mem[pos+1] != 0xbf || mem[pos+2] != 0xbd) {
+            valid = false;
+        }
+        pos += if it < 128 { 1 } else if it < 2048 { 2 } else if it < 65536 { 3 } else { 4 };
+    }
+    return valid;
+}

@@ -1604,3 +1604,11 @@ Live compilation. CLI 7d3523b417c8c368d6ca89335128926fb3b1e826ca4bfecd506f817d8a
 kept both output files and live instances unchanged on source touches.
 The VM and AOT each accepted two game replacements and one console edit
 and replayed the recording. Chromium also passed live WebGPU reload.
+
+Render diagnostics. CLI 549152d32dfaa26aedd1a1aaf8dcbf8b5bcd652d3c5dc1fec082b484f4dd43bc
+passed 143 native checks plus the AArch64 run under QEMU. All 21 exported
+pen-protocol cases and three pen recovery guest errors matched Rust.
+A separate Goose harness over 38,220 mutations and truncations matched
+all 38,187 Rust decoder errors. Twelve more packets failed Goose render
+validation after successful Rust decoding. Compare with pen-render using
+valid header defaults before drawing conclusions about renderer parity.

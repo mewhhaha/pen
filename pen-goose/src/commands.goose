@@ -81,6 +81,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 
 root struct RunOpts {
     packaged: bool = false,
+    shipping: bool = false,
     checkout: bool = false,
     dev_dir: u8[>..] = [],
     aot: bool = false,
@@ -395,12 +396,31 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
     var session_a = PenSession {};
     session_a.systems.requested = opts.checkout || opts.dev_dir.len > 0;
     if !systems_file(session_a,opts.aot) { return 1; }
-    let status = play_session<Display,Advance>(opts,monitor,driven,session_a);
+    var metrics = ReportTimings {};
+    if opts.packaged && !opts.checkout && !opts.browser && opts.replay_file.len == 0 &&
+       opts.spectator.len == 0 && !driven {
+        var path: u8[>..] = [];
+        if opts.data_dir.len > 0 { path.append(opts.data_dir); }
+        else { settings_directory(opts.game_dir,path); }
+        report_open(metrics,opts.game_dir,path,opts.shipping);
+    }
+    let status = play_session<Display,Advance>(opts,monitor,driven,session_a,metrics);
+    if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
+    if metrics.crash_at > 0 && metrics.crash_at == metrics.count {
+        let why = str("PEN_CRASH_TEST: a crash at frame ",metrics.count,", as asked");
+        report_stopped(metrics,why,true);
+        return 101;
+    } else {
+        if metrics.count > 0 && (report_consent(metrics.dir)&2) != 0 { report_performance(metrics); }
+        if status == 1 && metrics.crashes.len > 0 {
+            report_stopped(metrics,session_a.err,false);
+        }
+    }
     if !system_close(session_a) { write_stderr("cannot finish system trace\n"); return 1; }
     return status;
 }
 
-fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&) -> i64 {
+fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&, metrics: ReportTimings&) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -437,6 +457,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
     if !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts, false) {
+        active.sess.err.append(err);
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -730,11 +751,9 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
 
     var svcs = HostServices {};
     services_init(svcs, assets_dir, opts.browser);
-    var metrics = ReportTimings {};
-    var report_name: u8[>..] = [];
-    if opts.packaged && !opts.checkout && !opts.browser && !replay_mode && !watching && !driven {
-        report_open(target_dir,data_dir,svcs.reports_dir,report_name);
-    }
+    svcs.reports_dir.append(metrics.dir);
+    let measure_frames = metrics.dir.len > 0 || metrics.crashes.len > 0 || metrics.crash_at > 0;
+    if opts.gpu && measure_frames { let _ = g_adapter(metrics.adapter); }
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
@@ -1241,7 +1260,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
             }
         }
 
-        let report_start = if svcs.reports_dir.len > 0 && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
+        metrics.started = if measure_frames && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
         var picture_due = false;
         var thumbnail: i64 = -1;
         if !sc.paused || sc.advancing {
@@ -1494,7 +1513,11 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
             }
         }
 
-        if report_start > 0 { report_frame(metrics,clock_ns()-report_start); }
+        if metrics.started > 0 {
+            report_frame(metrics,clock_ns()-metrics.started);
+            metrics.started = 0;
+            if metrics.count == metrics.crash_at { return 1; }
+        }
         if exit_requested && !driven {
             break;
         }
@@ -1557,10 +1580,6 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
         return 1;
     }
     if driven || opts.visual { return 0; }
-    if metrics.count > 0 && (report_consent(svcs.reports_dir)&2) != 0 {
-        if opts.gpu && debug.adapter.len == 0 { let _ = g_adapter(debug.adapter); }
-        report_performance(svcs.reports_dir,report_name,debug.adapter,metrics);
-    }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];

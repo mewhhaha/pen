@@ -11,6 +11,8 @@ if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
         fi
     done
 fi
+export PEN_REPORT_SYSTEM="linux $HOSTTYPE"
+if [[ -r /proc/sys/kernel/osrelease ]]; then PEN_REPORT_SYSTEM+=", $(</proc/sys/kernel/osrelease)"; fi
 device="$dir/pen-window"
 aot=0
 link=0
@@ -53,7 +55,7 @@ else
         exec ./pen --allow-files . -- check-workers "${2:-.}"
     fi
     cd "$dir"
-    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES)
+    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)
     if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
     fi

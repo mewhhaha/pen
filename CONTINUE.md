@@ -1170,9 +1170,12 @@ Verified semantic capture over the shared console on the VM and AOT.
 Twelve JSON replies matched Rust except retained_bytes. Goose stores a
 shared schema and compact JSON. The 4,800-frame run retained 3,600
 observations and evicted 1,200. Packaged report service
-recordings matched Rust on all six requests. Local performance queues only.
+recordings matched Rust on all six requests. Crash and performance reports are queued locally.
 Use default -O1 for the CLI to fit wtime-aot v0.10.0. Other targets use -O2.
 The desktop --headless --gpu replay matched the 90-frame windowed PNG.
 For Wchair compare the CLI on the shipped assets. Loose vs packed assets
 differ on 1,504 pixels at frame six (640x480). Gdev requires the same
-initial save in both runs. Next compare shipping player error reports.
+initial save in both runs. Matched Rust’s trapped and test crash exits and queue kinds.
+Reference shipping player 17515306374d868ba70b78c8281b04b761e918e2d1d9d03ec509e6dbdae9ab3d
+built without default features. Matching Rust CLI cb01e4dc605a7b06a690b0a04d7f5e4d35102e2c081d90a8a90eacc436958cd7.
+Next test report delivery with a local stand-in for curl.

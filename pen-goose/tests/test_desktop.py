@@ -130,6 +130,19 @@ def check_device(tmp, gpu=False):
                              "--shot", tmp / "replay.png"], text=True, capture_output=True, check=True)
     assert replay.stdout.split("fnv1a=")[1].split()[0] in log
     assert final.read_bytes() == (tmp / "replay.png").read_bytes()
+    if gpu:
+        # A shipping GPU package must also replay on a machine without SDL devices.
+        env = dict(os.environ, SDL_VIDEODRIVER="invalid", SDL_AUDIODRIVER="invalid")
+        env.pop("DISPLAY", None)
+        env.pop("WAYLAND_DISPLAY", None)
+        result = subprocess.run(
+            ["./play", "--headless", "--gpu", "--size", "320x240", "--replay", rec.name,
+             "--shot", "offscreen.png"],
+            cwd=target, env=env, text=True, capture_output=True, timeout=30, check=True,
+        )
+        assert result.stdout.split("fnv1a=")[1].split()[0] in log
+        assert final.read_bytes() == (target / "offscreen.png").read_bytes()
+        print("[PASS] package GPU replay without display or audio devices", *aot)
     # Send the verified reference frame through SDL and sample the X11 window.
     with subprocess.Popen([target / "pen-window"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as dev:
         try:

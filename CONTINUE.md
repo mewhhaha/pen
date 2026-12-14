@@ -1172,4 +1172,7 @@ shared schema and compact JSON. The 4,800-frame run retained 3,600
 observations and evicted 1,200. Packaged report service
 recordings matched Rust on all six requests. Local performance queues only.
 Use default -O1 for the CLI to fit wtime-aot v0.10.0. Other targets use -O2.
-Next verify offscreen GPU rendering in exported desktop packages.
+The desktop --headless --gpu replay matched the 90-frame windowed PNG.
+For Wchair compare the CLI on the shipped assets. Loose vs packed assets
+differ on 1,504 pixels at frame six (640x480). Gdev requires the same
+initial save in both runs. Next compare shipping player error reports.

@@ -17,6 +17,7 @@ link=0
 net=0
 mods=0
 window=1
+gpu=0
 if [[ -x "$dir/player-bin" ]]; then
     player=("$dir/player-bin" --allow-files / --allow-env '*')
     if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
@@ -67,11 +68,20 @@ for arg in "$@"; do
       --mod) mods=$((mods+1)) ;;
       --net) net=1 ;;
       --spectate|--broadcast|--devtools-listen) link=1 ;;
-      --gpu) device="$dir/pen-window-gpu" ;;
+      --gpu) gpu=1; device="$dir/pen-window-gpu" ;;
     esac
 done
 codec=()
-if ((!window)) && [[ -n ${PEN_MOVIE_WORK:-} ]]; then
+if ((!window && gpu)); then
+    # The GPU device also services movie audio on this channel.
+    if [[ ! -x $device ]]; then
+        echo "Headless GPU play requires a desktop GPU build" >&2
+        exit 1
+    fi
+    codec=("$device" --headless)
+    export PEN_GPU_PIPE=1
+    if [[ ! -x $dir/player-bin ]]; then player+=(--allow-env PEN_GPU_PIPE); fi
+elif ((!window)) && [[ -n ${PEN_MOVIE_WORK:-} ]]; then
     if [[ -x $dir/pen-audio ]]; then codec=("$dir/pen-audio")
     elif [[ -x $dir/pen-window ]]; then codec=("$dir/pen-window" --audio)
     fi

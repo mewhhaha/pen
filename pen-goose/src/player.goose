@@ -41,7 +41,15 @@ fn main() {
         arg(i,flag);
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
         if flag[..] == "--aot" { opts.aot = true; i += 1; continue; }
-        if flag[..] == "--gpu" && !opts.headless { opts.gpu = true; i += 1; continue; }
+        if flag[..] == "--gpu" {
+            var device: u8[>..] = [];
+            if opts.headless && (!env("PEN_GPU_PIPE",device) || device[..] != "1") {
+                write_stderr("use the play launcher with a GPU build\n"); exit(2);
+            }
+            opts.gpu = true;
+            i += 1;
+            continue;
+        }
         if flag[..] == "--clipboard" && !opts.headless { opts.clipboard = true; i += 1; continue; }
         if flag[..] == "--game" && i+1 < arg_count() {
             opts.game_dir.clear();
@@ -60,7 +68,7 @@ fn main() {
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
             print("  --spectate ADDRESS  Watch a live WebSocket stream with the Linux socket device.");
             if !opts.headless { print("  --aot  Run the compiled guest in a separate worker."); }
-            if !opts.headless { print("  --gpu  Use the WebGPU device in GPU builds."); }
+            print("  --gpu  Use WebGPU in a window or with --headless in GPU builds.");
             if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }
             return;
         }

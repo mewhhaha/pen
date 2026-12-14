@@ -1060,3 +1060,5 @@ are in pen-goose/QUALIFICATION.md.
 GPU extension 65009 tilemaps and sprites matched six PR base Rust
 captures, including camera rotation, atlas animation and Y sorting.
 Chromium differed by at most one RGB level.
+Six more captures with 2D radiance cascades matched exactly at 1× and
+4× MSAA. Chromium lighting differed by at most one RGB level.

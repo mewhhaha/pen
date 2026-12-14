@@ -376,6 +376,8 @@ After building both targets, run `python3 pen-goose/tests/test_browser.py` with 
 
 GPU players draw extension 65009 before base shapes. The 2D camera controls center, zoom and rotation. Tilemaps use packed atlas cells with animation and orientation flags. Sprites support pivots, rotation, tint, nine-slice borders and flips. Sorting by layer and optional world Y happens across materials before batching adjacent atlas draws.
 
+With lighting enabled, circle and rectangle emitters feed up to six radiance cascades. The player reuses the light field while the grid and emitters are unchanged. Lighting can replace the backdrop or modulate a transparent sprite and tile layer. Each cascade buffer is limited to 128 MiB.
+
 ## 2D shapes
 
 Extension 65008 draws rounded rectangles, ellipses and capsules with solid or gradient fills, borders, shadows and rounded clipping. GPU players draw base shapes behind sprites and insets, then overlay shapes and screen lines. Up to 65,536 shapes share one instance buffer per frame.

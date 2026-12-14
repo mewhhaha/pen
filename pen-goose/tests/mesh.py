@@ -1534,3 +1534,42 @@ def check_world(tmp, run):
         assert pixel(a, 200, 158) == green and pixel(a, 250, 158) == red
         assert pixel(c, 35, 30) != red and pixel(c, 130, 30) == red
     print("[PASS] 2D camera, tile animation, sprite order across atlases and nine-slice flips")
+
+
+def radiance_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    scene = scene_packet(picture, samples)
+    if samples == 1:
+        scene = scene[:266]
+        scene[3] = 0
+
+    def packet(mode, left, spacing, levels):
+        lamp = [0, left, 120, 25, 0, 3, 0, 0, 1]
+        slab = [1, 200, 80, 60, 80, 0, 2, 0, 1]
+        sprite = [-1, 0, 0, 240, 150, .5, .5, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, *([0]*8)]
+        layer = sprite if mode == 2 else []
+        values = [0, 0, 1, 0, 0, len(layer)//25, 2, mode, spacing, 4, levels, .125, .5, .25, *layer, *lamp, *slab]
+        return scene + [5260632, 1, 65009, len(values), *values]
+
+    a = packet(1, 80, 8, 0)
+    make_frames(game, a, packet(2, 135, 16, 2), a, startup=a, save_clock=True)
+
+
+def check_radiance(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"radiance-{samples}"
+        radiance_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+
+        def pixel(image, x, y):
+            i = 4*(y*320+x)
+            return list(image[i:i+3])
+
+        assert a == c
+        assert pixel(a, 80, 120) == pixel(b, 135, 120) == [255, 32, 32]
+        assert pixel(a, 220, 120) == pixel(b, 220, 120) == [32, 255, 32]
+        assert all(abs(v-e) <= 2 for v, e in zip(pixel(a, 160, 120), [92, 127, 32]))
+        # The overlay preserves the original scene beyond its sprite.
+        assert pixel(a, 0, 0)[2] == 32 and pixel(b, 0, 0)[2] == 0
+    print("[PASS] 2D light cascades, opaque backdrop, albedo overlay and grid changes")

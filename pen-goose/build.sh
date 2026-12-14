@@ -174,6 +174,9 @@ extract_shader() {
 }
 extract_shader TONEMAP_SUITE_WGSL tonemap tonemap-suite
 extract_shader PACK_WGSL surface_atlas pack-tile
+extract_shader RC2D_EMITTER_RASTER_WGSL renderer/wired_passes/render2d light-emitters
+extract_shader ALPHA_BLIT_WGSL renderer/wired_passes/render2d light-overlay
+extract_shader COPY_BLIT_WGSL renderer/wired_passes/mod light-copy
 extract_shader COOKIE_PACK_WGSL lights pack-cookie
 extract_shader OIT_SHADER_HELPERS_WGSL oit oit-helpers
 awk '

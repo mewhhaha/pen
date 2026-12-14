@@ -1241,7 +1241,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         effects_finish(g,s.post.effects,source,depth,p);
     }
     g.sized = false;
-    if lay.extensions_count > 0 { world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay); }
+    if lay.extensions_count > 0 && !world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay) {
+        return false;
+    }
     shape_prepare<Flush>(g,s.shapes,p,lay);
     shape_draw(g,s.shapes,0,s.shapes.base);
     mesh_overlay(g,s,p,lay,assets);

@@ -6,6 +6,7 @@ import binary;
 import math_ext;
 import protocol;
 import gpu;
+import gpu_radiance2d;
 import gpu_wire;
 import asset_data;
 import scene_data;
@@ -24,7 +25,8 @@ struct WorldPass {
     layout: u32 = 0, sampler: u32 = 0,
     camera: u32 = 0, sprites: u32 = 0, capacity: i64 = 0,
     maps: TileMap[64] = [TileMap {};64],
-    tile_pipeline: u32 = 0, sprite_pipeline: u32 = 0,
+    tile_pipeline: u32[2] = [0;2], sprite_pipeline: u32[2] = [0;2],
+    radiance: Radiance2d = Radiance2d {},
 }
 
 fn world_dimension(x: f32, limit: i64) -> i64 {
@@ -129,9 +131,16 @@ fn world_before(p: const f32[:], a: i64, b: i64, y_sort: bool) -> bool {
 }
 
 fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: const u8[:], assets: const AssetStore&,
-                     p: const f32[:], lay: const PacketLayout&) {
+                     p: const f32[:], lay: const PacketLayout&) -> bool {
     var r = WorldRecords {};
-    if !read_world(p,lay,r) || (r.tiles == 0 && r.sprites == 0) { return; }
+    if !read_world(p,lay,r) { return true; }
+    let mode = r.flags&3;
+    let lit = mode != 0;
+    let opaque = mode == 1;
+    let empty = r.tiles == 0 && r.sprites == 0;
+    if !lit && empty { return true; }
+    let surface: i64 = if lit { 1 } else { 0 };
+    let format = if lit { G_RGBA16F } else { G_RGBA8 };
     if world.layout == 0 {
         world.layout = g_id(g);
         world.sampler = g_sampler(g,1,2,1,0);
@@ -143,9 +152,9 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
     }
     var camera: f32[16] = [0.0;16];
     world_camera(g,p[r.start..],camera);
-    if r.tiles > 0 && world.tile_pipeline == 0 {
+    if r.tiles > 0 && world.tile_pipeline[surface] == 0 {
         let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_tilemap.wgsl"));
-        world.tile_pipeline = world_pipeline(g,world.layout,shader,G_RGBA8);
+        world.tile_pipeline[surface] = world_pipeline(g,world.layout,shader,format);
     }
     for i in r.tiles {
         world_tile<Flush>(g,world.maps[i],world.layout,world.sampler,dir,assets,camera,p[r.offsets[i]..]);
@@ -154,9 +163,9 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
 
     var groups: u32[>..] = [];
     if r.sprites > 0 {
-        if world.sprite_pipeline == 0 {
+        if world.sprite_pipeline[surface] == 0 {
             let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_sprites.wgsl"));
-            world.sprite_pipeline = world_pipeline(g,world.layout,shader,G_RGBA8);
+            world.sprite_pipeline[surface] = world_pipeline(g,world.layout,shader,format);
         }
         var order: i64[>..] = [];
         for i in r.sprites { order.push(r.actors+i*25); }
@@ -185,13 +194,22 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
         g_upload(g,world.camera,0,bytes_of(camera[..]));
         g_upload(g,world.sprites,0,bytes_of(data[..]));
     }
-    g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
+    if lit {
+        if world.radiance.scene == 0 { radiance_init(g,world.radiance); }
+        if !radiance_grid(g,world.radiance,p[r.start+8..r.start+14]) { return false; }
+        let at = r.actors+r.sprites*25;
+        radiance_emit(g,world.radiance,p[at..at+r.emitters*9]);
+        let clear: u32 = if opaque && empty { 0x3f800000 } else { 0 };
+        g_words(g,[G_BEGIN,1,world.radiance.albedo,0,2,clear,clear,clear,clear,0]);
+    } else {
+        g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
+    }
     if r.tiles > 0 {
-        g_words(g,[G_SET_PIPELINE,world.tile_pipeline]);
+        g_words(g,[G_SET_PIPELINE,world.tile_pipeline[surface]]);
         for i in r.tiles { g_words(g,[G_SET_GROUP,0,world.maps[i].group,0,G_DRAW,6,1,0,0]); }
     }
     if r.sprites > 0 {
-        g_words(g,[G_SET_PIPELINE,world.sprite_pipeline]);
+        g_words(g,[G_SET_PIPELINE,world.sprite_pipeline[surface]]);
         // Batch adjacent atlas runs only after sorting across materials.
         var start: i64 = 0;
         while start < groups.len {
@@ -202,4 +220,6 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
         }
     }
     g_words(g,[G_END]);
+    if lit { radiance_finish(g,world.radiance,p[r.start+8..r.start+14],opaque); }
+    return true;
 }

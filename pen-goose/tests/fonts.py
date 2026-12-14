@@ -6,7 +6,7 @@ import struct
 import zlib
 
 
-def fixture_font():
+def fixture_font(mapping=None):
     def u(*values):
         return struct.pack(">" + "H"*len(values), *values)
 
@@ -42,6 +42,17 @@ def fixture_font():
         b"gvar": u(1, 0, 1, 0) + long(40) + u(4, 1) + long(40)
                  + long(0, 0, 0, len(variation), len(variation)) + variation,
     }
+    if mapping is not None:
+        # Two supports overlap. A mixed word/byte row supplies advance
+        # widths and a long/word row varies the global line metrics.
+        regions = u(1, 2, 0, 16384, 16384, 0, 8192, 16384)
+        rows = u(4, 1, 2, 0, 1) + b"".join(struct.pack(">hb", x, y)
+            for x, y in [(0, 0), (-19, 3), (12, -4), (110, 18)])
+        wide = u(2, 0x8001, 2, 0, 1) + struct.pack(">ihih", 75, -5, -19, 7)
+        start = 16 + len(regions)
+        store = u(1) + long(16) + u(2) + long(start, start + len(rows)) + regions + rows + wide
+        tables[b"HVAR"] = u(1, 0) + long(20, 20 + len(store) if mapping else 0, 0, 0) + store + mapping
+        tables[b"MVAR"] = u(1, 0, 0, 8, 2, 28) + b"hasc" + u(1, 0) + b"hdsc" + u(1, 1) + store
     directory = long(65536) + u(len(tables), 128, 3, 16)
     payload = b""
     for tag, data in sorted(tables.items()):
@@ -81,6 +92,19 @@ def check_font(tmp, pen, run):
         assert a["advance"] == (800 if weight == 300 else 860)/1024
         assert space["width"] == 0 and space["advance"] == 300/1024
         assert composite["v0"] == a["v1"] == 34/128
+    # Rust Pen uses HVAR even when gvar has different phantom deltas.
+    # Both short maps repeat the last entry for the composite glyph.
+    for mapping, advances in [
+        (b"", [807, 287, 1352]),
+        (bytes([0, 1, 0, 3, 0, 2, 1]), [787, 307, 1247]),
+        (struct.pack(">BBIHHH", 1, 0x13, 3, 3, 2, 1), [787, 307, 1247]),
+    ]:
+        font.write_bytes(fixture_font(mapping))
+        run([pen, "font", str(font), "--em", "32", "--width", "64", "--weight", "600", "--chars", "A 🍀"])
+        metrics = json.loads(out.with_suffix(".json").read_text())
+        assert [g["advance"] * 1024 for g in metrics["glyphs"]] == advances
+        assert (metrics["ascent"] * 1024, metrics["descent"] * 1024) == (954, 211)
+        assert out.read_bytes() == data
     for args in (["--width", "8"], ["--range", "0"], ["--out", str(stale[1])]):
         assert run([pen, "font", str(font), *args], check=False).returncode == 1
     font.write_bytes(fixture_font()[:100])

@@ -1743,3 +1743,10 @@ WebKit 26.6 and Firefox 160 on Linux software graphics matched
 native replay pixels and packet 4686bfac4882a529 at frame 21 with
 and without JSPI. Run tests/test_browser.py --replay-only in
 pen-goose with PEN_WEB_BROWSER and PEN_WEB_EXECUTABLE set.
+
+Variable TrueType. At fc09b17, 37 of 315 advances differed from
+Rust. Mapped and implicit HVAR, MVAR and 16.16 interpolation now
+match all 315 advances and uncompressed RGBA pixels. A wider run
+matched another 42 atlases of 72 glyphs at 21 weights, Adwaita Sans
+regular 8381c33b9a44f066f2b99dba3d416a2342891e28c956a35dfd8d16ee2987e6d4
+and italic a3dc55af75f746756596dca37f3ff7c0f0b015f2fd2e87f2cf0ef4a69d4f3015.

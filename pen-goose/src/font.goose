@@ -110,9 +110,20 @@ fn font_bake(data: const u8[:],name: const u8[:],opts: FontOptions,chars: const 
         loc = tt_weight(data,opts.weight);
         if loc.axis < 0 { return font_error("font has no 'wght' axis"); }
     }
-    let typo = os2.len >= 74 && tt_u(os2,0) >= 4 && (tt_u(os2,62)&128) != 0;
-    let ascent = if typo { tt_i(os2,68) } else { tt_i(hhea,4) };
-    let descent = if typo { tt_i(os2,70) } else { tt_i(hhea,6) };
+    let hvar = tt_table(data,"HVAR");
+    let mvar = tt_table(data,"MVAR");
+    var ascent = tt_i(hhea,4); var descent = tt_i(hhea,6);
+    if os2.len >= 78 {
+        let typo = (tt_u(os2,62)&128) != 0;
+        if typo || (ascent == 0 && descent == 0) {
+            ascent = tt_i(os2,68); descent = tt_i(os2,70);
+            if !typo && ascent == 0 && descent == 0 {
+                ascent = tt_u(os2,74); descent = -tt_u(os2,76);
+            }
+        }
+    }
+    ascent += tt_mvar(mvar,"hasc",loc);
+    descent += tt_mvar(mvar,"hdsc",loc);
     let scale = (opts.em as f64)/(units as f64);
     let margin = (ceil(opts.range as f64) as! i64)+1;
     let then = clock_ns();
@@ -136,7 +147,13 @@ fn font_bake(data: const u8[:],name: const u8[:],opts: FontOptions,chars: const 
             if edges.len != at { ends.push(edges.len-start); }
             from = end;
         }
-        var cell = FontCell {code:code,advance:(outline.advance as! f32)/units,
+        // HVAR replaces gvar phantom-point advances, without moving the ink.
+        var advance = outline.advance;
+        if hvar.len >= 20 {
+            let base,_ = tt_advance(data,id);
+            advance = base+tt_hvar(hvar,id,loc);
+        }
+        var cell = FontCell {code:code,advance:(advance as! f32)/units,
                              start:start,end:edges.len,first:first,limit:ends.len};
         if edges.len > start {
             var lo = mp(MS_FAR,MS_FAR); var hi = mp(-MS_FAR,-MS_FAR);

@@ -1264,8 +1264,23 @@ fn compile_func_body(
                 return false;
             }
         } else if op == 0xfd {
-            // SIMD128 prefix
-            let sub = r_uleb(src, r) as! u32;
+            // Use the strict operation when it is a permitted result of
+            // relaxed SIMD. Normalize before computing operand widths.
+            let raw = r_uleb(src,r);
+            if raw > 275 || raw == 154 || raw == 162 || raw == 165 || raw == 166 ||
+               raw == 175 || raw == 176 || (raw >= 178 && raw <= 180) || raw == 187 ||
+               raw == 194 || raw == 197 || raw == 198 || raw == 207 || raw == 208 ||
+               (raw >= 210 && raw <= 212) || raw == 226 || raw == 238 {
+                mod_fail(m,"unsupported SIMD128 opcode"); return false;
+            }
+            var sub = raw as u32;
+            if sub == 256 { sub = 14; } // swizzle
+            else if sub == 257 || sub == 258 { sub -= 9; } // trunc_sat f32
+            else if sub == 259 || sub == 260 { sub -= 7; } // trunc_sat f64
+            else if sub >= 265 && sub <= 268 { sub = 82; } // bitselect
+            else if sub == 269 || sub == 270 { sub -= 37; } // f32 min/max
+            else if sub == 271 || sub == 272 { sub -= 27; } // f64 min/max
+            else if sub == 273 { sub = 130; } // q15mulr_sat
             if sub <= 10 || sub == 92 || sub == 93 {
                 // v128.load / loadNxM / load_splat / load32_zero / load64_zero: i32 -> v128
                 let _align = r_uleb(src, r);
@@ -1341,12 +1356,12 @@ fn compile_func_body(
                 let _ = cs_emit(m, 0x200 + sub);
                 let _ = cs_emit(m, lane);
                 cs_push_val(cs, 2);
-            } else if sub == 82 {
-                // v128.bitselect: v128, v128, v128 -> v128
+            } else if sub == 82 || (sub >= 261 && sub <= 264) || sub == 275 {
+                // bitselect, relaxed multiply-add and dot-add take three vectors.
                 let _ = cs_pop_val(cs);
                 let _ = cs_pop_val(cs);
                 let _ = cs_pop_val(cs);
-                let _ = cs_emit(m, 0x252);
+                let _ = cs_emit(m, 0x200 + sub);
                 cs_push_val(cs, 2);
             } else if sub == 83 || sub == 99 || sub == 100 || sub == 131 || sub == 132 || sub == 163 || sub == 164 || sub == 195 || sub == 196 {
                 // v128.any_true, *.all_true, *.bitmask: v128 -> i32
@@ -1364,14 +1379,14 @@ fn compile_func_body(
                 cs_push_val(cs, 2);
             } else if sub == 77 || sub == 96 || sub == 97 || sub == 98 ||
                       sub == 103 || sub == 104 || sub == 105 || sub == 106 ||
-                      sub == 112 || sub == 124 || sub == 125 || sub == 126 || sub == 127 ||
+                      sub == 124 || sub == 125 || sub == 126 || sub == 127 ||
                       sub == 128 || sub == 129 || sub == 135 || sub == 136 || sub == 137 || sub == 138 ||
-                      sub == 160 || sub == 161 || sub == 167 || sub == 168 ||
-                      sub == 192 || sub == 193 || sub == 199 || sub == 200 ||
+                      sub == 160 || sub == 161 || sub == 167 || sub == 168 || sub == 169 || sub == 170 ||
+                      sub == 192 || sub == 193 || sub == 199 || sub == 200 || sub == 201 || sub == 202 ||
                       sub == 224 || sub == 225 || sub == 227 ||
                       sub == 236 || sub == 237 || sub == 239 ||
                       sub == 248 || sub == 249 || sub == 250 || sub == 251 || sub == 252 || sub == 253 || sub == 254 || sub == 255 ||
-                      sub == 94 || sub == 95 || sub == 116 || sub == 117 || sub == 118 || sub == 122 || sub == 148 || sub == 149 || sub == 150 || sub == 154 {
+                      sub == 94 || sub == 95 || sub == 116 || sub == 117 || sub == 122 || sub == 148 {
                 // Unary v128 -> v128
                 let _ = cs_pop_val(cs);
                 let _ = cs_emit(m, 0x200 + sub);

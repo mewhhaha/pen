@@ -712,7 +712,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `spatial_audio.goose`, `rooms.goose`, `reverb.goose`, `convolution.goose` | Listener and source placement, reverb zones, impulse responses and stereo convolution |
 | `plugins.goose`, `plugin_abi.goose`, `plugin_lifts.goose`, `plugin_wasi.goose` | Compiler sessions, component bindings, WASI and code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
-| `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
+| `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 and relaxed SIMD execution, and `squid:traps` site reporting |
 | `mods.goose` | Manifest capabilities, isolated frame calls and event merging |
 | `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
 | `aot_client.goose`, `guest_aot.goose`, `aot_callback.goose` | Optional native guest compilation, instance lifecycle and copied packet transport |
@@ -737,7 +737,9 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 
 ## Verified results
 
-Install Node.js 24 for the session transport test, WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-unknown` target for the example guest. Run the end-to-end suite with `just test-pen-goose` or run the standalone checks alone after building with
+The interpreter chooses deterministic results for relaxed SIMD, including saturated conversions, bit selection and separately rounded multiply and add. Other engines may choose different results for ambiguous inputs. The `--sessions` suite compares four input rows per instruction for all 256 standard and relaxed SIMD instructions against V8, masking unspecified NaN payload bits and avoiding ambiguous relaxed cases.
+
+Install Node.js 24 for the SIMD and session transport tests, WABT (`wat2wasm`) for the service fixture and the Rust `wasm32-unknown-unknown` target for the example guest. Run the end-to-end suite with `just test-pen-goose` or run the standalone checks alone after building with
 
 ```sh
 python3 pen-goose/tests/test_pen_goose.py

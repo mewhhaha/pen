@@ -205,7 +205,10 @@ fn u64_from_f64(v: f64) -> u64 {
 }
 
 fn wasm_nearest_f64(x: f64) -> f64 {
+    // Arithmetic must quiet signaling NaNs, including on early returns.
+    if x != x { return binary::f64_of_bits(0x7ff8_0000_0000_0000); }
     if !is_finite_f64(x) || x == 0.0 { return x; }
+    if x < 0.0 && x >= -0.5 { return binary::f64_of_bits(0x8000_0000_0000_0000); }
     let fl = floor(x);
     let diff = x - fl;
     if diff < 0.5 { return fl; }
@@ -221,8 +224,7 @@ fn wasm_nearest_f32(x: f32) -> f32 {
 }
 
 fn wasm_min_f32(a: f32, b: f32) -> f32 {
-    if a != a { return a; }
-    if b != b { return b; }
+    if a != a || b != b { return binary::f32_of_bits(0x7fc0_0000); }
     if a == 0.0 && b == 0.0 {
         if (binary::bits_of_f32(a) & 0x8000_0000) != 0 { return a; }
         return b;
@@ -232,8 +234,7 @@ fn wasm_min_f32(a: f32, b: f32) -> f32 {
 }
 
 fn wasm_max_f32(a: f32, b: f32) -> f32 {
-    if a != a { return a; }
-    if b != b { return b; }
+    if a != a || b != b { return binary::f32_of_bits(0x7fc0_0000); }
     if a == 0.0 && b == 0.0 {
         if (binary::bits_of_f32(a) & 0x8000_0000) == 0 { return a; }
         return b;
@@ -243,8 +244,7 @@ fn wasm_max_f32(a: f32, b: f32) -> f32 {
 }
 
 fn wasm_min_f64(a: f64, b: f64) -> f64 {
-    if a != a { return a; }
-    if b != b { return b; }
+    if a != a || b != b { return binary::f64_of_bits(0x7ff8_0000_0000_0000); }
     if a == 0.0 && b == 0.0 {
         if (binary::bits_of_f64(a) & 0x8000_0000_0000_0000) != 0 { return a; }
         return b;
@@ -254,8 +254,7 @@ fn wasm_min_f64(a: f64, b: f64) -> f64 {
 }
 
 fn wasm_max_f64(a: f64, b: f64) -> f64 {
-    if a != a { return a; }
-    if b != b { return b; }
+    if a != a || b != b { return binary::f64_of_bits(0x7ff8_0000_0000_0000); }
     if a == 0.0 && b == 0.0 {
         if (binary::bits_of_f64(a) & 0x8000_0000_0000_0000) == 0 { return a; }
         return b;
@@ -353,6 +352,174 @@ fn f64_trunc_sat_u32(f: f64) -> u32 {
     return trunc(f) as! u32;
 }
 
+// Integer SIMD operates on little-endian lanes. Widen to i64 before
+// saturation and pack modulo the result width only after the operation.
+struct VectorBits {
+    low: u64 = 0,
+    high: u64 = 0,
+}
+
+fn vector_pop(vm: WasmVm&) -> VectorBits {
+    let high = vm_pop(vm);
+    return VectorBits { low: vm_pop(vm), high: high };
+}
+
+fn vector_push(vm: WasmVm&, v: VectorBits) {
+    vm_push(vm,v.low);
+    vm_push(vm,v.high);
+}
+
+fn int_lane(v: VectorBits, i: i64, width: i64, signed: bool) -> i64 {
+    let at = i*width;
+    let word = if at < 64 { v.low } else { v.high };
+    let shift = 64-width;
+    let bits = word << ((shift-(at&63)) as u64);
+    if signed { return (bits as! i64) >> shift; }
+    return (bits >> (shift as u64)) as! i64;
+}
+
+// The destination starts at zero and each lane is written once.
+fn put_lane(out: VectorBits&, i: i64, width: i64, bits: u64) {
+    let at = i*width;
+    let mask = 0xffff_ffff_ffff_ffff >> ((64-width) as u64);
+    let value = (bits & mask) << ((at&63) as u64);
+    if at < 64 { out.low |= value; }
+    else { out.high |= value; }
+}
+
+fn lane_clamp(value: i64, width: i64, signed: bool) -> i64 {
+    let limit = (1 as i64) << width;
+    if signed { return max(-limit/2,min(limit/2-1,value)); }
+    return max(0,min(limit-1,value));
+}
+
+fn vector_narrow(vm: WasmVm&, sub: u32) {
+    let b = vector_pop(vm);
+    let a = vector_pop(vm);
+    let width: i64 = if sub < 128 { 8 } else { 16 };
+    let count = 64/width;
+    var out = VectorBits {};
+    for i in count*2 {
+        // Both forms read signed inputs. The suffix selects the output range.
+        let input = if i < count { a } else { b };
+        let value = int_lane(input,i%count,width*2,true);
+        put_lane(out,i,width,lane_clamp(value,width,(sub & 1) != 0) as! u64);
+    }
+    vector_push(vm,out);
+}
+
+fn vector_widen(vm: WasmVm&, sub: u32) {
+    // extend_{low,high} starts at 135, 167, 199. extmul starts at
+    // 156, 188, 220. In each group the last two variants are unsigned.
+    let multiply = (sub & 31) >= 28;
+    let variant = sub - (if multiply { 156 as u32 } else { 135 as u32 });
+    let width = (8 as i64) << ((variant/32) as i64);
+    let count = 64/width;
+    let first = if (variant & 1) != 0 { count } else { 0 };
+    let signed = (variant & 2) == 0;
+    var b = VectorBits {};
+    if multiply { b = vector_pop(vm); }
+    let a = vector_pop(vm);
+    var out = VectorBits {};
+    for i in count {
+        var value = int_lane(a,first+i,width,signed) as! u64;
+        if multiply { value *= int_lane(b,first+i,width,signed) as! u64; }
+        put_lane(out,i,width*2,value);
+    }
+    vector_push(vm,out);
+}
+
+fn vector_sum(vm: WasmVm&, sub: u32) {
+    // Pairwise widening sum, signed dot product, or four byte products
+    // plus the accumulator. Relaxed byte dot products use signed inputs.
+    let dot = sub == 186 || sub == 274 || sub == 275;
+    let width: i64 = if sub == 126 || sub == 127 || sub == 186 { 16 } else { 8 };
+    let group: i64 = if sub == 275 { 4 } else { 2 };
+    let signed = dot || (sub & 1) == 0;
+    var acc = VectorBits {};
+    var b = VectorBits {};
+    if sub == 275 { acc = vector_pop(vm); }
+    if dot { b = vector_pop(vm); }
+    let a = vector_pop(vm);
+    var out = VectorBits {};
+    let result_width = width*group;
+    for i in (128/result_width) {
+        var sum: i64 = 0;
+        if sub == 275 { sum = int_lane(acc,i,32,true); }
+        for j in group {
+            let at = i*group+j;
+            let x = int_lane(a,at,width,signed);
+            if dot { sum += x*int_lane(b,at,width,true); }
+            else { sum += x; }
+        }
+        put_lane(out,i,result_width,sum as! u64);
+    }
+    vector_push(vm,out);
+}
+
+fn vector_small(vm: WasmVm&, sub: u32) {
+    // i8x16 and i16x8 share the layout of arithmetic operation numbers.
+    let width: i64 = if sub < 128 { 8 } else { 16 };
+    let op = sub & 31;
+    let shift = op >= 11 && op <= 13;
+    var amount: i64 = 0;
+    var b = VectorBits {};
+    if shift { amount = (vm_pop(vm) & ((width-1) as u64)) as i64; }
+    else if op > 2 || sub == 130 { b = vector_pop(vm); }
+    let a = vector_pop(vm);
+    let signed = op != 13 && op != 16 && op != 19 && op != 23 && op != 25 && op != 27 && sub != 98;
+    var out = VectorBits {};
+    for i in (128/width) {
+        let x = int_lane(a,i,width,signed);
+        let y = int_lane(b,i,width,signed);
+        var value: i64 = 0;
+        if op == 0 { value = abs(x); }
+        else if op == 1 { value = -x; }
+        else if sub == 98 { value = popcount(x as u64); }
+        else if sub == 130 { value = lane_clamp((x*y+16384) >> 15,16,true); }
+        else if op == 11 { value = x << amount; }
+        else if op == 12 || op == 13 { value = x >> amount; }
+        else if op == 14 { value = x+y; }
+        else if op == 15 || op == 16 { value = lane_clamp(x+y,width,signed); }
+        else if op == 17 { value = x-y; }
+        else if op == 18 || op == 19 { value = lane_clamp(x-y,width,signed); }
+        else if op == 21 { value = x*y; }
+        else if op == 22 || op == 23 { value = min(x,y); }
+        else if op == 24 || op == 25 { value = max(x,y); }
+        else { value = (x+y+1)/2; }
+        put_lane(out,i,width,value as! u64);
+    }
+    vector_push(vm,out);
+}
+
+fn vector_madd(vm: WasmVm&, sub: u32) {
+    // Relaxed SIMD permits separate multiply and add with lane rounding.
+    let c = vector_pop(vm);
+    let b = vector_pop(vm);
+    let a = vector_pop(vm);
+    var out = VectorBits {};
+    let negate = sub == 262 || sub == 264;
+    if sub <= 262 {
+        for i in 4 {
+            let x = binary::f32_of_bits(v128_get_u32(a.low,a.high,i));
+            let y = binary::f32_of_bits(v128_get_u32(b.low,b.high,i));
+            let z = binary::f32_of_bits(v128_get_u32(c.low,c.high,i));
+            let product = x*y;
+            let value = if negate { z-product } else { z+product };
+            put_lane(out,i,32,binary::bits_of_f32(value) as u64);
+        }
+    } else {
+        for i in 2 {
+            let x = f64_from_u64(if i == 0 { a.low } else { a.high });
+            let y = f64_from_u64(if i == 0 { b.low } else { b.high });
+            let z = f64_from_u64(if i == 0 { c.low } else { c.high });
+            let product = x*y;
+            let value = if negate { z-product } else { z+product };
+            put_lane(out,i,64,u64_from_f64(value));
+        }
+    }
+    vector_push(vm,out);
+}
 // Executes one SIMD128 opcode (0x200 + sub). Returns true on success, false on trap.
 fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool {
     let code = m.code;
@@ -907,13 +1074,13 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let d1 = binary::f32_of_bits(v128_get_u32(lo, hi, 1)) as f64;
         vm_push(vm, u64_from_f64(d0)); vm_push(vm, u64_from_f64(d1)); return true;
     }
-    if sub == 116 || sub == 117 || sub == 118 || sub == 122 || sub == 236 || sub == 237 || sub == 239 {
+    if sub == 116 || sub == 117 || sub == 122 || sub == 148 || sub == 236 || sub == 237 || sub == 239 {
         let hi = vm_pop(vm); let lo = vm_pop(vm);
         let a0 = f64_from_u64(lo); let a1 = f64_from_u64(hi);
         if sub == 116 { vm_push(vm, u64_from_f64(ceil(a0))); vm_push(vm, u64_from_f64(ceil(a1))); return true; }
         if sub == 117 { vm_push(vm, u64_from_f64(floor(a0))); vm_push(vm, u64_from_f64(floor(a1))); return true; }
-        if sub == 118 { vm_push(vm, u64_from_f64(trunc(a0))); vm_push(vm, u64_from_f64(trunc(a1))); return true; }
-        if sub == 122 { vm_push(vm, u64_from_f64(wasm_nearest_f64(a0))); vm_push(vm, u64_from_f64(wasm_nearest_f64(a1))); return true; }
+        if sub == 122 { vm_push(vm, u64_from_f64(trunc(a0))); vm_push(vm, u64_from_f64(trunc(a1))); return true; }
+        if sub == 148 { vm_push(vm, u64_from_f64(wasm_nearest_f64(a0))); vm_push(vm, u64_from_f64(wasm_nearest_f64(a1))); return true; }
         if sub == 236 { vm_push(vm, lo & 0x7fff_ffff_ffff_ffff); vm_push(vm, hi & 0x7fff_ffff_ffff_ffff); return true; }
         if sub == 237 { vm_push(vm, lo ^ 0x8000_0000_0000_0000); vm_push(vm, hi ^ 0x8000_0000_0000_0000); return true; }
         vm_push(vm, u64_from_f64(sqrt(a0))); vm_push(vm, u64_from_f64(sqrt(a1))); return true;
@@ -971,46 +1138,23 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         vm_push(vm, if c1 { 0xffff_ffff_ffff_ffff } else { 0 });
         return true;
     }
-    // i8x16 add/sub/min/max/shl/shr (107..121) & i16x8 add/sub/mul/min/max/shl/shr (139..153)
-    if sub == 110 || sub == 113 || sub == 118 || sub == 119 || sub == 120 || sub == 121 {
-        let bhi = vm_pop(vm); let blo = vm_pop(vm);
-        let ahi = vm_pop(vm); let alo = vm_pop(vm);
-        var rlo: u64 = 0; var rhi: u64 = 0;
-        for i in 16 {
-            let au = v128_get_u8(alo, ahi, i);
-            let bu = v128_get_u8(blo, bhi, i);
-            let as_ = au as! i8; let bs_ = bu as! i8;
-            var res: u8 = 0;
-            if sub == 110 { res = ((au as i64 + bu as i64) & 0xff) as! u8; }
-            else if sub == 113 { res = ((au as i64 - bu as i64) & 0xff) as! u8; }
-            else if sub == 118 { res = if as_ < bs_ { au } else { bu }; }
-            else if sub == 119 { res = if au < bu { au } else { bu }; }
-            else if sub == 120 { res = if as_ > bs_ { au } else { bu }; }
-            else { res = if au > bu { au } else { bu }; }
-            rlo, rhi = v128_set_u8(rlo, rhi, i, res);
-        }
-        vm_push(vm, rlo); vm_push(vm, rhi); return true;
+    if sub == 101 || sub == 102 || sub == 133 || sub == 134 {
+        vector_narrow(vm,sub); return true;
     }
-    if sub == 142 || sub == 145 || sub == 149 || sub == 150 || sub == 151 || sub == 152 || sub == 153 {
-        let bhi = vm_pop(vm); let blo = vm_pop(vm);
-        let ahi = vm_pop(vm); let alo = vm_pop(vm);
-        var rlo: u64 = 0; var rhi: u64 = 0;
-        for i in 8 {
-            let au = v128_get_u16(alo, ahi, i);
-            let bu = v128_get_u16(blo, bhi, i);
-            let as_ = au as! i16; let bs_ = bu as! i16;
-            var res: u32 = 0;
-            if sub == 142 { res = (au + bu) & 0xffff; }
-            else if sub == 145 { res = (au - bu) & 0xffff; }
-            else if sub == 149 { res = (au * bu) & 0xffff; }
-            else if sub == 150 { res = if as_ < bs_ { au } else { bu }; }
-            else if sub == 151 { res = if au < bu { au } else { bu }; }
-            else if sub == 152 { res = if as_ > bs_ { au } else { bu }; }
-            else { res = if au > bu { au } else { bu }; }
-            rlo, rhi = v128_set_u16(rlo, rhi, i, res);
-        }
-        vm_push(vm, rlo); vm_push(vm, rhi); return true;
+    if (sub >= 124 && sub <= 127) || sub == 186 || sub == 274 || sub == 275 {
+        vector_sum(vm,sub); return true;
     }
+    if (sub >= 135 && sub <= 138) || (sub >= 156 && sub <= 159) ||
+       (sub >= 167 && sub <= 170) || (sub >= 188 && sub <= 191) ||
+       (sub >= 199 && sub <= 202) || (sub >= 220 && sub <= 223) {
+        vector_widen(vm,sub); return true;
+    }
+    if (sub >= 96 && sub <= 98) || (sub >= 107 && sub <= 115) ||
+       (sub >= 118 && sub <= 121) || sub == 123 || (sub >= 128 && sub <= 130) ||
+       (sub >= 139 && sub <= 147) || (sub >= 149 && sub <= 153) || sub == 155 {
+        vector_small(vm,sub); return true;
+    }
+    if sub >= 261 && sub <= 264 { vector_madd(vm,sub); return true; }
     let _ = vm_trap(vm, m, "unsupported SIMD128 opcode");
     return false;
 }
@@ -1631,8 +1775,8 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm_push(vm, au / bu);
                     } else if op == 0x6f {
                         if bs_ == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "integer divide by zero"); }
-                        if as_ == -2147483648 && bs_ == -1 { vm_push(vm, 0); }
-                        else { vm_push(vm, ((as_ % bs_) as! u32) as u64); }
+                        // Wasm rem_s follows truncating division. Goose % is Euclidean.
+                        vm_push(vm, (rem(as_, bs_) as! u32) as u64);
                     } else if op == 0x70 {
                         if bu == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "integer divide by zero"); }
                         vm_push(vm, au % bu);
@@ -1666,8 +1810,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm_push(vm, a / b);
                     } else if op == 0x81 {
                         if bs_ == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "i64 divide by zero"); }
-                        if a == 0x8000_0000_0000_0000 && bs_ == -1 { vm_push(vm, 0); }
-                        else { vm_push(vm, (as_ % bs_) as! u64); }
+                        vm_push(vm, rem(as_, bs_) as! u64);
                     } else if op == 0x82 {
                         if b == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "i64 divide by zero"); }
                         vm_push(vm, a % b);

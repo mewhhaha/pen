@@ -31,6 +31,7 @@ from system_trace import check_systems, check_system_pages
 from remote_tools import check_capture, check_overlay, check_remote
 from accessibility import check_tree
 from mesh import check_sparse_mesh
+from simd import check_simd
 from ui_audit import check_audit
 from gltf import check_scene_import
 from loudness import check_loudness
@@ -164,7 +165,7 @@ def make_test_glb(path):
         f.write(header + jchunk + bchunk)
 
 
-def make_squid_tests_wasm(path):
+def make_squid_tests_wasm(path, *, fail=False, export="t_pass", label="check passes"):
     """Synthesizes a minimal Wasm module with a squid:tests v1 custom section."""
     def uleb(n):
         out = bytearray()
@@ -190,17 +191,25 @@ def make_squid_tests_wasm(path):
     exp_sec = sec(
         7,
         uleb(2)
-        + name_b("t_pass") + b"\x00" + uleb(0)
+        + name_b(export) + b"\x00" + uleb(0)
         + name_b("t_trap") + b"\x00" + uleb(1),
     )
-    body0 = b"\x00\x41\x01\x0b"  # local_cnt=0, i32.const 1, end
+    # Truncating signed remainders keep the dividend's sign at both widths.
+    body0 = (
+        b"\x00"
+        b"\x41\x7b\x41\x02\x6f\x41\x7f\x46"  # (-5 rem_s 2) == -1
+        b"\x42\x79\x42\x7d\x81\x42\x7f\x51"  # (-7 rem_s -3) == -1
+        b"\x71\x0b"  # i32.and, end
+    )
+    if fail:
+        body0 = b"\x00\x41\x00\x0b"  # i32.const 0
     body1 = b"\x00\x00\x0b"      # local_cnt=0, unreachable, end
     code_sec = sec(10, uleb(2) + uleb(len(body0)) + body0 + uleb(len(body1)) + body1)
     # squid:tests custom section v1
     tests_payload = (
         b"\x01"  # version 1
         + uleb(2)
-        + b"\x00" + name_b("t_pass") + name_b("check passes") + name_b("test.sq") + uleb(1)
+        + b"\x00" + name_b(export) + name_b(label) + name_b("test.sq") + uleb(1)
         + b"\x01" + name_b("t_trap") + name_b("trap passes") + name_b("test.sq") + uleb(2)
     )
     custom_sec = sec(0, name_b("squid:tests") + tests_payload)
@@ -611,11 +620,7 @@ def main():
         modules = []
         for i in range(4):
             path = Path(tmp) / f"worker {i}.wasm"
-            code = Path(twasm).read_bytes().replace(b"t_pass", f"test_{i}".encode())
-            code = code.replace(b"check passes", f"check test_{i}".encode())
-            if i == 1:
-                code = code.replace(b"\x00\x41\x01\x0b", b"\x00\x41\x00\x0b")
-            path.write_bytes(code)
+            make_squid_tests_wasm(path, fail=i == 1, export=f"test_{i}", label=f"check test_{i}")
             modules.append(path)
         for mode in workers:
             result = run([PEN_GOOSE, "test-guest", *mode, "--jobs", "2", *modules], check=False)
@@ -670,6 +675,7 @@ def main():
         assert len(glob.glob(os.path.join(gp_dir, "output", "*.f32"))) == 20
 
         if "--sessions" in sys.argv:
+            check_simd(PEN_GOOSE, tmp)
             subprocess.run(
                 ["node", Path(__file__).with_name("test_sessions.mjs"), game_wasm, gp_dir], check=True
             )

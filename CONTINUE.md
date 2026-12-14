@@ -1571,3 +1571,11 @@ test now passes on Gdev with browser player
 820f69f38d2bc9420cb831bd5a0e6a99254ca80af37bb7b3f4b5c5e3c9665681.
 It saw 38 live events and the last 14 again on replay. Unhandled keys
 now reach the game even when its modal has browser focus.
+
+Wasm arithmetic. CLI 77cde444953ebe35f1d7b6942c22266de294dbe8dbef416ffd4bc19361a1bdf6
+passed 140 native checks. Both it and the AArch64 CLI under QEMU matched
+V8 for four rows per SIMD instruction (256 instructions). On x86-64, a
+local WABT harness used test-guest to run 24,327 SIMD, 13,588 scalar
+and 1,271 control-flow return and trap assertions from core tests at
+cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0. These are execution samples.
+They exclude module validation, linking and exhaustion checks.

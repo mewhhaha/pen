@@ -83,6 +83,7 @@ root struct RunOpts {
     overlay: bool = false,
     overlay_file: u8[>..] = [],
     shot_file: u8[>..] = [],
+    trace_file: u8[>..] = [],
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
     spectator: u8[>..] = [],
@@ -166,13 +167,29 @@ fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> 
     return true;
 }
 
-fn replay_prepare(adapter: const StateAdapter&, sess: PenSession&, m: const WasmModule&, vm: WasmVm&, frame: RecFrameSpan) -> bool {
-    if !frame.restored { return true; }
+// A displayed restore is evaluated at zero time, then restored again
+// explicitly. The validation frame is never published to the guest.
+// Unseen rewind prefixes use a fresh instance without that extra tick.
+fn validate_checkpoint(game: LiveGame&, state: const f32[:], width: i64, height: i64,
+                       picture: f32[>..]&) -> bool {
+    var events: EventRecord[>..] = [];
     var empty: f32[>..] = [];
+    var input: f32[>..] = [];
+    if !encode_input_frame(0.0,width,height,events,empty,input) ||
+       !session_request(game.sess,game.code,game.vm,OP_FRAME,input,picture) { return false; }
+    var scratch = RetainedScene {};
+    let layout = validate_scene(scratch,picture,game.sess.schema,game.cat,game.sess.err);
+    return layout.valid && restore_fresh(game.adapter,game.sess,game.code,game.vm,state);
+}
+
+fn replay_prepare(game: LiveGame&, frame: RecFrameSpan, width: i64, height: i64) -> bool {
+    if !frame.restored { return true; }
     var state: f32[>..] = [];
-    if !session_request(sess, m, vm, OP_SNAPSHOT, empty, state) { return false; }
-    session_accept(sess);
-    return restore_game(adapter,sess,m,vm,state);
+    var picture: f32[>..] = [];
+    if !session_state_lanes(game,OP_SNAPSHOT,state) ||
+       !restore_game(game.adapter,game.sess,game.code,game.vm,state) { return false; }
+    retained_clear(game.scene);
+    return validate_checkpoint(game,state,width,height,picture);
 }
 
 // =========================================================================
@@ -235,6 +252,38 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
     return run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba)
     };
+}
+
+// Trace positions count simulation ticks, including the unseen prefix
+// replayed from a checkpoint. Only acceptance changes the packet witness.
+struct FrameTrace {
+    position: i64 = 0,
+    packet: u64 = 0,
+    bytes: u8[>..] = [],
+}
+
+fn trace_flush(trace: FrameTrace&, path: const u8[:]) -> bool {
+    if trace.bytes.len == 0 { return true; }
+    if !append_file(path,trace.bytes) {
+        write_stderr(str("error: writing trace ",path,"\n")); return false;
+    }
+    trace.bytes.clear();
+    return true;
+}
+
+fn trace_tick(trace: FrameTrace&, path: const u8[:], input: const f32[:], packet: const f32[:],
+              layout: const PacketLayout&, scene: const RetainedScene&) -> bool {
+    if path.len == 0 { return true; }
+    if layout.valid { trace.packet = hash_published_frame(packet,layout,scene); }
+    var h = fnv1a_init();
+    hash_values(h,input);
+    trace.bytes.append(str(trace.position," "));
+    append_hex_u64(trace.bytes,h);
+    trace.bytes.push(' ');
+    append_hex_u64(trace.bytes,trace.packet);
+    trace.bytes.push('\n');
+    trace.position += 1;
+    return trace.bytes.len < 8192 || trace_flush(trace,path);
 }
 
 // The window adapter supplies input before the tick and receives the
@@ -443,6 +492,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     // Keep a single history for rewind and recording. Serialize only the
     // surviving branch, including any saves loaded between input ticks.
     let recording_active = opts.record_file.len > 0;
+    var trace = FrameTrace {};
+    if opts.trace_file.len > 0 && (!ensure_directory(path_dir(opts.trace_file)) || !write_file(opts.trace_file,"")) {
+        write_stderr(str("error: creating trace ",opts.trace_file,"\n")); return 1;
+    }
     var tl = Timeline {};
     var edits = EditHistory {};
     var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
@@ -483,6 +536,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var front: f32[>..] = [];
     var last_lay = empty_layout();
     var startup_loading = false;
+    var loading = false;
     if start_display {
         // GameRuntime::new validates a zero-time startup frame before
         // capturing the first moment. It never enters the input recording.
@@ -514,7 +568,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             graphics.loading_assets = false;
         }
         if driven { front.append(output); last_lay = first; }
-        startup_loading = output[HDR_LOADING] != 0.0;
+        loading = output[HDR_LOADING] != 0.0;
+        startup_loading = loading;
     }
     if replay_mode {
         if start_display {
@@ -524,7 +579,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 return 1;
             }
         }
-        if !restore_fresh(active.adapter,active.sess,active.code,active.vm,history.start_state) {
+        var validation: f32[>..] = [];
+        if !restore_fresh(active.adapter,active.sess,active.code,active.vm,history.start_state) ||
+           !validate_checkpoint(active,history.start_state,opts.width,opts.height,validation) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
@@ -587,6 +644,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
     var reset_time = true;
+    var restored_next = false;
     var exit_requested = false;
 
     if streaming && !broadcast_open(stream,opts.broadcast_to) {
@@ -669,7 +727,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     last_pkt .= render_pkt;
                     render_pkt .= previous;
                     last_lay = layout;
-                    startup_loading = last_pkt[HDR_LOADING] != 0.0;
+                    loading = last_pkt[HDR_LOADING] != 0.0;
+                    startup_loading = loading;
                     services_forget(svcs);
                     mesh_cut(gpu_scene);
                     kernel_fence(kh);
@@ -749,32 +808,39 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if !opts.headless { sleep_ms(8); }
                     continue;
                 }
-                if debug.cursor >= 0 {
-                    if sc.advancing || debug.replaying {
-                        past = true;
-                        fidx = debug.cursor;
-                    } else {
-                        // Only live play branches the timeline. Stepping from
-                        // a past position consumes retained input instead.
-                        rec_truncate(history,debug.cursor);
-                        var count = tl.moments.len;
-                        while count > 1 && tl.moments[count-1].frame_idx > debug.cursor { count -= 1; }
-                        timeline_truncate(tl,count);
-                        debug.cursor = -1;
-                    }
-                }
-                if !past {
-                    events.append(debug.queued);
-                    debug.queued.clear();
-                }
             }
+        }
+        if has_script && !replay_mode {
+            let stepping = debugging && sc.advancing;
+            script_tick(sc, opts.width, events);
+            if stepping { sc.advancing = true; }
+            if running && sc.overlay_line.len > 0 { tools_command(tools,sc.overlay_line); }
+        }
+        // Both scripted and interactive stepping consume recorded input
+        // while it exists. Only resuming live play abandons the suffix.
+        if debug.cursor >= 0 && debug.seek < 0 && sc.rewind_frames == 0 {
+            if sc.advancing || debug.replaying {
+                past = true;
+                fidx = debug.cursor;
+            } else if !sc.paused || sc.has_load {
+                restored_next = history.frames[debug.cursor].restored;
+                rec_truncate(history,debug.cursor);
+                var count = tl.moments.len;
+                while count > 1 && tl.moments[count-1].frame_idx > debug.cursor { count -= 1; }
+                timeline_truncate(tl,count);
+                debug.cursor = -1;
+            }
+        }
+        if debugging && !past && debug.seek < 0 {
+            events.append(debug.queued);
+            debug.queued.clear();
         }
         var cap_strip: i64 = 0;
         let dt = if reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
 
         if replay_mode || past {
             let rf = history.frames[fidx];
-            if (fidx > 0 || (watching && watch.played)) && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
+            if (fidx > 0 || (watching && watch.played)) && !replay_prepare(active,rf,opts.width,opts.height) {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
@@ -785,18 +851,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
             }
         } else {
-            if has_script {
-                let stepping = debugging && sc.advancing;
-                script_tick(sc, opts.width, events);
-                if stepping { sc.advancing = true; }
-                if running && sc.overlay_line.len > 0 { tools_command(tools,sc.overlay_line); }
-            }
-
             if networking && (sc.rewind_frames > 0 || sc.has_load || sc.paused) {
                 write_stderr("net: time travel and local loads are unavailable in net sessions\n"); return 2;
             }
             if (sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0 {
-                var target = if debug.seek >= 0 { debug.seek } else { history.frames.len-sc.rewind_frames };
+                var target = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history)-sc.rewind_frames };
                 if target < 0 { target = 0; }
                 // Restore strictly before the target so its last visible frame is redrawn.
                 var m_idx: i64 = 0;
@@ -810,6 +869,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     return 1;
                 }
                 services_forget(svcs);
+                // Time travel uses a quiet host. It drops pending answers
+                // without replaying the player's preferences.
+                svcs.replay_preferences = false;
                 kernel_fence(kh);
                 retained_clear(active.scene);
                 if opts.gpu {
@@ -820,7 +882,18 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 last_lay = empty_layout();
                 pictured = false;
                 last_pkt.clear();
-                if mom.frame_idx < target { history.frames[mom.frame_idx].restored = true; }
+                if mom.frame_idx < history.frames.len { history.frames[mom.frame_idx].restored = true; }
+                if mom.frame_idx == target {
+                    let state = tl.states_pool[mom.state_start..mom.state_start+mom.state_len];
+                    if !validate_checkpoint(active,state,opts.width,opts.height,last_pkt) {
+                        write_stderr("error: could not validate rewind checkpoint\n"); return 1;
+                    }
+                    last_lay = validate_scene(active.scene,last_pkt,active.sess.schema,active.cat,err);
+                    if !last_lay.valid { return 1; }
+                    active.scene.started = false;
+                    if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                }
+                trace.position = debug.base+mom.frame_idx;
                 for idx in mom.frame_idx..target {
                     // Replay display history in lockstep with the restored guest.
                     // Defer the last frame so a shot of it cannot advance twice.
@@ -829,7 +902,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     }
                     pending_history = false;
                     let rf = history.frames[idx];
-                    if idx > mom.frame_idx && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
+                    if idx > mom.frame_idx && !replay_prepare(active,rf,opts.width,opts.height) {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
@@ -852,6 +925,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         render_pkt .= previous;
                         last_lay = rlay;
                     }
+                    if !trace_tick(trace,opts.trace_file,inp,last_pkt,rlay,active.scene) { return 1; }
                     replacement.changed = false;
                     if (rlay.valid && !follow_edits<Display>(active,spare,edits,rlay,replacement)) ||
                        !replay_loads<Display>(active,spare,edits,replacement,history,idx) {
@@ -865,13 +939,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
                     }
                 }
-                reset_time = true;
+                // Rewind resumes the simulation clock at the restored
+                // position, including when the next tick is a single step.
+                reset_time = false;
+                debug.cursor = if target < history.frames.len { target } else { -1 };
                 if debug.seek >= 0 {
-                    debug.cursor = if target < history.frames.len { target } else { -1 };
                     remote_log(debug,str("at frame ",debug.base+target," (",history.frames.len-target," recorded frames ahead)"),false);
-                } else {
-                    rec_truncate(history, target);
-                    timeline_truncate(tl, m_idx + 1);
                 }
                 sc.paused = true;
             }
@@ -893,7 +966,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         path.append(data_dir);
                         format(path, "/reports/report-", time_ns(), ".penbug");
                     }
-                    if !write_report(path, active.bytes, history, tl, bytes, rejected_frames, hash_published_frame(last_pkt,last_lay,active.scene)) {
+                    if !write_report(path,active.bytes,history,tl,bytes,remote_cursor(debug,history),
+                                     rejected_frames,hash_published_frame(last_pkt,last_lay,active.scene)) {
                         write_stderr("error: could not write bug report\n"); return 1;
                     }
                     write_stderr(str("bug report written to ", path,"\n"));
@@ -935,7 +1009,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 if frames_run == 0 || reloaded || refreshed {
                     let loaded = active.cat.meshes.len + active.cat.materials.len + asset_store.dependencies.len;
                     for _ in loaded { queued.push(ev_make(EV_ASSET_CHANGED, 0.0, 0.0, 0.0, 0.0)); }
-                    if startup_loading { queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0)); }
+                }
+                if startup_loading {
+                    queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
+                    startup_loading = false;
                 }
                 if queued.len > 0 {
                     for ev in events { queued.push(ev); }
@@ -994,8 +1071,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
+                let covered = render_pkt[HDR_LOADING] != 0.0;
+                startup_loading = covered && !loading;
+                loading = covered;
                 // Keep the published packet intact until another frame is
-                // accepted. Only a report or the final summary needs its hash.
+                // accepted. Hash it on demand for playback diagnostics.
                 let previous: f32[>..]& = last_pkt;
                 last_pkt .= render_pkt;
                 render_pkt .= previous;
@@ -1011,6 +1091,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if cap_strip > 0 {
                 strip_trailing_input_events(input_pkt, cap_strip);
             }
+            if !trace_tick(trace,opts.trace_file,input_pkt,last_pkt,lay,active.scene) { return 1; }
             if debugging {
                 if lay.valid {
                     remote_frame(debug,debug.base+remote_cursor(debug,history),input_pkt,last_pkt,lay,
@@ -1035,6 +1116,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 }
             } else {
                 rec_push_frame(history,input_pkt);
+                if restored_next {
+                    history.frames[history.frames.len-1].restored = true;
+                    restored_next = false;
+                }
                 if !networking && lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
                    !player_requests<Display>(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
                 if sc.has_save {
@@ -1090,7 +1175,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if debug.replaying { sc.paused = false; }
             if debug.cursor < 0 { debug.replaying = false; }
         }
-        let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { history.frames.len };
+        let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { remote_cursor(debug,history) };
         if streaming && !broadcast_advance(stream,history,tl,final_end,false) {
             write_stderr("error: failed to stream frame\n"); return 1;
         }
@@ -1160,6 +1245,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
     }
 
+    if !trace_flush(trace,opts.trace_file) { return 1; }
     if running { tools_stop(program,target_dir,!opts.headless); }
     if listening && !remote_stop(debug) { return 1; }
     if networking {
@@ -1204,6 +1290,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
 
     if recording_active {
+        if debug.cursor >= 0 { rec_truncate(history,debug.cursor); }
         var rec_bytes: u8[>..] = [];
         rec_encode(history, rec_bytes);
         if !write_file(opts.record_file, rec_bytes) {

@@ -45,10 +45,10 @@ root struct RecordingData {
 }
 
 fn rec_encode(rec: const RecordingData&, out: u8[>..]&) {
-    rec_encode_from(rec,0,rec.start_state,rec.scene_header,out);
+    rec_encode_from(rec,0,rec.frames.len,rec.start_state,rec.scene_header,out);
 }
 
-fn rec_encode_from(rec: const RecordingData&, start: i64, state: const f32[:],
+fn rec_encode_from(rec: const RecordingData&, start: i64, end: i64, state: const f32[:],
                    edits: const u8[:], out: u8[>..]&) {
     out.clear();
     out.append("PENREC");
@@ -63,7 +63,7 @@ fn rec_encode_from(rec: const RecordingData&, start: i64, state: const f32[:],
         rec_put_u32(out, 0);
         rec_put_u32(out, 0);
     }
-    for frame in rec.frames[start..] {
+    for frame in rec.frames[start..end] {
         rec_put_lanes(out, rec.inputs_pool[frame.input_start..frame.input_start + frame.input_len]);
         rec_put_u32(out, if frame.restored { 1 } else { 0 });
         rec_put_u32(out, frame.load_count as! u32);

@@ -182,12 +182,11 @@ fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, ti
 }
 
 fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&, tl: const Timeline&,
-                state: const u8[:], rejected: i64, hash: u64) -> bool {
+                state: const u8[:], position: i64, rejected: i64, hash: u64) -> bool {
     if !ensure_directory(path_dir(path)) { return false; }
     let timestamp = time_ns() / 1000000000;
     var game_hash = fnv1a_init();
     for b in game { game_hash = (game_hash ^ (b as u64)) * 0x100000001b3; }
-    let position = hist.frames.len;
     // Live headless ticks run at 60 Hz. Keep a complete checkpoint before
     // the most recent 30 seconds so the embedded recording stands alone.
     var first = tl.moments[0];
@@ -195,7 +194,7 @@ fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&
         if m.frame_idx <= position - 1800 { first = m; }
     }
     var rec: u8[>..] = [];
-    rec_encode_from(hist, first.frame_idx, tl.states_pool[first.state_start..first.state_start+first.state_len],
+    rec_encode_from(hist, first.frame_idx, position, tl.states_pool[first.state_start..first.state_start+first.state_len],
                     tl.histories[first.edits.start..first.edits.start+first.edits.len],rec);
     var summary: u8[>..] = [];
     format(summary, "Pen Goose bug report, Unix time ", timestamp, "\ngame.wasm ");

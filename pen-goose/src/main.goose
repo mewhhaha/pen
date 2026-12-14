@@ -133,6 +133,7 @@ fn print_usage() {
     print("                                Use overlay=/COMMAND[,ARGS] and overlay-shot=NAME in scripts");
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --screenshot FILE.png         Capture the final clean frame (also --shot)");
+    print("  --trace FILE                  Write tick positions and input and packet hashes");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
     print("  --replay FILE.penrec          Replay inputs from a .penrec file");
     print("  --against DIR                 Compare with a reference bundle in diverge");

@@ -208,6 +208,10 @@ This mode uses Bash, named pipes, and two native Goose FFI targets built with `g
 
 ## Comparing saves and replays
 
+Use `--trace FILE` on a live run or a replay. Each line contains a zero-based tick position, the FNV-1a hash of its recorded input and the hash of the last accepted render packet. The hashes are 16 hexadecimal digits. Live-only kernel events are excluded. A rewind writes the ticks executed again from the checkpoint, so positions can repeat. The input recording keeps the final branch.
+
+After a rewind, `step=N` follows the recorded inputs up to the old head. `resume` switches back to live input at the current position. This lets you inspect a past frame before deciding where to branch.
+
 ```sh
 pen-goose/out/pen diverge demo.penrec --game "$CANDIDATE" --against "$REFERENCE"
 ```

@@ -24,7 +24,9 @@ def restoring_guest(game, clear=0):
                 report.extend([100+i, 2 if old else 0, 1 if old else 2, 2])
         return packet(report)
 
-    # Reusing a guest for the retry would trap. Snapshot is an owned copy
+    # A migration retry must use a fresh guest. A validation frame between
+    # restores is different. Replay discards it with an explicit restore
+    # on the same guest. Snapshot is an owned copy
     # of the last restore payload, so we can inspect it after further calls.
     frame = [2, 4670534, 1] + [0]*264
     frame[1+52] = clear
@@ -47,6 +49,7 @@ def restoring_guest(game, clear=0):
           (if (f32.eq (local.get $op) (f32.const 0)) (then return))
           (local.set $reply (i32.const 32))
           (if (f32.eq (local.get $op) (f32.const 2)) (then
+            (local.set $seen (i32.const 0))
             (local.set $reply (i32.const 512))))
           (if (f32.eq (local.get $op) (f32.const 3)) (then
             (local.set $reply (i32.const 4096))))

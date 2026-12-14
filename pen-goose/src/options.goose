@@ -122,6 +122,13 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         arg(i + 1, opts.shot_file);
         return 2;
     }
+    if cur == "--trace" {
+        if i+1 >= argc { write_stderr("error: missing --trace path\n"); return -1; }
+        opts.trace_file.clear();
+        arg(i+1,opts.trace_file);
+        if opts.trace_file.len == 0 { write_stderr("error: empty --trace path\n"); return -1; }
+        return 2;
+    }
     if str_eq(cur, "--record-input") {
         if i + 1 >= argc { write_stderr("error: missing value for --record-input\n"); return -1; }
         opts.record_file.clear();

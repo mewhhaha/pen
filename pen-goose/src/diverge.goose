@@ -24,7 +24,7 @@ root struct ReplayStep {
     valid: bool = false,
 }
 
-fn open_replay(game: LiveGame&, dir: const u8[:], checkout: bool, rec: const RecordingData&) -> bool {
+fn open_replay(game: LiveGame&, dir: const u8[:], checkout: bool, rec: const RecordingData&, opts: const RunOpts&) -> bool {
     var assets: u8[>..] = [];
     var scene: u8[>..] = [];
     if !load_game_and_catalog(dir,game.bytes,assets,scene,game.cat,game.sess.err,checkout) ||
@@ -34,13 +34,15 @@ fn open_replay(game: LiveGame&, dir: const u8[:], checkout: bool, rec: const Rec
         format(game.sess.err,"recording schema ",rec.schema," differs from game schema ",game.sess.schema);
         return false;
     }
-    return restore_fresh(game.adapter,game.sess,game.code,game.vm,rec.start_state);
+    var validation: f32[>..] = [];
+    return restore_fresh(game.adapter,game.sess,game.code,game.vm,rec.start_state) &&
+           validate_checkpoint(game,rec.start_state,opts.width,opts.height,validation);
 }
 
 fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: ReplayStep&,
                edits: EditHistory&, replacement: Replacement&) -> bool {
     let frame = rec.frames[i];
-    if i > 0 && !replay_prepare(game.adapter,game.sess,game.code,game.vm,frame) { return false; }
+    if i > 0 && !replay_prepare(game,frame,replacement.width,replacement.height) { return false; }
     let input = rec.inputs_pool[frame.input_start..frame.input_start+frame.input_len];
     if !session_request(game.sess,game.code,game.vm,OP_FRAME,input,result.packet) { return false; }
     if frame.restored { game.scene.started = false; }
@@ -68,11 +70,11 @@ fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: Repla
 fn compare_replays(ref_game: LiveGame&, game: LiveGame&, rec: const RecordingData&, opts: const RunOpts&) -> bool {
     let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
     let other = if opts.against.len > 0 { opts.against[..] } else { dir };
-    if !open_replay(ref_game,other,opts.against.len == 0 && opts.checkout,rec) {
+    if !open_replay(ref_game,other,opts.against.len == 0 && opts.checkout,rec,opts) {
         write_stderr(str("the reference build cannot replay the recording: ",ref_game.sess.err,"\n"));
         return false;
     }
-    if !open_replay(game,dir,opts.checkout,rec) {
+    if !open_replay(game,dir,opts.checkout,rec,opts) {
         write_stderr(str("the builds diverge at the start: ",game.sess.err,"\n"));
         return false;
     }

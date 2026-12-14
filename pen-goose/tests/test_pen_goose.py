@@ -33,7 +33,7 @@ from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
-from services import check_services, check_worker_package
+from services import check_services, check_worker_package, fnv
 from scenarios import check_scenarios
 from visual import check_visual
 from plugins import check_plugins, check_compiler, check_checkout_tool
@@ -319,6 +319,27 @@ def main():
         check_images(tmp, bundle_dir, lambda game, shot: run([
             PEN_GOOSE, "run", str(game), "--size", "320x240", "--frames", "1", "--shot", str(shot),
         ]), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
+
+        # A step after rewind must reuse the recorded key press and release.
+        # Resume then abandons the last two ticks and writes a new suffix.
+        trace = Path(tmp) / "diagnostics" / "timeline.txt"
+        branch = Path(tmp) / "branch.penrec"
+        run([PEN_GOOSE, "run", bundle_dir, "--trace", trace, "--record-input", branch,
+             "--script", "wait=6 down=ArrowRight wait=1 up=ArrowRight wait=2 rewind=6 step=4 resume wait=1"])
+        ticks = trace.read_text().splitlines()
+        assert [int(t.split()[0]) for t in ticks] == [*range(11), *range(11)]
+        assert ticks[:9] == ticks[11:20] and ticks[6].split()[1] != ticks[7].split()[1]
+        run([PEN_GOOSE, "run", bundle_dir, "--replay", branch, "--trace", trace])
+        assert trace.read_text().splitlines() == ticks[11:]
+        # Independently hash the exact f32 bytes from the surviving branch.
+        data = branch.read_bytes()
+        offset = 28 + 4 * struct.unpack_from("<I", data, 16)[0]
+        for tick in ticks[11:]:
+            size = 4 * struct.unpack_from("<I", data, offset)[0]
+            assert tick.split()[1] == f"{fnv(data[offset+4:offset+4+size]):016x}"
+            offset += size + 12
+        assert offset == len(data)
+        print("[PASS] per-tick trace, rewind, stepping recorded events and branching")
 
         # 4. Recording, replay, and diverge determinism
         rec_path = os.path.join(tmp, "play.penrec")

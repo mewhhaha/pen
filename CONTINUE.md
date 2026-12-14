@@ -1089,3 +1089,10 @@ clean picture. A three-frame fixture matched Rust report bytes on
 Linux VM and AOT, including Xvfb GPU playback. Gdev and Wchair
 eight-frame reports and input recordings also matched. Use the
 current executable hashes in pen-goose/QUALIFICATION.md.
+
+The Goose CLI and player support --trace FILE. Against the Rust PR
+base, seven live recordings and 264 tick witnesses across those runs
+and four replays matched byte for byte. This covers Gdev and Wchair
+through position 38, restoring from 30 and branching at 33. A displayed
+restore validates and restores again. A rewind with an unseen prefix
+restores once in a fresh guest.

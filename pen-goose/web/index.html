@@ -103,6 +103,14 @@ button.addEventListener('click', async () => {
     if (Array.isArray(index)) {
       const bytes = await (await asset('game.tar')).arrayBuffer();
       const files = new Map(index.map(([name, start, size]) => [name, new Uint8Array(bytes, start, size)]));
+      // Hand the page's preload hints to the Goose renderer. They can only
+      // select entries from the game's own catalog.
+      const options = window.penOptions;
+      if (options?.onDemandAssets && Array.isArray(options.preloadMeshMaterials)) {
+        const {preloadMeshMaterials} = options;
+        const preloadInsetShaders = Array.isArray(options.preloadInsetShaders) ? options.preloadInsetShaders : [];
+        files.set('preload.json', new TextEncoder().encode(JSON.stringify({preloadMeshMaterials, preloadInsetShaders})));
+      }
       bundle = new MemoryFS({ files });
     } else {
       const { connect } = await import('./development.js');

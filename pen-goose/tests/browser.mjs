@@ -16,11 +16,32 @@ function observePacing() {
     setTimeout(() => { probe.painting = false; }, 0);
     requestAnimationFrame(paint);
   });
+  window.penOptions = {
+    onDemandAssets: true, preloadMeshMaterials: ['warm.material.json', 'absent.material.json'],
+    preloadInsetShaders: ['warm.wgsl'],
+  };
+  probe.warm = [];
+  probe.cold = false;
+  const warming = new WeakSet();
+  const shader = GPUDevice.prototype.createShaderModule;
+  GPUDevice.prototype.createShaderModule = function (descriptor) {
+    const module = shader.call(this, descriptor);
+    if (descriptor.code.includes('warm_marker')) warming.add(module);
+    if (descriptor.code.includes('cold_marker')) probe.cold = true;
+    return module;
+  };
   const compile = GPUDevice.prototype.createRenderPipelineAsync;
   GPUDevice.prototype.createRenderPipelineAsync = async function (...args) {
     probe.starts.push({ paint: probe.paints, active: ++probe.active });
     try {
       const result = await compile.apply(this, args);
+      if (warming.has(args[0].vertex.module)) {
+        probe.warm.push(args[0].multisample.count);
+        if (!probe.release) {
+          probe.at = window.gpuPictures;
+          await new Promise(resolve => { probe.release = resolve; });
+        }
+      }
       await new Promise(resolve => setTimeout(resolve, 70));
       return result;
     } finally { probe.active--; }
@@ -53,6 +74,14 @@ async function checkPacing(page) {
   assert.ok(starts.every(s => s.active <= 3), 'too many simultaneous pipeline builds');
   assert.equal(new Set(starts.map(s => s.paint)).size, starts.length, 'multiple starts in one repaint');
   await page.waitForFunction(() => window.gpuPictures >= 4, null, {timeout: 90000});
+  await page.waitForFunction(() => window.gpuPictures >= 12 && pacing.release);
+  await page.waitForFunction(() => window.gpuPictures >= pacing.at + 3 && pacing.warm.length >= 2);
+  const {warm, cold} = await page.evaluate(() => {
+    pacing.release();
+    return {warm: pacing.warm, cold: pacing.cold};
+  });
+  assert.equal(cold, false, 'unrequested material reached the device');
+  assert.deepEqual(warm, [4, 4], 'missing main or inset pipeline');
   assert.equal(await page.evaluate(() => pacing.outside), 0, 'canvas acquired outside repaint');
 }
 

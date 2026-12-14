@@ -719,6 +719,11 @@ fn mesh_pipeline(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persist
                  inset_index: i64, depth_only: bool, layer: u32, instanced: bool) -> u32 {
     let inset = inset_index >= 0;
     let reverse = if inset { s.insets[inset_index].reversed_z } else { g.reversed_z && !depth_only };
+    return mesh_variant(g,s,shader,skinned,persistent,translucent,inset,reverse,depth_only,layer,instanced);
+}
+
+fn mesh_variant(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persistent: bool, translucent: bool,
+                inset: bool, reverse: bool, depth_only: bool, layer: u32, instanced: bool) -> u32 {
     for pl in s.pipelines {
         if pl.module_id == shader && pl.layer == layer && pl.inset == inset && pl.reversed_z == reverse && pl.skinned == skinned && pl.persistent == persistent && pl.instanced == instanced &&
            pl.translucent == translucent && pl.depth_only == depth_only { return pl.id; }

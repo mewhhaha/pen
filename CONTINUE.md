@@ -2017,3 +2017,9 @@ both packet freshness checks and formatting passed. Rust 945f18bc and
 Goose agreed on all 45 Wchair and 14 Gdev traces and recordings. Plugin
 30683251 passed the starter with Squid 97810de9 (compiler cdbe5184).
 Squid 0.15 rejected the upstream generator's panic call in lanes.sq.
+
+Browser shader warmup. The full web player 71b34640 accepts
+window.penOptions for on-demand material and inset pipeline preloads.
+A held compile left at least three other pictures free to draw in
+Chromium with and without JSPI. Both paths matched native pixels.
+All 74 browser checks passed, including live tier switching.

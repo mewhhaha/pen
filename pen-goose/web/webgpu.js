@@ -107,6 +107,7 @@ export function webGPU(memory, canvas) {
     wgpu_layout: create('createBindGroupLayout'),
     wgpu_group: create('createBindGroup'),
     wgpu_pipeline_layout: create('createPipelineLayout'),
+    wgpu_preload_slot: () => compiling.size < 2,
     wgpu_pipeline: suspend(pipeline),
     wgpu_compute: create('createComputePipeline'),
     wgpu_view: (id, parent) => views.set(id, resources.get(parent).createView(stack.pop())),

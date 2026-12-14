@@ -561,6 +561,19 @@ if __name__ == "__main__":
             for view in (startup, a, b):
                 view[67] = 4
                 view[181:195] = [1, 0, -6, 0, 3, 1, 0.1, 0.9, 0, -10, 6, 0.18, 0, 0]
+            # Neither material occurs in a guest frame. Only the requested
+            # shader and its inset variant should be compiled during play.
+            catalog_path = mesh / "assets/catalog.json"
+            catalog = json.loads(catalog_path.read_text())
+            for key in ("warm", "cold"):
+                name = key + ".material.json"
+                catalog["materials"].append(name)
+                (mesh / "assets" / name).write_text(json.dumps({
+                    "shader": key + ".wgsl", "color": [1, 1, 1, 1], "lighting": "lit",
+                }))
+                (mesh / "assets" / (key + ".wgsl")).write_text(
+                    "const " + key + "_marker = 1u;\n" + (mesh / "assets/mesh.wgsl").read_text())
+            catalog_path.write_text(json.dumps(catalog))
             make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")
             marks = tmp / "decal-game"

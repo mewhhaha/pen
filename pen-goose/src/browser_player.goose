@@ -223,7 +223,7 @@ fn run_browser<Render>(use_gpu: bool) {
             screen_height = graphics.height as i64;
             open_page(use_gpu,screen_width,screen_height,image,filter,pipe);
         } else if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
-            running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,screen_width,screen_height,rgba);
+            running = Render(kind,graphics,renderer,catalog,assets,store,packet,layout,retained,screen_width,screen_height,rgba);
         } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
             let field = focused_field(packet,layout);
             browser_field(if field.active { 1 } else { 0 },field.x,field.y,field.width,field.height);

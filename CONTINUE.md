@@ -1660,3 +1660,16 @@ kernels, both audio outputs and the 6 MiB IndexedDB case passed. On Gdev
 archive 463e6b6c9752f3ead78412432f533d24e7c3aa51321fa4011e7be3f562c08f07,
 software medians for frames 4–24 were 216/212 ms with the interpreter
 and 171/170 ms with JSPI. See pen-goose/QUALIFICATION.md for device hashes.
+
+Clean Squid starter. With CLI bbb2c688 above, Squid source
+97810de916f50d4fdfdf70d52e66f23d07908edd built using goosew v2026.4-8
+gave compiler cdbe51846c1ae88e103b67e422608ca560652a6505886e318e451ec33243f8b1.
+Both the freshly built PR base plugin
+ed03cec436b0429ed6861aa196354f1059a98bc9d4dce2d21f0aacdfd18f236a
+and upstream 4ff68fff plugin
+91da40454d602ae44f1065fc552c9495d2fb445ddbc8284ebb07409689a1089e
+passed generation, check, 3/3 tests and 15 frames plus replay. The guest
+was c580d2229cf8df4c27341a047c4a1277a2ba6d22ae34e445d805f5861bd833e3.
+Recording and PNG matched the newer local compiler/plugin pairing exactly.
+The older compiler still accepts the generated panic and $Some syntax.
+See the clean setup in pen-goose/README.md.

@@ -537,6 +537,19 @@ Omitting `--listen` binds all IPv4 interfaces on port 7813. Port zero selects a 
 
 The AOT host manages room discovery, membership, routing, fragmented messages and WebSocket control frames. The native Goose device polls Linux sockets and queues partial writes. The relay supports 1,024 connections and 32 players per room, with a 65,500-byte message limit. Use a trusted network. The wire protocol is unencrypted.
 
+### Watching a game
+
+With the same socket device, broadcast a live game or a replay and watch it from another Linux player running the same game.
+
+```sh
+pen-goose/out/pen desktop --game DIR --broadcast 127.0.0.1:7814
+pen-goose/out/pen desktop --game DIR --spectate ws://127.0.0.1:7814
+```
+
+For headless playback use `pen run --game DIR` with these flags. Add `--network` to `pen build` to include the device in a Linux package. A viewer can use `--record-input` to keep a replay from its joining checkpoint. A host rewind replaces the viewer's timeline. For an uninterrupted live broadcast without recording or scripted input the host retains the latest checkpoint and the input since then.
+
+The stream includes player input, typed text, game state and scene edits. Only broadcast where you want these shared. Use numeric IP addresses or localhost. This implementation limits a single stream message to 32 MiB. The browser player cannot join as a viewer yet.
+
 ## Standalone live services
 
 `run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.

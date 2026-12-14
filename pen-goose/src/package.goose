@@ -37,6 +37,7 @@ root struct Package {
     entry_pool: u8[>..] = [],
     loose: bool = false,
     deadlines: bool = false,
+    network: bool = false,
     bytes: u8[>..] = [],
     index: u8[>..] = [],
     written: i64 = 0,
@@ -136,8 +137,8 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
 }
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool,
-                checkout: bool, loose: bool, store: const u8[:], deadlines: bool) -> bool {
-    var out = Package { web: web, loose: loose, deadlines: deadlines };
+                checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool) -> bool {
+    var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
     if !web && !loose && ends_with(output,".tar") {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
         path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
@@ -185,7 +186,7 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
         return package_error("cannot package player launcher");
     }
     if out.folder.len == 0 { return true; }
-    let reserved: const u8[:][13] = ["game","pen","play","pen-window","pen-window-gpu","pen-guest",
+    let reserved: const u8[:][15] = ["pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
         "module.sha256","guest.so","aot.sh","libpen-aot-callback.so","libpen-gpu-callbacks.so",
         "libwgpu_native.so","LICENSE.WGPU"];
     for item in reserved { if name == item { return true; } }
@@ -222,6 +223,10 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
                !package_file(out,str(path_dir(exe),"/LICENSE.WGPU"),"LICENSE.WGPU",false) { return false; }
         }
     }
+    if out.network {
+        if !package_file(out,str(path_dir(exe),"/pen-socket"),"pen-socket",true) ||
+           !package_file(out,str(path_dir(exe),"/link.sh"),"link.sh",false) { return false; }
+    }
     if aot && !package_aot(out,path_dir(exe),wasm) { return false; }
     if !aot && !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
@@ -233,7 +238,7 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     if !game_identity(source,checkout,name,metadata,reports) {
         return package_error("invalid game identity or reports configuration");
     }
-    if !web && !out.loose && (desktop || aot || out.folder.len > 0) &&
+    if !web && !out.loose && (desktop || aot || out.network || out.folder.len > 0) &&
        !package_launcher(out,path_dir(exe),name) { return false; }
     if out.deadlines {
         var marked = str("{\"worker_deadlines\":true");

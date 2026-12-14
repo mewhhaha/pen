@@ -16,6 +16,8 @@ import guest;
 import assets;
 import script;
 import recording;
+import spectate;
+import broadcast;
 import bugreport;
 import png;
 import render;
@@ -70,6 +72,8 @@ root struct RunOpts {
     shot_file: u8[>..] = [],
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
+    spectator: u8[>..] = [],
+    broadcast_to: u8[>..] = [],
     packets_dir: u8[>..] = [],
     against: u8[>..] = [],
     width: i64 = 960,
@@ -302,8 +306,27 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var initial: f32[>..] = [];
     var response: f32[>..] = [];
     // Optional replay mode
-    var replay_mode = false;
     var history = RecordingData {};
+    var replay_mode = false;
+    let watching = opts.spectator.len != 0;
+    let streaming = opts.broadcast_to.len != 0;
+    var stream = Broadcast {};
+    if streaming && (watching || developing) {
+        write_stderr("error: --broadcast needs a live game or recording\n"); return 2;
+    }
+    var watch = Watch {};
+    if watching {
+        if opts.replay_file.len > 0 || developing || opts.script_text.len > 0 || opts.script_file.len > 0 {
+            write_stderr("error: --spectate supplies its own input and game timeline\n");
+            return 2;
+        }
+        if !watch_connect(watch,opts.spectator) || !watch_receive(watch,history,active.sess.schema) {
+            write_stderr(str("error: could not start stream at ",opts.spectator,"\n"));
+            return 1;
+        }
+        write_stderr(str("watching ",opts.spectator," from frame ",watch.next,"\n"));
+        replay_mode = true;
+    }
     if opts.replay_file.len > 0 {
         var rraw: u8[>..] = [];
         if !read_file(opts.replay_file, rraw) {
@@ -325,7 +348,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var decl = Declarations {};
     if !read_script(opts,sc,decl) { return 1; }
     let has_script = sc.steps.len > 0;
-    let max_frames: i64 = if replay_mode {
+    let max_frames: i64 = if watching {
+        if opts.frames > 0 { opts.frames } else { 2147483647 }
+    } else if replay_mode {
         history.frames.len
     } else if opts.frames >= 0 {
         opts.frames
@@ -356,7 +381,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     // A replay starts at the snapshot *after* validation. Recover the
     // opening display history in an independent invocation when drawing.
     let start_display = !replay_mode || (opts.gpu && need_render);
-    let resumed = opts.replay_file.len == 0 && read_saved(quicksave, active.sess.schema, initial);
+    let resumed = !replay_mode && read_saved(quicksave, active.sess.schema, initial);
     if start_display {
         let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
                     else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
@@ -468,9 +493,40 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var reset_time = true;
     var exit_requested = false;
 
+    if streaming && !broadcast_open(stream,opts.broadcast_to) {
+        write_stderr(str("error: could not broadcast on ",opts.broadcast_to,"\n")); return 1;
+    }
     let t_start = clock_ns();
 
-    for fidx in max_frames {
+    for turn in max_frames {
+        if watching {
+            while watch.cursor == history.frames.len && !watch.ended {
+                if opts.record_file.len == 0 && watch.cursor > 0 {
+                    rec_truncate(history,0);
+                    watch.cursor = 0;
+                }
+                if !watch_receive(watch,history,active.sess.schema) {
+                    write_stderr(str("error: stream interrupted or invalid at frame ",watch.next,"\n"));
+                    return 1;
+                }
+                if watch.body[5] == 1 {
+                    if !read_edits(edits,history.scene_header) ||
+                       !restore_game(active.adapter,active.sess,active.code,active.vm,history.start_state) {
+                        write_stderr("error: could not restore stream checkpoint\n");
+                        return 1;
+                    }
+                    retained_clear(active.scene);
+                    services_forget(svcs);
+                    kernel_fence(kh);
+                    mesh_forget(gpu_scene);
+                    pending_history = false;
+                    pictured = false;
+                }
+            }
+            if watch.ended { break; }
+        }
+        let fidx = if watching { watch.cursor } else { turn };
+        if watching { watch.cursor += 1; }
         if has_script && !replay_mode && opts.frames < 0 && script_done(sc) {
             break;
         }
@@ -550,10 +606,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
 
         if replay_mode {
             let rf = history.frames[fidx];
-            if fidx > 0 && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
+            if (fidx > 0 || (watching && watch.played)) && !replay_prepare(active.adapter,active.sess, active.code, active.vm, rf) {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
+            if watching { watch.played = true; }
             if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
             input_pkt.clear();
             for i in rf.input_len {
@@ -602,7 +659,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
-                    if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
+                    if watching { watch.played = true; }
+            if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
                     if !session_request(active.sess, active.code, active.vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
@@ -794,23 +852,37 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 pictured = false;
                 if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
             }
-            if !replay_mode {
-                if !opts.headless && !has_script && !recording_active {
+            if !replay_mode || streaming {
+                let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
+                if !streaming && !opts.headless && !has_script && !recording_active {
                     // A continuous live player without rewind need not keep
                     // past input or snapshots for the life of the tab.
                     rec_truncate(history,0);
-                } else if lay.valid && (history.frames.len % MOMENT_INTERVAL) == 0 {
+                } else if lay.valid && (checkpoint_at % MOMENT_INTERVAL) == 0 {
                     var msnap: f32[>..] = [];
                     if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, msnap) {
                         write_stderr("error: checkpoint failed\n");
                         return 1;
                     }
                     session_accept(active.sess);
-                    timeline_push_moment(tl,edits,history.frames.len,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    if streaming && (replay_mode || !has_script) { timeline_truncate(tl,0); }
+                    timeline_push_moment(tl,edits,checkpoint_at,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
                 }
             }
         }
 
+        if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },false) {
+            write_stderr("error: failed to stream frame\n"); return 1;
+        }
+        // With no scripted rewind or recording, the latest checkpoint
+        // and its suffix are sufficient for all future viewers.
+        if streaming && !replay_mode && !recording_active && !has_script &&
+           tl.moments.len > 0 && tl.moments[0].frame_idx == history.frames.len {
+            stream.base += stream.sent;
+            stream.sent = 0;
+            tl.moments[0].frame_idx = 0;
+            rec_truncate(history,0);
+        }
         let presenting = !opts.headless && active.sess.published && (!sc.paused || sc.advancing);
         if last_lay.valid && (presenting || sc.has_shot) {
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
@@ -851,6 +923,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
     }
 
+    if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },true) {
+        write_stderr("error: failed to finish stream\n"); return 1;
+    }
     if opts.shot_file.len > 0 && last_lay.valid {
         if !pictured {
             if !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,

@@ -6,6 +6,7 @@ import socket_stream;
 import window_wire;
 
 extern "libc.so.6" {
+    fn socket_connect(fd: i32,address: const u8&,len: u32) -> i32 = "connect";
     fn inet_pton(family: i32, src: const u8&, dst: u8&) -> i32;
     fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
     fn setsockopt(fd: i32, level: i32, option: i32, value: const i64&, size: u32) -> i32;
@@ -19,15 +20,19 @@ extern "libc.so.6" {
     fn socket_close(fd: i32) -> i32 = "close";
 }
 
-fn bind_stream(host: const u8[:],family: i32,port: u32,local: bool) -> i32,u32 {
-    let fd = socket(family,1,0); // SOCK_STREAM
-    if fd < 0 { return -1,0; }
-    var addr: u8[28] = [0;28];
+fn socket_address(host: const u8[:],family: i32,port: u32,addr: u8[:]) -> bool {
     addr[0] = family as u8;
     addr[2] = (port>>8) as u8;
     addr[3] = (port&255) as u8;
     let offset = if family == 2 { 4 } else { 8 };
-    if inet_pton(family,host[0],addr[offset]) != 1 { socket_close(fd); return -1,0; }
+    return inet_pton(family,host[0],addr[offset]) == 1;
+}
+
+fn bind_stream(host: const u8[:],family: i32,port: u32,local: bool) -> i32,u32 {
+    let fd = socket(family,1,0); // SOCK_STREAM
+    if fd < 0 { return -1,0; }
+    var addr: u8[28] = [0;28];
+    if !socket_address(host,family,port,addr) { socket_close(fd); return -1,0; }
     let one: i64 = 1;
     setsockopt(fd,1,2,one,4); // SO_REUSEADDR
     // Browsers can open speculative connections and never use them.
@@ -51,6 +56,10 @@ struct StreamPeer {
 }
 
 root struct StreamDevice {
+    paced: bool = false,
+    stopping: bool = false,
+    events: u8[>..] = [],
+    scratch: u8[>..] = [],
     peers: StreamPeer[>..] = [],
     output: u8[>..] = [],
     buf: u8[>..] = [],
@@ -61,7 +70,20 @@ root struct StreamDevice {
 fn stream_queue(dev: StreamDevice&,id: i64) {
     var p = dev.peers[id];
     let pending = p.end-p.start;
-    if pending+dev.buf.len > STREAM_PENDING {
+    // A broadcast can include a late join snapshot much larger than
+    // a relay packet. Keep the aggregate pending viewer data bounded.
+    if dev.paced && dev.output.len+pending+dev.buf.len <= 128*1024*1024 {
+        if p.end != dev.output.len {
+            let at = dev.output.len;
+            for k in pending { dev.output.push(dev.output[p.start+k]); }
+            p.start = at;
+        }
+        dev.output.append(dev.buf);
+        p.end = dev.output.len;
+        dev.peers[id] = p;
+        return;
+    }
+    if dev.paced || pending+dev.buf.len > STREAM_PENDING {
         dev.peers[id].closing = true;
         dev.peers[id].end = p.start;
         return;
@@ -80,19 +102,29 @@ fn stream_queue(dev: StreamDevice&,id: i64) {
 // A read, open, close or reschedule event is followed by all resulting
 // writes, possibly to other peers, then a single STREAM_END.
 fn stream_exchange(dev: StreamDevice&,slot: i64,n: u32) -> bool {
+    if dev.paced {
+        stream_control(slot,n,dev.events);
+        if n > 0 && n <= STREAM_PENDING { dev.events.append(dev.buf[..n]); }
+        return true;
+    }
     send_word(slot as u32); send_word(n);
     if n > 0 && n <= STREAM_PENDING { write_stdout(dev.buf[..n]); flush_stdout(); }
+    return stream_updates(dev);
+}
+
+fn stream_updates(dev: StreamDevice&) -> bool {
     while true {
         if !read_exact(dev.buf,4) { return false; }
         let id = binary::u32le(dev.buf,0);
         if id == STREAM_END { return true; }
+        if dev.paced && id == STREAM_STOP { dev.stopping = true; return true; }
         if id >= dev.peers.len || !read_exact(dev.buf,4) { return false; }
         let size = binary::u32le(dev.buf,0);
         if size == STREAM_OPEN { dev.peers[id].ready = true; }
         else if size == STREAM_AGAIN { dev.peers[id].again = true; }
         else if size == 0 { dev.peers[id].closing = true; }
         else {
-            if size > STREAM_PENDING || !read_exact(dev.buf,size as i64) { return false; }
+            if size > (if dev.paced { 33554448 } else { STREAM_PENDING }) || !read_exact(dev.buf,size as i64) { return false; }
             if dev.peers[id].fd >= 0 && !dev.peers[id].closing { stream_queue(dev,id); }
         }
     }
@@ -106,12 +138,17 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
     var count: i64 = 0;
     while true {
         var delay: i32 = 250;
+        if dev.paced {
+            if !stream_updates(dev) { return; }
+            dev.events.clear();
+            delay = 0;
+        }
         for i in count {
             let p = dev.peers[i];
             fds[4+i*2] = p.fd;
             fds[5+i*2] = 0;
             if p.fd < 0 { continue; }
-            if !p.closing && !p.again { fds[5+i*2] = 1; }
+            if !p.closing && !p.again && !dev.stopping { fds[5+i*2] = 1; }
             if p.start < p.end { fds[5+i*2] |= 4; }
             if p.again || (p.closing && p.start == p.end) { delay = 0; }
         }
@@ -123,9 +160,10 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
             if p.fd < 0 { continue; }
             let events = fds[5+i*2]>>16;
             let timeout: i64 = if p.ready { 60000000000 } else { 5000000000 };
-            var drop = now-p.last >= timeout || (events&56) != 0;
+            var drop = (events&56) != 0 || ((!dev.paced || !p.ready) && now-p.last >= timeout);
+            let base = if dev.paced { 0 } else { i*STREAM_PENDING };
             if !drop && (events&4) != 0 && p.start < p.end {
-                let sent = send(p.fd,dev.output[i*STREAM_PENDING+p.start],(p.end-p.start) as u64,16448);
+                let sent = send(p.fd,dev.output[base+p.start],(p.end-p.start) as u64,16448);
                 if sent <= 0 { drop = true; }
                 else {
                     dev.peers[i].start += sent;
@@ -153,17 +191,51 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
             }
         }
         while count > 0 && dev.peers[count-1].fd < 0 { count -= 1; }
+        if dev.paced {
+            // Compact remaining data only after every peer had a turn.
+            dev.scratch.clear();
+            for i in count {
+                let p = dev.peers[i];
+                if p.start >= p.end { continue; }
+                dev.peers[i].start = dev.scratch.len;
+                dev.scratch.append(dev.output[p.start..p.end]);
+                dev.peers[i].end = dev.scratch.len;
+            }
+            dev.output.clear();
+            dev.output.append(dev.scratch);
+            if dev.stopping {
+                let deadline = clock_ns()+1000000000;
+                for p in dev.peers[..count] {
+                    var sent = p.start;
+                    while sent < p.end && clock_ns() < deadline {
+                        var wait: i32[2] = [p.fd,4];
+                        if socket_poll(wait[0],1,10) <= 0 { continue; }
+                        let n = send(p.fd,dev.output[sent],(p.end-sent) as u64,16448);
+                        if n <= 0 { break; }
+                        sent += n;
+                    }
+                }
+                send_word(0);
+                return;
+            }
+        }
         if (fds[3]>>16)&1 != 0 {
             let fd = accept(listener,0,0);
-            if fd < 0 { continue; }
             var i: i64 = 0;
             while i < count && dev.peers[i].fd >= 0 { i += 1; }
-            if i == STREAM_CLIENTS { socket_close(fd); continue; }
-            let one: i64 = 1;
-            setsockopt(fd,6,1,one,4); // TCP_NODELAY
-            dev.peers[i] = StreamPeer { fd: fd, last: now };
-            count = max(count,i+1);
-            if !stream_exchange(dev,i,STREAM_OPEN) { return; }
+            if i == STREAM_CLIENTS { socket_close(fd); }
+            else if fd >= 0 {
+                let one: i64 = 1;
+                setsockopt(fd,6,1,one,4); // TCP_NODELAY
+                dev.peers[i] = StreamPeer { fd: fd, last: now };
+                count = max(count,i+1);
+                if !stream_exchange(dev,i,STREAM_OPEN) { return; }
+            }
+        }
+        if dev.paced {
+            send_word(dev.events.len as u32);
+            write_stdout(dev.events);
+            flush_stdout();
         }
     }
 }
@@ -171,6 +243,10 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
 fn stream_device() {
     var dev = StreamDevice {};
     if !read_exact(dev.buf,56) { return; }
+    stream_listen(dev);
+}
+
+fn stream_listen(dev: StreamDevice&) {
     let family = binary::u32le(dev.buf,52);
     if dev.buf[47] != 0 || (family != 2 && family != 10) { return; }
     let fd,port = bind_stream(dev.buf[..48],family as i32,binary::u32le(dev.buf,48),false);
@@ -178,4 +254,61 @@ fn stream_device() {
     if fd < 0 { return; }
     stream_poll(fd,dev);
     socket_close(fd);
+}
+
+fn link_connect(buf: const u8[:]) -> i32 {
+    if buf.len != 56 || buf[47] != 0 { return -1; }
+    let family = binary::u32le(buf,52) as i32;
+    if family != 2 && family != 10 { return -1; }
+    var addr: u8[28] = [0;28];
+    if !socket_address(buf[..48],family,binary::u32le(buf,48),addr) { return -1; }
+    let fd = socket(family,1,0);
+    if fd < 0 { return -1; }
+    var timeout: i64[2] = [3,0];
+    setsockopt(fd,1,21,timeout[0],16);
+    let len: u32 = if family == 2 { 16 } else { 28 };
+    if socket_connect(fd,addr[0],len) < 0 { socket_close(fd); return -1; }
+    let one: i64 = 1;
+    setsockopt(fd,6,1,one,4);
+    return fd;
+}
+
+fn link_device() {
+    var buf: u8[>..] = [];
+    var fd: i32 = -1;
+    while read_exact(buf,8) {
+        let op = binary::u32le(buf,0);
+        let size = binary::u32le(buf,4);
+        if size > 65536 || !read_exact(buf,size as i64) { break; }
+        if op == LINK_SERVE && size == 56 {
+            var dev = StreamDevice {paced: true};
+            dev.buf.append(buf);
+            stream_listen(dev);
+            return;
+        }
+        if op == LINK_CONNECT {
+            if fd >= 0 { socket_close(fd); }
+            fd = link_connect(buf);
+            send_word(if fd < 0 { LINK_FAILED } else { 0 });
+        } else if fd >= 0 && op == LINK_SEND {
+            var sent: i64 = 0;
+            while sent < buf.len {
+                let n = send(fd,buf[sent],(buf.len-sent) as u64,16384);
+                if n <= 0 { break; }
+                sent += n;
+            }
+            send_word(if sent == buf.len { 0 } else { LINK_FAILED });
+        } else if fd >= 0 && op == LINK_RECV {
+            var fds: i32[2] = [fd,1];
+            let ready = socket_poll(fds[0],1,10);
+            if ready == 0 { send_word(0); continue; }
+            buf.resize(65536,0);
+            let n = recv(fd,buf[0],65536,64);
+            if n <= 0 { send_word(LINK_FAILED); continue; }
+            send_word(n as u32);
+            write_stdout(buf[..n]);
+            flush_stdout();
+        } else { send_word(LINK_FAILED); }
+    }
+    if fd >= 0 { socket_close(fd); }
 }

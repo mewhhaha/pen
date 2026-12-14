@@ -18,6 +18,7 @@ from images import check_images, check_texture_command
 from fonts import check_font
 from play_checks import check_gameplay
 from relay import check_relay
+from spectate import check_spectate
 from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed
@@ -382,6 +383,7 @@ def main():
         check_visual(PEN_GOOSE, bundle_dir, tmp)
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_relay(PEN_GOOSE)
+            check_spectate(PEN_GOOSE, bundle_dir, tmp)
         check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)

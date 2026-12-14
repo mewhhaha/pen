@@ -94,6 +94,7 @@ fn print_usage() {
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  check-workers DIR             Verify a package's isolated kernel worker");
+    print("    --network                   Include the Linux socket device for spectator streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu] --game DIR --out SITE  Export a static browser player");
@@ -108,6 +109,8 @@ fn print_usage() {
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test, fuzz or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
+    print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
+    print("  --spectate ADDRESS            Watch a live WebSocket stream (requires --http)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");
@@ -168,6 +171,7 @@ fn cli_main() -> i64 {
     var web = false;
     var desktop = false;
     var deadlines = false;
+    var network = false;
     var check_flag = false;
     var assets_only = false;
     var update_flag = false;
@@ -264,6 +268,7 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--network" { network = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--worker-deadlines" { deadlines = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
@@ -327,6 +332,9 @@ fn cli_main() -> i64 {
             let used = bench_option(timing,cur,i);
             if used < 0 { return 2; }
             if used > 0 { i += used; continue; }
+        }
+        if cmd[..] != "run" && (cur[..] == "--broadcast" || cur[..] == "--spectate") {
+            write_stderr("spectator streams require run\n"); return 2;
         }
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }
@@ -596,9 +604,10 @@ fn cli_main() -> i64 {
         if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
         if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 2; }
         if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
+        if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines);
+        let built = compiled && package_game(opts.game_dir,out_path,web,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

@@ -33,14 +33,20 @@ fn ws_accept(key: const u8[:],out: u8[>..]&) {
     }
     var digest: u8[>..] = [];
     for v in h { binary::write_u32be(digest,v); }
-    digest.push(0);
-    for j in 7 {
-        let i = j*3;
-        let x = (digest[i] as i64)*65536+(digest[i+1] as i64)*256+digest[i+2];
-        for k in 4 {
-            if j == 6 && k == 3 { out.push('='); }
-            else { out.push(WS_ALPHABET[(x>>(18-k*6))&63]); }
+    ws_base64(digest,out);
+}
+
+fn ws_base64(data: const u8[:],out: u8[>..]&) {
+    var i: i64 = 0;
+    while i < data.len {
+        var word = (data[i] as i64)<<16;
+        if i+1 < data.len { word |= (data[i+1] as i64)<<8; }
+        if i+2 < data.len { word |= data[i+2] as i64; }
+        for j in 4 {
+            if i+j > data.len { out.push('='); }
+            else { out.push(WS_ALPHABET[(word>>(18-j*6))&63]); }
         }
+        i += 3;
     }
 }
 

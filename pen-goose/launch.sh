@@ -9,7 +9,7 @@ if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
+  local link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     --web-host|relay) http=1 ;;
     bake-lightmaps)
@@ -32,6 +32,7 @@ run_cli() {
     run|packets|bench|diverge|fuzz|build|-*)
       for arg in "$@"; do
         if [[ $arg == --aot ]]; then aot=1; fi
+        if [[ $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
       done ;;
   esac
   if [[ ${1:-} == bake-lightmaps || ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
@@ -48,7 +49,7 @@ run_cli() {
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
-      if (( !gpu && !aot )); then
+      if (( !gpu && !aot && !link )); then
         for arg in "$@"; do
           if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
         done
@@ -97,16 +98,18 @@ run_cli() {
     for id in "${!workers[@]}"; do stop_child; done
   }
   cleanup_launch() {
-    local work=$1 aot=$2
+    local work=$1 aot=$2 link=$3
     cleanup_children
     if ((aot)); then aot_stop; fi
+    if ((link)); then link_stop; fi
     rm -rf -- "$work"
   }
   if ((aot)); then source "$dir/aot.sh"; fi
   # An errexit can unwind the local scope before EXIT runs.
   local cleanup_command
-  printf -v cleanup_command 'cleanup_launch %q %q' "$work" "$aot"
+  printf -v cleanup_command 'cleanup_launch %q %q %q' "$work" "$aot" "$link"
   trap "$cleanup_command" EXIT
+  if ((link)); then source "$dir/link.sh"; link_prepare "$work"; fi
   if ((aot)); then aot_prepare "$work"; fi
   coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
@@ -121,6 +124,7 @@ run_cli() {
   fi
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   if ((aot)); then aot_start >&4; fi
+  if ((link)); then link_start >&4; fi
   field() { IFS= read -r -d '' "$1" <&3; }
   reply() { printf '%09d' "$1" >&4; }
   send_bytes() {
@@ -304,7 +308,7 @@ run_cli() {
   exec 3<&- 4>&-
   local launch_status=0
   wait "$pid" || launch_status=$?
-  cleanup_launch "$work" "$aot"
+  cleanup_launch "$work" "$aot" "$link"
   trap - EXIT
   return "$launch_status"
 }

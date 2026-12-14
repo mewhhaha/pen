@@ -52,6 +52,8 @@ fn main() {
         if flag[..] == "--headless" && opts.headless { i += 1; continue; }
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--shot FILE] [--script STEPS] [--data DIR] [--record-input FILE | --replay FILE]");
+            print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
+            print("  --spectate ADDRESS  Watch a live WebSocket stream with the Linux socket device.");
             if !opts.headless { print("  --aot  Run the compiled guest in a separate worker."); }
             if !opts.headless { print("  --gpu  Use the WebGPU device in GPU builds."); }
             if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }

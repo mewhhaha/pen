@@ -47,6 +47,12 @@ fn transfer(fd: i32, buffer: u8[>..]&) -> bool {
 }
 
 fn main() {
+    if arg_count() > 1 {
+        var mode: u8[>..] = [];
+        arg(1,mode);
+        if mode[..] == "--link" { link_device(); }
+        return;
+    }
     var buf: u8[>..] = [];
     if !read_exact(buf,4) { return; }
     let choice = binary::u32le(buf,0);

@@ -53,7 +53,8 @@ def check_traps(pen, tmp):
             (memory (export "squid:memory") 1)
             (data (i32.const 772) "\\01\\00\\00\\00")
             (func (export "test") (param i32) (result i32) {body} unreachable))"""
-        data = subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=source.encode())
+        subprocess.run(["wat2wasm", "-", "-o", path], input=source, text=True, check=True)
+        data = path.read_bytes()
         data += section(b"squid:abi", b"\x08\x01\x04test\x00\x00\x00")
         data += section(b"squid:tests", b"\x01\x01\x00\x04test\x04test\x04a.sq\x01")
         data += section(b"squid:traps", sites(2, b""))

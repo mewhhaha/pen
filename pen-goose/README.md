@@ -324,6 +324,8 @@ Packaging runs 60 frames in a separate guest instance at 1920×1280 to generate 
 
 With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
+On x86-64, the shipping player and `build --aot` guest both default to x86-64-v2. Use `build --cpu x86-64-v3` or `build --cpu native` to compile the guest for a different CPU. This implies `--aot` and passes the preset to the x64 backend of `wtime-aot`. The chosen CPU must be supported by the machine that runs the package. Development sessions keep the compiler's native default.
+
 Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. Workers run sequentially in the Goose interpreter using the packaged `game.wasm`.
 
 Run `pen check-workers DIR` on a native package or its game directory, or run `./play check-workers` inside the extracted package. This checks worker initialization and runs the fixture's `double_fixed` probe if present. With deadlines enabled, it also checks `spin_forever` with a 40 ms timeout and repeats `double_fixed` to verify recovery.

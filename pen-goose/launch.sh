@@ -50,7 +50,7 @@ run_cli() {
       done ;;
     run|packets|bench|diverge|fuzz|build|-*)
       for arg in "$@"; do
-        if [[ $arg == --aot ]]; then aot=1; fi
+        if [[ $arg == --aot || ( $1 == build && $arg == --cpu ) ]]; then aot=1; fi
         if [[ $arg == --net ]]; then net=1; fi
         if [[ $arg == --devtools-listen || $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
       done ;;

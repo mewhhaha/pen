@@ -32,9 +32,10 @@ aot_prepare() {
 }
 
 aot_serve() {
-  local mode flags
+  local mode flags cpu
+  local -a target
   cd "$PEN_GUEST_AOT/$1"
-  while read -r mode flags; do
+  while read -r mode flags cpu; do
     if [[ $mode == copy ]]; then
       # Keep the active library immutable if a later compile targets this
       # slot. Both slots already refer to the same file in a shipped game.
@@ -46,7 +47,9 @@ aot_serve() {
       continue
     fi
     if [[ $mode == compile || $mode == build ]]; then
-      if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$guest_backend" --cdylib -o guest.so </dev/null >&2; then
+      target=()
+      if [[ -n $cpu ]]; then target=(--target-cpu "$cpu"); fi
+      if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$guest_backend" "${target[@]}" --cdylib -o guest.so </dev/null >&2; then
         printf '\377\377\377\377'
         continue
       fi

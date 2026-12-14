@@ -1,5 +1,6 @@
 """Cross-check compiled gameplay against the same game's interpreter session."""
 from pathlib import Path
+import platform
 import subprocess
 import tarfile
 
@@ -44,6 +45,16 @@ def check_game_aot(pen, bundle, tmp):
     with tarfile.open(root / "game.tar") as archive:
         assert "test-compiler" not in archive.getnames()
         archive.extractall(target, filter="data")
+    if platform.machine() == "x86_64":
+        # Explicit CPU selection implies a compiled guest. The shipping
+        # default must match the portable preset even on a newer builder.
+        invoke(pen, "build", "--cpu", "x86-64-v2", "--game", bundle, "--out", "portable")
+        library = root / "portable/guest.so"
+        assert library.read_bytes() == (target / "guest.so").read_bytes()
+        bad = invoke(pen, "build", "--cpu", "unknown", "--game", bundle, "--out", "portable", ok=False)
+        assert "target-cpu" in bad.stderr and library.read_bytes() == (target / "guest.so").read_bytes(), bad
+        invoke(pen, "build", "--cpu", "native\ncopy", "--game", bundle, "--out", "portable", ok=False)
+        print("[PASS] portable x64 shipping default, target selection and failed rebuild preservation")
     (target / "live.penrec").write_bytes((root / "live.penrec").read_bytes())
     invoke("env", "WTIME_AOT_BIN=/nonexistent", "./play", "--replay", "live.penrec",
            "--shot", "play.png", "--size", "320x240", cwd=target)

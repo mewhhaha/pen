@@ -110,6 +110,7 @@ fn print_usage() {
     print("    --steam / --itch            Prepare Steam scripts or an itch.io push for a checkout");
     print("    --label TEXT                Steam description and itch.io version");
     print("    --upload                    Run the selected store tools after the build");
+    print("    --cpu PRESET                Compile the shipping guest for a wtime-aot CPU target");
     print("    --no-optimize               Ship the original guest without wasm-opt");
     print("    --runtime EXE               Ship a matching Goose player from another build");
     print("    --target TRIPLE             Check the native player's Linux target");
@@ -202,6 +203,7 @@ fn cli_main() -> i64 {
     var web = false;
     var compact = false;
     var optimize = true;
+    var cpu: u8[>..] = [];
     var stores = StoreBuild {};
     var runtime: u8[>..] = [];
     var target: u8[>..] = [];
@@ -326,13 +328,21 @@ fn cli_main() -> i64 {
             }
         }
         if cmd[..] == "build" && cur[..] == "--no-optimize" { optimize = false; i += 1; continue; }
-        if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target") {
+        if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target" || cur[..] == "--cpu") {
             if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 2; }
             var value: u8[>..] = [];
             arg(i+1,value);
             if value.len == 0 { write_stderr(str("empty value for ",cur,"\n")); return 2; }
             if cur[..] == "--runtime" { runtime.clear(); runtime.append(value); }
-            else { target.clear(); target.append(value); }
+            else if cur[..] == "--target" { target.clear(); target.append(value); }
+            else {
+                if cpu.len > 0 { write_stderr("build: expected one --cpu PRESET\n"); return 2; }
+                for b in value {
+                    if !ascii::is_alnum(b) && b != '-' { write_stderr("build: invalid --cpu PRESET\n"); return 2; }
+                }
+                opts.aot = true;
+                cpu.append(value);
+            }
             i += 2;
             continue;
         }
@@ -716,7 +726,14 @@ fn cli_main() -> i64 {
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network,runtime,target,optimize);
+        var package_out = Package {
+            web: web, loose: loose, desktop: desktop, gpu: opts.gpu, aot: opts.aot,
+            deadlines: deadlines, network: network, optimize: optimize && !loose,
+        };
+        package_out.runtime.append(runtime);
+        package_out.target.append(target);
+        package_out.cpu.append(cpu);
+        let built = compiled && package_game(package_out,opts.game_dir,out_path,compact,archive,opts.checkout,store);
         let published = built && publish_stores(stores,out_path);
         finish_compilation();
         if !published { return 1; }

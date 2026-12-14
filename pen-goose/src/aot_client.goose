@@ -146,9 +146,13 @@ fn aot_copy_module(c: PenSession&) -> bool {
 // Compile once without opening an instance. A benchmark times this load
 // separately and reuses the result for every fresh session.
 fn aot_compile(c: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool {
+    return aot_compile_target(c,wasm,m,"");
+}
+
+fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, cpu: const u8[:]) -> bool {
     if !aot_stage(c,wasm,m,c.err) { return false; }
     if !c.aot_fresh { return true; }
-    if !write_file(c.aot_pipe,"build 0\n") || !aot_reply(c,c.raw_resp,true,c.err) {
+    if !write_file(c.aot_pipe,str("build 0 ",cpu,"\n")) || !aot_reply(c,c.raw_resp,true,c.err) {
         c.err.append(" guest compilation failed"); return false;
     }
     c.aot_fresh = false;

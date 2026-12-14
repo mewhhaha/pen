@@ -284,7 +284,7 @@ fn session_tests(root: const u8[:], output: const u8[:], update: bool) -> i64 {
     if is_dir(out) || !ensure_directory(out) { write_stderr("cannot create session output directory\n"); return 1; }
     var bundle = Package {loose: true};
     path_join(out,"game",bundle.folder);
-    if !write_bundle(bundle,root,false,false,false,false,true,str(tests_request.directory,"/game.wasm"),
+    if !write_bundle(bundle,root,true,str(tests_request.directory,"/game.wasm"),
                      str(root,"/src/assets"),str(root,"/src/main.scene")) { return 1; }
     write_stderr(str("session artifacts: ",out,"\n"));
     finish_compilation();

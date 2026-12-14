@@ -1,6 +1,7 @@
 // Deterministic Linux ustar distribution. Leave compiler grants, caches,
 // player preferences and project sources out of the shipping tree.
 import std;
+import binary;
 import os;
 import json;
 import assets;
@@ -35,6 +36,10 @@ fn package_error(s: const u8[:]) -> bool {
 // size of the game. Publish the temporary archive only after its trailer.
 root struct Package {
     optimize: bool = false,
+    desktop: bool = false,
+    gpu: bool = false,
+    aot: bool = false,
+    cpu: u8[>..] = [],
     runtime: u8[>..] = [],
     target: u8[>..] = [],
     temp: u8[>..] = [],
@@ -131,7 +136,7 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
     var bytes: u8[>..] = [];
     if !read_file(wasm,bytes) { return package_error("cannot read game.wasm"); }
     if !decode_wasm_module(bytes,module_data) { return package_error(module_data.err); }
-    if !aot_compile(session,bytes,module_data) { return package_error(session.err); }
+    if !aot_compile_target(session,bytes,module_data,out.cpu) { return package_error(session.err); }
     var digest: u8[>..] = [];
     let sha = sha256_bytes(bytes);
     append_sha256_hex(digest,sha);
@@ -143,18 +148,15 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, archive: const u8[:], desktop: bool, gpu: bool, aot: bool,
-                checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool,
-                runtime: const u8[:], target: const u8[:], optimize: bool) -> bool {
-    var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
-    out.optimize = optimize && !loose;
-    out.runtime.append(runtime);
-    out.target.append(target);
+fn package_game(out: Package&, dir: const u8[:], output: const u8[:], compact: bool,
+                archive: const u8[:], checkout: bool, store: const u8[:]) -> bool {
+    let web = out.web;
+    let loose = out.loose;
     if !web && !loose && ends_with(output,".tar") {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
         path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
         if file_exists(out.temp) || !write_file_atomic(out.temp,"") { return package_error("cannot create temporary archive"); }
-        if !package_files(out,dir,web,desktop,gpu,aot,checkout) || !rename_file(out.temp,output) {
+        if !package_files(out,dir,checkout) || !rename_file(out.temp,output) {
             let _ = delete_file(out.temp);
             return package_error(str("cannot publish ",output));
         }
@@ -182,7 +184,7 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool,
         }
     }
     var zip = WebZip {};
-    var built = package_files(out,dir,web,desktop,gpu,aot,checkout);
+    var built = package_files(out,dir,checkout);
     if built && web {
         out.index.push(']');
         var exe: u8[>..] = [];
@@ -215,7 +217,7 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
     return package_member(out,name,play,493);
 }
 
-fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool) -> bool {
+fn package_files(out: Package&, dir: const u8[:], checkout: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
     var scene: u8[>..] = [];
@@ -226,10 +228,10 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
         return package_error("could not optimize game.wasm, use --no-optimize to keep the compiler output");
     }
     let program = if selected.len > 0 { selected[..] } else { wasm[..] };
-    return write_bundle(out,dir,web,desktop,gpu,aot,checkout,program,assets_dir,scene);
+    return write_bundle(out,dir,checkout,program,assets_dir,scene);
 }
 
-fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool,
+fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
                 wasm: const u8[:], assets_dir: const u8[:], scene: const u8[:]) -> bool {
     var err: u8[>..] = [];
     var catalog = Catalog {};
@@ -238,6 +240,10 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     if !read_adapter(adapter,assets_dir,false) { return false; }
     var exe: u8[>..] = [];
     arg(0,exe);
+    let web = out.web;
+    let gpu = out.gpu;
+    let desktop = out.desktop;
+    let aot = out.aot;
     if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
     if !web && !out.loose {
         if out.runtime.len == 0 { path_join(path_dir(exe),"player-bin",out.runtime); }
@@ -246,7 +252,15 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
         if !read_file(exe,cli) || !read_file(out.runtime,player) {
             return package_error(str("cannot read CLI or player ",out.runtime));
         }
-        if !player_match(cli,player,out.target) || !package_member(out,"pen",player,493) { return false; }
+        if !player_match(cli,player,out.target) { return false; }
+        if aot {
+            if binary::u16le(player,18) == 62 {
+                if out.cpu.len == 0 { out.cpu.append("x86-64-v2"); }
+            } else if out.cpu.len > 0 {
+                return package_error("--cpu requires the x64 backend");
+            }
+        }
+        if !package_member(out,"pen",player,493) { return false; }
     }
     if desktop {
         if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }

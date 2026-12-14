@@ -284,6 +284,9 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   "$wasm_opt" \
   -o "$here/out/${output}.wasm"
 
+# Keep the shipping player portable even on a newer build machine.
+if [[ $entry == player && $backend == x64 ]]; then aot_extra+=(--target-cpu x86-64-v2); fi
+
 echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $WTIME_AOT"
 "$WTIME_AOT" "$here/out/${output}.wasm" \
   --backend "$backend" \

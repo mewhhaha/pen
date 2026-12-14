@@ -1229,3 +1229,10 @@ even with a minimal canvas copy. The Rust example at 960×640 matched
 36bf9f0 browser RGB on frame two. The native Vulkan comparison differed
 by 581 channels, peak 15 of 255, on both browser versions. The filter
 path still maps pixels and the achromatopsia fixture matched exactly.
+
+Web profiles. Rebuild all three tiers with bash pen-goose/build.sh --web.
+The 2D WebGPU build omits the 3D pipelines and retains world sprites,
+tilemaps and shape layers. --web-compact --gpu selected the full renderer
+on Gdev and Wchair. The mesh-free plugin fixture selected 2D.
+Forced 2D refused Wchair and preserved the old site. Individual Cargo
+feature pruning is outside these three precompiled profiles.

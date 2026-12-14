@@ -113,18 +113,72 @@ def check_browser_gamepads(tmp):
     compare(tmp, game, "gamepads", "wait=1")
 
 
+def check_web_profiles(tmp):
+    # Exercise a checkout through its own Wasm compiler. A bare source
+    # program and no scene file make this eligible for automatic 2D.
+    game = tmp / "profiles"
+    subprocess.run([PEN_GOOSE, "new", game, "--plugin", "sample", "--entry", "src/input.bin"], check=True)
+    subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", game / "sample.wasm"],
+                   check=True)
+    config = game / "pen.json"
+    manifest = json.loads(config.read_text())
+    manifest["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    src = game / "src"
+    (src / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    empty = [4670534, 1] + [0] * 264
+    make_frames(game, empty, empty)
+    (src / "input.bin").write_bytes((game / "game.wasm").read_bytes())
+    site = tmp / "tiers"
+    cmd = [PEN_GOOSE, "build", "--project", game, "--web", "--out", site]
+    host = Path(PEN_GOOSE).parent / "browser"
+
+    def check(profile, *flags):
+        config.write_text(json.dumps(manifest))
+        subprocess.run([*cmd, *flags], check=True)
+        assert sorted(f.name for f in site.glob("*.wasm")) == ["player.wasm"]
+        assert (site / "player.wasm").read_bytes() == (host / f"player{profile}.wasm").read_bytes()
+        with tarfile.open(site / "game.tar") as archive:
+            assert ("webgpu" in archive.getnames()) == (profile != "_compact")
+
+    check("_2d", "--web-compact", "--gpu")
+    manifest["web"] = {"mode": "3d", "features": ["render-2d", "gamepad"]}
+    check("_2d")
+    check("", "--web-features", "render-2d, render-3d")
+    check("_compact", "--web-features", "")
+    original = (site / "player.wasm").read_bytes()
+    for entry, flags in (({"mode": "5d"}, []), ({"features": [3]}, []),
+                         ({"mode": "2d"}, ["--web-features", "not-a-feature"])):
+        config.write_text(json.dumps({**manifest, "web": entry}))
+        result = subprocess.run([*cmd, *flags], capture_output=True)
+        assert result.returncode and b"web" in result.stderr
+        assert (site / "player.wasm").read_bytes() == original
+    print("[PASS] browser profile detection, project features, CLI precedence and invalid settings")
+
+
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
     gpu = ["--gpu"] if mode in ("undo", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
+    if mode in ("shapes", "world"):
+        profile = ["--web-features", "web-2d"]
     archive = tmp / "game.zip"
     package = ["--zip", archive] if mode == "keyboard" else []
     subprocess.run([PEN_GOOSE, "build", "--web", *profile, "--game", game, "--out", site, *package], check=True)
     if package:
         check_export(site, archive)
-    assert not (site / "player_compact.wasm").exists()
+    if mode == "webgpu":
+        original = (site / "player.wasm").read_bytes()
+        result = subprocess.run([PEN_GOOSE, "build", "--web", "--web-features", "web-2d",
+                                 "--game", game, "--out", site], capture_output=True)
+        assert result.returncode and b"web-3d" in result.stderr, result.stderr
+        assert (site / "player.wasm").read_bytes() == original
+    assert sorted(f.name for f in site.glob("*.wasm")) == ["player.wasm"]
+    if mode in ("shapes", "world"):
+        host = Path(PEN_GOOSE).parent / "browser"
+        assert (site / "player.wasm").read_bytes() == (host / "player_2d.wasm").read_bytes()
+        assert (site / "player.wasm").stat().st_size < (host / "player.wasm").stat().st_size
     if compact:
         full = Path(PEN_GOOSE).parent / "browser/player.wasm"
         assert (site / "player.wasm").stat().st_size < full.stat().st_size
@@ -182,6 +236,7 @@ if __name__ == "__main__":
         compare(tmp, game, "locale", "wait=2")
 
         if "--gpu" in sys.argv:
+            check_web_profiles(tmp)
             color = tmp / "accessibility"
             (color / "assets").mkdir(parents=True)
             (color / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')

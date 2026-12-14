@@ -478,7 +478,23 @@ The Goose exporter writes deterministic gzip and Brotli copies for files of at l
 
 Add `--zip dist/game.zip` to package the site for upload. Keep the ZIP outside the site directory. The exporter streams large game bundles in 1 MiB chunks and warns about itch.io upload limits. The archive uses ZIP32.
 
-For a software-rendered game, add `--web-compact` to leave the WebGPU code and shaders out of the player. Before the debug-line pass, the pinned compiler produced a 3,075,007-byte compact player and a 4,984,855-byte full player (757,330 and 1,233,809 bytes with gzip level 6). Only the selected player ships as `player.wasm`. Per-game GPU feature selection remains open.
+The web build produces three precompiled players. Each site ships only its selected player under the name `player.wasm`. The table gives measured sizes for the Linux build recorded in [QUALIFICATION.md](QUALIFICATION.md). Gzip sizes use level 6.
+
+| Player | Example build options | Wasm bytes | Gzip bytes |
+| --- | --- | ---: | ---: |
+| Software | `--web --web-compact` | 4,593,629 | 1,118,170 |
+| 2D WebGPU | `--web --web-features web-2d` | 4,981,884 | 1,207,633 |
+| Full WebGPU | `--web --gpu` or `--web --web-features web-3d` | 6,900,185 | 1,678,938 |
+
+Use `--web --gpu --web-compact` for automatic selection. It chooses the 2D WebGPU player when the catalog has no meshes, there is no scene file, and all 60 prefetch frames can draw without a 3D scene pass. Otherwise it keeps the full renderer. Later levels can have different needs. If a level requires a scene pass, the 2D player reports the missing capability and stops. A game with later 3D levels should select `web-3d` explicitly.
+
+The 2D player includes custom sprite shaders, tilemaps, layered shapes and screen-space lines. The full player adds meshes, scene filters, post-processing and 3D passes. Use a comma-separated feature list such as `--web-features render-2d,gamepad` to select a compatible player. An empty list selects the compact software build unless `--gpu` is set. Shared services remain in the binary. This selects among prebuilt players and does not compile custom Cargo features.
+
+In a checkout, the CLI list takes precedence over `web.features` in `pen.json`, which takes precedence over `web.mode` (`"2d"` or `"3d"`). Unknown feature names and invalid configurations fail the export. For example, a 2D game with gamepad input can set
+
+```json
+{"web":{"features":["render-2d","gamepad"]}}
+```
 
 Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser copies the finished texture directly to a WebGPU canvas. With an accessibility color filter active, the browser reads the pixels into Goose and uploads the filtered result to that canvas. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
 

@@ -8,6 +8,7 @@ import assets;
 import game_identity;
 import staging;
 import web_export;
+import web_features;
 import web_zip;
 import launcher;
 import asset_graph;
@@ -35,6 +36,7 @@ fn package_error(s: const u8[:]) -> bool {
 // Keep at most a batch of files in the writer, regardless of the total
 // size of the game. Publish the temporary archive only after its trailer.
 root struct Package {
+    browser: WebPlan = WebPlan {},
     optimize: bool = false,
     desktop: bool = false,
     gpu: bool = false,
@@ -148,7 +150,7 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
-fn package_game(out: Package&, dir: const u8[:], output: const u8[:], compact: bool,
+fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
                 archive: const u8[:], checkout: bool, store: const u8[:]) -> bool {
     let web = out.web;
     let loose = out.loose;
@@ -190,7 +192,7 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:], compact: b
         var exe: u8[>..] = [];
         arg(0,exe);
         if !zip_open(zip,root,stage.target,archive) { return staging_finish(stage,false); }
-        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,compact) &&
+        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,web_player(out.browser)) &&
                 prepare_site(stage.work,out.written,zip);
         if !built { write_stderr("build: could not finish web export\n"); }
     }
@@ -330,7 +332,17 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
         if !package_member(out,"game/locales/index.json",index,420) { return false; }
     }
     var hints: u8[>..] = [];
-    let scanned = starting_scene(wasm,scene,assets_dir,catalog,hints,err);
+    var needs = SceneNeeds {};
+    let scanned = scene_probe(wasm,scene,catalog,needs,err);
+    if scanned { scene_json(assets_dir,catalog,needs,hints); }
+    if web && gpu && !out.browser.full {
+        if out.browser.flat && needs.scene {
+            return package_error("opening frames require scene rendering, use --web-features web-3d");
+        }
+        if out.browser.compact && scanned && !needs.scene && catalog.meshes.len == 0 && !file_exists(scene) {
+            out.browser.flat = true;
+        }
+    }
     if !scanned {
         if checkout { return package_error(str("cannot inspect starting scene ",err)); }
         // External bundles may need live events before their first frame.
@@ -348,8 +360,8 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
 }
 
 // Mount the same game files in the browser's standard MemoryFS in one fetch.
-fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], compact: bool) -> bool {
-    let player = if compact { "player_compact.wasm" } else { "player.wasm" };
+fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player: const u8[:]) -> bool {
+    write_stderr(str("build: browser host ",player,"\n"));
     var files: u8[>..] = [];
     if !file_exists(str(host,"/",player)) || !list_dir(host,files) {
         return package_error("build the browser player with just pen-goose --web first");

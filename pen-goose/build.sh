@@ -249,11 +249,12 @@ if [[ "$entry" == browser ]]; then
   fi
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_2d.goose"
     exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_compact.goose"
   fi
   dest="$here/out/browser"
   mkdir -p "$dest"
-  for profile in "" "_compact"; do
+  for profile in "" "_compact" "_2d"; do
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
   done

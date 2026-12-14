@@ -27,6 +27,7 @@ import remote_client;
 import package_server;
 import options;
 import package;
+import web_features;
 import publish;
 import pipeline;
 import checkout;
@@ -107,7 +108,8 @@ fn print_usage() {
     print("    --network                   Include the Linux socket device for netplay and streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
-    print("  build --web [--gpu|--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
+    print("  build --web [--gpu] [--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
+    print("    --web-features LIST         Select a browser player, e.g. web-2d or render-3d,gamepad");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("    --steam / --itch            Prepare Steam scripts or an itch.io push for a checkout");
     print("    --label TEXT                Steam description and itch.io version");
@@ -206,6 +208,8 @@ fn cli_main() -> i64 {
     var entry_arg: u8[>..] = [];
     var web = false;
     var compact = false;
+    var feature_list: u8[>..] = [];
+    var has_features = false;
     var optimize = true;
     var cpu: u8[>..] = [];
     var stores = StoreBuild {};
@@ -358,6 +362,13 @@ fn cli_main() -> i64 {
             if i+1 >= argc || archive.len > 0 { write_stderr("expected one --zip FILE\n"); return 2; }
             arg(i+1,archive);
             if archive.len == 0 { write_stderr("missing --zip FILE\n"); return 2; }
+            i += 2;
+            continue;
+        }
+        if cmd[..] == "build" && cur[..] == "--web-features" {
+            if i+1 >= argc || has_features { write_stderr("expected one --web-features LIST\n"); return 2; }
+            arg(i+1,feature_list);
+            has_features = true;
             i += 2;
             continue;
         }
@@ -738,7 +749,9 @@ fn cli_main() -> i64 {
         if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
         if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 2; }
         if compact && !web { write_stderr("--web-compact goes with --web\n"); return 2; }
-        if compact && opts.gpu { write_stderr("--web-compact uses software rendering and cannot include --gpu\n"); return 2; }
+        if has_features && !web { write_stderr("--web-features goes with --web\n"); return 2; }
+        var plan = WebPlan { compact:compact, gpu:opts.gpu };
+        if web && !web_plan(plan,opts.game_dir,opts.checkout,has_features,feature_list) { return 2; }
         if web && (runtime.len > 0 || target.len > 0) {
             write_stderr("--runtime and --target require a native build\n"); return 2;
         }
@@ -747,13 +760,13 @@ fn cli_main() -> i64 {
         if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
         var package_out = Package {
-            web: web, loose: loose, desktop: desktop, gpu: opts.gpu, aot: opts.aot,
+            web: web, browser: plan, loose: loose, desktop: desktop, gpu: plan.gpu, aot: opts.aot,
             deadlines: deadlines, network: network, optimize: optimize && !loose,
         };
         package_out.runtime.append(runtime);
         package_out.target.append(target);
         package_out.cpu.append(cpu);
-        let built = compiled && package_game(package_out,opts.game_dir,out_path,compact,archive,opts.checkout,store);
+        let built = compiled && package_game(package_out,opts.game_dir,out_path,archive,opts.checkout,store);
         let published = built && publish_stores(stores,out_path);
         finish_compilation();
         if !published { return 1; }

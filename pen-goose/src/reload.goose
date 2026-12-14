@@ -80,15 +80,19 @@ fn reload_state(game: LiveGame&, op: i64, data: const f32[:], result: f32[>..]&,
 
 fn prepare_reload(active: LiveGame&, spare: LiveGame&, root_dir: const u8[:], width: i64, height: i64,
                   packet: f32[>..]&, layout: PacketLayout&, start: f32[>..]&, scene: f32[>..]&, err: u8[>..]&) -> bool {
-    spare.bytes.clear();
+    // Keep the Wasm slice independent of the slot while decoding resets
+    // its owned storage. Retain the new bytes only after a successful start.
+    var candidate: u8[>..] = [];
     retained_clear(spare.scene);
-    if !read_file(str(root_dir,"/.pen/runtime/game.wasm"),spare.bytes) {
+    if !read_file(str(root_dir,"/.pen/runtime/game.wasm"),candidate) {
         err.append("cannot read rebuilt game.wasm"); return false;
     }
     if !read_catalog_file(str(root_dir,"/src/assets/catalog.json"),spare.cat,err) { return false; }
-    if !session_start(spare.sess,spare.code,spare.vm,spare.bytes) {
+    if !session_start(spare.sess,spare.code,spare.vm,candidate) {
         err.append(spare.sess.err); return false;
     }
+    spare.bytes.clear();
+    spare.bytes.append(candidate);
     if spare.sess.schema != active.sess.schema {
         format(err,"state schema changed from ",active.sess.schema," to ",spare.sess.schema);
         return false;

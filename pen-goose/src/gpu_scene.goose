@@ -1245,9 +1245,34 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     return true;
 }
 
-fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
-                     original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
-                     width: i64, height: i64) -> bool {
+struct PicturePasses {
+    scene: bool,
+    filters: bool,
+    sharp: f32,
+    fx: bool,
+    temporal: bool,
+    world_lines: bool,
+}
+
+// The packager also checks the opening packets. Its detection cannot
+// predict future levels, so the 2D player checks every picture again.
+fn picture_passes(p: const f32[:], lay: const PacketLayout&, retained: bool, filters: bool,
+                  world_lines: bool, swarm: bool, scale: f32) -> PicturePasses {
+    let sharp = post_sharpness(p,scale);
+    let fx = post_has_fx(p);
+    let temporal = needs_history(p) || focus_enabled(p);
+    let scene_needed = swarm || world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
+                       p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
+                       lay.solids_count > 0 || lay.draws_count > 0 || retained || lay.fields_count > 0 ||
+                       lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
+    return PicturePasses {scene_needed,filters,sharp,fx,temporal,world_lines};
+}
+
+// Both browser tiers and the desktop renderer use the same test for
+// scene passes. The 2D entry never references the 3D shader pipelines.
+fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: const f32[:],
+             lay: const PacketLayout&, retained: const RetainedScene&, width: i64, height: i64,
+             moved: f32[>..]&) -> PicturePasses {
     g.stats = DrawStats {};
     s.views.used = 0;
     s.cull.entries = 0;
@@ -1262,7 +1287,6 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     if g.target == 0 { g_init(g,width,height,assets); }
     g_stamp(g,G_TOTAL_MS);
     scene_size(g,s,original);
-    var moved: f32[>..] = [];
     if temporal_camera(s.temporal,original,g,moved) { s.post.meter.reset = true; }
     let p = if moved.len == 0 { original } else { moved[..] };
     s.inset_order.clear();
@@ -1271,16 +1295,66 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         let mid = p[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
         if assets.materials[mid].scene_filter { filters = true; break; }
     }
-    let sharp = post_sharpness(p,g.timing.scale);
-    let fx = post_has_fx(p);
-    let temporal = needs_history(p) || focus_enabled(p);
     let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
     s.swarm_at = swarm_offset(p,lay);
-    let scene_needed = s.swarm_at != 0 || world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
-                       p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
-                       lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
-                       lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
-    if scene_needed {
+    return picture_passes(p,lay,retained.slots.len > 0,filters,world_lines,s.swarm_at != 0,g.timing.scale);
+}
+
+fn gpu_flat(g: GpuFrame&, p: const f32[:]) {
+    g_words(g,[G_BEGIN,1,g.target,0,2]);
+    g_floats(g,[tone_clear(p[HDR_CLEAR]),tone_clear(p[HDR_CLEAR+1]),tone_clear(p[HDR_CLEAR+2]),1.0]);
+    g_words(g,[0,G_END]);
+    g_stamp(g,G_SCENE_MS);
+}
+
+fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: const AssetStore&,
+                      p: const f32[:], lay: const PacketLayout&) -> bool {
+    g_stamp(g,G_POST_MS);
+    if lay.extensions_count > 0 && !world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay) {
+        return false;
+    }
+    shape_prepare<Flush>(g,s.shapes,p,lay);
+    shape_draw(g,s.shapes,0,s.shapes.base);
+    mesh_overlay(g,s,p,lay,assets);
+    shape_draw(g,s.shapes,s.shapes.base,s.shapes.overlay);
+    if s.lines.count[3] != 0 {
+        g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
+        line_draw(g,s.lines,3);
+        g_words(g,[G_END]);
+    }
+    g_stamp(g,G_OVERLAY_MS);
+    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
+    else { g_words(g,[G_READ,g.target,g.width,g.height]); }
+    return true;
+}
+
+fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                     width: i64, height: i64) -> bool {
+    var moved: f32[>..] = [];
+    let passes = gpu_begin(g,s,assets,original,lay,retained,width,height,moved);
+    let p = if moved.len == 0 { original } else { moved[..] };
+    if passes.scene {
+        write_stderr("This picture requires the full web renderer. Build with --web-features web-3d.\n");
+        return false;
+    }
+    gpu_flat(g,p);
+    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
+    return gpu_overlay<Flush>(g,s,dir,assets,p,lay);
+}
+
+fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                     width: i64, height: i64) -> bool {
+    var moved: f32[>..] = [];
+    let passes = gpu_begin(g,s,assets,original,lay,retained,width,height,moved);
+    let p = if moved.len == 0 { original } else { moved[..] };
+    let filters = passes.filters;
+    let sharp = passes.sharp;
+    let fx = passes.fx;
+    let temporal = passes.temporal;
+    let world_lines = passes.world_lines;
+    if passes.scene {
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
         if s.color == 0 { scene_targets(g,s); }
         mesh_fields(g,s);
@@ -1414,12 +1488,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         }
         post_present(g,s.post,s.resolved,s.clear,s.depth,s.samples,filters,p,s.temporal.offset);
         if sharp > 0.0 { effects_sharpen(g,s.post.effects,sharp,filters || !fx); }
-    } else {
-        g_words(g,[G_BEGIN,1,g.target,0,2]);
-        g_floats(g,[tone_clear(p[HDR_CLEAR]),tone_clear(p[HDR_CLEAR+1]),tone_clear(p[HDR_CLEAR+2]),1.0]);
-        g_words(g,[0,G_END]);
-        g_stamp(g,G_SCENE_MS);
-    }
+    } else { gpu_flat(g,p); }
     g.sized = false;
     if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
     g.sized = true;
@@ -1434,23 +1503,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         effects_finish(g,s.post.effects,source,depth,p);
     }
     g.sized = false;
-    g_stamp(g,G_POST_MS);
-    if lay.extensions_count > 0 && !world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay) {
-        return false;
-    }
-    shape_prepare<Flush>(g,s.shapes,p,lay);
-    shape_draw(g,s.shapes,0,s.shapes.base);
-    mesh_overlay(g,s,p,lay,assets);
-    shape_draw(g,s.shapes,s.shapes.base,s.shapes.overlay);
-    if s.lines.count[3] != 0 {
-        g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
-        line_draw(g,s.lines,3);
-        g_words(g,[G_END]);
-    }
-    g_stamp(g,G_OVERLAY_MS);
-    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
-    else { g_words(g,[G_READ,g.target,g.width,g.height]); }
-    return true;
+    return gpu_overlay<Flush>(g,s,dir,assets,p,lay);
 }
 
 // Render with the normal opaque mesh pipelines, but give each cube face a

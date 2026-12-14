@@ -11,6 +11,8 @@ import session_state;
 import guest;
 import saves;
 import asset_data;
+import gpu_scene;
+import gpu_swarm;
 import assets;
 
 const PREFETCH_FRAMES: i64 = 60;
@@ -21,6 +23,7 @@ struct SceneResource {
 }
 
 root struct SceneNeeds {
+    scene: bool = false,
     samples: i64 = 0,
     materials: bool[>..] = [],
     meshes: bool[>..] = [],
@@ -57,6 +60,15 @@ fn need_clip(n: SceneNeeds&, id: i64) {
 }
 
 fn scene_needs(n: SceneNeeds&, p: const f32[:], lay: const PacketLayout&) {
+    if !n.scene {
+        var lines = false;
+        var at = lay.extras_end+2;
+        for _ in lay.extensions_count {
+            if p[at] == 65006.0 { lines = true; break; }
+            at += (p[at+1] as! i64)+2;
+        }
+        n.scene = picture_passes(p,lay,lay.retained_after > 0,false,lines,swarm_offset(p,lay) != 0,1.0).scene;
+    }
     if n.samples == 0 { n.samples = p[HDR_QUALITY_MSAA] as! i64; }
     need_draws(n,p,lay.draws_start,lay.draws_count);
     var at = lay.solids_start;
@@ -103,7 +115,7 @@ fn scene_dependency(out: u8[>..]&, store: const AssetStore&, seen: u8[:], kind: 
     else { scene_key(out,"texture",name); }
 }
 
-fn scene_json(dir: const u8[:], cat: const Catalog&, n: const SceneNeeds&, out: u8[>..]&) {
+fn scene_json(dir: const u8[:], cat: const Catalog&, n: SceneNeeds&, out: u8[>..]&) {
     var store = AssetStore {};
     load_assets(dir,cat,store);
     var seen: u8[>..] = [];
@@ -115,6 +127,7 @@ fn scene_json(dir: const u8[:], cat: const Catalog&, n: const SceneNeeds&, out: 
         else {
             scene_key(out,"material",catalog_str(cat,cat.materials[i]));
             let m = store.materials[i];
+            if n.sprites[i] && m.scene_filter { n.scene = true; }
             if !m.loaded || m.shader_id < 0 { continue; }
             scene_dependency(out,store,seen,if n.sprites[i] { 2 } else { 1 },m.shader_id);
             scene_dependency(out,store,seen,4,m.texture_id);
@@ -163,13 +176,5 @@ fn scene_probe(wasm: const u8[:], scene: const u8[:], cat: const Catalog&, n: Sc
         scene_needs(n,packet,lay);
     }
     if !session_stop(sess,code,vm) { err.append(sess.err); return false; }
-    return true;
-}
-
-fn starting_scene(wasm: const u8[:], scene: const u8[:], dir: const u8[:],
-                  cat: const Catalog&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    var needs = SceneNeeds {};
-    if !scene_probe(wasm,scene,cat,needs,err) { return false; }
-    scene_json(dir,cat,needs,out);
     return true;
 }

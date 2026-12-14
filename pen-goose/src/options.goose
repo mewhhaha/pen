@@ -85,8 +85,10 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
     }
     if str_eq(cur, "--mod") {
         if i + 1 >= argc { write_stderr("error: missing value for --mod\n"); return -1; }
-        opts.mod_path.clear();
-        arg(i + 1, opts.mod_path);
+        arg(i + 1, next_arg);
+        if next_arg.len == 0 { write_stderr("error: empty --mod path\n"); return -1; }
+        opts.mod_paths.append(next_arg);
+        opts.mod_paths.push(0);
         return 2;
     }
     if str_eq(cur, "--size") {

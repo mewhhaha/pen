@@ -206,6 +206,23 @@ The game must expose the normal Pen session over one `pen:guest/1` or Squid ABI 
 
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 
+## Frame mods
+
+Use `pen run --game GAME --mod DIR --mod OTHER` or `pen desktop GAME --mod DIR`.
+Each directory supplies `mod.wasm` and a [manifest](../docs/mods.md) such as
+`{"name":"sticky","capabilities":["observe","input"]}`. A bare module
+path, as in the Rust guest example, grants both capabilities. Headless
+play defaults to 1920×1280. Set `--size WxH` to change it.
+
+On each live tick, every observer sees the same original events.
+Input-only mods see an empty list. Pen checks the entire reply before
+appending up to 64 events per mod in argument order. A failed call or
+invalid answer stops that mod. Replay uses the recorded events directly.
+The first mod runs inside the player. The Linux development launcher
+starts a separate Goose VM for each additional mod, with no file or
+environment grants. Each mod has a 64 MiB linear memory limit and
+a 100 ms execution deadline. Packaged players support one mod.
+
 ## Comparing saves and replays
 
 For a prebuilt game, `--assets DIR` replaces its asset root and `--scene FILE` selects an initial scene. A scene save requested by the game updates that file. Quicksaves still use `--data`. Replays use their recorded initial state.
@@ -509,7 +526,8 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `plugins.goose` | Compiler sessions and language-specific code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 execution, and `squid:traps` site reporting |
-| `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `--mod` host (`frame(ptr) -> ptr`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
+| `mods.goose` | Manifest capabilities, isolated frame calls and event merging |
+| `guest.goose` | Session Protocol v2 host over both `pen:guest/1` and Squid ABI 8 (`squid:host/1::call_array_f32_array_f32`), `GDEVSAVE` snapshot codec, and `squid:tests` runner |
 | `aot_client.goose`, `guest_aot.goose`, `aot_callback.goose` | Optional native guest compilation, instance lifecycle and copied packet transport |
 | `services.goose` | Live platform queries, action bindings and capture, preferences, locale tables, captions and recorded answers |
 | `saves.goose` | Version 2 player saves, scene files, lineage and five rotating backups |

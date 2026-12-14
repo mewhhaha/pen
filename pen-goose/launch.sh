@@ -21,7 +21,11 @@ case "${1:-}" in
 esac
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
+  local mods=0 net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
+  case "${1:-}" in
+    run|packets|bench|test|-*)
+      for arg in "$@"; do if [[ $arg == --mod ]]; then mods=$((mods+1)); fi; done ;;
+  esac
   case "${1:-}" in
     --web-host|relay) http=1 ;;
     remote|push|serve)
@@ -66,7 +70,7 @@ run_cli() {
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
-      if (( !gpu && !aot && !link && !net && !audio )); then
+      if (( !gpu && !aot && !link && !net && !audio && mods<2 )); then
         for arg in "$@"; do
           if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
         done
@@ -117,6 +121,7 @@ run_cli() {
   cleanup_launch() {
     local work=$1 aot=$2 link=$3 net=$4
     cleanup_children
+    if declare -F mods_stop >/dev/null; then mods_stop; fi
     if ((aot)); then aot_stop; fi
     if ((link || net)); then link_stop; fi
     rm -rf -- "$work"
@@ -128,6 +133,7 @@ run_cli() {
   trap "$cleanup_command" EXIT
   if ((link || net)); then source "$dir/link.sh"; link_prepare "$work"; fi
   if ((aot)); then aot_prepare "$work"; fi
+  if ((mods>1)); then source "$dir/mods.sh"; mods_prepare "$work" "$mods"; fi
   coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
@@ -142,6 +148,7 @@ run_cli() {
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   if ((aot)); then aot_start >&4; fi
   if ((link || net)); then link_start >&4; fi
+  if ((mods>1)); then mods_start >&4; fi
   if [[ $1 == serve || $1 == push || $1 == remote ]]; then
     trap 'kill "$link_pid" "$pid" 2>/dev/null || true' INT TERM
   fi

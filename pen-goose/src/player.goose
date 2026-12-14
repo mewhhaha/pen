@@ -68,6 +68,9 @@ fn main() {
         if consumed <= 0 { exit(2); }
         i += consumed;
     }
-    if opts.headless { exit(cmd_run(opts)); }
+    if opts.headless {
+        if !size_set { opts.width = 1920; opts.height = 1280; }
+        exit(cmd_run(opts));
+    }
     exit(desktop_run(opts));
 }

@@ -210,7 +210,7 @@ fn visual_case(s: VisualOptions&, base: const RunOpts&, name: const u8[:], entry
     opts.game_dir.append(base.game_dir);
     opts.asset_path.append(base.asset_path);
     opts.scene_file.append(base.scene_file);
-    opts.mod_path.append(base.mod_path);
+    opts.mod_paths.append(base.mod_paths);
     format(opts.data_dir,s.scratch,"/",name,"/data");
     format(opts.shots_dir,s.scratch,"/",name,"/shots");
     if !visual_script(json::member(entry,"script"),opts.script_text) { return false; }

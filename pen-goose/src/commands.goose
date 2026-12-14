@@ -2,6 +2,7 @@
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import asset_data;
 import std;
+import mods;
 import os;
 import json;
 import binary;
@@ -79,7 +80,7 @@ root struct RunOpts {
     asset_path: u8[>..] = [],
     scene_file: u8[>..] = [],
     data_dir: u8[>..] = [],
-    mod_path: u8[>..] = [],
+    mod_paths: u8[>..] = [],
     script_text: u8[>..] = [],
     script_file: u8[>..] = [],
     shots_dir: u8[>..] = [],
@@ -414,23 +415,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         return 1;
     }
 
-    // Optional mod
-    var has_mod = false;
     var mod_mod = WasmModule {};
     var mod_vm = WasmVm {};
-    var pm = PenMod {};
-    if opts.mod_path.len > 0 {
-        var mod_bytes: u8[>..] = [];
-        if !read_file(opts.mod_path, mod_bytes) {
-            write_stderr("error: cannot read mod "); write_stderr(opts.mod_path); write_stderr("\n");
-            return 1;
-        }
-        if !mod_load(pm, mod_mod, mod_vm, mod_bytes) {
-            write_stderr("error: "); write_stderr(pm.err); write_stderr("\n");
-            return 1;
-        }
-        has_mod = true;
-    }
+    var pm = Mods {};
+    if !mods_load(pm,mod_mod,mod_vm,opts.mod_paths) { return 1; }
 
     var data_dir: u8[>..] = [];
     if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
@@ -1146,12 +1134,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     write_stderr("error: invalid input or too many events\n");
                     return 1;
                 }
-                if has_mod {
-                    if !mod_apply_frame(pm, mod_mod, mod_vm, frames_run, input_pkt) {
-                        write_stderr("error: mod failed: "); write_stderr(pm.err); write_stderr("\n");
-                        return 1;
-                    }
-                }
+                mods_frame(pm,mod_mod,mod_vm,input_pkt);
                 if networking {
                     if !net_local(net,input_pkt) || !net_ready(net,link,tl,active.sess.published) { return 1; }
                     if net.wrong >= 0 {
@@ -1524,18 +1507,10 @@ fn packet_session(opts: const RunOpts&, sess: PenSession&, game_mod: const WasmM
     if !session_open(sess,game_mod,game_vm) {
         write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
-    var has_mod = false;
     var mod_mod = WasmModule {};
     var mod_vm = WasmVm {};
-    var pm = PenMod {};
-    if opts.mod_path.len > 0 {
-        var mod_bytes: u8[>..] = [];
-        if !read_file(opts.mod_path, mod_bytes) || !mod_load(pm, mod_mod, mod_vm, mod_bytes) {
-            write_stderr("error: failed to load mod\n");
-            return 1;
-        }
-        has_mod = true;
-    }
+    var pm = Mods {};
+    if !mods_load(pm,mod_mod,mod_vm,opts.mod_paths) { return 1; }
 
     var empty_f32: f32[>..] = [];
     var resp: f32[>..] = [];
@@ -1590,7 +1565,7 @@ fn packet_session(opts: const RunOpts&, sess: PenSession&, game_mod: const WasmM
         if !encode_input_frame(dt,opts.width,opts.height,events,empty_f32,input_pkt) {
             write_stderr("error: invalid input frame\n"); return 1;
         }
-        if has_mod { let _ = mod_apply_frame(pm,mod_mod,mod_vm,i,input_pkt); }
+        mods_frame(pm,mod_mod,mod_vm,input_pkt);
         let start = clock_ns();
         if !session_request(sess,game_mod,game_vm,OP_FRAME,input_pkt,render_pkt) {
             write_stderr(str("error: frame ",i,": ",sess.err,"\n")); return 1;

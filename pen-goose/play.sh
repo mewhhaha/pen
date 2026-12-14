@@ -15,6 +15,7 @@ device="$dir/pen-window"
 aot=0
 link=0
 net=0
+mods=0
 window=1
 if [[ -x "$dir/player-bin" ]]; then
     player=("$dir/player-bin" --allow-files / --allow-env '*')
@@ -63,6 +64,7 @@ for arg in "$@"; do
     case "$arg" in
       --headless) window=0 ;;
       --aot) aot=1 ;;
+      --mod) mods=$((mods+1)) ;;
       --net) net=1 ;;
       --spectate|--broadcast|--devtools-listen) link=1 ;;
       --gpu) device="$dir/pen-window-gpu" ;;
@@ -89,7 +91,7 @@ fi
 for arg in "$@"; do
     if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
 done
-if ((aot || link || net)); then
+if ((aot || link || net || mods>1)); then
     work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
     trap 'rm -rf -- "$work"' EXIT
 fi
@@ -110,18 +112,25 @@ if ((aot)); then
     fi
     mode+=(--aot)
 fi
+if ((mods>1)); then
+    if [[ ! -x "$dir/player-bin" ]]; then echo "Multiple mods need the development launcher" >&2; exit 1; fi
+    source "$dir/mods.sh"
+    mods_prepare "$work" "$mods"
+fi
 player+=(-- "${mode[@]}")
 status=0
 if ((!window)); then
-    if ((!aot && !link && !net && !${#codec[@]})); then exec "${player[@]}" "$@"; fi
+    if ((mods<2 && !aot && !link && !net && !${#codec[@]})); then exec "${player[@]}" "$@"; fi
     coproc HEADLESS { exec "${player[@]}" "$@"; }
     pid=$HEADLESS_PID
     exec 3<&"${HEADLESS[0]}" 4>&"${HEADLESS[1]}"
     if ((aot)); then aot_start >&4; fi
     if ((link || net)); then link_start >&4; fi
+    if ((mods>1)); then mods_start >&4; fi
     if ((${#codec[@]})); then "${codec[@]}" <&3 >&4; fi
     cat <&3
     wait "$pid" || status=$?
+    if ((mods>1)); then mods_stop; fi
     if ((aot)); then aot_stop; fi
     if ((link || net)); then link_stop; fi
     exit "$status"
@@ -129,12 +138,14 @@ fi
 
 # The player requests either a guest reply or a device reply at a time.
 # Share the response channel without relaying frame data through Bash.
-if ((aot || link || net)); then
+if ((aot || link || net || mods>1)); then
     coproc DEVICE {
         if ((aot)); then aot_start; fi
         if ((link || net)); then link_start; fi
+        if ((mods>1)); then mods_start; fi
         device_status=0
         "$device" 5>&- 6>&- 9>&- 7>&- 8>&- || device_status=$?
+        if ((mods>1)); then mods_stop; fi
         if ((aot)); then aot_stop; fi
         if ((link || net)); then link_stop; fi
         exit "$device_status"

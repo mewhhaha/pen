@@ -1,5 +1,6 @@
 // Pen rewritten in Goose — CLI entry point compiled via goosew and wtime-aot.
 import std;
+import mods;
 import version;
 import os;
 import protocol;
@@ -117,7 +118,7 @@ fn print_usage() {
     print("  --game DIR                    Use an existing bundle or checkout build");
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test, fuzz or diverge");
-    print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
+    print("  --mod DIR|FILE.wasm           Load a mod manifest or standalone module (repeatable)");
     print("  --net SPEC                    Play with peers over UDP or a TCP relay");
     print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
     print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
@@ -125,7 +126,7 @@ fn print_usage() {
     print("  --frame-budget MS             Adapt scene resolution to GPU time (requires --gpu)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
-    print("  --size WxH                    Viewport dimensions (default 960x640)");
+    print("  --size WxH                    Viewport dimensions (headless default 1920x1280)");
     print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
@@ -206,6 +207,7 @@ fn cli_main() -> i64 {
 
     // First non-flag token may be a known subcommand.
     arg(1, cur);
+    if cur[..] == "--mod-worker" { return mod_worker(); }
     if str_eq(cur, "--help") || str_eq(cur, "-h") || str_eq(cur, "help") {
         print_usage();
         return 0;
@@ -515,6 +517,7 @@ fn cli_main() -> i64 {
         compiler.check_devtools = opts.overlay || opts.overlay_file.len > 0 || opts.script_file.len > 0 ||
             tool_script(opts.script_text) || tool_environment();
         if !prepare_game(opts) { return 1; }
+        if !size_set { opts.width = 1920; opts.height = 1280; }
         opts.game_ms = compiler.game_ms;
         opts.tools_ms = compiler.tools_ms;
         return cmd_run(opts);

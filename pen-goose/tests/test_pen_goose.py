@@ -13,6 +13,7 @@ import tarfile
 from pathlib import Path
 from asset_lint import check_lints
 from edits import check_edits
+from mods import check_mods
 from state_adapter import check_adapter
 from images import check_images, check_texture_command
 from fonts import check_font
@@ -314,6 +315,7 @@ def main():
         assert sha256_file(sticky_png) != sha256_file(start_png)
         print("[PASS] headless run, 2D rendering, and mod chaining")
 
+        check_mods(tmp, PEN_GOOSE, bundle_dir, run)
         check_texture_command(tmp, PEN_GOOSE, run)
         check_font(tmp, PEN_GOOSE, run)
         check_images(tmp, bundle_dir, lambda game, shot: run([

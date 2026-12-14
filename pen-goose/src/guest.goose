@@ -1,5 +1,5 @@
 // Pen Guest Host: Session Protocol v2 over pen:guest/1 and Squid ABI 8,
-// Mod host (frame(ptr) -> ptr), GDEVSAVE snapshot codec, and squid:tests runner.
+// GDEVSAVE snapshot codec, and squid:tests runner.
 import std;
 import os;
 import binary;
@@ -327,103 +327,6 @@ fn session_stop(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         var out: f32[>..] = [];
         return session_request(sess, m, vm, OP_STOP, empty, out);
     }
-    return true;
-}
-
-// =========================================================================
-// Mod Host (exports: frame(i32)->i32, pen:allocate(i32)->i32, memory)
-// =========================================================================
-
-root struct PenMod {
-    frame_func: i64 = -1,
-    alloc_func: i64 = -1,
-    loaded: bool = false,
-    err: u8[>..] = [],
-    req_buf: f32[>..] = [],
-    ans_buf: f32[>..] = [],
-}
-
-fn mod_load(pm: PenMod&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
-    pm.loaded = false;
-    pm.err.clear();
-    if !decode_wasm_module(wasm_bytes, m) {
-        pm.err.append("mod decode failed: ");
-        pm.err.append(m.err);
-        return false;
-    }
-    if m.imports.len != 0 {
-        pm.err.append("mod must have zero Wasm imports");
-        return false;
-    }
-    pm.frame_func = mod_find_export(m, "frame", 0);
-    pm.alloc_func = mod_find_export(m, "pen:allocate", 0);
-    if pm.alloc_func < 0 { pm.alloc_func = mod_find_export(m, "squid:allocate", 0); }
-    if pm.frame_func < 0 || pm.alloc_func < 0 {
-        pm.err.append("mod must export frame and pen:allocate");
-        return false;
-    }
-    if !vm_instantiate(vm, m) {
-        pm.err.append("mod instantiate failed: ");
-        pm.err.append(vm.trap_msg);
-        return false;
-    }
-    pm.loaded = true;
-    return true;
-}
-
-// Runs a mod on an encoded input frame packet, appending any events it adds.
-fn mod_apply_frame(pm: PenMod&, m: const WasmModule&, vm: WasmVm&, frame_index: i64, input_packet: f32[>..]&) -> bool {
-    if !pm.loaded || input_packet.len < FRAME_HEADER_FLOATS { return true; }
-    let elapsed = input_packet[0];
-    let width = input_packet[1];
-    let height = input_packet[2];
-    let ev_cnt = input_packet[3] as! i64;
-    let ev_end = FRAME_HEADER_FLOATS + ev_cnt * EVENT_FLOATS;
-    if ev_end > input_packet.len { return false; }
-
-    pm.req_buf.clear();
-    pm.req_buf.push(1.0); // mod protocol version 1
-    pm.req_buf.push(frame_index as f32);
-    pm.req_buf.push(elapsed);
-    pm.req_buf.push(width);
-    pm.req_buf.push(height);
-    pm.req_buf.push(ev_cnt as f32);
-    for i in FRAME_HEADER_FLOATS..ev_end {
-        pm.req_buf.push(input_packet[i]);
-    }
-    let ptr_u, wok = guest_write_f32_array(vm, m, pm.alloc_func, pm.req_buf, pm.err);
-    if !wok { return false; }
-    let args: u64[1] = [ptr_u];
-    var res: u64[>..] = [];
-    let st = vm_call_nested(vm, m, pm.frame_func, args, res);
-    if st != VM_DONE || res.len < 1 {
-        pm.err.append("mod frame trapped: ");
-        pm.err.append(vm.trap_msg);
-        return false;
-    }
-    if !guest_read_f32_array(vm, res[0], pm.ans_buf, pm.err) {
-        return false;
-    }
-    if pm.ans_buf.len < 2 || pm.ans_buf[0] != 1.0 {
-        return false;
-    }
-    let added = pm.ans_buf[1] as! i64;
-    if added <= 0 { return true; }
-    if 2 + added * EVENT_FLOATS > pm.ans_buf.len { return false; }
-
-    // Preserve any trailing state lanes after events while inserting added events.
-    var trailing_state: f32[>..] = [];
-    for i in ev_end..input_packet.len {
-        trailing_state.push(input_packet[i]);
-    }
-    input_packet.resize(ev_end, 0.0);
-    for i in 2..(2 + added * EVENT_FLOATS) {
-        input_packet.push(pm.ans_buf[i]);
-    }
-    for s in trailing_state {
-        input_packet.push(s);
-    }
-    input_packet[3] = (ev_cnt + added) as f32;
     return true;
 }
 

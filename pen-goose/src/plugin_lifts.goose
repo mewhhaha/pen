@@ -586,17 +586,11 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
     if !read_lifts(src,iface,modules.len,t) { return false; }
     var methods: LinkName[>..] = [];
     if !group_methods(src,t,t.selected,methods) || methods.len == 0 { return false; }
-    // Test discovery returns overlays. The compiler builds them in the
-    // same reactor so session resources keep their original ownership.
-    let first_compiler = methods.len;
-    if iface == "pen:plugin/tests@0.4.0" && t.compiler_group >= 0 {
-        if !group_methods(src,t,t.compiler_group,methods) { return false; }
-    }
 
     // Restrict calls to the selected methods and their ABI helpers.
     var owner: i64 = -1;
     var exports: WasmExport[>..] = [];
-    for method,i in methods {
+    for method in methods {
         let lift = t.lifts[method.index];
         if lift.func < 0 || lift.func >= t.functions.len || lift.memory < 0 || lift.memory >= t.memories.len ||
            lift.realloc >= t.functions.len || lift.post >= t.functions.len { return false; }
@@ -623,8 +617,7 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
         } else if method_name != "[method]session.watched" && method_name != "[method]session.close" {
             return false;
         }
-        let api = if i < first_compiler { iface } else { "pen:plugin/compiler@0.4.0" };
-        let name = str(api,"#",method_name);
+        let name = str(iface,"#",method_name);
         if !bind_method(m,exports,name,linked_export(src,m,func,0),0) { return false; }
         exports[exports.len-1].canonical = CanonicalOptions {lift.encoding,allocator};
         if lift.post >= 0 {
@@ -633,7 +626,7 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
         }
     }
     if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,m) { return false; }
-    if !bind_destructor(src,t,owner,m,exports) { return false; }
+    if iface == "pen:plugin/compiler@0.4.0" && !bind_destructor(src,t,owner,m,exports) { return false; }
     for exp in m.exports {
         if exp.kind == 0 && mod_str(m,exp.name_span) == "cm32p2_initialize" { exports.push(exp); }
     }

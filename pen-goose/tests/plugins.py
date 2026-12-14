@@ -172,7 +172,7 @@ def wide_codegen(source, encoding, malformed=False):
     return source
 
 
-def forwarding_component(binary, decoy=None):
+def forwarding_component(binary, decoy=None, tests=None):
     """Wrap a complete component and pass its imported instances through by name."""
     pos = 8
     out = binary[:8]
@@ -195,11 +195,19 @@ def forwarding_component(binary, decoy=None):
     out += section(4, binary)
     args = b"".join(name + bytes([5, i]) for i, name in enumerate(imports))
     out += section(5, bytes([1, 0, int(decoy is not None), len(imports)]) + args)
+    first = len(imports)
+    if tests is not None:
+        # A second instance supplies discovery only, with private memory
+        # and a deliberately unusable compiler session destructor.
+        out += section(4, tests)
+        out += section(5, bytes([1, 0, 1 + int(decoy is not None), len(imports)]) + args)
+        first += 1
     for i, interface in enumerate(("compiler", "tests", "codegen")):
         name = f"pen:plugin/{interface}@0.4.0".encode()
         label = leb(len(name)) + name
-        out += section(6, bytes([1, 5, 0, len(imports)]) + label)
-        out += section(11, bytes([1, 0]) + label + bytes([5, len(imports)+1+2*i, 0]))
+        instance = first if interface == "tests" else len(imports)
+        out += section(6, bytes([1, 5, 0, instance]) + label)
+        out += section(11, bytes([1, 0]) + label + bytes([5, first+1+2*i, 0]))
     return out
 
 
@@ -527,7 +535,11 @@ def check_resources(pen, tmp, component, checkout):
     output = game / ".pen/runtime/game.wasm"
     expected = output.read_bytes()
     subprocess.run([pen, "test-squid", "--project", game], env=env, check=True, timeout=30)
-    module.write_bytes(private_compiler(component, trap=True))
+    broken = private_compiler(component, trap=True)
+    module.write_bytes(forwarding_component(module.read_bytes(), tests=broken))
+    subprocess.run([pen, "test-squid", "--project", game], env=env, check=True, timeout=30)
+    print("[PASS] discovery and compiler in separate component instances")
+    module.write_bytes(broken)
     result = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=30)
     assert result.returncode and "[dtor]session trapped" in result.stderr, result
     assert output.read_bytes() == expected

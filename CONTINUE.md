@@ -1586,3 +1586,10 @@ speaker.js 9067a1719d26c29ab296196abf762b386cb410640e0902e29ee1eff4ffccb476.
 During 250 and 600 ms page stalls, silent output on an already playing
 WAV fell from 248 and 581 ms to zero. This measures the Web Audio output
 graph. Loading assets and decoding Opus still require the page.
+
+Plugin instances. CLI 30ea81c30b0dff4eca9ef6eed3c8a5419bc315c0c219380083370d3bb48858ba
+passed 141 native checks and the cross-build passed under QEMU. With
+split Squid component e8ffcc09350a84cd9d3e09bca0906a8f86df9003e9d46e702294d9342aa55576
+and compiler 6b173286e9a32dafed35dea62fcbad03624db5d4341bee1c5ce884ebacaec1c5,
+Rust and Goose passed all three starter tests. The old CLI selected the
+discovery instance's deliberately trapping compiler destructor.

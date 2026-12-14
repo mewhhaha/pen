@@ -301,6 +301,27 @@ fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path:
     return plugin_error(str("cannot find ",file,"; set PEN_PLUGINS or plugins.",name,".wasm in pen.json"));
 }
 
+// Each public operation starts in a fresh store. Reuse the VM's backing
+// storage and the compiled module, never resources from a previous store.
+fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
+    // The launcher keeps exit statuses by id. Do not reuse ids across stores.
+    while compiler.first_child < compiler.children.len {
+        let i = compiler.first_child;
+        if compiler.children[i] {
+            child_request("drop",i+1,timeout*1000);
+            compiler.children[i] = false;
+            flush_stdout();
+        }
+        compiler.first_child += 1;
+    }
+    compiler.has_session = false;
+    reset_wasi();
+    vm.deadline_ns = clock_ns()+timeout*1000000000;
+    if !vm_instantiate(vm,m) { return plugin_error("cannot instantiate plugin reactor"); }
+    return mod_find_export(m,"cm32p2_initialize",0) < 0 ||
+           plugin_call(vm,m,"cm32p2_initialize",[],0) == 0;
+}
+
 fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], check: bool, compile: bool) -> bool {
     var path: u8[>..] = [];
     path_join(dir,"pen.json",path);
@@ -324,10 +345,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     }
     var m = WasmModule {};
     var vm = WasmVm {};
-    let iface = if tests_request.enabled { "pen:plugin/tests@0.4.0" } else if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
-    if !plugin_decode(bytes,iface,m) || !vm_instantiate(vm,m) {
-        return plugin_error("cannot instantiate plugin reactor");
-    }
+    let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
+    if !plugin_decode(bytes,iface,m) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
     if limit {
@@ -335,11 +354,6 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         if !ok || value < 1 || value > 86400 { return plugin_error("invalid plugin timeout"); }
         timeout = value;
     }
-    vm.deadline_ns = clock_ns() + timeout*1000000000;
-    vm.next_poll = 1;
-    reset_wasi();
-    if mod_find_export(m,"cm32p2_initialize",0) >= 0 &&
-       plugin_call(vm,m,"cm32p2_initialize",[],0) != 0 { return false; }
     if compile {
         let choice = json::member(root,"compiler");
         let entry_node = json::member(choice,"entry");
@@ -362,11 +376,11 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let target = str(dir,"/.pen/runtime/devtools.wasm");
         if compiler.tools_only {
             if tools_entry.len == 0 { return true; }
-            return compile_project(vm,m,dir,tools_entry,settings,grants,
+            return compile_project(vm,m,bytes,dir,tools_entry,settings,grants,
                 if output.len == 0 { target } else { output },timeout);
         }
         let started = clock_ns();
-        if !compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
+        if !compile_project(vm,m,bytes,dir,if has_entry { entry } else { "src/main.sq" },
             settings,grants,output,timeout) { return false; }
         compiler.game_ms = (clock_ns()-started)/1000000;
         if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
@@ -374,13 +388,13 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         }
         if tools_entry.len > 0 {
             path_join(compiler.root_dir,tools_entry,compiler.entry);
-            vm.deadline_ns = clock_ns()+timeout*1000000000;
             let then = clock_ns();
             if !compile_once(vm,m,settings,target) { return false; }
             compiler.tools_ms = (clock_ns()-then)/1000000;
         }
         return true;
     }
+    if !start_reactor(vm,m,timeout) { return false; }
     var args: u64[>..] = [];
     let options = method_options(m,GENERATE);
     if !plugin_string(vm,m,options,schema,args) ||
@@ -407,6 +421,7 @@ root struct Compiler {
     game_ms: i64 = -1,
     tools_ms: i64 = -1,
     children: bool[>..] = [],
+    first_child: i64 = 0,
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
     cache: u8[>..] = [],
@@ -642,7 +657,7 @@ fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, dia
     return true;
 }
 
-fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: const u8[:],
+fn compile_project(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], dir: const u8[:], entry: const u8[:],
     settings: const u8[:], grants: const u8[:], output: const u8[:], timeout: i64) -> bool {
     if !safe_relative(entry) { return plugin_error("invalid compiler.entry"); }
     compiler.enabled = true;
@@ -655,7 +670,7 @@ fn compile_project(vm: WasmVm&, m: const WasmModule&, dir: const u8[:], entry: c
     path_join(compiler.root_dir,entry,compiler.entry);
     path_join(compiler.root_dir,".pen/cache",compiler.cache);
     if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
-    if tests_request.enabled { return project_tests(vm,m,settings); }
+    if tests_request.enabled { return project_tests(vm,m,plugin,settings); }
     var path: u8[>..] = [];
     if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
     return compile_once(vm,m,settings,path);
@@ -827,12 +842,12 @@ fn begin_compiler_call(vm: WasmVm&) {
 }
 
 fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i64 {
+    if !start_reactor(vm,m,compiler.timeout) { return -1; }
     let options = method_options(m,OPEN_SESSION);
     var args: u64[>..] = [];
     if !plugin_string(vm,m,options,compiler.root_dir,args) || !plugin_string(vm,m,options,compiler.entry,args) ||
        !plugin_string(vm,m,options,settings,args) { return -1; }
     begin_compiler_call(vm);
-    compiler.has_session = false;
     let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
     if !plugin_success(options.encoding,vm.mem,opened) {
         if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
@@ -1192,13 +1207,19 @@ fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&
     return run_module_tests(wasm,plan_text(plan,test.prefix),tests_request.filter,test.kind == 1,tests_request.timeout);
 }
 
-fn project_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> bool {
+fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], settings: const u8[:]) -> bool {
     if tests_request.session {
         // The game build has its own compiler session and no test overlays.
         if !compile_once(vm,m,settings,str(tests_request.directory,"/game.wasm")) { return false; }
     }
     var plan = TestPlan {};
-    if !discover_tests(vm,m,settings,plan) { return false; }
+    // Only the copied plan is shared with the compiler. In a component
+    // tests.find may live in a different core instance with its own memory.
+    if mem_r32(plugin,4) == 0x1000d {
+        var finder = WasmModule {};
+        if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder) ||
+           !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
+    } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }
     if !tests_request.session { plan_test_modules(plan.modules.len); }
     if plan.modules.len == 0 {
         if tests_request.filter.len == 0 { return plugin_error("no test modules"); }

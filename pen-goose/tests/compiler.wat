@@ -74,6 +74,13 @@
     global.get $next local.get 3 i32.add global.set $next)
   (func (export "pen:plugin/compiler@0.4.0#[static]session.open")
     (param i32 i32 i32 i32 i32 i32) (result i32)
+    ;; Discovery and earlier sessions must not leave globals or memory behind.
+    global.get $testing global.get $released i32.or if unreachable end
+    i32.const 480 i32.load i32.const 0x63657073 i32.ne if unreachable end
+    ;; The host prepends "testMode" to the test compiler settings.
+    local.get 5 i32.const 12 i32.ge_u if
+      local.get 4 i64.load offset=2 i64.const 0x65646f4d74736574 i64.eq global.set $testing
+    end
     ;; A nonempty settings object enables the two-child check.
     local.get 5 i32.const 2 i32.gt_u if
       i32.const 0 call $echo

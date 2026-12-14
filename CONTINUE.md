@@ -1859,3 +1859,10 @@ stream end. Verified across all 8 suites (`test_desktop.py --gpu`,
 `test_aarch64.py --gpu --aot`, full `test_browser.py` including JSPI and
 no-JSPI `?spectate=` rewind + live native `pen desktop --broadcast`,
 `codegen --check`, and `cargo fmt`).
+
+WebGPU capture after direct presentation. The Chromium development
+test in test_browser.py --gpu reproduced the empty readback on 6e83e74.
+The full player
+1633c8a82210663b5dda0b9a740323e336dc4a4fa9ee26da78c1887f05f86d6a
+passed preview, save and screenshot exports, dismissal and further edits.
+The browser suite without --gpu does not cover this transition.

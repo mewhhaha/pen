@@ -30,7 +30,6 @@ fn run_webgpu<Record>() {
             w_encoder();
             let w = if graphics.preview { graphics.width as i64 } else { width };
             let h = if graphics.preview { graphics.height as i64 } else { height };
-            if graphics.preview { rgba.resize(w*h*4,0); }
             var running = Record(graphics,renderer,assets,store,packet,layout,retained,w,h,device,rgba);
             if running { running = web_execute(device,graphics.bytes,rgba,true,graphics.local_picture); }
             if isolated { running = w_trial_end() && running; }

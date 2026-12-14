@@ -434,7 +434,7 @@ fn web_pass(r: GpuReader&) {
     w_render_pass();
 }
 
-fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool, present: bool = false) -> bool {
+fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[>..]&, finish: bool, present: bool = false) -> bool {
     var r = GpuReader { bytes: bytes };
     var offsets: u32[16] = [0;16];
     while r.pos < bytes.len {
@@ -513,7 +513,12 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool, p
             let height = next_word(r);
             if !finish || r.pos != bytes.len { return false; }
             if d.trial { return true; }
-            if !present { return w_read(id,width,height,pixels); }
+            if !present {
+                // Direct presentation clears the CPU copy. Size it from the
+                // actual readback target for captures and isolated previews.
+                pixels.resize((width as i64)*(height as i64)*4,0);
+                return w_read(id,width,height,pixels);
+            }
             w_present(id,width,height);
             w_submit();
             return true;

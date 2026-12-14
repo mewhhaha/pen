@@ -11,6 +11,7 @@ import time
 import wave
 
 from services import make_guest, recorded_events
+from mesh import make_frames
 from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
 from audio_monitor import check_monitor, check_monitor_pcm
 from dev import check_dev_shaders
@@ -70,6 +71,47 @@ def check_rumble(tmp):
     print("[PASS] desktop controller slot, motor strengths, duration limits and stop")
 
 
+def check_overlap(tmp):
+    # A rejected second picture must still consume exactly one tick. Closing
+    # during the third picture must finish that picture without a fourth tick.
+    game = tmp / "overlap"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    valid = [4670534, 1] + [0] * 264
+    make_frames(game, valid, [0], valid)
+    command = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
+               "--data", game / "data", "--size", "8x8", "--frames", "5"]
+    polls = [struct.pack("<I5f", 1, 5, 0, x, 6, 0) for x in (2, 4, 7)]
+    polls.append(struct.pack("<I", 0xffffffff))
+    reference = None
+    for mode in ("serial", "overlap", "gpu"):
+        rec = game / (mode + ".penrec")
+        args = command + ["--record-input", rec]
+        responses = polls.copy()
+        if mode != "serial":
+            args.append("--overlap")
+        if mode == "gpu":
+            args.append("--gpu")
+            # Reply to the shipping diagnostics adapter query and the
+            # texture family query. No per-picture reply or pixels.
+            responses.insert(2, bytes(4))
+            responses.insert(0, bytes(4))
+        result = subprocess.run(args, input=b"".join(responses), capture_output=True, timeout=15)
+        assert result.returncode == 0 and b"frames=3" in result.stderr and b"rejected=1" in result.stderr, result.stderr
+        frames = list(recorded_events(rec))
+        assert len(frames) == 3 and [e[2] for f in frames for e in f if e[0] == 5] == [2, 4, 7], frames
+        if reference is None:
+            reference = rec.read_bytes()
+        assert rec.read_bytes() == reference
+        if mode != "gpu":
+            # The overlapped player has already polled tick two when it
+            # sends the first picture. Both versions send two pictures.
+            wire = result.stdout[8:]
+            assert struct.unpack_from("<II", wire) == (1, 2 if mode == "serial" else 1)
+            assert len(wire) == 4*4 + 2*(4+8*8*4+800*8) + 4
+    print("[PASS] early input, rejected picture, close during presentation and unchanged recording")
+
+
 def check_clipboard(tmp):
     # Only called from the private Xvfb session. Copy before any paste.
     game = tmp / "clipboard"
@@ -97,6 +139,39 @@ def check_clipboard(tmp):
     subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
                    timeout=15, check=True)
     print("[PASS] opt-in Unicode clipboard, recorded replies and headless replay")
+
+
+def check_local_picture(tmp):
+    # Compare what the device actually displayed to a readback. An odd
+    # width exercises WebGPU row padding. The first picture is different
+    # so a device stuck on the first frame cannot pass.
+    from PIL import Image, ImageGrab
+    game = tmp / "local-picture"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    first = [4670534, 1] + [0] * 264
+    second = first.copy()
+    second[52:55] = [0.2, 0.6, 0.1]
+    make_frames(game, first, second)
+    common = [game, "--gpu", "--size", "259x171", "--data", game / "data"]
+    shot = game / "second.png"
+    subprocess.run([PEN_GOOSE, "run", *common, "--frames", "2", "--shot", shot], check=True, timeout=30)
+    expected = Image.open(shot).convert("RGB")
+    assert expected.getpixel((0, 0))[1] > 50
+    cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--frames", "45", "--mute"]
+    with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True) as proc:
+        seen = False
+        deadline = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < deadline:
+            screen = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+            x, y = (screen.width - 259) // 2, (screen.height - 171) // 2
+            if screen.crop((x, y, x + 259, y + 171)).tobytes() == expected.tobytes():
+                seen = True
+                break
+            time.sleep(0.03)
+        _, log = proc.communicate(timeout=10)
+        assert seen and proc.returncode == 0 and "frames=45" in log, log
+    print("[PASS] device-local GPU picture matches offscreen pixels during overlapped play")
 
 
 def check_device(tmp, gpu=False):
@@ -188,6 +263,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         if sys.argv[1:] == ["--virtual-gpu"]:
             check_device(Path(tmp), gpu=True)
+            check_local_picture(Path(tmp))
         elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
             if Path(PEN_GOOSE).with_name("pen-socket").is_file():
@@ -200,6 +276,7 @@ if __name__ == "__main__":
             if not gpu:
                 check_mixer(Path(tmp))
                 check_rumble(Path(tmp))
+                check_overlap(Path(tmp))
                 check_monitor_pcm(Path(tmp))
                 check_audio_reference(Path(tmp))
                 check_pcm_streams(Path(tmp))

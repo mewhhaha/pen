@@ -53,6 +53,7 @@ fn main() {
         var flag: u8[>..] = [];
         arg(i,flag);
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
+        if flag[..] == "--overlap" && !opts.headless { opts.overlap = true; i += 1; continue; }
         if flag[..] == "--aot" { opts.aot = true; i += 1; continue; }
         if flag[..] == "--gpu" {
             var device: u8[>..] = [];
@@ -80,6 +81,7 @@ fn main() {
             print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
             print("  --spectate ADDRESS  Watch a live WebSocket stream with the Linux socket device.");
+            if !opts.headless { print("  --overlap  Poll input one frame early to overlap simulation with presentation."); }
             if !opts.headless { print("  --aot  Run the compiled guest in a separate worker."); }
             print("  --gpu  Use WebGPU in a window or with --headless in GPU builds.");
             if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }

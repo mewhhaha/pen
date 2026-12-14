@@ -8,5 +8,5 @@ fn main() {
         arg(1,mode);
         if mode[..] == "--audio" { audio_loop(); return; }
     }
-    window_loop() { bytes => false };
+    window_loop() { bytes,picture,local => false };
 }

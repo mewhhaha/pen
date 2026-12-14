@@ -443,6 +443,10 @@ dist/desktop/play
 
 The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, up to 16 controllers and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
 
+Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play. The player polls one tick early so the next simulation can run while the device draws. This can add one frame of input latency. Replay, scripts, debugging, recording a movie and network sessions use the ordinary schedule. Software rendering can overlap SDL presentation only.
+
+On a local GPU window, the device keeps the finished pixels when the player has no use for them. The player still requests pixels for captures, filters and developer tools. The device reads the GPU texture into memory for SDL, so the display path still involves a GPU readback.
+
 Clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
 
 Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.

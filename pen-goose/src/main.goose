@@ -150,6 +150,7 @@ fn print_usage() {
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --screenshot FILE.png         Capture the final clean frame (also --shot)");
     print("  --record FILE                 Record MP4, MKV or WebM with ffmpeg");
+    print("  --overlap                     Desktop only, poll one frame early to overlap drawing and simulation");
     print("  --mute                        Disable desktop sound and omit the recorded audio track");
     print("  --audio-buffer N              Request a desktop audio buffer in samples");
     print("  --history                     Retain 30 seconds of game time for rewind and reports");

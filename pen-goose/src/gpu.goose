@@ -86,6 +86,7 @@ root struct GpuFrame {
     report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,
+    local_picture: bool = false,
     loading_assets: bool = false,
     bytes: u8[>..] = [],
     next_id: u32 = 1,
@@ -431,7 +432,7 @@ fn g_adapter(name: u8[>..]&) -> bool {
 }
 
 fn g_chunk(g: GpuFrame&, more: bool) {
-    if !g.streaming { send_word(WINDOW_GPU); }
+    if !g.streaming { send_word(if g.local_picture { WINDOW_GPU_LOCAL } else { WINDOW_GPU }); }
     let trial = if g.trial { G_TRIAL } else if g.preview && !g.streaming { G_PREVIEW } else { 0 };
     send_word((g.bytes.len as u32) | trial | (if more { G_MORE } else { 0 }));
     if g.bytes.len != 0 { write_stdout(g.bytes); }
@@ -446,6 +447,7 @@ fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
 fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     g_chunk(g,false);
     flush_stdout();
+    if g.local_picture { return true; }
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }
     if g.trial || g.history_only || g.timing.skip_pixels { return binary::u32le(header,0) == 1; }

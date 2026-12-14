@@ -1215,3 +1215,10 @@ matched frame 15 in the development GPU player, AOT package and Rust
 replay at 320×240. The older
 a4c2cb5 plugin emits panic instead of @panic, so its generated bindings
 fail in lanes.sq with this compiler. No sibling files changed.
+
+Desktop overlap checkpoint. The Wchair 4bf3d562 fixture matched all 90
+inputs and trace rows across nine interleaved Xvfb runs at 1200×800 with
+--gpu --aot --mute. Compared with 32360f9, median session time fell from
+7.66 s to 7.30 s with device-local pixels and 6.38 s with --overlap.
+Three samples per mode, variable load. An odd-width X11 image matched
+offscreen readback. See pen-goose/QUALIFICATION.md for binary identities.

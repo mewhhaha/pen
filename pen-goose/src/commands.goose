@@ -120,6 +120,7 @@ root struct RunOpts {
     visual: bool = false,
     deadline_ns: i64 = 0,
     headless: bool = true,
+    overlap: bool = false,
     settle: bool = false,
     no_settle: bool = false,
     gpu: bool = false,
@@ -273,7 +274,7 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
         write_stderr("error: WebGPU frame failed\n");
         return false;
     }
-    if !graphics.timing.skip_pixels { display_filter(fb,services); }
+    if !graphics.local_picture && !graphics.timing.skip_pixels { display_filter(fb,services); }
     return true;
 }
 
@@ -816,6 +817,10 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
+    let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
+        !developing && !has_script && !making_movie;
+    var prefetched = false;
+    var closed = false;
     for turn in max_frames {
         if watching {
             while watch.cursor == history.frames.len && !watch.ended {
@@ -912,7 +917,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                 if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,refreshed); }
             }
         }
-        events.clear();
+        if !prefetched { events.clear(); }
         if driven {
             var next = Advance(active,events,last_pkt,last_lay,fb,pictured,frames_run,exit_requested);
             while next == DRIVE_PICTURE {
@@ -930,7 +935,10 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
             if !draw_history<Display>(fb,last_pkt,last_lay,asset_store,active,assets_dir,graphics,gpu_scene,events) { return 1; }
         }
         pending_history = false;
-        if !opts.headless {
+        if prefetched {
+            prefetched = false;
+            if closed { break; }
+        } else if !opts.headless {
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
@@ -1447,6 +1455,23 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
         if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
+            // Keep the accepted packet on the player, and the pixels on
+            // the device when no following operation needs to read them.
+            graphics.local_picture = live_window && opts.gpu && presenting && !pictured && !picture_due &&
+                !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
+                svcs.simulate < 0 && svcs.pref_color_filter == 0;
+            // Consume exactly one poll per tick. The copied events let the
+            // next tick start while SDL presents or the GPU completes. A
+            // close still lets this tick finish before leaving the loop.
+            if opts.overlap && live_window && presenting && turn+1 < max_frames && !exit_requested &&
+               !replacement.changed && !last_lay.checkpoint_requested && !last_lay.undo_requested &&
+               !last_lay.redo_requested && !last_lay.save_requested && !last_lay.load_requested &&
+               !last_lay.scene_save_requested && !last_lay.scene_load_requested && kh.ready.len == 0 {
+                prefetched = true;
+                events.clear();
+                closed = !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                                  graphics,gpu_scene,asset_store,active.scene);
+            }
             graphics.timing.skip_pixels = graphics.timing.enabled && picture_due && !making_movie &&
                 opts.headless && !driven && !debugging && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
@@ -1487,6 +1512,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                 if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,
                             graphics,gpu_scene,asset_store,active.scene) { break; }
             }
+            graphics.local_picture = false;
         }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];

@@ -72,8 +72,8 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
                     send_word((ms+0.5) as! u32);
                 };
             }
-            send_word(WINDOW_SHOW);
-            write_stdout(rgba);
+            if graphics.local_picture { send_word(WINDOW_SHOW_LOCAL); }
+            else { send_word(WINDOW_SHOW); write_stdout(rgba); }
             write_stdout(bytes);
             flush_stdout();
         } else {

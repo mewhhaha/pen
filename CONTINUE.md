@@ -995,3 +995,9 @@ guest `e81add817ebd88de0dc0daab1a725390122588080acb068263041ab5a043afff`)
 passed timeout and recovery. Three frames matched across --aot and VM
 (fnv1a 641a755796aa8ff0). Both modes matched Rust on 130 Gdev/Wchair
 packet pairs and both snapshots. Kernel batches still run sequentially.
+
+Font CLI
+`2220a13af0d859487243ab5dcbdeb71a3ee69abb9384f95b446cbfb49cd05feb`.
+All ten TrueType atlases (eight Gdev/Wchair fonts and two Fredoka weights)
+matched Rust on decoded RGBA and all 361 glyph records. CFF/CFF2 and
+independent HVAR/MVAR remain open.

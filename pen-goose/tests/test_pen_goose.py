@@ -15,6 +15,7 @@ from asset_lint import check_lints
 from edits import check_edits
 from state_adapter import check_adapter
 from images import check_images, check_texture_command
+from fonts import check_font
 from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed
@@ -307,6 +308,7 @@ def main():
         print("[PASS] headless run, 2D rendering, and mod chaining")
 
         check_texture_command(tmp, PEN_GOOSE, run)
+        check_font(tmp, PEN_GOOSE, run)
         check_images(tmp, bundle_dir, lambda game, shot: run([
             PEN_GOOSE, "run", str(game), "--size", "320x240", "--frames", "1", "--shot", str(shot),
         ]), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))

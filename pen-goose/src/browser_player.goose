@@ -11,6 +11,7 @@ import vec;
 import protocol;
 import packets;
 import devices;
+import services;
 
 extern fn browser_opus(data: const u8[:], skip: i64, pcm: f32[:]) -> bool = "pen_decode_opus";
 
@@ -98,6 +99,66 @@ fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events
 // result to the same canvas that normally receives GPU texture copies.
 extern fn browser_pixels(rgba: const u8[:]) = "wgpu_pixels";
 
+// Only the live browser entry imports page devices. Replies become copied
+// input events on the next poll. Dropping session state retires older reads.
+extern fn browser_open(address: const u8[:]) -> i32 = "pen_open";
+extern fn browser_clipboard(epoch: u32, id: u32, copy_count: i32, text: const u8[:]) = "pen_clipboard";
+extern fn browser_clipboard_poll(epoch: u32, reply: u32[:], text: u8[:]) -> i32 = "pen_clipboard_poll";
+
+fn poll_clipboard(svcs: HostServices&) {
+    var reply: u32[3] = [0;3];
+    var text: u8[WINDOW_CLIPBOARD_BYTES] = [0;WINDOW_CLIPBOARD_BYTES];
+    while true {
+        let n = browser_clipboard_poll(svcs.device_epoch,reply,text);
+        if n < 0 { break; }
+        svcs.clipboard_waiting -= 1;
+        var values: f32[>..] = [];
+        if n > 0 { utf8_to_codepoints(text[..n],values); }
+        let status = if reply[1] == 1 { SERVICE_STATUS_OK } else { SERVICE_STATUS_UNAVAILABLE };
+        push_service_answer_events(reply[0],status,reply[2] as f32,values,svcs.pending_answers);
+    }
+}
+
+fn page_service(svcs: HostServices&, service: i64, op: i64, id: u32, values: const f32[:]) -> bool {
+    if service == PAGE_POLL {
+        if svcs.clipboard_waiting > 0 { poll_clipboard(svcs); }
+        return true;
+    }
+    var status = SERVICE_STATUS_UNKNOWN;
+    var value: f32 = 0.0;
+    var text: u8[>..] = [];
+    if service == SERVICE_URL && op == URL_OP_OPEN {
+        if !openable_url(values,text) { status = SERVICE_STATUS_FAILED; }
+        else if browser_open(text) != 0 { status = SERVICE_STATUS_OK; value = 1.0; }
+        else { status = SERVICE_STATUS_UNAVAILABLE; }
+    } else if service == SERVICE_CLIPBOARD {
+        if op == CLIPBOARD_OP_COPY {
+            codepoints_to_utf8(values,text);
+            svcs.clipboard_waiting += 1;
+            browser_clipboard(svcs.device_epoch,id,values.len as! i32,text);
+            return true;
+        }
+        if op == CLIPBOARD_OP_PASTE {
+            svcs.clipboard_waiting += 1;
+            browser_clipboard(svcs.device_epoch,id,-1,text);
+            return true;
+        }
+    }
+    var empty: f32[>..] = [];
+    push_service_answer_events(id,status,value,empty,svcs.pending_answers);
+    return true;
+}
+
+fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
+    return drive_devices<Display,Advance>(opts,monitor,false) { svcs,service,op,id,values =>
+        page_service(svcs,service,op,id,values)
+    };
+}
+
+fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
+    return page_session<Display>(opts,monitor) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+}
+
 fn run_browser<Render>(use_gpu: bool) {
     var opts = RunOpts {};
     opts.game_dir.append("game");
@@ -126,7 +187,7 @@ fn run_browser<Render>(use_gpu: bool) {
     var mouse = MouseState {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
-    let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = page_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU {
             running = Render(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);

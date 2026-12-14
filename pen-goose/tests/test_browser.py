@@ -58,6 +58,27 @@ def check_export(site, archive):
     """], cwd=site, check=True)
 
 
+def check_browser_services(tmp):
+    game = tmp / "page-devices"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    # Promise completions follow synchronous URL answers. Validate them in
+    # guest memory so a successful device call alone cannot pass the test.
+    chars = list(map(ord, "λ🙂語A"))
+    link = list(map(ord, "https://example.invalid/東京"))
+    requests = [(1, 2, 0, [0]*4, link), (2, 2, 0, [0]*4, link+[32]), (3, 2, 0, [0]*4, link+[97]),
+                (4, 1, 0, [0]*4, chars), (5, 1, 1, [0]*4, []), (6, 1, 1, [0]*4, [])]
+    rows = [(13, 0, 1, 1, 0), (13, 2, 2, 0, 0), (13, 1, 3, 0, 0), (13, 0, 4, 4, 0),
+            (13, 0, 5, 0, 4), (14, 5, *chars[:3]), (14, 5, chars[3], 0, 0), (13, 1, 6, 0, 0)]
+    check = []
+    for i, row in enumerate(rows):
+        for j, value in enumerate(row):
+            addr = 32800 + 20*i + 4*j
+            check.append(f"(if (f32.ne (f32.load (i32.const {addr})) (f32.const {value})) (then unreachable))")
+    make_guest(game, requests, second_frame="\n".join(check))
+    compare(tmp, game, "services", "wait=1")
+
+
 def check_browser_gamepads(tmp):
     game = tmp / "controller-game"
     assets = game / "assets"
@@ -201,6 +222,7 @@ if __name__ == "__main__":
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
+        check_browser_services(tmp)
         check_browser_gamepads(tmp)
         game = tmp / "sound"
         assets = game / "assets"

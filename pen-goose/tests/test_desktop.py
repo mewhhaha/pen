@@ -112,6 +112,35 @@ def check_overlap(tmp):
     print("[PASS] early input, rejected picture, close during presentation and unchanged recording")
 
 
+def check_urls(tmp):
+    # Terminate the device protocol here. No address reaches the system browser.
+    game = tmp / "links"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    first = "https://example.invalid/東京?x=1&y=2"
+    limit = "http://" + "🙂"*510 + "a"
+    invalid = ["file:///tmp/test", "https://a\u2002b", 'http://a"b', "http://a\0", limit+"b"]
+    requests = [(index, 2, 0, [0]*4, list(map(ord, url)))
+                for index, url in enumerate([first, limit, *invalid], 1)]
+    make_guest(game, [*requests, (8, 2, 3, [0]*4, [])])
+    rec = game / "test.penrec"
+    args = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
+            "--data", game / "data", "--size", "8x8", "--frames", "2"]
+    replies = struct.pack("<6I", 0, 1, 0, 0, 1, 0)
+    output = subprocess.run(args + ["--record-input", rec], input=replies, capture_output=True,
+                            timeout=15, check=True).stdout
+    expected = b"".join(struct.pack("<II", 16, len(b)) + b for b in (first.encode(), limit.encode()))
+    assert output[12:12+len(expected)] == expected
+    assert struct.unpack_from("<I", output, 12+len(expected)) == (2,)
+    answers = [e for e in list(recorded_events(rec))[1] if e[0] == 13]
+    assert answers == [(13, 0, 1, 1, 0), (13, 1, 2, 0, 0),
+                       *((13, 2, i, 0, 0) for i in range(3, 8)), (13, 3, 8, 0, 0)], answers
+    replay = subprocess.run(args + ["--replay", rec], input=bytes(8), capture_output=True,
+                            timeout=15, check=True)
+    assert first.encode() not in replay.stdout
+    print("[PASS] HTTP address policy, Unicode byte limit, unavailable device and replay")
+
+
 def check_clipboard(tmp):
     # Only called from the private Xvfb session. Copy before any paste.
     game = tmp / "clipboard"
@@ -276,6 +305,7 @@ if __name__ == "__main__":
             if not gpu:
                 check_mixer(Path(tmp))
                 check_rumble(Path(tmp))
+                check_urls(Path(tmp))
                 check_overlap(Path(tmp))
                 check_monitor_pcm(Path(tmp))
                 check_audio_reference(Path(tmp))

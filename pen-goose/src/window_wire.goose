@@ -1,5 +1,5 @@
 // Desktop transport. The AOT player owns game files, timing and simulation.
-// Device messages carry pixels, audio, input and optional clipboard text.
+// Device messages carry pixels, audio, input and optional clipboard text and browser requests.
 import os;
 import binary;
 import packets;
@@ -19,6 +19,8 @@ const WINDOW_TEXT_FIELD: u32 = 13;
 // a guest worker may already be writing the next result on the same pipe.
 const WINDOW_GPU_LOCAL: u32 = 14;
 const WINDOW_SHOW_LOCAL: u32 = 15;
+const WINDOW_URL: u32 = 16;
+const WINDOW_URL_BYTES: i64 = 2048;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;

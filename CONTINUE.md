@@ -1248,3 +1248,8 @@ capture matched 84f0c14 byte for byte in RGB. Both differed from the same
 Rust cb01e4dc image by 0.00942/255 mean, 34 peak. Rust captures varied.
 Wchair's opening mean was 0.08587, peak 17. The native GPU tests and all
 browser profiles passed. Two-phase depth culling remains open.
+
+Live device services. Desktop URL requests use SDL_OpenURL. Both device
+binaries passed a Unicode address to a local xdg-open stand-in. The browser
+guest checked URL and asynchronous clipboard responses under mocked page
+permissions. No live external navigation or real clipboard was exercised.

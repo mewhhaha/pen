@@ -72,6 +72,9 @@ struct StoredBindings {
 root struct HostServices {
     reports_dir: u8[>..] = [],
     clipboard: bool = false,
+    urls: bool = false,
+    device_epoch: u32 = 0,
+    clipboard_waiting: i64 = 0,
     calls: i64 = 0,
     log_enabled: bool = false,
 
@@ -264,6 +267,8 @@ fn services_reload_text(svcs: HostServices&, assets_dir: const u8[:]) {
 fn services_forget(svcs: HostServices&) {
     svcs.replay_preferences = true;
     svcs.pending_answers.clear();
+    svcs.device_epoch += 1;
+    svcs.clipboard_waiting = 0;
     svcs.cap_voice_ids.clear();
     svcs.cap_voice_clips.clear();
 }
@@ -639,6 +644,36 @@ fn action_redeclare(s: HostServices&, idx: i64, name: const u8[:]) {
 
 // Only live, opted-in desktop sessions issue device requests. Replay already
 // carries the answer and any pasted code points in the recorded events.
+// Match the session's web address policy. The limit is UTF-8 bytes,
+// while controls and Unicode whitespace are tested on scalar values.
+fn openable_url(vals: const f32[:], address: u8[>..]&) -> bool {
+    if vals.len > WINDOW_URL_BYTES { return false; }
+    codepoints_to_utf8(vals,address);
+    if address.len > WINDOW_URL_BYTES || !((address.len >= 7 && address[..7] == "http://") ||
+                                           (address.len >= 8 && address[..8] == "https://")) { return false; }
+    for value in vals {
+        let c,ok = whole_nonneg(value);
+        if !ok { continue; } // Converted to the replacement character.
+        if c <= 32 || c == 34 || (c >= 127 && c <= 160) || c == 0x1680 ||
+           (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 ||
+           c == 0x202f || c == 0x205f || c == 0x3000 { return false; }
+    }
+    return true;
+}
+
+fn url_answer(enabled: bool, op: i64, vals: const f32[:]) -> i64 {
+    if !enabled { return SERVICE_STATUS_UNAVAILABLE; }
+    if op != URL_OP_OPEN { return SERVICE_STATUS_UNKNOWN; }
+    var bytes: u8[>..] = [];
+    if !openable_url(vals,bytes) { return SERVICE_STATUS_FAILED; }
+    send_word(WINDOW_URL);
+    send_word(bytes.len as u32);
+    write_stdout(bytes);
+    flush_stdout();
+    if !read_exact(bytes,4) || binary::u32le(bytes,0) == 0 { return SERVICE_STATUS_UNAVAILABLE; }
+    return SERVICE_STATUS_OK;
+}
+
 fn clipboard_answer(enabled: bool, op: i64, vals: const f32[:], out: f32[>..]&) -> i64 {
     if op != CLIPBOARD_OP_COPY && op != CLIPBOARD_OP_PASTE { return SERVICE_STATUS_UNKNOWN; }
     if !enabled { return SERVICE_STATUS_UNAVAILABLE; }
@@ -676,7 +711,10 @@ fn services_answer_one(
         if status == SERVICE_STATUS_OK && req.operation == CLIPBOARD_OP_COPY { val = vals.len as f32; }
     } else if req.service == SERVICE_REPORTS {
         status,val = report_answer(svcs.reports_dir,req.operation,req.a);
-    } else if req.service == SERVICE_STEAM || req.service == SERVICE_URL {
+    } else if req.service == SERVICE_URL {
+        status = url_answer(svcs.urls,req.operation,vals);
+        if status == SERVICE_STATUS_OK { val = 1.0; }
+    } else if req.service == SERVICE_STEAM {
         status = SERVICE_STATUS_UNAVAILABLE;
     } else if req.service == SERVICE_NOISE {
         status = noise_answer(req, vals, ans_vals);
@@ -880,7 +918,7 @@ fn services_answer_one(
     push_service_answer_events(req.request_id, status, val, ans_vals, svcs.pending_answers);
 }
 
-fn services_answer_frame(
+fn services_answer_frame<Page>(
     svcs: HostServices&,
     pkt: const f32[:],
     lay: const PacketLayout&,
@@ -894,6 +932,9 @@ fn services_answer_frame(
         // Pre-dispatch partition: service::KERNEL never enters generic Services::answer.
         if r.service == SERVICE_KERNEL { continue; }
         svcs.calls += 1;
-        services_answer_one(svcs, r, pkt[r.vals_start..cur], cat);
+        let values = pkt[r.vals_start..cur];
+        if (r.service == SERVICE_URL || r.service == SERVICE_CLIPBOARD) &&
+           Page(svcs,r.service,r.operation,r.request_id,values) { continue; }
+        services_answer_one(svcs,r,values,cat);
     }
 }

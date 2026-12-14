@@ -393,7 +393,13 @@ fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
             scene.post.meter.reset || scene.post.exposure == 0));
 }
 
+const PAGE_POLL: i64 = -1;
+
 fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
+    return drive_devices<Display,Advance>(opts,monitor,driven) { svcs,service,op,id,values => false };
+}
+
+fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
     var session_a = PenSession {};
     session_a.systems.requested = opts.checkout || opts.dev_dir.len > 0;
     if !systems_file(session_a,opts.aot) { return 1; }
@@ -405,7 +411,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
         else { settings_directory(opts.game_dir,path); }
         report_open(metrics,opts.game_dir,path,opts.shipping);
     }
-    let status = play_session<Display,Advance>(opts,monitor,driven,session_a,metrics);
+    let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics);
     if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
     if metrics.crash_at > 0 && metrics.crash_at == metrics.count {
         let why = str("PEN_CRASH_TEST: a crash at frame ",metrics.count,", as asked");
@@ -421,7 +427,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
     return status;
 }
 
-fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&, metrics: ReportTimings&) -> i64 {
+fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&, metrics: ReportTimings&) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -755,6 +761,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
     svcs.reports_dir.append(metrics.dir);
     let measure_frames = metrics.dir.len > 0 || metrics.crashes.len > 0 || metrics.crash_at > 0;
     if opts.gpu && measure_frames { let _ = g_adapter(metrics.adapter); }
+    svcs.urls = !opts.headless && !opts.browser && !driven;
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
@@ -1229,6 +1236,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                 // The platform queues startup preferences and completed asset
                 // loads before script input. Only loading overlays request Ready.
                 var queued: EventRecord[>..] = [];
+                if opts.browser { let _ = Page(svcs,PAGE_POLL,0,0 as u32,empty_f32); }
                 services_take_answers(svcs, queued);
                 if reloaded || refreshed || (opening_assets && (settle || frames_run > 0)) {
                     opening_assets = false;
@@ -1292,7 +1300,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                     pending_history = need_render && advance_picture(gpu_scene,render_pkt);
                 }
                 if !replay_mode && !past {
-                    services_answer_frame(svcs, render_pkt, lay, active.cat);
+                    services_answer_frame<Page>(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
                     if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }

@@ -447,7 +447,9 @@ Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play
 
 On a local GPU window, the device keeps the finished pixels when the player has no use for them. The player still requests pixels for captures, filters and developer tools. The device reads the GPU texture into memory for SDL, so the display path still involves a GPU readback.
 
-Clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
+Live desktop and web sessions accept HTTP and HTTPS addresses up to 2,048 UTF-8 bytes. The player rejects whitespace, controls and double quotes. The desktop device asks SDL to open the address. The browser requests a new tab with `noopener,noreferrer`. The browser may report an unavailable window handle even when a tab opens. Headless runs and replays never open a browser.
+
+Desktop clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
 
 Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
 
@@ -847,7 +849,7 @@ Packaged Linux games can include a reports endpoint. The reporting service reads
 
 At the next launch of an exported Linux package, `./play` starts a Goose worker for consented reports. The worker takes a snapshot of the queue before play, checks consent again before each transfer and uses the system curl via the launcher. Each request carries the game name and report kind. It removes successfully posted files and stops at the first failure. Set `PEN_REPORTS=off` to disable delivery while keeping local reports. No delivery takes place on replay or when spectating.
 
-Steam and URL requests return unavailable. Clipboard requests require an opted-in desktop session. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+Steam requests return unavailable. Browser clipboard access follows page permissions. Copy and paste complete asynchronously. Denied requests return unavailable and the player discards stale replies after a session reset. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope and limitations
 

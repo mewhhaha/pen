@@ -16,6 +16,7 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_SetHint(name: const u8&, value: const u8&) -> i32;
     fn SDL_InitSubSystem(flags: u32) -> i32;
     fn SDL_Quit();
+    fn SDL_OpenURL(url: const u8&) -> i32;
     fn SDL_SetClipboardText(text: const u8&) -> i32;
     fn SDL_HasClipboardText() -> i32;
     fn SDL_GetClipboardText() -> u64;
@@ -295,6 +296,12 @@ fn window_loop<Render>() {
             }
         } else if kind == WINDOW_AUDIO {
             send_word(if audio_id != 0 { samples } else { 0 });
+        } else if kind == WINDOW_URL {
+            if !read_exact(bytes,4) { break; }
+            let n = binary::u32le(bytes,0) as i64;
+            if n > WINDOW_URL_BYTES || !read_exact(bytes,n) { break; }
+            bytes.push(0);
+            send_word(if SDL_OpenURL(bytes[0]) == 0 { 1 } else { 0 });
         } else if kind == WINDOW_COPY {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;

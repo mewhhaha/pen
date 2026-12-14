@@ -34,6 +34,18 @@ try {
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
+    if (mode === 'services') {
+      window.links = [];
+      window.open = (...args) => { window.links.push(args); return args[0].endsWith('a') ? null : {}; };
+      let reads = 0;
+      Object.defineProperty(navigator, 'clipboard', {value: {
+        async writeText(text) { window.copied = text; },
+        async readText() {
+          if (++reads % 2 === 0) throw new Error('denied');
+          return window.copied;
+        },
+      }});
+    }
     if (mode === 'gamepads') {
       window.rumbles = [];
       const device = (index, mapping, values, axes) => ({
@@ -158,7 +170,7 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -193,6 +205,13 @@ try {
     assert.match(errors.shift() || '', /undid an edit/);
   }
   assert.deepEqual(errors, []);
+  if (mode === 'services') {
+    assert.equal(await page.evaluate(() => window.copied), 'λ🙂語A');
+    assert.deepEqual(await page.evaluate(() => window.links.slice(0, 2)), [
+      ['https://example.invalid/東京', '_blank', 'noopener,noreferrer'],
+      ['https://example.invalid/東京a', '_blank', 'noopener,noreferrer'],
+    ]);
+  }
   const [pictures, maps] = await page.evaluate(() => [window.gpuPictures, window.readbacks]);
   if (mode === 'color' || mode === 'webgpu') assert.ok(pictures > 0, 'missing WebGPU presentation');
   if (mode === 'color') assert.ok(maps > 0, 'color filter did not read pixels');

@@ -28,50 +28,88 @@ def standard32(wat):
             .replace('"[resource-drop]child"', '"child_drop"'))
 
 
+def read_leb(binary, at):
+    value = shift = 0
+    while True:
+        byte = binary[at]
+        at += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, at
+        shift += 7
+
+
 def adapter_first(component):
     """Exchange Squid's reactor and shim, preserving core instance references."""
     binary = Path(component).read_bytes()
-
-    def leb(at):
-        value = shift = 0
-        while True:
-            byte = binary[at]
-            at += 1
-            value |= (byte & 127) << shift
-            if byte < 128:
-                return value, at
-            shift += 7
 
     sections, modules = [], []
     at = 8
     while at < len(binary):
         kind = binary[at]
-        size, start = leb(at + 1)
+        size, start = read_leb(binary, at + 1)
         end = start + size
         section = bytearray(binary[at:end])
         if kind == 1:
             modules.append(len(sections))
         if kind == 2:
-            count, pos = leb(start)
+            count, pos = read_leb(binary, start)
             for _ in range(count):
                 instantiate = binary[pos] == 0
                 pos += 1
                 if instantiate:
-                    index, after = leb(pos)
+                    index, after = read_leb(binary, pos)
                     if index < 2:
                         assert after == pos + 1
                         section[pos - at] = 1 - index
                     pos = after
-                args, pos = leb(pos)
+                args, pos = read_leb(binary, pos)
                 for _ in range(args):
-                    length, pos = leb(pos)
-                    _, pos = leb(pos + length + 1)
+                    length, pos = read_leb(binary, pos)
+                    _, pos = read_leb(binary, pos + length + 1)
             assert pos == end
         sections.append(section)
         at = end
     first, second = modules[:2]
     sections[first], sections[second] = sections[second], sections[first]
     return binary[:8] + b"".join(sections)
+
+
+def forwarding_component(binary, decoy=None):
+    """Wrap a complete component and pass its imported instances through by name."""
+    def leb(n):
+        return bytes([n]) if n < 128 else bytes([(n & 127) | 128]) + leb(n >> 7)
+
+    def section(tag, data):
+        return bytes([tag]) + leb(len(data)) + data
+
+    pos = 8
+    out = binary[:8]
+    imports = []
+    while pos < len(binary):
+        start = pos
+        tag = binary[pos]
+        pos += 1
+        if tag in (1, 4):
+            break
+        size, pos = read_leb(binary, pos)
+        if tag == 10:
+            assert binary[pos:pos+2] == b"\x01\x00"
+            length, first = read_leb(binary, pos+2)
+            imports.append(binary[pos+2:first+length])
+        pos += size
+        out += binary[start:pos]
+    if decoy is not None:
+        out += section(4, decoy)
+    out += section(4, binary)
+    args = b"".join(name + bytes([5, i]) for i, name in enumerate(imports))
+    out += section(5, bytes([1, 0, int(decoy is not None), len(imports)]) + args)
+    for i, interface in enumerate(("compiler", "tests", "codegen")):
+        name = f"pen:plugin/{interface}@0.4.0".encode()
+        label = leb(len(name)) + name
+        out += section(6, bytes([1, 5, 0, len(imports)]) + label)
+        out += section(11, bytes([1, 0]) + label + bytes([5, len(imports)+1+2*i, 0]))
+    return out
 
 
 def check_plugins(pen, tmp):
@@ -245,6 +283,17 @@ def check_plugins(pen, tmp):
         manifest.write_text(json.dumps(project))
         invoke("--check", timeout=30)
         print("[PASS] repository Squid component with application and adapter in either order")
+        # Select the actual nested instance even when an unused copy of
+        # the same component precedes it. A renamed import must fail closed.
+        base = Path(component).read_bytes()
+        nested = forwarding_component(forwarding_component(base), decoy=base)
+        wasm.write_bytes(nested)
+        invoke("--check", timeout=30)
+        wrong = nested.replace(b"pen:plugin/files@", b"pen:plugin/fault@", 1)
+        assert wrong != nested
+        wasm.write_bytes(wrong)
+        invoke("--check", failure="component forwarding")
+        print("[PASS] nested Squid interfaces, unused component and mismatched import")
         check_starter(pen, Path(tmp), component)
 
 

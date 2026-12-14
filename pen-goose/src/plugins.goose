@@ -34,11 +34,13 @@ fn plugin_version(name: const u8[:]) -> bool {
 
 // Accept one private reactor implementing the requested export. Fail
 // closed when several modules would need actual component linking.
-fn plugin_decode(src: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
-    if src.len < 8 || mem_r32(src, 0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
+fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
+    if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
-    var end = src.len;
-    if mem_r32(src, 4) == 0x1000d {
+    var end = data.len;
+    while mem_r32(data,start+4) == 0x1000d {
+        let base = start;
+        let src = data[base..end];
         var r = Rdr { pos: 8, end: src.len, bad: false };
         var exported = false;
         var modules: ReactorModule[>..] = [];
@@ -56,36 +58,36 @@ fn plugin_decode(src: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
                 let count = r_uleb(src, ex);
                 if ex.bad || count > n { return plugin_error("invalid component exports"); }
                 for _ in count as i64 {
-                    if r_u8(src, ex) > 1 { return plugin_error("unsupported component export"); }
-                    let size = r_uleb(src, ex);
-                    if ex.bad || size > (next - ex.pos) as u64 { return plugin_error("truncated export"); }
-                    let name = src[ex.pos..ex.pos + (size as i64)];
-                    ex.pos += size as i64;
+                    let name,_,instance = component_instance_export(src,ex);
+                    if ex.bad { return plugin_error("invalid component export"); }
                     if !plugin_version(name) { return false; }
-                    let kind = r_u8(src, ex);
-                    let _ = r_uleb(src, ex);
-                    let typed = r_u8(src,ex);
-                    if typed == 1 && kind == 5 && r_u8(src,ex) == 5 {
-                        let _ = r_uleb(src,ex);
-                    } else if typed != 0 { return plugin_error("unsupported typed component export"); }
-                    if ex.bad { return plugin_error("truncated component export"); }
-                    if kind == 5 && name == iface { exported = true; }
+                    if instance && name == iface { exported = true; }
                 }
                 if ex.pos != next { return plugin_error("invalid component exports"); }
             }
             r.pos = next;
         }
         if !exported { return plugin_error(str("component does not expose ",iface)); }
+        if modules.len == 0 {
+            let first,last = forwarding_component(src,iface);
+            if last-first < 8 || mem_r32(src,first) != 0x6d736100 || mem_r32(src,first+4) != 0x1000d {
+                return plugin_error(str("invalid or unsupported component forwarding for ",iface));
+            }
+            start = base+first;
+            end = base+last;
+            continue;
+        }
         for core in modules {
             if core.instantiated && reactor_exports(src[core.first..core.end],iface) {
-                if start != 0 { return plugin_error(str("ambiguous component reactors for ",iface)); }
-                start = core.first;
-                end = core.end;
+                if start != base { return plugin_error(str("ambiguous component reactors for ",iface)); }
+                start = base+core.first;
+                end = base+core.end;
             }
         }
-        if start == 0 { return plugin_error(str("missing reactor for ",iface)); }
+        if start == base { return plugin_error(str("missing reactor for ",iface)); }
+        break;
     }
-    if !decode_wasm_module(src[start..end], m) { return plugin_error(m.err); }
+    if !decode_wasm_module(data[start..end], m) { return plugin_error(m.err); }
     if !normalize_reactor(m) { return plugin_error("conflicting plugin export names"); }
     for imp in m.imports {
         if !plugin_version(mod_str(m, imp.mod_span)) { return false; }

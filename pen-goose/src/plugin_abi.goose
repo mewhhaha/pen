@@ -138,6 +138,151 @@ fn reactor_instances(src: const u8[:], modules: ReactorModule[>..]&) -> bool {
     return r.pos == r.end;
 }
 
+// Forwarding components can wrap a normal reactor without adding code.
+// Resolve their instance indices, including imports and aliases. Only
+// forward matching interface names and direct pass-through imports.
+struct PluginInstance {
+    component: i64 = -1,
+    imported: bool = false,
+    alias: bool = false,
+    arg_start: i64 = 0,
+    arg_count: i64 = 0,
+    first: i64 = 0,
+    end: i64 = 0,
+}
+
+fn component_name(src: const u8[:], r: Rdr&) -> const u8[:] {
+    let n = r_uleb(src,r);
+    if r.bad || n > (r.end-r.pos) as u64 { r.bad = true; return src[..0]; }
+    let at = r.pos;
+    r.pos += n as i64;
+    return src[at..r.pos];
+}
+
+fn component_instance_export(src: const u8[:], r: Rdr&) -> const u8[:],u64,bool {
+    if r_u8(src,r) > 1 { r.bad = true; }
+    let name = component_name(src,r);
+    let kind = r_u8(src,r);
+    let index = r_uleb(src,r);
+    let typed = r_u8(src,r);
+    if typed == 1 && kind == 5 && r_u8(src,r) == 5 {
+        let _ = r_uleb(src,r);
+    } else if typed != 0 { r.bad = true; }
+    return name,index,kind == 5;
+}
+
+// Check the selected child's imports too. A missing argument must not
+// silently become a direct host binding. Arguments can arrive in any order.
+fn forwarding_arguments(src: const u8[:], child: ReactorModule, args: PluginInstance[:]) -> bool {
+    var r = Rdr { pos: child.first+8, end: child.end, bad: false };
+    if r.pos > r.end { return false; }
+    var remaining = args.len;
+    while r.pos < r.end {
+        let id = r_u8(src,r);
+        let n = r_uleb(src,r);
+        if r.bad || n > (r.end-r.pos) as u64 { return false; }
+        let next = r.pos+n as i64;
+        if id == 10 {
+            var part = Rdr { pos: r.pos, end: next, bad: false };
+            let count = r_uleb(src,part);
+            if part.bad || count > remaining as u64 { return false; }
+            for _ in count as i64 {
+                if r_u8(src,part) > 1 { return false; }
+                let name = component_name(src,part);
+                if r_u8(src,part) != 5 { return false; }
+                let _ = r_uleb(src,part);
+                var index = remaining-1;
+                while index >= 0 && name != src[args[index].first..args[index].end] { index -= 1; }
+                if index < 0 { return false; }
+                remaining -= 1;
+                args[index] = args[remaining];
+            }
+            if part.bad || part.pos != next { return false; }
+        }
+        r.pos = next;
+    }
+    return remaining == 0;
+}
+
+fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
+    var modules: ReactorModule[>..] = [];
+    var instances: PluginInstance[>..] = [];
+    var bindings: PluginInstance[>..] = [];
+    var selected = PluginInstance {};
+    var r = Rdr { pos: 8, end: src.len, bad: false };
+    while r.pos < r.end {
+        let id = r_u8(src,r);
+        let n = r_uleb(src,r);
+        if r.bad || n > (r.end-r.pos) as u64 { return 0,0; }
+        let next = r.pos + n as i64;
+        if id == 4 {
+            modules.push(ReactorModule { first: r.pos, end: next });
+        } else if id == 5 || id == 6 || id == 10 || id == 11 {
+            var part = Rdr { pos: r.pos, end: next, bad: false };
+            let count = r_uleb(src,part);
+            if part.bad || count > n { return 0,0; }
+            for _ in count as i64 {
+                if id == 10 {
+                    if r_u8(src,part) > 1 { return 0,0; }
+                    let name = component_name(src,part);
+                    let end = part.pos;
+                    if r_u8(src,part) != 5 { return 0,0; }
+                    let _ = r_uleb(src,part);
+                    instances.push(PluginInstance { imported: true, first: end-name.len, end: end });
+                } else if id == 5 {
+                    if r_u8(src,part) != 0 { return 0,0; }
+                    let index = r_uleb(src,part);
+                    let args = r_uleb(src,part);
+                    if part.bad || index >= modules.len as u64 || args > n { return 0,0; }
+                    let arg_start = bindings.len;
+                    for _ in args as i64 {
+                        let name = component_name(src,part);
+                        if r_u8(src,part) != 5 { return 0,0; }
+                        let from = r_uleb(src,part);
+                        if part.bad || from >= instances.len as u64 { return 0,0; }
+                        let source = instances[from as i64];
+                        if !source.imported || name != src[source.first..source.end] { return 0,0; }
+                        bindings.push(source);
+                    }
+                    instances.push(PluginInstance { component: index as i64, arg_start: arg_start,
+                        arg_count: bindings.len-arg_start });
+                } else if id == 6 {
+                    let sort = r_u8(src,part);
+                    if r_u8(src,part) != 0 { return 0,0; }
+                    let from = r_uleb(src,part);
+                    let name = component_name(src,part);
+                    if part.bad || from >= instances.len as u64 { return 0,0; }
+                    if sort == 5 {
+                        let source = instances[from as i64];
+                        if source.component < 0 || source.alias { return 0,0; }
+                        instances.push(PluginInstance { component: source.component, alias: true,
+                            arg_start: source.arg_start, arg_count: source.arg_count,
+                            first: part.pos-name.len, end: part.pos });
+                    } else if sort != 3 { return 0,0; }
+                } else {
+                    let name,index,instance = component_instance_export(src,part);
+                    if part.bad || !instance || index >= instances.len as u64 { return 0,0; }
+                    let source = instances[index as i64];
+                    if !source.alias || name != src[source.first..source.end] { return 0,0; }
+                    if name == iface {
+                        if selected.component >= 0 { return 0,0; }
+                        selected = source;
+                    }
+                    instances.push(source);
+                }
+                if part.bad { return 0,0; }
+            }
+            if part.pos != next { return 0,0; }
+        } else if id != 0 && id != 7 { return 0,0; }
+        r.pos = next;
+    }
+    if selected.component < 0 { return 0,0; }
+    let target = modules[selected.component];
+    let begin = selected.arg_start;
+    if !forwarding_arguments(src,target,bindings[begin..begin+selected.arg_count]) { return 0,0; }
+    return target.first,target.end;
+}
+
 // Imported lists are allocated with the reactor's realloc while its
 // exported function is suspended. The copied bytes belong to the plugin.
 fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {

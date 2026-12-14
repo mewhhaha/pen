@@ -1304,3 +1304,11 @@ requests, including a 20-digit id, two-step creation, an existing update,
 subscribe, failed unsubscribe, installation and missing downloads. A
 nonfinite scene preserved the prior scene. Private staging directories
 were removed after callbacks. Replay left player data alone.
+
+Component forwarding. Six projects generated identical files in Rust
+cb01e4dc and Goose with Standard32 or Squid, wrapped zero, one or two
+times. One plain Squid run hit a three-second override under load.
+The default deadline passed all six. Using compiler 1c72719dc51744479d19cb1f8baf850b4abe6c27b6ebf9e0d01f18220135538c
+and wrapped plugin 263c028c12b19b281607f711404ec20e68c4c6521e170e3de218801c3e43292d
+gave starter module 9c6ebab281c0c2d40f59767d524949f88d2f6b80143c659b5e5334f13fe33df8.
+All three guest tests and 15 replay frames matched the prior starter.

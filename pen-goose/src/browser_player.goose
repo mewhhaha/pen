@@ -96,6 +96,9 @@ fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events
     return true;
 }
 
+// Limit outstanding pictures before polling input or advancing another tick.
+extern fn browser_pace(limit: u32) = "wgpu_pace";
+
 // The accessibility filter runs on copied pixels in Goose. Upload its
 // result to the same canvas that normally receives GPU texture copies.
 extern fn browser_pixels(rgba: const u8[:]) = "wgpu_pixels";
@@ -219,7 +222,10 @@ fn run_browser<Render>(use_gpu: bool) {
                 gfx::draw(3);
                 gfx::end_pass();
             }
-        } else { running = read_window(pads,mouse,touches,events); }
+        } else {
+            if use_gpu { browser_pace(2); }
+            running = read_window(pads,mouse,touches,events);
+        }
         running
     };
     gfx::close();

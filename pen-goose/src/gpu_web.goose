@@ -31,7 +31,7 @@ extern fn w_module(id: u32) = "wgpu_module";
 extern fn w_layout(id: u32) = "wgpu_layout";
 extern fn w_group(id: u32) = "wgpu_group";
 extern fn w_pipeline_layout(id: u32) = "wgpu_pipeline_layout";
-extern fn w_pipeline(id: u32) = "wgpu_pipeline";
+extern fn w_pipeline(id: u32, limit: u32) = "wgpu_pipeline";
 extern fn w_compute(id: u32) = "wgpu_compute";
 extern fn w_view(id: u32, parent: u32) = "wgpu_view";
 extern fn w_drop(id: u32) = "wgpu_drop";
@@ -43,7 +43,7 @@ extern fn w_copy(from: u32, to: u32, w: u32, h: u32, x: u32, y: u32) = "wgpu_cop
 extern fn w_render_pass() = "wgpu_render_pass";
 extern fn w_compute_pass() = "wgpu_compute_pass";
 extern fn w_end() = "wgpu_end";
-extern fn w_set_pipeline(id: u32) = "wgpu_set_pipeline";
+extern fn w_set_pipeline(id: u32) -> bool = "wgpu_set_pipeline";
 extern fn w_set_group(index: u32, id: u32, offsets: const u32[:]) = "wgpu_set_group";
 extern fn w_vertex(index: u32, id: u32, offset: u32, size: u32) = "wgpu_vertex";
 extern fn w_index(id: u32, fmt: const u8[:], offset: u32, size: u32) = "wgpu_index";
@@ -359,7 +359,9 @@ fn web_pipeline(id: u32, r: GpuReader&, compute: bool) {
         w_field("targets");
         w_field("fragment");
     } else if colors != 0 { abort("missing fragment shader"); }
-    w_pipeline(id);
+    // Keep at most three render pipelines compiling. A pending
+    // pipeline suspends its first use, leaving unrelated draws free.
+    w_pipeline(id,3);
 }
 
 fn web_resource(d: WebDevice&, r: GpuReader&, op: u32) {
@@ -463,13 +465,13 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool, p
             w_copy(next_word(r),next_word(r),next_word(r),next_word(r),next_word(r),next_word(r));
         } else if op == G_DISPATCH {
             w_compute_pass();
-            w_set_pipeline(next_word(r));
+            if !w_set_pipeline(next_word(r)) { return false; }
             for i in next_count(r,16) { w_set_group(i as u32,next_word(r),offsets[..0]); }
             w_dispatch(next_word(r),next_word(r),next_word(r));
             w_end();
         } else if op == G_BEGIN { web_pass(r); }
         else if op == G_END { w_end(); }
-        else if op == G_SET_PIPELINE { w_set_pipeline(next_word(r)); }
+        else if op == G_SET_PIPELINE { if !w_set_pipeline(next_word(r)) { return false; } }
         else if op == G_SET_GROUP {
             let index = next_word(r);
             let id = next_word(r);

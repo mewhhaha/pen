@@ -324,6 +324,7 @@ button.addEventListener('click', async () => {
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language, ...kernels.env }, onStderr: (_, text) => console.error(text),
       onFrame: () => {
+        gpu.repaint();
         if (development) bundle = development();
         message.textContent = '';
       },

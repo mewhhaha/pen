@@ -12,6 +12,48 @@ export function webGPU(memory, canvas) {
     else stack.at(-1).push(value);
   }
   const create = method => id => resources.set(id, device[method](stack.pop()));
+  // The slot belongs to a particular resource table and id. A drop,
+  // reuse or rejected trial must never install an obsolete result.
+  const compiling = new Set();
+  async function pipeline(id, limit) {
+    const table = resources, trial = live, descriptor = stack.pop();
+    if (compiling.size >= limit) await Promise.race(compiling);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (!device.createRenderPipelineAsync) {
+      table.set(id, device.createRenderPipeline(descriptor));
+      return;
+    }
+    const job = device.createRenderPipelineAsync(descriptor).then(value => {
+      if (table.get(id) === job) table.set(id, value);
+      return value;
+    }, error => {
+      if (trial) trial.failed = true;
+      console.warn(error.message);
+      return null;
+    }).finally(() => compiling.delete(job));
+    compiling.add(job);
+    trial?.jobs.push(job);
+    table.set(id, job);
+  }
+  function bind(value) {
+    if (!value) return 0;
+    pass.setPipeline(value);
+    return 1;
+  }
+  // gfx::frame normally resumes Wasm in a repaint. A shader, a
+  // readback or a busy queue can move completion into a later task.
+  let painting = false, presented = false;
+  const submitted = new Set();
+  function repaint() {
+    if (!device) return;
+    painting = true;
+    setTimeout(() => { painting = false; }, 0);
+  }
+  function track() {
+    const done = device.queue.onSubmittedWorkDone().then(
+      () => submitted.delete(done), () => submitted.delete(done));
+    submitted.add(done);
+  }
   const imports = {
     wgpu_open: new WebAssembly.Suspending(async () => {
       const adapter = await navigator.gpu?.requestAdapter();
@@ -46,18 +88,20 @@ export function webGPU(memory, canvas) {
     wgpu_layout: create('createBindGroupLayout'),
     wgpu_group: create('createBindGroup'),
     wgpu_pipeline_layout: create('createPipelineLayout'),
-    wgpu_pipeline: create('createRenderPipeline'),
+    wgpu_pipeline: new WebAssembly.Suspending(pipeline),
     wgpu_compute: create('createComputePipeline'),
     wgpu_view: (id, parent) => views.set(id, resources.get(parent).createView(stack.pop())),
     wgpu_drop: id => { resources.delete(id); views.delete(id); },
     // Validate a replacement in an independent resource table. The live
     // table stays usable even if a shader or bind group is rejected.
     wgpu_trial_begin: () => {
-      live = { resources, views };
+      live = { resources, views, jobs: [], failed: false };
       resources = new Map();
       views = new Map();
     },
     wgpu_trial_end: new WebAssembly.Suspending(async () => {
+      await Promise.all(live.jobs);
+      const failed = live.failed;
       if (pass) pass.end();
       encoder.finish();
       encoder = pass = null;
@@ -67,7 +111,7 @@ export function webGPU(memory, canvas) {
       live = undefined;
       const error = await device.popErrorScope();
       if (error) console.warn(error.message);
-      return error ? 0 : 1;
+      return error || failed ? 0 : 1;
     }),
     wgpu_encoder: () => {
       device.pushErrorScope('validation');
@@ -82,7 +126,10 @@ export function webGPU(memory, canvas) {
     wgpu_render_pass: () => { pass = encoder.beginRenderPass(stack.pop()); },
     wgpu_compute_pass: () => { pass = encoder.beginComputePass(); },
     wgpu_end: () => { pass.end(); pass = null; },
-    wgpu_set_pipeline: id => pass.setPipeline(resources.get(id)),
+    wgpu_set_pipeline: new WebAssembly.Suspending(id => {
+      const value = resources.get(id);
+      return value instanceof Promise ? value.then(bind) : bind(value);
+    }),
     wgpu_set_group: (i, id, p, n) => pass.setBindGroup(i, resources.get(id),
       new Uint32Array(memory().buffer, Number(p), Number(n))),
     wgpu_vertex: (i, id, offset, size) => pass.setVertexBuffer(i, resources.get(id), offset, size),
@@ -96,18 +143,26 @@ export function webGPU(memory, canvas) {
     wgpu_blend: (...rgba) => pass.setBlendConstant(rgba),
     wgpu_stencil: ref => pass.setStencilReference(ref),
     wgpu_dispatch: (x, y, z) => pass.dispatchWorkgroups(x, y, z),
-    wgpu_present: (id, w, h) => {
+    wgpu_pace: new WebAssembly.Suspending(limit => {
+      if (submitted.size >= limit) return Promise.race(submitted);
+    }),
+    wgpu_present: new WebAssembly.Suspending(async (id, w, h) => {
+      if (!painting) await new Promise(resolve => requestAnimationFrame(resolve));
       if (w !== canvas.width || h !== canvas.height || stack.length) throw Error('Invalid WebGPU picture');
       encoder.copyTextureToTexture({texture: resources.get(id)}, {texture: context.getCurrentTexture()}, [w, h]);
-    },
-    wgpu_pixels: (p, n) => {
+      presented = true;
+    }),
+    wgpu_pixels: new WebAssembly.Suspending(async (p, n) => {
+      if (!painting) await new Promise(resolve => requestAnimationFrame(resolve));
       const { width, height } = canvas;
       if (Number(n) !== width * height * 4) throw Error('Invalid filtered picture');
       device.queue.writeTexture({texture: context.getCurrentTexture()}, bytes(p, n),
         {bytesPerRow: width * 4}, [width, height]);
-    },
+      track();
+    }),
     wgpu_submit: new WebAssembly.Suspending(async () => {
       device.queue.submit([encoder.finish()]);
+      if (presented) { track(); presented = false; }
       encoder = null;
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
@@ -134,5 +189,5 @@ export function webGPU(memory, canvas) {
       return 1;
     }),
   };
-  return { imports, dispose: () => { context?.unconfigure(); device?.destroy(); } };
+  return { imports, repaint, dispose: () => { context?.unconfigure(); device?.destroy(); } };
 }

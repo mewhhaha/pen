@@ -6,6 +6,56 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+// Delay the driver's own promises instead of introducing a test clock
+// into the game. Hold completion of two pictures while repaints continue.
+function observePacing() {
+  const probe = window.pacing = { paints: 0, active: 0, starts: [], held: [], hold: true, outside: 0 };
+  requestAnimationFrame(function paint() {
+    probe.paints++;
+    probe.painting = true;
+    setTimeout(() => { probe.painting = false; }, 0);
+    requestAnimationFrame(paint);
+  });
+  const compile = GPUDevice.prototype.createRenderPipelineAsync;
+  GPUDevice.prototype.createRenderPipelineAsync = async function (...args) {
+    probe.starts.push({ paint: probe.paints, active: ++probe.active });
+    try {
+      const result = await compile.apply(this, args);
+      await new Promise(resolve => setTimeout(resolve, 70));
+      return result;
+    } finally { probe.active--; }
+  };
+  const done = GPUQueue.prototype.onSubmittedWorkDone;
+  GPUQueue.prototype.onSubmittedWorkDone = function (...args) {
+    return done.apply(this, args).then(() =>
+      probe.hold ? new Promise(resolve => probe.held.push(resolve)) : undefined);
+  };
+  const acquire = GPUCanvasContext.prototype.getCurrentTexture;
+  GPUCanvasContext.prototype.getCurrentTexture = function (...args) {
+    if (!probe.painting) probe.outside++;
+    return acquire.apply(this, args);
+  };
+}
+
+async function checkPacing(page) {
+  await page.waitForFunction(() => pacing.held.length >= 2, null, {timeout: 90000});
+  const paints = await page.evaluate(() => pacing.paints);
+  await page.waitForFunction(previous => pacing.paints >= previous + 5, paints);
+  const { count, held, starts } = await page.evaluate(() => {
+    pacing.hold = false;
+    const pending = pacing.held.splice(0);
+    for (const resolve of pending) resolve();
+    return { count: window.gpuPictures, held: pending.length, starts: pacing.starts };
+  });
+  assert.equal(held, 2);
+  assert.equal(count, 2, 'submitted a third picture before either completed');
+  assert.ok(starts.length > 3, 'expected a backlog of pipelines');
+  assert.ok(starts.every(s => s.active <= 3), 'too many simultaneous pipeline builds');
+  assert.equal(new Set(starts.map(s => s.paint)).size, starts.length, 'multiple starts in one repaint');
+  await page.waitForFunction(() => window.gpuPictures >= 4, null, {timeout: 90000});
+  assert.equal(await page.evaluate(() => pacing.outside), 0, 'canvas acquired outside repaint');
+}
+
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const [site, expected, mode] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
@@ -31,6 +81,7 @@ try {
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.addInitScript(observeCanvas);
+  if (mode === 'webgpu') await page.addInitScript(observePacing);
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
@@ -223,6 +274,7 @@ try {
       ['https://example.invalid/東京a', '_blank', 'noopener,noreferrer'],
     ]);
   }
+  if (mode === 'webgpu') await checkPacing(page);
   const [pictures, maps] = await page.evaluate(() => [window.gpuPictures, window.readbacks]);
   if (mode === 'color' || mode === 'webgpu') assert.ok(pictures > 0, 'missing WebGPU presentation');
   if (mode === 'color') assert.ok(maps > 0, 'color filter did not read pixels');

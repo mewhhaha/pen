@@ -1338,3 +1338,21 @@ Xvfb 90 repeated 1200x800 presentations took a median 716 ms vs
 example. Wchair timings ranged from 22 to 54 seconds under load.
 Both games preserved all 90 trace entries and recordings in each run.
 Direct X11 Vulkan surface variants were slower on Xvfb and discarded.
+
+Browser pacing. Headless Chromium with SwiftShader started Wchair's
+33 render pipelines one per repaint, down from a burst of 32. The
+mesh test holds GPU completions and checks two pictures in flight,
+then resumes. Startup is variable. Two mesh pairs took 4.0–4.8 s
+before and 4.8–5.2 s after to first queue completion. One Wchair
+pair took 81.5 s before and 76.5 s after. Treat these as timing
+samples, not a speedup.
+
+At b3995d1 plus upstream 4ff68fff, merge tree 3d8bc5c6 built the CLI,
+player, browser and Squid plugin. The plugin built from that tree
+(91da40454d602ae44f1065fc552c9495d2fb445ddbc8284ebb07409689a1089e)
+still emits bare panic, rejected by the newer compiler
+cad95801411491611c1a24fbe1c1ed60682c38b20b3e788f5bc6f982700c0133.
+With the compatible local plugin
+3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720,
+Cube Game passed all three tests and 15 live and replayed frames
+(e4bd3cb737136fcc). Language syntax stays in the plugin.

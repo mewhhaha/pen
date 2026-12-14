@@ -4,14 +4,26 @@
 import std;
 import protocol;
 import wasm_dec;
+import wasm_vm;
 import plugin_abi;
 
 struct LinkName {
     name: StrSpan,
     index: i64,
+    lower: i64 = -1,
+    is_table: bool = false,
+}
+
+struct CoreGroup {
+    module_id: i64,
+    start: i64,
+    count: i64,
+    has_table: bool = false,
 }
 
 struct PluginLift {
+    interface_name: StrSpan = StrSpan {0,0},
+    member: StrSpan = StrSpan {0,0},
     func: i64 = -1,
     memory: i64 = -1,
     realloc: i64 = -1,
@@ -19,13 +31,17 @@ struct PluginLift {
 }
 
 struct LiftGroup {
+    import_name: StrSpan = StrSpan {0,0},
     shim: i64 = -1,
     start: i64 = 0,
     count: i64 = 0,
 }
 
 root struct LiftTable {
-    core: i64[>..] = [],
+    core: CoreGroup[>..] = [],
+    fields: LinkName[>..] = [],
+    tables: LinkName[>..] = [],
+    lowerings: PluginLift[>..] = [],
     functions: LinkName[>..] = [],
     memories: LinkName[>..] = [],
     lifts: PluginLift[>..] = [],
@@ -60,13 +76,21 @@ fn core_instance(src: const u8[:], r: Rdr&, t: LiftTable&, total: i64) -> bool {
         module_id = link_index(src,r);
         if module_id >= total { return false; }
     } else if kind != 1 { return false; }
+    let first = t.fields.len;
+    var has_table = false;
     for _ in link_count(src,r) {
-        let _ = component_name(src,r);
+        let name = link_name(src,r);
         let sort = r_u8(src,r);
         let idx = link_index(src,r);
         if r.bad || (kind == 0 && (sort != 0x12 || idx >= t.core.len)) { return false; }
+        if kind == 1 && sort == 0 && idx >= t.functions.len { return false; }
+        if kind == 1 && sort == 1 {
+            if idx >= t.tables.len { return false; }
+            has_table = true;
+        }
+        if kind == 0 || sort <= 1 { t.fields.push(LinkName { name: name, index: idx, is_table: sort == 1 }); }
     }
-    t.core.push(module_id);
+    t.core.push(CoreGroup { module_id: module_id, start: first, count: t.fields.len-first, has_table: has_table });
     return !r.bad;
 }
 
@@ -80,15 +104,17 @@ fn link_alias(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
         if r.bad || owner >= t.core.len { return false; }
         let alias = LinkName { name: name, index: owner };
         if kind == 0 { t.functions.push(alias); }
+        else if kind == 1 { t.tables.push(alias); }
         else if kind == 2 { t.memories.push(alias); }
         else if kind > 4 { return false; }
         return true;
     }
     if r_u8(src,r) != 0 { return false; }
     let from = link_index(src,r);
-    let _ = component_name(src,r);
-    if sort == 1 { t.lifts.push(PluginLift {}); }
-    return !r.bad && from < t.groups.len && (sort == 1 || sort == 3);
+    let name = link_name(src,r);
+    if r.bad || from >= t.groups.len { return false; }
+    if sort == 1 { t.lifts.push(PluginLift { interface_name: t.groups[from].import_name, member: name }); }
+    return sort == 1 || sort == 3;
 }
 
 fn link_canonical(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
@@ -113,6 +139,10 @@ fn link_canonical(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
     if kind == 0 {
         let _ = link_index(src,r);
         t.lifts.push(lift);
+    } else {
+        if lift.func >= t.lifts.len { return false; }
+        t.functions[t.functions.len-1].lower = t.lowerings.len;
+        t.lowerings.push(lift);
     }
     return !r.bad;
 }
@@ -172,10 +202,10 @@ fn read_lifts(src: const u8[:], iface: const u8[:], total: i64, t: LiftTable&) -
                 if !link_canonical(src,r,t) { return false; }
             } else if id == 10 {
                 if r_u8(src,r) > 1 { return false; }
-                let _ = component_name(src,r);
+                let name = link_name(src,r);
                 let sort = r_u8(src,r);
                 if !link_type(src,r,sort) { return false; }
-                if sort == 5 { t.groups.push(LiftGroup {}); }
+                if sort == 5 { t.groups.push(LiftGroup { import_name: name }); }
                 if sort == 1 { t.lifts.push(PluginLift {}); }
             } else if id == 11 {
                 let name,index,instance = component_instance_export(src,r);
@@ -273,6 +303,137 @@ fn bind_method(m: WasmModule&, exports: WasmExport[>..]&, name: const u8[:], ind
     return true;
 }
 
+fn core_field(src: const u8[:], t: const LiftTable&, group: CoreGroup, key: const u8[:], table: bool) -> i64 {
+    for entry in t.fields[group.start..group.start+group.count] {
+        let name = entry.name;
+        if entry.is_table == table && src[name.start..name.start+name.len] == key { return entry.index; }
+    }
+    return -1;
+}
+
+// wit-component delays imports that need the reactor memory until that
+// memory exists. A shim forwards its arguments through a fixed table slot.
+// A second module initializes the table with the actual lowered functions.
+fn forwarding_slot(shim: const WasmModule&, index: i64) -> i64 {
+    if index < 0 || index >= shim.funcs.len { return -1; }
+    let f = shim.funcs[index];
+    let ty = shim.types[f.type_idx];
+    var pc = f.code_start;
+    if f.is_import || f.code_end-pc != 2*ty.param_len+7 { return -1; }
+    for i in ty.param_len {
+        if shim.code[pc] != 0x20 || shim.code[pc+1] as i64 != i { return -1; }
+        pc += 2;
+    }
+    if shim.code[pc] != 0x41 || shim.code[pc+2] != 0x11 || shim.code[pc+4] != 0 ||
+       shim.code[pc+5] != OP_SYN_RET || !vm_types_equal(shim,f.type_idx,shim.code[pc+3] as i64) { return -1; }
+    return shim.code[pc+1] as i64;
+}
+
+fn same_core_signature(a: const WasmModule&, x: i64, b: const WasmModule&, y: i64) -> bool {
+    if x < 0 || x >= a.types.len || y < 0 || y >= b.types.len { return false; }
+    let p = a.types[x];
+    let q = b.types[y];
+    return a.type_pool[p.param_start..p.param_start+p.param_len] == b.type_pool[q.param_start..q.param_start+q.param_len] &&
+           a.type_pool[p.res_start..p.res_start+p.res_len] == b.type_pool[q.res_start..q.res_start+q.res_len];
+}
+
+fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, instance: i64) -> bool {
+    let group = t.core[instance];
+    let target = modules[group.module_id];
+    var fix = WasmModule {};
+    if !decode_wasm_module(src[target.first..target.end],fix) || fix.has_start || fix.tables.len != 1 ||
+       fix.funcs.len != fix.num_import_funcs || fix.elem_segs.len != 1 { return false; }
+    let segment = fix.elem_segs[0];
+    if !segment.active || segment.table_idx != 0 || segment.offset != 0 { return false; }
+    var table: i64 = -1;
+    var args: i64[>..] = [];
+    for imp in fix.imports {
+        let source = core_field(src,t,group,mod_str(fix,imp.mod_span),false);
+        if source < 0 || imp.kind > 1 { return false; }
+        let idx = core_field(src,t,t.core[source],mod_str(fix,imp.name_span),imp.kind == 1);
+        if idx < 0 { return false; }
+        if imp.kind == 1 { table = idx; }
+        else { args.push(idx); }
+    }
+    if table < 0 { return false; }
+    let ref_table = t.tables[table];
+    let module_id = t.core[ref_table.index].module_id;
+    if module_id < 0 { return false; }
+    let origin = modules[module_id];
+    var shim = WasmModule {};
+    if !decode_wasm_module(src[origin.first..origin.end],shim) || shim.has_start || shim.tables.len != 1 ||
+       shim.imports.len != 0 || shim.elem_segs.len != 0 || linked_export(src,shim,ref_table,1) != 0 ||
+       shim.tables[0].min < segment.vals_len { return false; }
+    for i in t.functions.len {
+        let alias = t.functions[i];
+        if alias.index != ref_table.index { continue; }
+        let index = linked_export(src,shim,alias,0);
+        let slot = forwarding_slot(shim,index);
+        if slot < 0 || slot >= segment.vals_len || alias.lower >= 0 { return false; }
+        let ref_func = fix.elem_vals[segment.vals_start+slot];
+        if ref_func == 0 || ref_func > args.len as u64 { return false; }
+        let fi = (ref_func as i64)-1;
+        if !same_core_signature(shim,shim.funcs[index].type_idx,fix,fix.funcs[fi].type_idx) { return false; }
+        let lower = t.functions[args[fi]].lower;
+        t.functions[i].lower = lower;
+    }
+    return true;
+}
+
+fn resolve_tables(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&) -> bool {
+    for group,i in t.core {
+        if group.module_id < 0 { continue; }
+        for arg in t.fields[group.start..group.start+group.count] {
+            let from = t.core[arg.index];
+            if from.has_table {
+                if !bind_table(src,modules,t,i) { return false; }
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+// A core module can use private names on both sides of the import dot.
+// Follow its instantiation arguments and the inline instance's function
+// exports back to the component import that the canonical ABI lowered.
+fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, allocator: i64, m: WasmModule&) -> bool {
+    for i in m.imports.len {
+        let imp = m.imports[i];
+        let group = core_field(src,t,t.core[owner],mod_str(m,imp.mod_span),false);
+        if group < 0 { return false; }
+        if t.core[group].module_id >= 0 { return false; }
+        let func = core_field(src,t,t.core[group],mod_str(m,imp.name_span),false);
+        if func < 0 { return false; }
+        let binding = t.functions[func];
+        // Resource intrinsics have no canonical lower instruction.
+        if binding.lower < 0 {
+            if binding.index >= 0 { return false; }
+            continue;
+        }
+        let lower = t.lowerings[binding.lower];
+        if lower.post >= 0 { return false; }
+        if lower.memory >= 0 {
+            if lower.memory >= t.memories.len { return false; }
+            let mem = t.memories[lower.memory];
+            if mem.index != owner || linked_export(src,m,mem,2) != 0 { return false; }
+        }
+        if lower.realloc >= 0 {
+            if lower.realloc >= t.functions.len { return false; }
+            let alloc = t.functions[lower.realloc];
+            if alloc.index != owner || linked_export(src,m,alloc,0) != allocator { return false; }
+        }
+        let ns = t.lifts[lower.func].interface_name;
+        let key = t.lifts[lower.func].member;
+        if ns.len == 0 || key.len == 0 { return false; }
+        let module_name = mod_push_str(m,src[ns.start..ns.start+ns.len]);
+        let member = mod_push_str(m,src[key.start..key.start+key.len]);
+        m.imports[i].mod_span = module_name;
+        m.imports[i].name_span = member;
+    }
+    return true;
+}
+
 fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorModule[:], m: WasmModule&) -> bool {
     var t = LiftTable {};
     if !read_lifts(src,iface,modules.len,t) { return false; }
@@ -298,7 +459,7 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
         if func.index < 0 || func.index != mem.index { return false; }
         if owner < 0 {
             owner = func.index;
-            let index = t.core[owner];
+            let index = t.core[owner].module_id;
             if index < 0 { return false; }
             let core = modules[index];
             if !decode_wasm_module(src[core.first..core.end],m) { return false; }
@@ -326,6 +487,7 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
             if post.index != owner || !bind_method(m,exports,str("cabi_post_",name),linked_export(src,m,post,0),0) { return false; }
         }
     }
+    if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,allocator,m) { return false; }
     // Preserve the reactor initializer and resource destructor. Neither
     // appears among the lifted methods of an exported interface.
     for exp in m.exports {

@@ -83,8 +83,8 @@ def section(tag, data):
     return bytes([tag]) + leb(len(data)) + data
 
 
-def lifted_codegen(core, other_memory=False):
-    """Two core instances, one public interface. No dependency on a component assembler."""
+def lifted_codegen(core, other_memory=False, module="system", field="query"):
+    """Two reactors, one clock import and one public interface, without a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
 
@@ -94,22 +94,33 @@ def lifted_codegen(core, other_memory=False):
     def export(name, kind, index):
         return b"\0" + string(name) + bytes([kind, index])
 
+    # Lower the public clock resolution to a private system.query function
+    # in core instance 0. Both reactors receive that instance as an argument.
+    clock = b"\x01\x42\x02\x01\x40\0\0\x77\x04" + export("resolution", 1, 0)
+    imports = b"\x01" + export("wasi:clocks/monotonic-clock@0.2.0", 5, 0)
+    method = b"\x01\x01\0\0" + string("resolution")
+    lower = bytes([1, 1, 0, 0, 0])
+    bindings = b"\x01\x01\x01" + string(field) + b"\0\0"
+    instance = b"\0\0\x01" + string(module) + b"\x12\0"
+
     # The result and function types from wit/pen-plugin.wit.
     file = b"\x72\x02" + string("path") + b"\x73" + string("contents") + b"\x73"
-    lists = b"\x70\x00\x70\x73"
-    generation = b"\x72\x02" + string("files") + b"\x01" + string("remove") + b"\x02"
-    result = b"\x6a\x01\x03\x01\x73"
+    lists = b"\x70\x01\x70\x73"
+    generation = b"\x72\x02" + string("files") + b"\x02" + string("remove") + b"\x03"
+    result = b"\x6a\x01\x04\x01\x73"
     generate = b"\x40\x03" + b"".join(string(s) + b"\x73" for s in ("schema-json", "extensions-json", "settings"))
-    types = b"\x06" + file + lists + generation + result + generate + b"\0\x04"
+    types = b"\x06" + file + lists + generation + result + generate + b"\0\x05"
 
-    aliases = b"\x04" + alias(2, 0 if other_memory else 1, "arena")
-    aliases += b"".join(alias(0, 1, key) for key in ("reserve", "release", "build"))
-    # Lift core function 2 with memory 0, realloc 0, post-return 1 and type 5.
-    lift = bytes([1, 0, 0, 2, 3, 3, 0, 4, 0, 5, 1, 5])
-    api = bytes([1, 1, 3]) + export("generated-file", 3, 0) + export("generation", 3, 3) + export("generate", 1, 0)
-    return (b"\0asm\x0d\0\x01\0" + section(1, core) + section(2, b"\x02" + bytes(6)) + section(6, aliases)
+    aliases = b"\x04" + alias(2, 1 if other_memory else 2, "arena")
+    aliases += b"".join(alias(0, 2, key) for key in ("reserve", "release", "build"))
+    # Lift core function 3 with memory 0, realloc 1, post-return 2 and type 6.
+    lift = bytes([1, 0, 0, 3, 3, 3, 0, 4, 1, 5, 2, 6])
+    api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
+    return (b"\0asm\x0d\0\x01\0" + section(7, clock) + section(10, imports) + section(6, method)
+            + section(8, lower) + section(2, bindings) + section(1, core)
+            + section(2, b"\x02" + instance * 2) + section(6, aliases)
             + section(7, types) + section(8, lift) + section(5, api)
-            + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 0) + b"\0"))
+            + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 1) + b"\0"))
 
 
 def forwarding_component(binary, decoy=None):
@@ -203,6 +214,8 @@ def check_plugins(pen, tmp):
     private = (wat.replace('"memory"', '"arena"').replace('"cabi_realloc"', '"reserve"')
                .replace('"cabi_post_pen:plugin/codegen@0.4.0#generate"', '"release"')
                .replace('"pen:plugin/codegen@0.4.0#generate"', '"build"'))
+    private = private.replace("(module", '(module (import "system" "query" (func $query (result i64)))')
+    private = private.replace("i32.const 40 local.get", "call $query i64.const 1 i64.ne if unreachable end i32.const 40 local.get")
     # A name-based lookup would call this decoy instead of the lifted method.
     private = private.rstrip()[:-1] + """
       (func (export "pen:plugin/codegen@0.4.0#generate")
@@ -211,12 +224,21 @@ def check_plugins(pen, tmp):
     core = wasm.read_bytes()
     wasm.write_bytes(lifted_codegen(core))
     invoke("--check")
+    wasm.write_bytes(lifted_codegen(core).replace(b"wasi:clocks/monotonic-clock@0.2.0",
+                                                 b"wasi:clocks/monotonic-clock@0.3.0"))
+    invoke(failure="failed or unsupported WASI call")
+    # The private import looks like a valid WASI call but the component
+    # supplies resolution. Dispatching by spelling would return the time.
+    clock = "wasi:clocks/monotonic-clock@0.2.0"
+    compile_wat(private.replace('"system" "query"', f'"{clock}" "now"'))
+    wasm.write_bytes(lifted_codegen(wasm.read_bytes(), module=clock, field="now"))
+    invoke("--check")
     wasm.write_bytes(lifted_codegen(core, other_memory=True))
     invoke(failure="canonical bindings")
     compile_wat(private.replace('release") (param i32)', 'release") (param i32) unreachable'))
     wasm.write_bytes(lifted_codegen(wasm.read_bytes()))
     invoke(failure="trapped")
-    print("[PASS] component lift selects the public method, memory, allocator and post-return")
+    print("[PASS] component resolves private imports, method, memory, allocator and post-return")
 
     # Initialization must happen once and before the first allocation.
     init = """(global $ready (mut i32) (i32.const 0))

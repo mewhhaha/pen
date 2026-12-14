@@ -1447,3 +1447,10 @@ Rust generated eight files. Goose checked them, compiled Bounce to
 and passed all seven guest tests. The independent direct-instance
 fixture exercises a decoy, post-return and a mismatched memory owner.
 Canonical calls still require one synchronous UTF-8 wasm32 reactor.
+
+Component imports. CLI 8f3b4296eaae7291cce4768055c53accf0c7ea52085429686fd1aced8c070c46
+followed direct and table-based imports in Squid component
+b652f24396b51238c58823da763f009d5d5ff4483d86a009c8d1dc960e2822b4.
+Private names for files, guest execution, logging and monotonic clocks
+preserved the generated sources, Bounce hash and seven tests above.
+The independent fixture also binds a private clock called now to resolution.

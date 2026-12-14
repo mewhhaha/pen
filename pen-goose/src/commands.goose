@@ -19,6 +19,7 @@ import recording;
 import spectate;
 import broadcast;
 import remote_host;
+import capture_paths;
 import tools_guest;
 import ui_audit;
 import movie;
@@ -161,6 +162,21 @@ fn save_fb_png(fb: const Framebuffer&, path: const u8[:]) -> bool {
         return false;
     }
     return write_file(path, png_bytes);
+}
+
+fn remote_shots(debug: RemoteHost&, image: const Framebuffer&) {
+    var png: u8[>..] = [];
+    let ok = png_encode_rgba(image.width,image.height,image.rgba,png);
+    for path in split(debug.shots,0) {
+        if path.len > 0 && (!ok || !write_file_atomic(path,png)) {
+            remote_log(debug,str("could not save screenshot ",path),true);
+        }
+    }
+    debug.shots.clear();
+    if debug.prune_shots {
+        capture_prune(str(debug.project,"/.pen/shots"),".png");
+        debug.prune_shots = false;
+    }
 }
 
 fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> bool {
@@ -698,7 +714,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
     let t_start = clock_ns();
 
-    var debug = RemoteHost {recording: recording_active};
+    var debug = RemoteHost {recording: recording_active,can_record: !replay_mode && !networking && !streaming};
+    debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
         if step.kind == STEP_REWIND || step.kind == STEP_REPORT { debug.keep = true; break; }
@@ -781,6 +798,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     last_lay = layout;
                     loading = last_pkt[HDR_LOADING] != 0.0;
                     startup_loading = loading;
+                    debug.record_first = 0;
+                    debug.record_state.clear();
+                    debug.record_edits.clear();
+                    if debug.recording && debugging { debug.numbers[DEVTOOLS_FRAME_RECORDING] = 0.0; }
                     services_forget(svcs);
                     mesh_cut(gpu_scene);
                     kernel_fence(kh);
@@ -854,9 +875,44 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 running = false;
             }
             if listening && !remote_poll(debug,packet_trace,audit,fragments,sc,active,history,tl) { return 1; }
+            if debug.record_pending {
+                // Both playback and this live branch start by validating
+                // the displayed checkpoint, then restoring it again. The
+                // simulation clock continues from the preceding input.
+                debug.record_pending = false;
+                debug.record_state.clear();
+                debug.record_edits.clear();
+                let at = remote_cursor(debug,history);
+                replacement.checkpoint = true;
+                let ready = session_state_lanes(active,OP_SNAPSHOT,debug.record_state) &&
+                    replace_state<Display>(active,spare,debug.record_state,false,empty_f32,replacement);
+                replacement.checkpoint = false;
+                if ready {
+                    if at < history.frames.len { history.frames[at].restored = true; }
+                    else { restored_next = true; }
+                    write_edits(edits,debug.record_edits);
+                    debug.record_first = at;
+                    debug.recording = true;
+                    debug.numbers[DEVTOOLS_FRAME_RECORDING] = (debug.base+at) as f32;
+                    remote_log(debug,str("recording input to ",debug.record_path," from frame ",debug.base+at),false);
+                    var keep = tl.moments.len;
+                    while keep > 0 && tl.moments[keep-1].frame_idx >= at { keep -= 1; }
+                    timeline_truncate(tl,keep);
+                    timeline_push_moment(tl,edits,at,debug.record_state,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    last_pkt.clear();
+                    last_pkt.append(replacement.packet);
+                    last_lay = replacement.layout;
+                    if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                    pictured = false;
+                    services_forget(svcs);
+                    svcs.replay_preferences = false;
+                    kernel_fence(kh);
+                    mesh_cut(gpu_scene);
+                } else { remote_log(debug,"recording: could not restore the starting checkpoint",true); }
+            }
             if debug.seek < 0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
-                if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted {
+                if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted && debug.shots.len == 0 {
                     if !opts.headless { sleep_ms(8); }
                     continue;
                 }
@@ -918,6 +974,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if (sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0 {
                 var target = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history)-sc.rewind_frames };
                 if target < 0 { target = 0; }
+                if debug.recording && target < debug.record_first && !remote_finish_record(debug,history) {
+                    write_stderr("could not finish input recording before rewind\n"); return 1;
+                }
                 // Restore strictly before the target so its last visible frame is redrawn.
                 var m_idx: i64 = 0;
                 for mi in tl.moments.len {
@@ -1257,12 +1316,13 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             rec_truncate(history,0);
         }
         let presenting = !opts.headless && active.sess.published && (running || sought || !sc.paused || sc.advancing);
-        let overlay = running && (presenting || sc.overlay_shot);
+        let tool_shot = debug.shots.len > 0;
+        let overlay = running && (presenting || sc.overlay_shot || tool_shot);
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
-        if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due) {
+        if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
             graphics.timing.skip_pixels = graphics.timing.enabled && picture_due && !making_movie &&
-                opts.headless && !driven && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
+                opts.headless && !driven && !debugging && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             graphics.timing.skip_pixels = false;
@@ -1280,6 +1340,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 audit.wanted = false;
             }
             if overlay && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if tool_shot {
+                if overlay { remote_shots(debug,composite); }
+                else { remote_shots(debug,fb); }
+            }
             if presenting {
                 var image: Framebuffer& = fb;
                 if overlay { image .= composite; }
@@ -1365,14 +1429,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
     }
 
-    if recording_active {
-        if debug.cursor >= 0 { rec_truncate(history,debug.cursor); }
-        var rec_bytes: u8[>..] = [];
-        rec_encode(history, rec_bytes);
-        if !write_file(opts.record_file, rec_bytes) {
-            write_stderr("error: could not write input recording\n");
-            return 1;
-        }
+    if !remote_finish_record(debug,history) {
+        write_stderr("error: could not write input recording\n");
+        return 1;
     }
 
     if !session_stop(active.sess, active.code, active.vm) {

@@ -22,6 +22,7 @@ root struct Replacement {
     gpu: bool = false,
     assets: u8[>..] = [],
     changed: bool = false,
+    checkpoint: bool = false,
     packet: f32[>..] = [],
     layout: PacketLayout,
 }
@@ -56,7 +57,12 @@ fn prepare_replacement<Display>(candidate: LiveGame&, state: const f32[:], with_
     if !layout.valid { return false; }
     if result.gpu && !trial_picture<Display>(result.assets,candidate.cat,candidate.scene,packet,layout,
                                     result.width,result.height,true,candidate.sess.err) { return false; }
-    session_accept(candidate.sess);
+    if result.checkpoint {
+        // A recording starts from precisely this moment. Discard effects
+        // of the validation frame before committing the new instance.
+        if !restore_fresh(candidate.adapter,candidate.sess,candidate.code,candidate.vm,state) { return false; }
+        candidate.scene.started = false;
+    } else { session_accept(candidate.sess); }
     result.packet.clear();
     result.packet.append(packet);
     result.layout = layout;

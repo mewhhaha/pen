@@ -156,6 +156,81 @@ def check_remote(pen, scratch, *, client=None, mode=()):
     print("[PASS] remote frame controls, partial messages, watches, snapshots and retained input")
 
 
+def check_capture(pen, scratch, mode=()):
+    """Recording while paused validates once and does not advance the game."""
+    from images import shot_pixels
+
+    game = Path(scratch) / "paused captures"
+    counter_guest(game)
+    shots = game / ".pen/shots"
+    shots.mkdir(parents=True)
+    (shots / "title.png").write_bytes(b"named")
+    for i in range(50):
+        (shots / f"{i:04d}.png").touch()
+    proc = subprocess.Popen([pen, "run", str(game), "--headless", *mode, "--size", "320x240",
+                             "--history", "--devtools-listen", "127.0.0.1:0"],
+                            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert select.select([proc.stderr], [], [], 30)[0]
+        address = re.search(r"127\.0\.0\.1:\d+", proc.stderr.readline())[0]
+
+        def request(*args):
+            return subprocess.check_output([pen, "remote", address, *args], text=True, timeout=15).strip()
+
+        def status():
+            return dict(line.split() for line in request("frame").splitlines())
+
+        def step(n):
+            target = int(status()["position"]) + n
+            assert request("step", str(n)) == "ok 0"
+            for _ in range(80):
+                if int(status()["position"]) == target:
+                    return
+            raise AssertionError(status())
+
+        request("pause")
+        step(3)
+        start = int(status()["position"])
+        old = int(request("state", "20").split()[-1])
+        request("shot")
+        assert request("record") == "ok 0"
+        assert int(status()["recording"]) == start
+        assert request("state", "20") == f"ok 1: {old}"
+        assert not (shots / "0000.png").exists() and (shots / "title.png").read_bytes() == b"named"
+        shot, = shots.glob("????????-??????-???.png")
+        assert shot_pixels(shot)[0] == old
+        step(38)
+        assert request("seek", str(start+3)) == "ok 0"
+        assert request("state", "20") == f"ok 1: {old+3}"
+        step(2)
+        assert request("record") == "ok 0"
+        assert status()["recording"] == "-1"
+        clip, = (game / ".pen/recordings").glob("*.penrec")
+        raw = clip.read_bytes()
+        assert len(raw) == 260 and struct.unpack_from("<f", raw, 48)[0] == old
+        # The first input is restored and continues the clock. The other
+        # four are ordinary ticks. Nothing after the new cursor survives.
+        for i in range(5):
+            n, dt, w, h, count, state, restored, loads = struct.unpack_from("<I5fII", raw, 100+i*32)
+            assert (n, w, h, count, state, restored, loads) == (5, 320, 240, 0, 0, int(i == 0), 0)
+            assert abs(dt - 1/60) < 1e-8
+        guest = ["--aot"] if "--aot" in mode else []
+        report = subprocess.check_output([pen, "diverge", clip, "--game", game, *guest], text=True, timeout=30)
+        assert "IDENTICAL across all 5 frames" in report
+        # Going back before the start closes the recording at the old cursor.
+        named = game / "second capture.penrec"
+        assert request("record", "--text", str(named)) == "ok 0"
+        step(2)
+        assert request("seek", str(start)) == "ok 0"
+        assert status()["recording"] == "-1"
+        assert len(list(recorded_events(named))) == 2
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=10)
+    print("[PASS] paused screenshot, retention, mid-session record, seek and replay", *mode)
+
+
 def check_overlay(pen, scratch, mode=()):
     """A second guest can pause the game while its own sprites keep changing."""
     from mesh import make_frames

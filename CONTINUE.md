@@ -1118,5 +1118,8 @@ Per-pass counters and shadow culling still need qualification.
 Goose developer presets and selective bake matched the Rust host's two
 JSON files byte for byte with VM and AOT guests. Checked escaped names,
 range clamps, failed loads and ordered tune events after seeking.
-The 7-tick Rust control recording starts at the displayed snapshot and
-continues the clock. Remote capture remains to implement.
+
+Goose developer shot and record matched the Rust paused image and the
+324-byte seven-tick recording. The 260-byte clip after a rewind matched
+too. VM and AOT passed the capture checks on software and Vulkan.
+Next compare the console's live export and import with a recorded load.

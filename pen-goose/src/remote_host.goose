@@ -13,6 +13,8 @@ import edits;
 import ink_restore;
 import debug_state;
 import developer_tuning;
+import capture_paths;
+import assets;
 import debug_packets;
 import ui_audit;
 import retained_scene;
@@ -42,6 +44,15 @@ root struct RemoteHost {
     base: i64 = 0,
     keep: bool = false,
     recording: bool = false,
+    can_record: bool = false,
+    record_path: u8[>..] = [],
+    record_pending: bool = false,
+    record_default: bool = false,
+    record_first: i64 = 0,
+    record_state: f32[>..] = [],
+    record_edits: u8[>..] = [],
+    shots: u8[>..] = [],
+    prune_shots: bool = false,
     capture: bool = false,
     summaries: f32[>..] = [],
     queued: EventRecord[>..] = [],
@@ -137,6 +148,32 @@ fn remote_cursor(h: const RemoteHost&,history: const RecordingData&) -> i64 {
     return if h.cursor >= 0 { h.cursor } else { history.frames.len };
 }
 
+// A CLI recording begins with the run. A recording started by a tool
+// has its own checkpoint and edit stack, even between timeline moments.
+fn remote_finish_record(h: RemoteHost&, history: const RecordingData&) -> bool {
+    if !h.recording { return true; }
+    let end = remote_cursor(h,history);
+    if end < h.record_first { return false; }
+    var bytes: u8[>..] = [];
+    if h.record_edits.len > 0 {
+        rec_encode_from(history,h.record_first,end,h.record_state,h.record_edits,bytes);
+    } else {
+        rec_encode_from(history,0,end,history.start_state,history.scene_header,bytes);
+    }
+    if !write_file_atomic(h.record_path,bytes) {
+        remote_log(h,str("could not write input recording ",h.record_path),true);
+        return false;
+    }
+    remote_log(h,str("recorded ",end-h.record_first," frames of input to ",h.record_path),false);
+    if h.record_default { capture_prune(path_dir(h.record_path),".penrec"); }
+    h.recording = false;
+    h.record_state.clear();
+    h.record_edits.clear();
+    h.record_path.clear();
+    if h.numbers.len > 0 { h.numbers[DEVTOOLS_FRAME_RECORDING] = -1.0; }
+    return true;
+}
+
 fn remote_before(h: const RemoteHost&,history: const RecordingData&,seconds: f32) -> i64 {
     return history_before(history,remote_cursor(h,history),seconds);
 }
@@ -179,6 +216,30 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_RECORD {
+        if !h.can_record { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else if h.record_pending { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        else if h.recording {
+            if !remote_finish_record(h,history) { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        } else {
+            h.record_path.clear();
+            if !capture_path(h.project,true,request[8..],h.record_path) {
+                reply[1] = SERVICE_STATUS_FAILED as f32;
+            } else {
+                h.record_default = request.len == 8;
+                h.record_pending = true;
+            }
+        }
+    } else if op == DEVTOOLS_OP_SHOT {
+        var path: u8[>..] = [];
+        if h.shots.len >= 65536 || !capture_path(h.project,false,request[8..],path) {
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+        } else {
+            h.shots.append(path);
+            h.shots.push(0);
+            if request.len == 8 { h.prune_shots = true; }
+            remote_log(h,str("a shot with the dev tools to ",path),false);
+        }
     } else if op == DEVTOOLS_OP_GPU {
         if h.adapter.len == 0 { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
         else { utf8_to_codepoints(h.adapter,reply); }

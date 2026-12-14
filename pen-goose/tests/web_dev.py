@@ -48,6 +48,11 @@ def check_web_dev(pen, tmp, gpu=False):
         picture[8] = 1
         picture[161:163] = [1, 8]
         picture.extend([0, 0, 96, 96, 0, 0, 1, 1, *rgb, 1, 1, 0, 0, 0, 0])
+        if operation == 1:
+            label = list(map(ord, "Tools"))
+            button = [51, 0, 3, 0, 0, 96, 96, 1, *([0]*12), 4, len(label), len(label), 0, *label]
+            picture[159:161] = [1, len(button)]
+            picture.extend(button)
         picture.extend([9, 5, operation, int(operation == 1), 0, 0, 0, 0])
         return counter(tmp, picture=picture)
 

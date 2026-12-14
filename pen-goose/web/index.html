@@ -39,6 +39,7 @@ await Promise.race([
 const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
 const { webGPU } = await import('./webgpu.js');
 const { gameEngine } = await import('./engine.js');
+const { accessibility } = await import('./accessibility.js');
 const { kernelDevices } = await import('./kernels.js');
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
@@ -334,7 +335,8 @@ button.addEventListener('click', async () => {
     gpu = webGPU(() => player.instance.exports.memory, canvas);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
+      imports: { env: { ...gpu.imports, ...accessibility(() => player.instance.exports.memory, canvas, enqueue, signal),
+        ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,

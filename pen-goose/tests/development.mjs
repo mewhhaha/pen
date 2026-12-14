@@ -26,6 +26,7 @@ try {
       if (args[1]?.['pen:guest/1']) guests.push(instance.exports.memory);
       return instance;
     };
+    window.actions = [];
     window.answers = [];
     window.framesDrawn = 0;
     window.gpuPasses = 0;
@@ -58,6 +59,11 @@ try {
         if (input[2] !== 2) continue;
         for (let i = 0; i < input[6]; i++) {
           const at = 8 + i * 5;
+          if (input[at] === 12) {
+            // The console counter has one UI node. The game has none.
+            const nodes = new Float32Array(memory.buffer, 128)[2 + 159];
+            window.actions.push([nodes, ...input.slice(at+1, at+5)]);
+          }
           if (input[at] !== 13) continue;
           const [, status, id, value, size] = input.subarray(at, at + 5);
           const data = [];
@@ -96,6 +102,11 @@ try {
   };
   const upload = name => file => fs.copyFile(path.join(tmp, name), file);
   assert.deepEqual(await color(48, 48), [0, 0, 255]);
+  const toolsButton = page.locator('#pen-ui-51[aria-label="Tools"]');
+  assert.equal(await toolsButton.count(), 1);
+  await toolsButton.dispatchEvent('click');
+  await progress();
+  assert.deepEqual(await page.evaluate(() => window.actions), [[1, 2, 51, 0, 0]]);
   const frame = () => page.evaluate(() => Number(document.querySelector('canvas').dataset.frame));
   const untilFrame = target => page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) === n, target);
   if (process.argv.includes('--gpu')) {
@@ -138,6 +149,7 @@ try {
   assert.deepEqual(await color(48, 48), [0, 0, 255]);
   await update('tools.bin', 'devtools: reloaded', upload('pause.wasm'));
   assert.deepEqual(await color(48, 48), [255, 255, 0]);
+  assert.equal(await toolsButton.count(), 0, 'old tools tree remained after reload');
   const paused = await frame();
   await progress();
   assert.equal(await frame(), paused);

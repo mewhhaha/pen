@@ -161,6 +161,8 @@ With the Ink state adapter, Bake sends the snapshot's current overrides to the c
 
 The development endpoint `POST /__pen/bake` accepts a JSON array of tunable ID and value pairs from the local page. Pen checks each range and replaces only the selected default numbers in `src/tunables.json`. Static exports run independently of the server.
 
+The browser exposes the visible game interface to assistive technology. When the console declares controls, its interface takes over until it closes. The host tracks focus, modal dialogs, disabled groups, selected items and range values. A screen reader can focus or activate a control and use arrow keys to change an adjustable value. Captions appear in a polite live region when the game enables them. Game text entry continues to use the game’s focused text box.
+
 Use `pen clean` to remove Pen's ten platform cache categories under `$XDG_CACHE_HOME/pen` or `~/.cache/pen`. This leaves other directories, per-project package stores, custom asset stores outside those categories and game data in place.
 
 ### Asset recipes

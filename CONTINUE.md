@@ -1382,3 +1382,9 @@ Developer frame timings. Headless Chromium with a held queue measured
 sum through a tools guest and the native remote protocol. The same
 browser test bakes overrides into a temporary checkout and checks the
 busy reply and log. Current executable hashes are in pen-goose/QUALIFICATION.md.
+
+Browser accessibility. The exported Arabic fixture publishes the
+game tree, modal selection and caption. Blocked controls stay inert.
+ArrowRight sent one increment action and the game changed the slider
+from 50 to 60. The console test observed one action in the tools guest
+and none in the game. The page restores focus after a tree change.

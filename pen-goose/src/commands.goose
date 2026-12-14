@@ -1,6 +1,7 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
+import browser_access;
 import developer_tuning;
 import asset_data;
 import std;
@@ -604,6 +605,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if step.kind == STEP_OVERLAY || (step.kind == STEP_SHOT && step.a != 0.0) { asked = true; }
     }
     var tools = ToolsGuest {layout:empty_layout()};
+    var access = PageAccess {};
     var tools_code = WasmModule {};
     var tools_vm = WasmVm {};
     var tools_session = PenSession {};
@@ -1014,6 +1016,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
             const if WEB_GUEST {
+                page_actions(events,tools.events,running);
                 if developing { page_shortcuts(debug,sc,history,tl); }
                 if debug.baking {
                     var message: u8[>..] = [];
@@ -1614,6 +1617,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 var image: Framebuffer& = fb;
                 if overlay { image .= composite; }
                 let kind = if running && sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
+                const if WEB_GUEST {
+                    page_access(access,svcs,last_pkt,last_lay,tools.packet,tools.layout,overlay,tools.over);
+                }
                 if timing.draw != 0 { timing.show = clock_ns(); }
                 if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,
                             graphics,gpu_scene,asset_store,active.scene) { break; }

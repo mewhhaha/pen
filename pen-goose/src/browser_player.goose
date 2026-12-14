@@ -85,6 +85,9 @@ fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events
                     if kind <= 7 { browser_key(text[start..end],kind == 6,u != 0.0,v != 0.0,events); }
                     else { text_events(text[start..end],kind == 8,u as i64,true,events); }
                 }
+            } else if kind == 11 {
+                // The last lane selects the developer guest until dispatch.
+                events.push(ev_make(EV_UI_ACTION,x,y,0.0,u));
             } else if kind == 10 {
                 cancel_touches(touches,events);
                 events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));

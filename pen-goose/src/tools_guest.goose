@@ -39,6 +39,7 @@ root struct ToolsGuest {
     opening: bool = false,
     typing: bool = false,
     console: bool = false,
+    over: bool = false,
     buttons: u32 = 0,
     layout: PacketLayout,
     err: u8[>..] = [],
@@ -84,13 +85,14 @@ fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&) {
         } else if tag >= EV_POINTER_DOWN && tag <= EV_WHEEL {
             t.events.push(ev);
             let over = tools_inside(t,ev.c,ev.d);
+            t.over = over;
             if tag == EV_WHEEL && over { continue; }
             if (tag == EV_POINTER_MOVE || tag == EV_POINTER_DOWN) && t.buttons == 0 && over { continue; }
             if (tag == EV_POINTER_DOWN || tag == EV_POINTER_UP) && ev.b >= 0.0 && ev.b < 32.0 {
                 let bit: u32 = 1 << (ev.b as! u32);
                 if tag == EV_POINTER_DOWN { t.buttons |= bit; } else { t.buttons &= ~bit; }
             }
-        } else if tag == EV_FOCUS_LOST { t.events.push(ev); t.buttons = 0; }
+        } else if tag == EV_FOCUS_LOST { t.events.push(ev); t.buttons = 0; t.over = false; }
         events[kept] = ev;
         kept += 1;
     }

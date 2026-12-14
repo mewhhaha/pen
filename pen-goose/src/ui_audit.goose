@@ -7,13 +7,8 @@ import json;
 import packets;
 import protocol;
 import assets;
+import ui_tree;
 import math_ext;
-
-struct AuditNode {
-    id: i64, role: i64, parent: i64, start: i64, name: i64,
-    spoken: bool, included: bool, interactive: bool, focusable: bool, focused: bool, modal: bool,
-    x: f32, y: f32, w: f32, h: f32,
-}
 
 root struct UiAudit {
     file: u8[>..] = [],
@@ -46,7 +41,7 @@ fn audit_kind(kind: i64) -> const u8[:] {
     return "unnamed";
 }
 
-fn audit_find(a: UiAudit&,kind: i64,n: AuditNode,number: f32,msg: const u8[:]) {
+fn audit_find(a: UiAudit&,kind: i64,n: InterfaceNode,number: f32,msg: const u8[:]) {
     if a.file.len > 0 {
         format(a.report,audit_kind(kind),": ",msg,"\n");
         a.measures.push(number);
@@ -64,7 +59,7 @@ fn audit_find(a: UiAudit&,kind: i64,n: AuditNode,number: f32,msg: const u8[:]) {
     a.count += 1;
 }
 
-fn audit_label(ui: const f32[:],n: AuditNode,out: u8[>..]&) {
+fn audit_label(ui: const f32[:],n: InterfaceNode,out: u8[>..]&) {
     let digits = "0123456789abcdef";
     format(out,UI_ROLE_NAMES[n.role]," #0x");
     var shift: i64 = 20;
@@ -77,40 +72,6 @@ fn audit_label(ui: const f32[:],n: AuditNode,out: u8[>..]&) {
     json::format_string(out,name);
 }
 
-fn audit_nodes(ui: const f32[:],nodes: AuditNode[>..]&) {
-    // Match the access tree's first visible occurrence of each ID. Parent
-    // references are one-based indices into the original packet.
-    var ids: i64[>..] = [];
-    var capacity: i64 = 8;
-    while capacity < 2*(ui.len/UI_NODE_FLOATS) && capacity < 2*MAX_UI_NODES { capacity *= 2; }
-    ids.resize(capacity,-1);
-    var at: i64 = 0;
-    while at < ui.len {
-        let id = ui[at+LANE_UI_NODE_ID] as! i64;
-        var parent = (ui[at+LANE_UI_NODE_PARENT] as! i64)-1;
-        if parent >= nodes.len { parent = -1; }
-        var keep = ui[at+LANE_UI_NODE_HIDDEN] == 0.0 && (parent < 0 || nodes[parent].included);
-        if keep {
-            var slot = id & (capacity-1);
-            while ids[slot] != -1 && ids[slot] != id { slot = (slot+1)&(capacity-1); }
-            keep = ids[slot] == -1;
-            ids[slot] = id;
-        }
-        let length = ui[at+LANE_UI_NODE_TEXT_LENGTH] as! i64;
-        let name = ui[at+LANE_UI_NODE_NAME_LENGTH] as! i64;
-        let description = ui[at+LANE_UI_NODE_DESCRIPTION_LENGTH] as! i64;
-        let focusable = ui[at+LANE_UI_NODE_FOCUSABLE] != 0.0;
-        nodes.push(AuditNode {
-            id:id, role:ui[at+LANE_UI_NODE_ROLE] as! i64, parent:parent, start:at+UI_NODE_FLOATS, name:name,
-            spoken:name != 0 || length > name+description, included:keep,
-            interactive:focusable || ui[at+LANE_UI_NODE_ACTIONS] != 0.0, focusable:focusable,
-            focused:ui[at+LANE_UI_NODE_FOCUSED] != 0.0, modal:ui[at+LANE_UI_NODE_MODAL] != 0.0,
-            x:ui[at+LANE_UI_NODE_X], y:ui[at+LANE_UI_NODE_Y], w:ui[at+LANE_UI_NODE_WIDTH], h:ui[at+LANE_UI_NODE_HEIGHT],
-        });
-        at += UI_NODE_FLOATS+length;
-    }
-}
-
 fn audit_control(role: i64) -> bool {
     return role == UI_ROLE_BUTTON || role == UI_ROLE_CHECKBOX || role == UI_ROLE_SWITCH ||
            role == UI_ROLE_SLIDER || role == UI_ROLE_SPINBUTTON || role == UI_ROLE_MENUITEM ||
@@ -121,7 +82,7 @@ fn audit_text(role: i64) -> bool {
     return role == UI_ROLE_TEXT || role == UI_ROLE_HEADING || role == UI_ROLE_STATUS;
 }
 
-fn audit_structure(a: UiAudit&,ui: const f32[:],nodes: const AuditNode[:]) {
+fn audit_structure(a: UiAudit&,ui: const f32[:],nodes: const InterfaceNode[:]) {
     var label: u8[>..] = [];
     for n in nodes {
         if !n.included { continue; }
@@ -214,7 +175,7 @@ fn audit_clip(v: f32,limit: i64) -> i64 {
     return v as! i64;
 }
 
-fn audit_contrast(n: AuditNode,pixels: const u8[:],w: i64,h: i64,lut: const f32[:],
+fn audit_contrast(n: InterfaceNode,pixels: const u8[:],w: i64,h: i64,lut: const f32[:],
                   edge: f32[>..]&,inside: f32[>..]&) -> f32 {
     let x0 = audit_clip(n.x,w);
     let x1 = audit_clip(n.x+n.w,w);
@@ -245,7 +206,7 @@ fn audit_round(v: f64) -> i64 {
     return i;
 }
 
-fn audit_bounds(a: UiAudit&,ui: const f32[:],nodes: const AuditNode[:],pixels: const u8[:],w: i64,h: i64) {
+fn audit_bounds(a: UiAudit&,ui: const f32[:],nodes: const InterfaceNode[:],pixels: const u8[:],w: i64,h: i64) {
     var label: u8[>..] = [];
     if pixels.len > 0 {
         for n in nodes {
@@ -291,8 +252,8 @@ fn audit_bounds(a: UiAudit&,ui: const f32[:],nodes: const AuditNode[:],pixels: c
 }
 
 fn audit_read(a: UiAudit&,ui: const f32[:],pixels: const u8[:],w: i64,h: i64,frame: i64) {
-    var nodes: AuditNode[>..] = [];
-    audit_nodes(ui,nodes);
+    var nodes: InterfaceNode[>..] = [];
+    interface_nodes(ui,true,nodes);
     a.report.clear(); a.answer.clear(); a.measures.clear();
     a.count = 0;
     a.capped = false;

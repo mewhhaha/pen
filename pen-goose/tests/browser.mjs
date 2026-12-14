@@ -76,7 +76,7 @@ const browser = await chromium.launch({
 });
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : 'en-US', viewport: {width: 960, height: 640} });
+  const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -258,6 +258,36 @@ try {
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     !['', 'Loading…'].includes(document.querySelector('output').textContent), mode, {timeout: 90000});
+  if (mode === 'access') {
+    const tree = page.locator('[aria-label="Game interface"]');
+    assert.equal(await tree.count(), 1);
+    assert.equal(await tree.getAttribute('lang'), 'ar');
+    assert.equal(await tree.getAttribute('dir'), 'rtl');
+    assert.equal(await page.locator('[aria-label="Captions"]').textContent(), 'Chime');
+    assert.equal(await page.locator('canvas').evaluate(el => el.style.cursor), 'none');
+    const play = tree.locator('[aria-label="Play"]');
+    assert.equal(await play.getAttribute('inert'), '');
+    assert.equal(await play.getAttribute('aria-checked'), 'false');
+    const dialog = tree.locator('[role="dialog"][aria-modal="true"]');
+    assert.equal(await dialog.locator('[role="listbox"] [role="option"]').getAttribute('aria-selected'), 'true');
+    assert.equal(await dialog.locator('[aria-label="Unavailable"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(await tree.locator('#pen-ui-8, #pen-ui-9').count(), 0);
+    const slider = dialog.locator('[role="slider"]');
+    assert.equal(await slider.getAttribute('aria-description'), 'Music');
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Medium');
+    assert.equal(await slider.getAttribute('aria-valuenow'), '50');
+    const focused = () => page.evaluate(() => document.activeElement?.id);
+    assert.equal(await focused(), 'pen-ui-3');
+    await page.evaluate(() => {
+      window.old = document.getElementById('pen-ui-10');
+      document.getElementById('pen-ui-1').click();
+      document.getElementById('pen-ui-7').click();
+      window.old.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
+    });
+    await page.waitForSelector('#pen-ui-10[aria-valuenow="60"]', {state:'attached', timeout:5000});
+    assert.equal(await focused(), 'pen-ui-3');
+    assert.equal(await page.evaluate(() => window.old.isConnected), false);
+  }
   if (mode === 'keyboard') {
     assert.ok(requests.has('player.wasm.br') && !requests.has('player.wasm'));
     const live = await page.evaluate(() => window.frame);
@@ -269,7 +299,7 @@ try {
     await page.mouse.up({button: 'right'});
     await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
-      const resources = ['index.html', 'index.js', 'engine.js', 'files.json', 'game.tar', 'player.wasm'];
+      const resources = ['index.html', 'index.js', 'engine.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
       return navigator.serviceWorker.controller &&
         (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
     });

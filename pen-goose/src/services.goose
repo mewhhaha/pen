@@ -544,6 +544,21 @@ fn captions_show_def(svcs: HostServices&, def_idx: i64) {
     svcs.cap_showing.push(CaptionShowing { text_start: ts, text_len: txt.len, until: until });
 }
 
+fn active_captions(svcs: const HostServices&,active_txt: u8[>..]&) -> i64 {
+    var cnt: i64 = 0;
+    var i = svcs.cap_showing.len - 1;
+    while i >= 0 {
+        let sh = svcs.cap_showing[i];
+        if sh.until > svcs.cap_clock_s {
+            if cnt > 0 { active_txt.push('\n'); }
+            active_txt.append(svcs.cap_pool[sh.text_start..sh.text_start + sh.text_len]);
+            cnt += 1;
+        }
+        i -= 1;
+    }
+    return cnt;
+}
+
 fn captions_find_sound(svcs: const HostServices&, cat: const Catalog&, clip: i64) -> i64 {
     if clip < 0 || clip >= cat.sounds.len { return -1; }
     let key = catalog_str(cat, cat.sounds[clip]);
@@ -1001,17 +1016,7 @@ fn services_answer_one(
             }
         } else if req.operation == CAPTIONS_OP_ACTIVE {
             var active_txt: u8[>..] = [];
-            var cnt: i64 = 0;
-            var i = svcs.cap_showing.len - 1;
-            while i >= 0 {
-                let sh = svcs.cap_showing[i];
-                if sh.until > svcs.cap_clock_s {
-                    if cnt > 0 { active_txt.push('\n'); }
-                    active_txt.append(svcs.cap_pool[sh.text_start..sh.text_start + sh.text_len]);
-                    cnt += 1;
-                }
-                i -= 1;
-            }
+            let cnt = active_captions(svcs,active_txt);
             status = SERVICE_STATUS_OK;
             val = cnt as f32;
             utf8_to_codepoints(active_txt, ans_vals);

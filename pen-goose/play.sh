@@ -146,6 +146,10 @@ fi
 for arg in "$@"; do
     if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
 done
+if ((window)) && [[ -n ${PEN_STEAM_APP_ID:-} && ${PEN_STEAM:-1} == 1 &&
+                    ( ! -x $dir/player-bin || -n ${PEN_STEAM:-} || -n ${PEN_STEAM_DEBUG:-} ) ]]; then
+    if [[ $("$device" --steam-restart) == restarted ]]; then exit 0; fi
+fi
 # Snapshot the queue and consent before the game can change either. The
 # Goose worker sends approved report bodies one at a time in the background.
 start_report_delivery() (

@@ -958,7 +958,16 @@ Browser clipboard access follows page permissions. Copy and paste complete async
 
 ### Steam on Linux
 
-A desktop device can load the Steamworks flat API from `libsteam_api.so`. Supply your own redistributable beside `pen-window` or `pen-window-gpu`, or use the system library path. The build does not distribute the SDK. Launching with matching `SteamAppId` and `SteamGameId` values enables it. For development, set `SteamAppId` to your own ID and `PEN_STEAM=1`. Set `PEN_STEAM=0` to disable it. The device skips app 480. Missing libraries, an incompatible API or a failed connection leave the game playable and return `Unavailable`.
+A desktop device can load the Steamworks flat API from `libsteam_api.so`. Supply your own redistributable beside `pen-window` or `pen-window-gpu`, or use the system library path. The build does not distribute the SDK. Launching with matching `SteamAppId` and `SteamGameId` values enables it. For development, set `SteamAppId` to your own ID and `PEN_STEAM=1`. For a development launch with Steam enabled, the device also accepts a matching `steam_appid.txt` in its working directory. Conflicting IDs disable integration. Set `PEN_STEAM=0` to disable it. The device skips app 480. Missing libraries, an incompatible API or a failed connection leave the game playable and return `Unavailable`.
+
+Set `PEN_STEAM_APP_ID` to your own ID to ask Steam to relaunch the desktop game when needed. This runs before opening a display in a package, or during development with `PEN_STEAM=1` or `PEN_STEAM_DEBUG`. Headless play skips the check.
+
+`PEN_STEAM_DEBUG` enables Steam diagnostics. Separate commands with spaces, commas or newlines. The device validates the full list and runs it once after the player's stats arrive or two seconds have elapsed. Use `list`, `show=NAME` and `overlay` to inspect state. **The following commands change Steam data**.
+
+- `unlock=NAME` and `clear=NAME` change an achievement.
+- `stat=NAME=INT`, `statf=NAME=FLOAT` and `add=NAME=INT` set or increment stats.
+- `reset` clears all stats and achievements for the player in this game.
+- `cloud` lists files and checks whether cloud storage is enabled. If enabled it writes, reads back and deletes `pen-cloud-check.txt`. It skips the write when the file already exists.
 
 The device supports achievements, integer and float stats, rich presence, status, action sets, glyph paths and the binding panel. Set `PEN_STEAM_INPUT_MANIFEST` to an absolute path for local input bindings. Declare actions through Pen's input service. The names `Move.x` and `Move.y` can read an analog action called `Move`. The strongest reading per axis is combined with local input, and only changes are recorded. An overlay activation sends a focus loss. Headless playback uses recorded answers and actions without a client.
 

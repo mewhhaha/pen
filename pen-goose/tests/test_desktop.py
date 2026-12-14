@@ -272,6 +272,38 @@ def check_workshop(tmp, game, env):
     print("[PASS] Workshop callbacks, 64-bit IDs, private scene staging, validation and replay")
 
 
+def check_steam_diagnostics(args, env, log):
+    def probe(plan, **options):
+        local = dict(env, PEN_TEST_STATS="1", PEN_STEAM_DEBUG=plan, **options)
+        del local["PEN_STEAM"]
+        run = subprocess.run(args, env=local, capture_output=True, text=True, timeout=15)
+        assert run.returncode == 0, run.stderr
+        calls = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return run.stderr, calls
+
+    out, calls = probe("unlock=A,list clear=A list\nstat=score=2147483646 add=score=7 show=score "
+                       "statf=speed=1.5 show=speed reset overlay cloud show=unknown")
+    assert "13 steps, 1 failed" in out and "A: unlocked" in out and "A: locked" in out, out
+    assert out.count("score = 2147483647") == 2 and out.count("speed = 1.5") == 2, out
+    assert "overlay is enabled" in out and "cloud holds existing.save (64 bytes)" in out, out
+    assert calls.count("reset") == 1 and calls[2:4] == ["free", "free"], calls
+    assert [op for op in calls if "probe" in op] == ["write probe", "read probe", "delete probe"], calls
+    for option in ("PEN_TEST_OFF", "PEN_TEST_EXISTS", "PEN_TEST_SHORT"):
+        out, calls = probe("cloud", **{option: "1"})
+        assert "1 steps, 1 failed" in out, out
+        assert ("delete probe" in calls) == ("write probe" in calls) == (option == "PEN_TEST_SHORT"), calls
+    out, calls = probe("reset stat=score=2147483648")
+    assert "PEN_STEAM_DEBUG" in out and "reset" not in calls, (out, calls)
+    out, calls = probe("reset", PEN_TEST_OTHER="1")
+    assert "waiting for" in out and "reset" not in calls, (out, calls)
+    out, calls = probe("reset", PEN_STEAM_APP_ID="123456789", PEN_TEST_RESTART="1")
+    assert calls == ["restart"], (out, calls)
+    out, calls = probe("list", PEN_STEAM_APP_ID="123456789")
+    assert calls[:2] == ["restart", "init"] and "1 steps, 0 failed" in out, (out, calls)
+    print("[PASS] Steam diagnostics, local stats callback, cloud probe cleanup and restart decision")
+
+
 def check_steam(tmp):
     # Compile a local ABI fixture so testing does not need Steam or an account.
     game = tmp / "steam"
@@ -330,6 +362,7 @@ def check_steam(tmp):
     subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
                    env=env, check=True, timeout=15)
     assert not log.exists()
+    check_steam_diagnostics(args, env, log)
     check_workshop(tmp, game, env)
     print("[PASS] Steam SDK stand-in, overlay focus, stats, achievements, presence, actions and replay")
 
@@ -409,6 +442,19 @@ def check_device(tmp, gpu=False):
     target = tmp / "package"
     target.mkdir()
     subprocess.run(["tar", "xf", archive, "-C", target], check=True)
+    # Exercise both shipping device entry points with only the local ABI
+    # fixture. A relaunch must stop before any game or display is created.
+    library = tmp / "libsteam_api.so"
+    subprocess.run(["cc", "-shared", "-fPIC", Path(__file__).with_name("steam_fixture.c"),
+                    "-o", library], check=True)
+    calls = tmp / "restart-log"
+    local = dict(os.environ, LD_LIBRARY_PATH=str(tmp), PEN_TEST_LOG=str(calls),
+                 PEN_STEAM_APP_ID="123456789", PEN_TEST_RESTART="1")
+    for key in ("PEN_STEAM", "PEN_STEAM_DEBUG", "SteamAppId", "SteamGameId"):
+        local.pop(key, None)
+    for option in ([], ["--headless"]):
+        subprocess.run(["./play", *flags, *option, "--frames", "1"], cwd=target, env=local, check=True, timeout=30)
+        assert calls.read_text().splitlines() == ["restart"]
     rec = target / "demo.penrec"
     final = target / "last.png"
     # Xvfb can present 90 frames before xdotool releases Right.

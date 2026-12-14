@@ -1,4 +1,5 @@
 import window;
+import steam_device;
 import binary;
 import window_wire;
 import os;
@@ -13,6 +14,7 @@ fn main() {
     if arg_count() == 2 {
         var mode: u8[>..] = [];
         arg(1,mode);
+        if mode[..] == "--steam-restart" { steam_restart(); return; }
         if mode[..] == "--headless" { gpu_loop(); return; }
     }
     var device = GpuDevice {};

@@ -2,6 +2,7 @@
 // recording and presentation, and compare the best of each metric.
 import std;
 import version;
+import build_label;
 import os;
 import json;
 import text_util;

@@ -1552,3 +1552,8 @@ passed 138 native checks. Wasmtime 49 and Goose accepted separate import
 and export allocators on both wit-component examples with SHA-256
 1d05661e1a9b5e1a94843e0ae257f4a92c9134a46d7cd8462f4e4d0b76661c16 and
 e5b0cf8b9e7a624a13940469a534729342ef5a2f33a0ab1278224efa8c20c0ed.
+
+Desktop Steam. With CLI 22080b496d1f575b8b0de15801be08b668f537af17af2d6378841f01c085827b,
+138 native, 66 device and one AArch64 check passed. Xvfb exercised
+both desktop package launchers and all ten diagnostic commands with
+a local flat API fixture. No real Steam client or cloud storage was used.

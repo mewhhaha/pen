@@ -8,6 +8,7 @@ import protocol;
 import packets;
 import game_identity;
 import version;
+import build_label;
 import capture_paths;
 
 fn report_open(t: ReportTimings&, game: const u8[:], data: const u8[:], shipping: bool) {

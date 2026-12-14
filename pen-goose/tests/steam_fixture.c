@@ -17,6 +17,11 @@ static void record(const char *event) {
     fclose(f);
 }
 
+bool SteamAPI_RestartAppIfNecessary(uint32_t app) {
+    if (app != 123456789) abort();
+    record("restart");
+    return getenv("PEN_TEST_RESTART") != NULL;
+}
 int SteamAPI_InitFlat(char *error) {
     record("init");
     return getenv("PEN_TEST_REFUSE") != NULL;
@@ -33,6 +38,17 @@ struct callback { int user, id; uint8_t *data; int size; };
 static bool next_call(struct callback *msg);
 bool SteamAPI_ManualDispatch_GetNextCallback(int pipe, struct callback *msg) {
     if (callbacks == 2) abort();
+    static bool stats_sent;
+    if (callbacks == 3 && !stats_sent && getenv("PEN_TEST_STATS")) {
+        static uint8_t stats[20];
+        uint64_t id = getenv("PEN_TEST_OTHER") ? 1 : 0x1122334455667788ULL;
+        stats[8] = 1;
+        memcpy(stats+12, &id, sizeof(id));
+        *msg = (struct callback){1, 1101, stats, sizeof(stats)};
+        stats_sent = true;
+        callbacks = 2;
+        return true;
+    }
     if (callbacks != 1) return next_call(msg);
     *msg = (struct callback){1, 331, &active, 1};
     callbacks = 2;
@@ -45,11 +61,67 @@ void SteamAPI_ManualDispatch_FreeLastCallback(int pipe) {
 }
 void *SteamAPI_SteamUserStats_v013(void) { return &score; }
 void *SteamAPI_SteamFriends_v018(void) { return &speed; }
-bool SteamAPI_ISteamUserStats_SetAchievement(void *p, const char *name) {
+static bool unlocked;
+void *SteamAPI_SteamUser_v023(void) { return &score; }
+uint64_t SteamAPI_ISteamUser_GetSteamID(void *p) { return 0x1122334455667788ULL; }
+uint32_t SteamAPI_ISteamUserStats_GetNumAchievements(void *p) { return 1; }
+const char *SteamAPI_ISteamUserStats_GetAchievementName(void *p, uint32_t i) { return i == 0 ? "A" : NULL; }
+bool SteamAPI_ISteamUserStats_GetAchievement(void *p, const char *name, bool *value) {
+    *value = unlocked;
     return p == &score && !strcmp(name, "A");
 }
+bool SteamAPI_ISteamUserStats_ResetAllStats(void *p, bool achievements) {
+    if (p != &score || !achievements) abort();
+    score = 0;
+    speed = 0;
+    unlocked = false;
+    record("reset");
+    return true;
+}
+bool SteamAPI_ISteamUtils_IsOverlayEnabled(void *p) { return true; }
+
+static char cloud[128];
+static int stored;
+void *SteamAPI_SteamRemoteStorage_v016(void) { return cloud; }
+bool SteamAPI_ISteamRemoteStorage_IsCloudEnabledForAccount(void *p) { return true; }
+bool SteamAPI_ISteamRemoteStorage_IsCloudEnabledForApp(void *p) { return !getenv("PEN_TEST_OFF"); }
+int SteamAPI_ISteamRemoteStorage_GetFileCount(void *p) { return 1; }
+const char *SteamAPI_ISteamRemoteStorage_GetFileNameAndSize(void *p, int i, int *n) {
+    if (i) abort();
+    *n = 64;
+    return "existing.save";
+}
+bool SteamAPI_ISteamRemoteStorage_FileExists(void *p, const char *name) {
+    return stored || getenv("PEN_TEST_EXISTS");
+}
+bool SteamAPI_ISteamRemoteStorage_FileWrite(void *p, const char *name, const void *buf, int n) {
+    if (p != cloud || strcmp(name, "pen-cloud-check.txt") || n <= 0 || n > sizeof(cloud)) abort();
+    record("write probe");
+    memcpy(cloud, buf, n);
+    stored = n;
+    return true;
+}
+int SteamAPI_ISteamRemoteStorage_FileRead(void *p, const char *name, void *buf, int n) {
+    if (n < stored) abort();
+    record("read probe");
+    memcpy(buf, cloud, stored);
+    return getenv("PEN_TEST_SHORT") ? 0 : stored;
+}
+bool SteamAPI_ISteamRemoteStorage_FileDelete(void *p, const char *name) {
+    record("delete probe");
+    stored = 0;
+    return true;
+}
+
+bool SteamAPI_ISteamUserStats_SetAchievement(void *p, const char *name) {
+    if (p != &score || strcmp(name, "A")) return false;
+    unlocked = true;
+    return true;
+}
 bool SteamAPI_ISteamUserStats_ClearAchievement(void *p, const char *name) {
-    return p == &score && !strcmp(name, "A");
+    if (p != &score || strcmp(name, "A")) return false;
+    unlocked = false;
+    return true;
 }
 bool SteamAPI_ISteamUserStats_SetStatInt32(void *p, const char *name, int32_t n) {
     if (p != &score || strcmp(name, "score")) return false;

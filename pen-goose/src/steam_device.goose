@@ -8,9 +8,11 @@ import protocol;
 import window_wire;
 
 import steam_native;
+import steam_debug;
 import steam_workshop;
 
 extern "libsteam_api.so" {
+    fn SteamAPI_RestartAppIfNecessary(app: u32) -> u8;
     fn SteamAPI_InitFlat(error: u8&) -> i32;
     fn SteamAPI_Shutdown();
     fn SteamAPI_GetHSteamPipe() -> i32;
@@ -20,13 +22,6 @@ extern "libsteam_api.so" {
     fn SteamAPI_ManualDispatch_FreeLastCallback(pipe: i32);
     fn SteamAPI_SteamUserStats_v013() -> u64;
     fn SteamAPI_SteamFriends_v018() -> u64;
-    fn SteamAPI_ISteamUserStats_SetAchievement(stats: u64, name: const u8&) -> u8;
-    fn SteamAPI_ISteamUserStats_ClearAchievement(stats: u64, name: const u8&) -> u8;
-    fn SteamAPI_ISteamUserStats_SetStatInt32(stats: u64, name: const u8&, value: i32) -> u8;
-    fn SteamAPI_ISteamUserStats_SetStatFloat(stats: u64, name: const u8&, value: f32) -> u8;
-    fn SteamAPI_ISteamUserStats_GetStatInt32(stats: u64, name: const u8&, value: i32&) -> u8;
-    fn SteamAPI_ISteamUserStats_GetStatFloat(stats: u64, name: const u8&, value: f32&) -> u8;
-    fn SteamAPI_ISteamUserStats_StoreStats(stats: u64) -> u8;
     fn SteamAPI_ISteamFriends_SetRichPresence(friends: u64, key: const u8&, value: const u8&) -> u8;
     fn SteamAPI_ISteamFriends_ClearRichPresence(friends: u64);
 }
@@ -40,6 +35,7 @@ struct SteamDevice {
     dirty: bool = false,
     urgent: bool = false,
     stored: i64 = 0,
+    debug: SteamDebug = SteamDebug {},
 }
 
 fn steam_symbols(lib: u64) -> bool {
@@ -63,25 +59,65 @@ fn steam_symbols(lib: u64) -> bool {
            steam_symbol(lib,"SteamAPI_ISteamFriends_ClearRichPresence");
 }
 
+fn steam_library() -> u64 {
+    let name = "libsteam_api.so\0";
+    return steam_open(name[0],2);
+}
+
+// Only accept unambiguous app IDs. The SDK may read the development
+// override from the working directory in preference to the environment.
+fn steam_app(requested: i64) -> i64 {
+    var app: u8[>..] = [];
+    var file: u8[>..] = [];
+    var id = requested;
+    if env("SteamAppId",app) {
+        let active,ok = parse_int(app);
+        if !ok || (id != 0 && id != active) { return 0; }
+        id = active;
+    }
+    if file_exists("steam_appid.txt") {
+        if read_file("steam_appid.txt",0,64,file) <= 0 || file.len >= 64 { return 0; }
+        let override,ok = parse_int(trim(file));
+        if !ok || (id != 0 && id != override) { return 0; }
+        id = override;
+    }
+    if id <= 0 || id == 480 || id > 0xffffffff { return 0; }
+    return id;
+}
+
+// The launcher asks before it starts a session or opens a display.
+fn steam_restart() {
+    var app: u8[>..] = [];
+    if !env("PEN_STEAM_APP_ID",app) { return; }
+    let id,ok = parse_int(app);
+    if !ok || id <= 0 || steam_app(id) != id { return; }
+    let lib = steam_library();
+    if lib == 0 { return; }
+    if steam_symbol(lib,"SteamAPI_RestartAppIfNecessary") && SteamAPI_RestartAppIfNecessary(id as u32) != 0 {
+        write_stdout("restarted\n");
+    }
+    let _ = steam_close(lib);
+}
+
 fn steam_init(s: SteamDevice&, workshop: Workshop&) {
     var app: u8[>..] = [];
     var game: u8[>..] = [];
     var enable: u8[>..] = [];
-    if !env("SteamAppId",app) { return; }
-    let id, valid = parse_int(app);
-    if !valid || id <= 0 || id == 480 || id > 0xffffffff { return; }
+    let debug = env("PEN_STEAM_DEBUG",s.debug.plan);
     if env("PEN_STEAM",enable) {
         if enable[..] != "1" { return; }
-    } else if !env("SteamGameId",game) || game[..] != app[..] { return; }
+    } else if !debug && (!env("SteamAppId",app) || !env("SteamGameId",game) || game[..] != app[..]) { return; }
+    if steam_app(0) == 0 { return; }
     // Goose resolves an extern on first use. Check the complete interface
     // before initialization so an older or missing SDK leaves play intact.
-    var name: u8[>..] = [];
-    name.append("libsteam_api.so");
-    name.push(0);
-    let lib = steam_open(name[0],2);
-    if lib == 0 { return; }
+    let lib = steam_library();
+    if lib == 0 {
+        if debug { write_stderr("PEN_STEAM_DEBUG: Steam library unavailable\n"); }
+        return;
+    }
     var error: u8[1024] = [0;1024];
     if !steam_symbols(lib) || SteamAPI_InitFlat(error[0]) != 0 {
+        if debug { write_stderr("PEN_STEAM_DEBUG: no achievements or stats without Steam\n"); }
         let _ = steam_close(lib);
         return;
     }
@@ -97,6 +133,7 @@ fn steam_init(s: SteamDevice&, workshop: Workshop&) {
     s.lib = lib;
     steam_input_init(s.input,lib);
     workshop_init(workshop,lib);
+    if debug { debug_init(s.debug,lib); }
     s.stored = clock_ns();
 }
 
@@ -133,12 +170,19 @@ fn steam_frame(s: SteamDevice&, workshop: Workshop&) -> bool {
                 if active != 0 { overlay = true; }
             }
         }
+        if binary::u32le(msg,4) == 1101 && binary::u32le(msg,16) >= 20 {
+            let ptr = binary::u64le(msg,8);
+            if ptr != 0 { debug_stats(s.debug,ptr); }
+        }
         if binary::u32le(msg,4) == 703 && binary::u32le(msg,16) >= 16 {
             let ptr = binary::u64le(msg,8);
             if ptr != 0 { workshop_callback(workshop,s.pipe,ptr); }
         }
         SteamAPI_ManualDispatch_FreeLastCallback(s.pipe);
     }
+    let changed,urgent = debug_run(s.debug,s.lib,s.stats);
+    if changed { s.dirty = true; }
+    if urgent { s.urgent = true; }
     if s.dirty && (s.urgent || clock_ns()-s.stored >= 60000000000) { steam_store(s); }
     return overlay;
 }

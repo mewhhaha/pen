@@ -33,7 +33,7 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
     var capture = Movie {};
     var bytes: u8[>..] = [];
     var failed = false;
-    let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_MOVIE {
             running = movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
@@ -44,7 +44,7 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
             if opts.mute || kind == WINDOW_PAUSED {
                 bytes.clear();
                 bytes.resize(WINDOW_SAMPLES*8,0);
-            } else if opts.fps == 60.0 && capture.pcm.len == WINDOW_SAMPLES*8 {
+            } else if mix.monitor.buffer == 0 && opts.fps == 60.0 && capture.pcm.len == WINDOW_SAMPLES*8 {
                 bytes.clear();
                 bytes.append(capture.pcm);
                 capture.pcm.clear();

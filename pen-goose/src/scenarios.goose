@@ -6,6 +6,7 @@ import json;
 import binary;
 import assets;
 import commands;
+import audio_monitor;
 import edits;
 import guest;
 import package;
@@ -182,7 +183,8 @@ fn execute_scenario<Display>(s: Scenario&, opts: RunOpts&, code: const WasmModul
     opts.deadline_ns = s.deadline;
     path_join(s.out,"data",opts.data_dir);
     path_join(s.out,"input.penrec",opts.record_file);
-    let status = drive_session<Display>(opts,true) { game,events,packet,layout,fb,pictured,tick,ended =>
+    var monitor = AudioMonitor {};
+    let status = drive_session<Display>(opts,monitor,true) { game,events,packet,layout,fb,pictured,tick,ended =>
         if ended { let _ = scenario_error(s,"the game exited before the scenario finished"); }
         scenario_poll(s,handle,code,vm,game,events,packet,layout,fb,pictured,tick)
     };

@@ -6,8 +6,9 @@ import time
 from pathlib import Path
 
 from images import IMAGE, png, shot_pixels
-from material_panel import panel_fixture, paused_game
+from material_panel import panel_fixture
 from mesh import make_frames
+from remote_tools import paused_game
 
 
 def atlas_game(game):

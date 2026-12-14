@@ -1,5 +1,6 @@
 """Control a real Pen session through the dev tools protocol."""
 from pathlib import Path
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -48,6 +49,51 @@ def counter_guest(game):
             (local.set $reply (i32.const 64))))
           br $next)))"""
     subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
+
+
+@contextmanager
+def paused_game(pen, game, *mode, desktop=False):
+    cmd = (
+        [Path(pen).with_name("play"), "--game", str(game)] if desktop else [pen, "run", str(game), "--headless"]
+    )
+    proc = subprocess.Popen(
+        [
+            *cmd,
+            *mode,
+            "--size",
+            "320x240",
+            "--history",
+            "--devtools-listen",
+            "127.0.0.1:0",
+        ],
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert select.select([proc.stderr], [], [], 30)[0]
+        line = proc.stderr.readline()
+        address = re.search(r"127\.0\.0\.1:\d+", line)
+        assert address, line
+
+        def request(*args, fail=False):
+            r = subprocess.run(
+                [pen, "remote", address.group(), *map(str, args)],
+                text=True,
+                check=False,
+                capture_output=True,
+                timeout=15,
+            )
+            assert bool(r.returncode) == fail, r
+            return r.stdout.strip()
+
+        assert request("pause") == "ok 0"
+        yield request
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=10)
 
 
 def check_remote(pen, scratch, *, client=None, mode=()):

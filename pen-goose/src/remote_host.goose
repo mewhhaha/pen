@@ -14,6 +14,7 @@ import ink_restore;
 import debug_state;
 import developer_assets;
 import tool_atlas;
+import audio_monitor;
 import developer_tuning;
 import capture_paths;
 import assets;
@@ -33,6 +34,7 @@ struct RemotePeer {
 root struct RemoteHost {
     assets: DeveloperAssets&,
     atlas: ToolAtlas&,
+    monitor: AudioMonitor&,
     pipe: u8[>..] = [],
     adapter: u8[>..] = [],
     project: u8[>..] = [],
@@ -319,6 +321,13 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
             if request.len == 8 { h.prune_shots = true; }
             remote_log(h,str("a shot with the dev tools to ",path),false);
         }
+    } else if op == DEVTOOLS_OP_AUDIO || op == DEVTOOLS_OP_MUTE || op == DEVTOOLS_OP_SOLO {
+        if op != DEVTOOLS_OP_AUDIO && (!whole || index >= MAX_BUSES) {
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+        } else if h.monitor.buffer == 0 {
+            reply[1] = SERVICE_STATUS_UNAVAILABLE as f32;
+        } else if op == DEVTOOLS_OP_AUDIO { audio_answer(h.monitor,reply); }
+        else { monitor_bus(h.monitor,index,op == DEVTOOLS_OP_MUTE,b == 1.0); }
     } else if op == DEVTOOLS_OP_GPU {
         if h.adapter.len == 0 { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
         else { utf8_to_codepoints(h.adapter,reply); }

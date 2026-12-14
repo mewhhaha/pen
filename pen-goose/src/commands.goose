@@ -28,6 +28,7 @@ import tools_guest;
 import ui_audit;
 import movie;
 import mixer;
+import audio_monitor;
 import debug_packets;
 import pending_frames;
 import net_link;
@@ -312,7 +313,8 @@ fn finish_device() -> bool {
 fn cmd_run(opts: const RunOpts&) -> i64 {
     var capture = Movie {};
     var offline = Mixer {};
-    return run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    var monitor = AudioMonitor {};
+    return run_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         if kind == WINDOW_MOVIE {
             movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
                         opts.gpu || opts.audio_pipe,rgba,assets,catalog,packet,layout)
@@ -356,8 +358,8 @@ fn trace_tick(trace: FrameTrace&, path: const u8[:], input: const f32[:], packet
 
 // The window adapter supplies input before the tick and receives the
 // published picture after it. Both players share the session and services.
-fn run_game<Display>(opts: const RunOpts&) -> i64 {
-    return drive_session<Display>(opts,false) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+fn run_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
+    return drive_session<Display>(opts,monitor,false) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
 }
 
 // External drivers can inspect the published frame, request a picture
@@ -385,7 +387,7 @@ fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
             scene.post.meter.reset || scene.post.exposure == 0));
 }
 
-fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
+fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -747,7 +749,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
 
     var editor = DeveloperAssets {};
     var atlas = ToolAtlas {};
-    var debug = RemoteHost {assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
+    var debug = RemoteHost {monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
@@ -762,6 +764,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     if debugging {
         debug.project.append(target_dir);
         editor.dir.append(assets_dir);
+        if !opts.headless && !opts.browser && !opts.mute {
+            send_word(WINDOW_AUDIO);
+            var device: u8[>..] = [];
+            if !read_exact(device,4) { return 1; }
+            monitor.buffer = binary::u32le(device,0) as i64;
+        }
         if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
         if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }

@@ -1,15 +1,10 @@
 """Edits affect a paused picture without advancing the guest."""
 
 import json
-import os
-import re
-import select
-import signal
-import subprocess
-from contextlib import contextmanager
 
 from images import shot_pixels
 from mesh import make_frames, scale_fixture, scene_packet
+from remote_tools import paused_game
 
 
 def panel_fixture(game):
@@ -28,51 +23,6 @@ def panel_fixture(game):
     (assets / "alt.material.json").write_text('{"shader":"mesh.wgsl","lighting":"unlit","color":[0,1,0,1]}\n')
     frame = scene_packet(picture, 1)
     make_frames(game, frame, frame, frame, startup=frame, save_clock=True)
-
-
-@contextmanager
-def paused_game(pen, game, *mode):
-    proc = subprocess.Popen(
-        [
-            pen,
-            "run",
-            str(game),
-            "--headless",
-            *mode,
-            "--size",
-            "320x240",
-            "--history",
-            "--devtools-listen",
-            "127.0.0.1:0",
-        ],
-        start_new_session=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert select.select([proc.stderr], [], [], 30)[0]
-        line = proc.stderr.readline()
-        address = re.search(r"127\.0\.0\.1:\d+", line)
-        assert address, line
-
-        def request(*args, fail=False):
-            r = subprocess.run(
-                [pen, "remote", address.group(), *map(str, args)],
-                text=True,
-                check=False,
-                capture_output=True,
-                timeout=15,
-            )
-            assert bool(r.returncode) == fail, r
-            return r.stdout.strip()
-
-        assert request("pause") == "ok 0"
-        yield request
-    finally:
-        if proc.poll() is None:
-            os.killpg(proc.pid, signal.SIGTERM)
-        proc.communicate(timeout=10)
 
 
 def check_materials(pen, tmp, *mode):

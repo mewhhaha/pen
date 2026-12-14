@@ -220,6 +220,8 @@ fn window_loop<Render>() {
             if now > target+16666667 { target = now; }
             target += 16666667;
             if !poll_input(w,h,controller,state,touches) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_AUDIO {
+            send_word(if audio_id != 0 { samples } else { 0 });
         } else if kind == WINDOW_COPY {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;

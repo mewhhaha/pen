@@ -20,6 +20,7 @@ import synth;
 import spatial_audio;
 
 import audio_source;
+import audio_monitor;
 
 struct Fade {
     initial: f64 = 1.0, goal: f64 = 1.0,
@@ -47,6 +48,7 @@ struct Playback {
 }
 
 root struct Mixer {
+    monitor: AudioMonitor = AudioMonitor {},
     revision: i64 = 0,
     web: bool = false,
     opus_available: bool = true,
@@ -245,7 +247,9 @@ fn mix_quantum<Decode>(m: Mixer&) {
     }
     var src = AudioSource { m.samples,m.kernels,m.encoded,m.windows };
     for &v in m.playing {
+        let failed = v.stream.failed;
         play_block<Decode>(v,m.clips[v.clip],src,m.buses[v.bus],m.now,glide,quantum_glide);
+        if !failed && v.stream.failed { m.monitor.underruns += 1; }
     }
     if m.synths.len > 0 { synth_block(m.synths,m.buses); }
     m.now += MIX_QUANTUM;
@@ -274,6 +278,14 @@ fn mix_quantum<Decode>(m: Mixer&) {
     if m.reverb.latest == 0 { reverb_block(m.reverb,m.room_a,m.room_b,master.send); }
     else { reverb_block(m.reverb,m.room_b,m.room_a,master.send); }
     process_bus(master,true,glide,rms[master.duck]);
+    if m.monitor.buffer > 0 {
+        m.monitor.used = m.buses.len;
+        m.monitor.voices = m.playing.len+m.synths.len;
+        var streams: i64 = 0;
+        for v in m.playing { if v.stream.slot >= 0 { streams += 1; } }
+        m.monitor.streams = streams;
+        for &bus,i in m.buses { meter_bus(m.monitor.meters[i],bus.dry); }
+    }
     m.taken = 0;
 }
 
@@ -319,6 +331,13 @@ fn mix_schedule<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: 
 
     let last_bus = synth_apply(m.synths,p[lay.synth_start..],p[HDR_SYNTH_COUNT] as i64);
     ensure_bus(m,last_bus);
+    // Each bus receives its authored target above. Apply the monitor
+    // after implicit voice and synth buses exist, before their first block.
+    if m.monitor.muted != 0 || m.monitor.soloed != 0 {
+        for &bus,i in m.buses {
+            if !audible(m.monitor,i) { glide_to(bus.gain,0.0,i >= active); }
+        }
+    }
 }
 
 fn mix_samples<Decode>(m: Mixer&, count: i64, pcm: u8[>..]&) {

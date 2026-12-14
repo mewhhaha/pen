@@ -12,6 +12,7 @@ import wave
 
 from services import make_guest, recorded_events
 from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
+from audio_monitor import check_monitor, check_monitor_pcm
 from dev import check_dev_shaders
 from movie import check_movies
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -157,6 +158,8 @@ if __name__ == "__main__":
             check_device(Path(tmp), gpu=True)
         elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
+            if Path(PEN_GOOSE).with_name("pen-socket").is_file():
+                check_monitor(PEN_GOOSE, Path(tmp))
             check_clipboard(Path(tmp))
             check_opus_streams(Path(tmp))
         else:
@@ -164,6 +167,7 @@ if __name__ == "__main__":
             check_movies(PEN_GOOSE, Path(tmp), gpu)
             if not gpu:
                 check_mixer(Path(tmp))
+                check_monitor_pcm(Path(tmp))
                 check_audio_reference(Path(tmp))
                 check_pcm_streams(Path(tmp))
             mode = "--virtual-gpu" if gpu else "--virtual-display"

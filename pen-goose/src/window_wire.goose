@@ -10,6 +10,8 @@ const WINDOW_SHOW: u32 = 2;
 const WINDOW_PAUSED: u32 = 9;
 // Submit the clean picture to the recorder before adding the overlay.
 const WINDOW_MOVIE: u32 = 10;
+// The negotiated sample count, or zero when no device opened.
+const WINDOW_AUDIO: u32 = 11;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;

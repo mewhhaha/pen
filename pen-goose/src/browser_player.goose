@@ -58,7 +58,7 @@ fn run_browser<Render>(use_gpu: bool) {
     let filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
     let pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
     if pipe.id == 0 { abort(gfx::error()); }
-    let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU {
             running = Render(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);

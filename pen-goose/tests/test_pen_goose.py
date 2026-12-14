@@ -34,7 +34,7 @@ from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
-from services import check_services, check_worker_package, fnv
+from services import check_services, check_worker_package, fnv, recorded_events
 from scenarios import check_scenarios
 from visual import check_visual
 from plugins import check_plugins, check_compiler, check_checkout_tool
@@ -284,6 +284,16 @@ def main():
              "--frames", "2", "--record-input", recording])
         assert sha256_file(recording) == "20310531af8a7af4aa3618956f936d17775ba7def764ad131947a360847f069a"
         print("[PASS] live recording matches settled Rust startup, preferences and asset events")
+        fast = data / "fast.penrec"
+        run([PEN_GOOSE, "run", bundle_dir, "--data", data, "--size", "320x240",
+             "--frames", "2", "--no-settle", "--record-input", fast])
+        settled_first, settled_second = recorded_events(recording)
+        fast_first, fast_second = recorded_events(fast)
+        assert not any(ev[0] == 8 for ev in fast_first)
+        assert fast_first + fast_second == settled_first + settled_second
+        assert fast_second and all(ev[0] == 8 for ev in fast_second)
+        run([PEN_GOOSE, "run", bundle_dir, "--size", "320x240", "--settle", "--replay", fast])
+        print("[PASS] immediate play defers the first asset events and preserves preferences")
 
         # 2. Inspect Wasm & SHA-256
         r = run([PEN_GOOSE, "inspect", game_wasm])

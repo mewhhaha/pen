@@ -123,6 +123,8 @@ fn print_usage() {
     print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
     print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
     print("  --spectate ADDRESS            Watch a live WebSocket stream (requires --http)");
+    print("  --settle                      Prepare the opening picture before play (headless default)");
+    print("  --no-settle                   Start play before preparing assets");
     print("  --frame-budget MS             Adapt scene resolution to GPU time (requires --gpu)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
@@ -502,6 +504,9 @@ fn cli_main() -> i64 {
         }
     }
 
+    if (opts.settle || opts.no_settle) && cmd[..] != "run" {
+        write_stderr("error: --settle and --no-settle are for play\n"); return 2;
+    }
     if opts.asset_path.len > 0 || opts.scene_file.len > 0 {
         if opts.checkout || opts.dev_dir.len > 0 ||
            (cmd[..] != "run" && cmd[..] != "test" && cmd[..] != "bench" &&

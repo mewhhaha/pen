@@ -1139,5 +1139,9 @@ Wchair to the Rust 38 draws, 21 instanced, 49 CPU-counted instances,
 All three PNGs stayed identical. Chromium matched Vulkan on 35 instances.
 Mesh filter feedback and ordering reduced Wchair's resumed frame-six
 error from 1.345 to 0.186/255. Six Rust filter captures and the Chromium
-4x capture matched. Next qualify startup settling. The asynchronous Rust
-host's draw count varies and replay must never advance the guest twice.
+4x capture matched. Settled startup matched Rust traces and recordings for
+six frames each in rust-guest, Gdev and Wchair. The two Wchair recordings
+replayed identically across hosts but differently from their live runs.
+Goose batches deferred asset events on tick two with --no-settle.
+See pen-goose/QUALIFICATION.md for hashes. Next compare the live asset
+and material developer controls.

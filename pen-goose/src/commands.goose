@@ -111,6 +111,8 @@ root struct RunOpts {
     visual: bool = false,
     deadline_ns: i64 = 0,
     headless: bool = true,
+    settle: bool = false,
+    no_settle: bool = false,
     gpu: bool = false,
     browser: bool = false,
     clipboard: bool = false,
@@ -408,7 +410,6 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
 
     if !read_adapter(active.adapter,assets_dir,false) { return 1; }
     var asset_store = AssetStore {};
-    load_assets(assets_dir, active.cat, asset_store);
 
     if !session_start(active.sess, active.code, active.vm, active.bytes) {
         write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
@@ -547,6 +548,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var fb = Framebuffer {};
     var graphics = GpuFrame {};
     let making_movie = opts.movie_dir.len > 0;
+    let settle = !opts.no_settle && (opts.settle || opts.headless || making_movie);
+    // A replay, external driver or editor can display a picture before
+    // the first live input. Keep their catalog available immediately.
+    var deferred = !settle && !driven && !replay_mode && !developing && !debugging && !networking;
+    if !deferred { load_assets(assets_dir,active.cat,asset_store); }
     if opts.gpu && !opts.browser {
         var value: u8[>..] = [];
         graphics.timing.log = env("PEN_GPU_TIMES",value);
@@ -554,7 +560,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
     }
     graphics.report_visibility = debugging;
-    var need_render = graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    var need_render = (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -608,13 +614,30 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         // A newly opened game starts with catalog geometry pending. The
         // engine's own sky, terrain and water already contribute light.
         // Preserve that meter reading even when adaptation dt stays zero.
-        if opts.gpu && need_render && (output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output)) {
+        if settle && opts.gpu && need_render && (output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output)) {
             graphics.loading_assets = true;
             graphics.history_only = true;
             if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
                         graphics,gpu_scene,asset_store,active.scene) { return 1; }
             graphics.history_only = false;
             graphics.loading_assets = false;
+        }
+        // Unlike the Rust host's asynchronous loader, Goose prepares
+        // geometry and compiles the shaders synchronously. Finish one
+        // complete offscreen picture without a guest tick, audio or input.
+        if settle && need_render && !driven && !opts.browser {
+            let since = clock_ns();
+            prepare_frame_assets(assets_dir,active.cat,asset_store,output,first,active.scene,opts.gpu);
+            if opts.gpu {
+                let timed = graphics.timing.enabled;
+                graphics.timing.enabled = false;
+                if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
+                            graphics,gpu_scene,asset_store,active.scene) { return 1; }
+                graphics.timing.enabled = timed;
+            }
+            if opts.settle || opts.verbose {
+                write_stderr(str("settled in ",(clock_ns()-since)/1000000," ms\n"));
+            }
         }
         if driven { front.append(output); last_lay = first; }
         loading = output[HDR_LOADING] != 0.0;
@@ -691,6 +714,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var last_pkt: f32[>..]& = front;
     var pictured = false;
     var pending_history = false;
+    var opening_assets = true;
     var frames_run: i64 = 0;
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
@@ -1117,11 +1141,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 // loads before script input. Only loading overlays request Ready.
                 var queued: EventRecord[>..] = [];
                 services_take_answers(svcs, queued);
-                if frames_run == 0 || reloaded || refreshed {
+                if reloaded || refreshed || (opening_assets && (settle || frames_run > 0)) {
+                    opening_assets = false;
                     let loaded = active.cat.meshes.len + active.cat.materials.len + asset_store.dependencies.len;
                     for _ in loaded { queued.push(ev_make(EV_ASSET_CHANGED, 0.0, 0.0, 0.0, 0.0)); }
                 }
-                if startup_loading {
+                if startup_loading && !opening_assets {
                     queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
                     startup_loading = false;
                 }
@@ -1163,6 +1188,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             var verr: u8[>..] = [];
             let answered = if debugging { clock_ns() } else { 0 };
+            if deferred {
+                load_assets(assets_dir,active.cat,asset_store);
+                deferred = false;
+            }
             let lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
             let validated = if debugging { clock_ns() } else { 0 };
             if lay.valid {
@@ -1182,7 +1211,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
                 picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu);
                 let covered = render_pkt[HDR_LOADING] != 0.0;
-                startup_loading = covered && !loading;
+                startup_loading = startup_loading || (covered && !loading);
                 loading = covered;
                 // Keep the published packet intact until another frame is
                 // accepted. Hash it on demand for playback diagnostics.

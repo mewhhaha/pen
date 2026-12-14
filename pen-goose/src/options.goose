@@ -83,6 +83,8 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         arg(i + 1, opts.data_dir);
         return 2;
     }
+    if cur == "--settle" { opts.settle = true; return 1; }
+    if cur == "--no-settle" { opts.no_settle = true; return 1; }
     if str_eq(cur, "--mod") {
         if i + 1 >= argc { write_stderr("error: missing value for --mod\n"); return -1; }
         arg(i + 1, next_arg);

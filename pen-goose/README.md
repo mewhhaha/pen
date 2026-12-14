@@ -214,6 +214,14 @@ Each directory supplies `mod.wasm` and a [manifest](../docs/mods.md) such as
 path, as in the Rust guest example, grants both capabilities. Headless
 play defaults to 1920×1280. Set `--size WxH` to change it.
 
+Headless runs and movie captures settle at startup by default. Use
+`--settle` for the same behavior in a window. Goose prepares the opening
+draw before the first live input and sends asset events on that tick.
+With `--no-settle` the guest starts immediately and gets the asset events
+on the following tick. Goose loads the catalog synchronously, so the events
+arrive together. Rust can spread them over several ticks. Record the input
+when comparing runs with different loading schedules.
+
 On each live tick, every observer sees the same original events.
 Input-only mods see an empty list. Pen checks the entire reply before
 appending up to 64 events per mod in argument order. A failed call or

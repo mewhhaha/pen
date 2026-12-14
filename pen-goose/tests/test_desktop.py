@@ -164,6 +164,67 @@ def check_urls(tmp):
     print("[PASS] HTTP address policy, Unicode byte limit, unavailable device and replay")
 
 
+def check_steam(tmp):
+    # Compile a local ABI fixture so testing does not need Steam or an account.
+    game = tmp / "steam"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    library = game / "libsteam_api.so"
+    subprocess.run(["cc", "-shared", "-fPIC", Path(__file__).with_name("steam_fixture.c"),
+                    "-o", library], check=True)
+    log = game / "calls"
+    env = dict(os.environ, LD_LIBRARY_PATH=str(game), SteamAppId="123456789",
+               PEN_STEAM="1", PEN_TEST_LOG=str(log))
+    env.pop("PEN_TEST_REFUSE", None)
+    cases = [
+        (8, 0, "", 0, 1),
+        (0, 0, "A", 0, 1), (1, 0, "A", 0, 0), (0, 0, "B", 2, 0),
+        (2, 12, "score", 0, 12), (4, -3, "score", 0, 9),
+        (2, 1.5, "score", 2, 0), (5, 0, "score", 0, 9),
+        (3, 5.25, "speed", 0, 5.25), (5, 0, "speed", 0, 5.25),
+        (6, 2, "λ🙂東京", 0, 0), (7, 0, "", 0, 0),
+        (5, 0, "score\0extra", 2, 0), (9, 0, "Play", 0, 2), (99, 0, "", 3, 0),
+        (11, 0, "", 0, 1), (10, 0, "Jump", 0, 0), (10, 0, "Move", 0, 0),
+    ]
+    requests = [(i, 0, op, [arg, 0, 0, 0], list(map(ord, text)))
+                      for i, (op, arg, text, _, _) in enumerate(cases, 1)]
+    for slot, name in enumerate(("Jump", "Move.x", "Move.y")):
+        requests.append((30+slot, 10, 0, [slot, int(slot != 0), len(name), 0], list(map(ord, name))))
+    make_guest(game, requests)
+    rec = tmp / "steam.penrec"
+    args = [PEN_GOOSE, "desktop", game, "--size", "64x64", "--frames", "3",
+            "--data", tmp / "steam-data", "--mute"]
+    for enabled in (False, True):
+        run = subprocess.run([*args, "--record-input", rec],
+                             env=env if enabled else dict(env, PEN_TEST_REFUSE="1"),
+                             capture_output=True, text=True, timeout=15)
+        assert run.returncode == 0, run.stderr
+        frames = list(recorded_events(rec))
+        replies = [e for e in frames[1] if e[0] == 13 and e[2] < 30]
+        expected = [(13, status if enabled else 1, i, value if enabled else 0, 5 if enabled and op == 10 else 0)
+                    for i, (op, _, _, status, value) in enumerate(cases, 1)]
+        assert replies == expected, replies
+        calls = log.read_text().splitlines()
+        if enabled:
+            assert any(e[0] == 7 for e in frames[0]), frames[0]
+            assert calls[:3] == ["init", "dispatch", "free"], calls
+            assert calls.count("store") == 3 and calls[-2:] == ["input shutdown", "shutdown"], calls
+            assert [e for e in frames[1] if e[0] == 19] == [
+                (19, 0, 1, 2, 0), (19, 1, 0.625, 2, 0), (19, 2, -0.75, 2, 0)
+            ], frames[1]
+            assert [e for e in frames[2] if e[0] == 19] == [(19, i, 0, 2, 0) for i in range(3)]
+            for rid, glyph in [(17, "A.png"), (18, "軸.png")]:
+                data = [v for e in frames[1] if e[:2] == (14, rid) for v in e[2:]]
+                assert data[:5] == list(map(ord, glyph)), data
+        else:
+            assert calls == ["init"], calls
+        log.unlink()
+    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
+                   env=env, check=True, timeout=15)
+    assert not log.exists()
+    print("[PASS] Steam SDK stand-in, overlay focus, stats, achievements, presence, actions and replay")
+
+
 def check_clipboard(tmp):
     # Only called from the private Xvfb session. Copy before any paste.
     game = tmp / "clipboard"
@@ -321,6 +382,7 @@ if __name__ == "__main__":
             if Path(PEN_GOOSE).with_name("pen-socket").is_file():
                 check_monitor(PEN_GOOSE, Path(tmp))
             check_clipboard(Path(tmp))
+            check_steam(Path(tmp))
             check_kernel_sizing(Path(tmp))
             check_opus_streams(Path(tmp))
         else:

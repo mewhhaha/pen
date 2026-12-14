@@ -77,7 +77,7 @@ else
     if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
     fi
-    player+=(--allow-env PEN_KERNELS --allow-env PEN_KERNEL_WORKERS)
+    player+=(--allow-env PEN_KERNELS --allow-env PEN_KERNEL_WORKERS --allow-env SteamAppId)
     if [[ -n ${PEN_KERNEL_DIR:-} ]]; then
         player+=(--allow-files "$PEN_KERNEL_DIR" --allow-env PEN_KERNEL_DIR)
     fi

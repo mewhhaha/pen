@@ -20,6 +20,9 @@ const WINDOW_TEXT_FIELD: u32 = 13;
 const WINDOW_GPU_LOCAL: u32 = 14;
 const WINDOW_SHOW_LOCAL: u32 = 15;
 const WINDOW_URL: u32 = 16;
+// Operation, numeric argument and counted f32 lanes. Replies carry status, value and counted UTF-8.
+const WINDOW_STEAM: u32 = 17;
+const WINDOW_STEAM_BIND: u32 = 18;
 const WINDOW_URL_BYTES: i64 = 2048;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;

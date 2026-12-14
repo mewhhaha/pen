@@ -859,8 +859,14 @@ Packaged Linux games can include a reports endpoint. The reporting service reads
 
 At the next launch of an exported Linux package, `./play` starts a Goose worker for consented reports. The worker takes a snapshot of the queue before play, checks consent again before each transfer and uses the system curl via the launcher. Each request carries the game name and report kind. It removes successfully posted files and stops at the first failure. Set `PEN_REPORTS=off` to disable delivery while keeping local reports. No delivery takes place on replay or when spectating.
 
-Steam requests return unavailable. Browser clipboard access follows page permissions. Copy and paste complete asynchronously. Denied requests return unavailable and the player discards stale replies after a session reset. Process manifests can be inspected. Guest process execution remains open.
+Browser clipboard access follows page permissions. Copy and paste complete asynchronously. Denied requests return unavailable and the player discards stale replies after a session reset. Process manifests can be inspected. Guest process execution remains open.
+
+### Steam on Linux
+
+A desktop device can load the Steamworks flat API from `libsteam_api.so`. Supply your own redistributable beside `pen-window` or `pen-window-gpu`, or use the system library path. The build does not distribute the SDK. Launching with matching `SteamAppId` and `SteamGameId` values enables it. For development, set `SteamAppId` to your own ID and `PEN_STEAM=1`. Set `PEN_STEAM=0` to disable it. The device skips app 480. Missing libraries, an incompatible API or a failed connection leave the game playable and return `Unavailable`.
+
+The device supports achievements, integer and float stats, rich presence, status, action sets, glyph paths and the binding panel. Set `PEN_STEAM_INPUT_MANIFEST` to an absolute path for local input bindings. Declare actions through Pen's input service. The names `Move.x` and `Move.y` can read an analog action called `Move`. The strongest reading per axis is combined with local input, and only changes are recorded. An overlay activation sends a focus loss. Headless playback uses recorded answers and actions without a client.
 
 ## Scope and limitations
 
-Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Hardware ray queries, Steam integration and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Hardware ray queries, Steam Workshop and non-Linux desktop targets remain open. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.

@@ -768,6 +768,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let measure_frames = metrics.dir.len > 0 || metrics.crashes.len > 0 || metrics.crash_at > 0;
     if opts.gpu && measure_frames { let _ = g_adapter(metrics.adapter); }
     svcs.urls = !opts.headless && !opts.browser && !driven;
+    var steam_app: u8[>..] = [];
+    svcs.steam = !opts.headless && !opts.browser && !driven && env("SteamAppId",steam_app);
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};

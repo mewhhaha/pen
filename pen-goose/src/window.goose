@@ -9,6 +9,7 @@ import devices;
 import window_wire;
 import opus_device;
 import window_keys;
+import steam_device;
 
 extern "libSDL2-2.0.so.0" {
     fn SDL_Init(flags: u32) -> i32;
@@ -124,20 +125,27 @@ fn end_composition(ime: InputMethod&, events: EventRecord[>..]&) {
     }
 }
 
-fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&) -> bool {
+fn lose_focus(ime: InputMethod&, mouse: MouseState&, touches: TouchState&, events: EventRecord[>..]&) {
+    end_composition(ime,events);
+    if mouse.locked { let _ = SDL_SetRelativeMouseMode(0); mouse.locked = false; }
+    cancel_touches(touches,events);
+    events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
+}
+
+fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&, steam: SteamDevice&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
+    let overlay = steam_frame(steam);
+    steam_input_frame(steam.input,events);
+    if overlay { lose_focus(ime,mouse,touches,events); }
     if !ime.field.active { end_composition(ime,events); }
     while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-MAX_TOUCHES-32 && SDL_PollEvent(raw[0]) != 0 {
         let kind = integer(raw,0);
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
         if kind == 0x200 && raw[12] == 6 { locate_field(ime); }
         if kind == 0x200 && raw[12] == 13 {
-            end_composition(ime,events);
-            if mouse.locked { let _ = SDL_SetRelativeMouseMode(0); mouse.locked = false; }
-            cancel_touches(touches,events);
-            events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
+            lose_focus(ime,mouse,touches,events);
         } else if (kind == 0x300 || kind == 0x301) && raw[13] == 0 {
             let code = button_code(integer(raw,16),integer(raw,20));
             if code > 0.0 {
@@ -265,6 +273,8 @@ fn window_loop<Render>() {
     var opus = OpusDevice {};
     let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
     if samples > 0 && audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
+    var steam = SteamDevice {};
+    steam_init(steam);
     var controllers = Controllers {};
     var touches = TouchState {};
     var mouse = MouseState {};
@@ -280,7 +290,7 @@ fn window_loop<Render>() {
             if target > now { sleep_ms((target-now)/1000000); }
             if now > target+16666667 { target = now; }
             target += 16666667;
-            if !poll_input(w,h,controllers,mouse,touches,ime) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,mouse,touches,ime,steam) { send_word(WINDOW_CLOSE); }
         } else if kind == WINDOW_TEXT_FIELD {
             if !read_exact(bytes,20) { break; }
             ime.field = TextField { active: binary::u32le(bytes,0) != 0,
@@ -296,6 +306,10 @@ fn window_loop<Render>() {
             }
         } else if kind == WINDOW_AUDIO {
             send_word(if audio_id != 0 { samples } else { 0 });
+        } else if kind == WINDOW_STEAM_BIND {
+            if !steam_bind(steam.input,bytes) { break; }
+        } else if kind == WINDOW_STEAM {
+            if !steam_request(steam,bytes) { break; }
         } else if kind == WINDOW_URL {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;
@@ -332,6 +346,7 @@ fn window_loop<Render>() {
     for controller in controllers.handles {
         if controller != 0 { SDL_GameControllerClose(controller); }
     }
+    steam_shutdown(steam);
     close_tracks(opus);
     if audio_id != 0 { SDL_CloseAudioDevice(audio_id); }
     SDL_DestroyTexture(texture);

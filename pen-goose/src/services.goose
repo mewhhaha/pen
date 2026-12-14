@@ -73,6 +73,7 @@ root struct HostServices {
     reports_dir: u8[>..] = [],
     clipboard: bool = false,
     urls: bool = false,
+    steam: bool = false,
     device_epoch: u32 = 0,
     clipboard_waiting: i64 = 0,
     calls: i64 = 0,
@@ -109,6 +110,7 @@ root struct HostServices {
     act_cust_start: i64[>..] = [],
     act_cust_len: i64[>..] = [],
     act_sent: f32[>..] = [],
+    act_external: f32[>..] = [],
     act_bindings: ActionBinding[>..] = [],
     held_keys: u32[>..] = [],
     held_buttons: u32[>..] = [],
@@ -230,6 +232,7 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     svcs.act_cust_start.resize(MAX_ACTIONS, 0);
     svcs.act_cust_len.resize(MAX_ACTIONS, 0);
     svcs.act_sent.resize(MAX_ACTIONS, 0.0);
+    svcs.act_external.resize(MAX_ACTIONS, 0.0);
     svcs.pad_buttons.resize(MAX_GAMEPADS * GAMEPAD_BUTTON_COUNT, 0.0);
     svcs.pad_axes.resize(MAX_GAMEPADS * GAMEPAD_AXIS_COUNT, 0.0);
 
@@ -356,6 +359,7 @@ fn action_eval(svcs: const HostServices&, idx: i64) -> f32 {
     let bs = if svcs.act_has_custom[idx] { svcs.act_cust_start[idx] } else { svcs.act_def_start[idx] };
     let bl = if svcs.act_has_custom[idx] { svcs.act_cust_len[idx] } else { svcs.act_def_len[idx] };
     if svcs.act_kind[idx] == 0 {
+        if svcs.act_external[idx] >= 0.5 { return 1.0; }
         for k in bl {
             let b = svcs.act_bindings[bs + k];
             if action_read_binding(svcs, b) * b.scale >= 0.5 {
@@ -369,6 +373,7 @@ fn action_eval(svcs: const HostServices&, idx: i64) -> f32 {
         let b = svcs.act_bindings[bs + k];
         sum += action_read_binding(svcs, b) * b.scale;
     }
+    sum += svcs.act_external[idx];
     if sum < -1.0 { sum = -1.0; }
     if sum > 1.0 { sum = 1.0; }
     return sum;
@@ -401,8 +406,25 @@ fn actions_map_events(svcs: HostServices&, events: EventRecord[>..]&) {
         if svcs.act_declared[i] { any_declared = true; break; }
     }
     var out: EventRecord[>..] = [];
+    // External readings enter before keyboard/gamepad changes and combine
+    // with local bindings. Only send the resulting transitions to the guest.
+    if svcs.steam {
+        for ev in events {
+            if ev.a != EV_ACTION || ev.d != INPUT_DEVICE_STEAM { continue; }
+            let idx,ok = whole_nonneg(ev.b);
+            if !ok || idx >= MAX_ACTIONS || !svcs.act_declared[idx] || !is_finite_f32(ev.c) { continue; }
+            if svcs.act_external[idx] == ev.c { continue; }
+            svcs.act_external[idx] = ev.c;
+            let value = action_eval(svcs,idx);
+            if svcs.act_sent[idx] != value {
+                svcs.act_sent[idx] = value;
+                out.push(ev_make(EV_ACTION,ev.b,value,ev.d,0.0));
+            }
+        }
+    }
     for ev in events {
         let tag = ev.a as i64;
+        if svcs.steam && tag == EV_ACTION && ev.d == INPUT_DEVICE_STEAM { continue; }
         // Handle pending rebind capture
         if svcs.has_capture {
             var got_cap = false;
@@ -661,6 +683,25 @@ fn openable_url(vals: const f32[:], address: u8[>..]&) -> bool {
     return true;
 }
 
+fn steam_answer(enabled: bool, op: i64, a: f32, values: const f32[:], out: f32[>..]&) -> i64,f32 {
+    if !enabled { return SERVICE_STATUS_UNAVAILABLE,0.0; }
+    var bytes: u8[>..] = [];
+    binary::write_u32le(bytes,WINDOW_STEAM);
+    binary::write_u32le(bytes,op as u32);
+    binary::write_u32le(bytes,binary::bits_of_f32(a));
+    binary::write_u32le(bytes,values.len as u32);
+    for v in values { binary::write_u32le(bytes,binary::bits_of_f32(v)); }
+    write_stdout(bytes);
+    flush_stdout();
+    if !read_exact(bytes,12) { return SERVICE_STATUS_FAILED,0.0; }
+    let status = binary::u32le(bytes,0) as i64;
+    let value = binary::f32_of_bits(binary::u32le(bytes,4));
+    let n = binary::u32le(bytes,8) as i64;
+    if n > MAX_SERVICE_DATA || !read_exact(bytes,n) { return SERVICE_STATUS_FAILED,0.0; }
+    utf8_to_codepoints(bytes,out);
+    return status,value;
+}
+
 fn url_answer(enabled: bool, op: i64, vals: const f32[:]) -> i64 {
     if !enabled { return SERVICE_STATUS_UNAVAILABLE; }
     if op != URL_OP_OPEN { return SERVICE_STATUS_UNKNOWN; }
@@ -715,7 +756,7 @@ fn services_answer_one(
         status = url_answer(svcs.urls,req.operation,vals);
         if status == SERVICE_STATUS_OK { val = 1.0; }
     } else if req.service == SERVICE_STEAM {
-        status = SERVICE_STATUS_UNAVAILABLE;
+        status,val = steam_answer(svcs.steam,req.operation,req.a,vals,ans_vals);
     } else if req.service == SERVICE_NOISE {
         status = noise_answer(req, vals, ans_vals);
         val = ans_vals.len as f32;
@@ -779,6 +820,14 @@ fn services_answer_one(
                     } else {
                         var nm: u8[>..] = [];
                         codepoints_to_utf8(vals[0..nlen], nm);
+                        if svcs.steam {
+                            send_word(WINDOW_STEAM_BIND);
+                            send_word(idx as u32);
+                            send_word(kind as u32);
+                            send_word(nm.len as u32);
+                            write_stdout(nm);
+                            flush_stdout();
+                        }
                         action_redeclare(svcs, idx, nm);
                         let ns = svcs.act_name_pool.len;
                         svcs.act_name_pool.append(nm);

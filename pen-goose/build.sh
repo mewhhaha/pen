@@ -235,7 +235,7 @@ if [[ "$desktop" == 1 && "$entry" == main ]]; then
   else
     echo "pen-goose: building the Goose SDL2 device via native FFI"
     "$GOOSEW" "$here/src/window_device.goose" --target c "$opt_flag" -o "$here/out/window.c"
-    "${CC:-cc}" "$opt_flag" "$here/out/window.c" -lm -ldl -pthread -o "$here/out/pen-window.new"
+    "${CC:-cc}" "$opt_flag" "$here/out/window.c" -lm -ldl -pthread -Wl,-rpath,'$ORIGIN' -o "$here/out/pen-window.new"
     mv "$here/out/pen-window.new" "$here/out/pen-window"
   fi
 fi

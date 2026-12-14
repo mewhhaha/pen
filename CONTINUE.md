@@ -1289,3 +1289,11 @@ startup, gave identical traces and recordings for both games and the
 Rust example. These are interpreter measurements under contention.
 The guest AOT path is separate. All three browser profiles timed out
 a spinning worker in 508–511 ms and ran the next job successfully.
+
+Linux desktop Steam. Pinned steamworks-sys 0.13.0's Linux64 SDK exports
+all 34 symbols used for stats, achievements, presence and Steam Input.
+A local ABI fixture ran 18 service requests plus three input declarations
+under Xvfb. Both packaged serial and --overlap runs read the two mock
+controllers, emitted action changes and released them on disconnect.
+Neither a real Steam account nor the overlay was exercised. The SDK is
+supplied by the game developer. No client or SDK is needed for replay.

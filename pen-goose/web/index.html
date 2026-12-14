@@ -23,7 +23,7 @@
 </style>
 <canvas tabindex="0" width="960" height="640" aria-label="Game"></canvas>
 <button disabled><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M1 0L16 9 1 18Z"/></svg>Play</button>
-<output></output>
+<output id="status"></output>
 <div id="transfers">
 <nav id="recording" aria-label="Input recording" hidden>
   <a download>Download recording</a><a target="_blank" rel="noopener">Replay link</a>
@@ -57,6 +57,7 @@ const { webGPU } = await import('./webgpu.js');
 const { gameEngine } = await import('./engine.js');
 const { accessibility } = await import('./accessibility.js');
 const { kernelDevices } = await import('./kernels.js');
+const qualify = new URLSearchParams(location.search).has('qualify');
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
 const message = document.querySelector('output');
@@ -76,7 +77,14 @@ button.addEventListener('click', async () => {
   try {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
     audioContext = openSound();
-    await audioContext.resume();
+    if (qualify) {
+      // Unattended qualification may start before user activation.
+      const resume = () => audioContext.resume().catch(() => {});
+      for (const type of ['pointerdown', 'keydown']) {
+        window.addEventListener(type, resume, {once: true, signal: listeners.signal});
+      }
+      resume();
+    } else await audioContext.resume();
     const index = await (await asset('files.json')).json();
     let bundle, development;
     if (Array.isArray(index)) {
@@ -110,14 +118,15 @@ button.addEventListener('click', async () => {
       linked = null;
     }
     const pending = [];
-    let reading = false, arrived;
+    let reading = false, arrived, fileName = '';
     async function readNext() {
       if (reading || arrived) return;
       reading = true;
       while (pending.length && !arrived) {
         try {
-          const bytes = new Uint8Array(await pending.shift().arrayBuffer());
-          if (bytes.length) arrived = bytes;
+          const file = pending.shift();
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          if (bytes.length) arrived = {bytes, name: file.name};
         } catch (error) { console.warn('File unavailable', error); }
       }
       reading = false;
@@ -141,13 +150,13 @@ button.addEventListener('click', async () => {
       canvas.focus();
     }, {signal: listeners.signal});
     function readFile(ptr, capacity) {
-      const file = linked ?? arrived;
+      const file = linked ?? arrived?.bytes;
       if (!file) return 0;
       const n = file.length;
       if (Number(capacity) === n) {
         new Uint8Array(player.instance.exports.memory.buffer, Number(ptr), n).set(file);
         if (linked) linked = null;
-        else { arrived = null; readNext(); }
+        else { fileName = arrived.name; arrived = null; readNext(); }
       }
       return n;
     }
@@ -160,14 +169,16 @@ button.addEventListener('click', async () => {
       const nav = document.getElementById(id);
       const [download, play] = nav.querySelectorAll('a');
       const memory = player.instance.exports.memory.buffer;
-      const text = (p, n) => new TextDecoder().decode(new Uint8Array(memory, Number(p), Number(n)));
       if (download.href) URL.revokeObjectURL(download.href);
-      download.download = text(name, count).split(/[\\/]/).pop() || 'game.penrec';
+      download.download = readText(name, count).split(/[\\/]/).pop() || 'game.penrec';
       const bytes = new Uint8Array(memory, Number(ptr), Number(length));
       const type = id === 'shot' ? 'image/png' : 'application/octet-stream';
       download.href = URL.createObjectURL(new Blob([bytes], {type}));
       if (play) play.hidden = !size;
-      if (size) play.href = location.origin + location.pathname + '#replay=' + text(link, size);
+      if (size) {
+        play.href = location.origin + location.pathname + '#replay=' + readText(link, size);
+        console.info('a link that replays ' + download.download + ': ' + play.href);
+      } else play?.removeAttribute('href');
       if (!nav.querySelector('button')) {
         const close = document.createElement('button');
         close.textContent = 'Dismiss';
@@ -181,6 +192,8 @@ button.addEventListener('click', async () => {
         nav.appendChild(close);
       }
       nav.hidden = false;
+      // Preserve the link if the browser blocks automatic downloads.
+      if (navigator.userActivation.isActive) download.click();
     }
     kernels = kernelDevices(fs, () => player.module);
     sound = soundDevice(audioContext, fs, () => player);
@@ -305,7 +318,7 @@ button.addEventListener('click', async () => {
     const held = new Set(), shortcuts = [];
     const codes = new Map([['KeyP', 80], ['Period', 46], ['Comma', 44], ['KeyR', 82]]);
     function transport(frame, paused, replaying) {
-      canvas.dataset.frame = String(frame);
+      if (!qualify) canvas.dataset.frame = String(frame);
       canvas.dataset.paused = String(Boolean(paused));
       canvas.dataset.replaying = String(Boolean(replaying));
     }
@@ -398,8 +411,28 @@ button.addEventListener('click', async () => {
       } catch { /* Optional, including when disabled by the embedding page. */ }
     }
     gpu = webGPU(() => player.instance.exports.memory, canvas);
-    // Keep only the last diagnostics
-    // since the most recent frame for a failed startup or session.
+    let quiet = 0;
+    for (const key of ['ready', 'packet', 'frame', 'events', 'pending', 'quality']) delete canvas.dataset[key];
+    canvas.setAttribute('aria-busy', 'true');
+    function drawn(frame, hash, ptr, length) {
+      if (!qualify && canvas.dataset.ready) return;
+      const pending = gpu.pending();
+      const quality = qualify && readText(ptr, length);
+      // Capture metadata before releasing the Wasm slice. Publish only
+      // when the work submitted for this picture has actually finished.
+      gpu.finished().then(() => {
+        if (signal.aborted) return;
+        quiet = pending ? 0 : quiet + 1;
+        if (quiet === 3) canvas.dataset.ready = 'true';
+        canvas.setAttribute('aria-busy', String(pending > 0));
+        if (!qualify) return;
+        canvas.dataset.frame = String(frame);
+        canvas.dataset.packet = BigInt.asUintN(64, hash).toString(16).padStart(16, '0');
+        canvas.dataset.quality = quality.replace(/\.0$/, '');
+        canvas.dataset.pending = pending + ',0';
+      });
+    }
+    // Keep only diagnostics since the most recent frame.
     let diagnostic = '';
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
@@ -408,9 +441,14 @@ button.addEventListener('click', async () => {
         ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
+        pen_note: (p, n) => console.info(readText(p, n)),
+        pen_qualify: () => qualify, pen_drawn: drawn,
+        pen_events: (p, n) => { canvas.dataset.events = readText(p, n); },
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
         pen_viewport: viewport, pen_recording: offer.bind(null, 'recording'),
         pen_file_kind: () => !linked ? 0 : fragment ? 2 : 1,
+        pen_file_name: (p, n) => new TextEncoder().encodeInto(fileName,
+          new Uint8Array(player.instance.exports.memory.buffer, Number(p), Number(n))).written,
         pen_read_file: readFile, pen_choose: () => picker.click(),
         pen_download: (image, ...args) => offer(image ? 'shot' : 'save', ...args),
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
@@ -443,5 +481,6 @@ button.addEventListener('click', async () => {
     await audioContext?.close();
   }
 });
+if (qualify) button.click();
 </script>
 </html>

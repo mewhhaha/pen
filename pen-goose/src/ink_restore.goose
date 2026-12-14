@@ -2,6 +2,8 @@
 // Never look for these markers in opaque game state.
 import std;
 import os;
+import engine;
+import browser_hooks;
 import ink_saved;
 import math_ext;
 import packets;
@@ -94,7 +96,8 @@ fn describe_restore(note: u8[>..]&, outcomes: const SectionResult[:], before: co
     }
     if changes.len > 0 {
         format(note,"; kept ",kept," of ",read," saved sections",changes);
-        write_stderr(str(note,"\n"));
+        const if WEB_GUEST { page_note(note); }
+        else { write_stderr(str(note,"\n")); }
     }
 }
 

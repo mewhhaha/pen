@@ -1,6 +1,7 @@
 // The same JSON files as Pen's native session. Only accepted live frames
 // may change them. Recorded input already contains preference events.
 import std;
+import engine;
 import os;
 import json;
 import math_ext;
@@ -132,13 +133,29 @@ fn load_action(s: HostServices&, entry: json::Node?) {
     s.act_cust_len[idx] = s.act_bindings.len - custom;
 }
 
+extern fn page_setting_read(key: const u8[:], out: u8[:]) -> i32 = "pen_setting_read";
+extern fn page_setting_write(key: const u8[:], data: const u8[:]) = "pen_setting_write";
+extern fn page_reduce_motion() -> bool = "pen_reduce_motion";
+
+// The browser keeps the three JSON values in the origin's localStorage.
+fn setting_key(file: const u8[:]) -> u8[>..] {
+    return str("pen.",file[..file.len-5]);
+}
+
 fn load_settings(s: HostServices&, dir: const u8[:]) {
+    const if WEB_GUEST { s.pref_reduced_motion = page_reduce_motion(); }
     let files: const u8[:][3] = ["preferences.json", "engine-preferences.json", "bindings.json"];
     for file, index in files {
         var path: u8[>..] = [];
         path_join(dir, file, path);
         var raw: u8[>..] = [];
-        if !read_file(path, raw) { continue; }
+        const if WEB_GUEST {
+            let key = setting_key(file);
+            let size = page_setting_read(key,raw) as i64;
+            if size <= 0 { continue; }
+            raw.resize(size,0);
+            if page_setting_read(key,raw) != size { continue; }
+        } else { if !read_file(path, raw) { continue; } }
         var doc: json::Node[>..] = [];
         var dec: u8[>..] = [];
         let root, err = json::parse(raw, doc, dec);
@@ -149,6 +166,14 @@ fn load_settings(s: HostServices&, dir: const u8[:]) {
             }
             for v in s.game_preferences { if !is_finite_f32(v) { s.game_preferences.clear(); break; } }
         } else if index == 1 {
+            const if WEB_GUEST {
+                var values: f32[>..] = [];
+                if json_read_f32_array(root,values) {
+                    s.pref_reduced_motion = false;
+                    for i in min(values.len,4) { let _, _ = set_engine_preference(s,i,values[i]); }
+                }
+                continue;
+            }
             let names: const u8[:][4] = ["color_filter", "filter_strength", "text_scale", "reduced_motion"];
             for key, p in names {
                 let field = json::member(root, key);
@@ -176,6 +201,10 @@ fn load_settings(s: HostServices&, dir: const u8[:]) {
 }
 
 fn write_settings(dir: const u8[:], file: const u8[:], data: const u8[:]) -> bool {
+    const if WEB_GUEST {
+        page_setting_write(setting_key(file),data);
+        return true;
+    }
     var path: u8[>..] = [];
     path_join(dir, file, path);
     if ensure_directory(dir) && write_file_atomic(path, data) { return true; }
@@ -207,9 +236,14 @@ fn keep_settings(s: HostServices&, dir: const u8[:], game: const f32[:]) -> bool
     }
     if s.engine_dirty {
         data.clear();
-        format(data, "{\"color_filter\":\"", filter_name(s.pref_color_filter),
-               "\",\"filter_strength\":", s.pref_filter_strength, ",\"text_scale\":", s.pref_text_scale,
-               ",\"reduced_motion\":", s.pref_reduced_motion, "}\n");
+        const if WEB_GUEST {
+            format(data,"[",s.pref_color_filter,",",s.pref_filter_strength,",",s.pref_text_scale,",",
+                   if s.pref_reduced_motion { 1 } else { 0 },"]");
+        } else {
+            format(data, "{\"color_filter\":\"", filter_name(s.pref_color_filter),
+                   "\",\"filter_strength\":", s.pref_filter_strength, ",\"text_scale\":", s.pref_text_scale,
+                   ",\"reduced_motion\":", s.pref_reduced_motion, "}\n");
+        }
         if !write_settings(dir, "engine-preferences.json", data) { return false; }
         s.engine_dirty = false;
     }

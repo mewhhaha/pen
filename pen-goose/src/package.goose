@@ -204,7 +204,7 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
         out.index.push(']');
         var host: u8[>..] = [];
         var player: u8[>..] = [];
-        if !browser_host(out.browser.compact,web_player(out.browser),host,player) {
+        if !browser_host(out.browser.compact && !out.browser.tools && !out.browser.full,web_player(out.browser),host,player) {
             return staging_finish(stage,false);
         }
         if within_root(host,stage.target) {
@@ -246,6 +246,17 @@ fn package_files(out: Package&, dir: const u8[:], checkout: bool) -> bool {
     var scene: u8[>..] = [];
     var err: u8[>..] = [];
     if !resolve_game_paths(dir,wasm,assets_dir,scene,err,checkout) { return package_error(err); }
+    // The optimizer uses one scratch path. Package each result before
+    // starting the next invocation.
+    if out.web && out.browser.tools {
+        let path = str(dir,if checkout { "/.pen/runtime/devtools.wasm" } else { "/devtools.wasm" });
+        var optimized: u8[>..] = [];
+        if out.optimize && !ship_optimize(path,optimized) {
+            return package_error("could not optimize devtools.wasm, use --no-optimize to keep the compiler output");
+        }
+        let tools = if optimized.len > 0 { optimized[..] } else { path[..] };
+        if !package_file(out,tools,"game/.pen/runtime/devtools.wasm",false) { return false; }
+    }
     var selected: u8[>..] = [];
     if out.optimize && !ship_optimize(wasm,selected) {
         return package_error("could not optimize game.wasm, use --no-optimize to keep the compiler output");

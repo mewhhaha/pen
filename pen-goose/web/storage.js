@@ -24,7 +24,8 @@ export function snapshotDevice(memory) {
   }
 
   const view = (p, n) => new Uint8Array(memory().buffer, Number(p), Number(n));
-  const key = (p, n) => location.pathname + ':' + new TextDecoder().decode(view(p, n));
+  const text = (p, n) => new TextDecoder().decode(view(p, n));
+  const key = (p, n) => location.pathname + ':' + text(p, n);
   let staged;
   const writing = new Map();
   async function write(name, bytes) {
@@ -33,6 +34,20 @@ export function snapshotDevice(memory) {
   }
 
   return {
+    pen_reduce_motion: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+    pen_setting_read(path, count, ptr, length) {
+      try {
+        const name = text(path, count);
+        const value = new TextEncoder().encode(localStorage.getItem(name) ?? '');
+        if (value.length === Number(length)) view(ptr, length).set(value);
+        return value.length;
+      } catch { return 0; }
+    },
+    pen_setting_write(path, count, ptr, length) {
+      try {
+        localStorage.setItem(text(path, count), text(ptr, length));
+      } catch (e) { console.warn('Saving preferences', e); }
+    },
     pen_save_read: new WebAssembly.Suspending(async (path, count, ptr, length) => {
       const name = key(path, count);
       if (!length) {

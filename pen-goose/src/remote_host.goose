@@ -3,6 +3,7 @@
 import std;
 import engine;
 import browser_replay;
+import browser_hooks;
 import os;
 import binary;
 import packets;
@@ -81,6 +82,7 @@ root struct RemoteHost {
 }
 
 fn remote_log(h: RemoteHost&,msg: const u8[:],error: bool) {
+    const if WEB_GUEST { page_note(msg); }
     log_line(h,0.0,msg,error);
 }
 
@@ -299,7 +301,8 @@ fn remote_exports(h: RemoteHost&, game: LiveGame&) {
             else { sent = write_file_atomic(path,bytes); }
         }
         if sent {
-            remote_log(h,str("saved ",path),false);
+            const if WEB_GUEST { remote_log(h,str("exported the game's state as ",path),false); }
+            else { remote_log(h,str("saved ",path),false); }
         } else { remote_log(h,str("could not save ",path),true); }
     }
     h.save_exports.clear();

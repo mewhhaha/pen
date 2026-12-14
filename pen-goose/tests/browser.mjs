@@ -57,7 +57,7 @@ async function checkPacing(page) {
 }
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const [site, expected, mode] = process.argv.slice(2);
+const [site, expected, mode, nativePacket] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
 const requests = new Set();
 const server = http.createServer(async (req, res) => {
@@ -91,6 +91,17 @@ async function replay(page, url, errors) {
     dataTransfer.items.add(new File([new Uint8Array(data)], name));
     window.dispatchEvent(new DragEvent('drop', {dataTransfer}));
   }, [name, Array.from(data)]);
+  await page.goto(url + '?qualify&replay=movie.penrec');
+  await page.waitForFunction(() => {
+    const data = document.querySelector('canvas').dataset;
+    return data.frame === '21' && data.ready === 'true' && data.paused === 'true';
+  });
+  const result = await page.locator('canvas').evaluate(canvas => ({...canvas.dataset, busy: canvas.ariaBusy}));
+  assert.equal(result.packet, nativePacket);
+  assert.equal(result.pending, '0,0');
+  assert.equal(result.busy, 'false');
+  assert.match(result.quality, /^msaa=[14] scale=/);
+  assert.ok(JSON.parse(result.events).some(e => e[0] === 1 && e[1] === 1114369));
   for (const suffix of ['?replay=movie.penrec', '#replay=' + fragment, '?case=drop']) {
     await page.goto(url + suffix);
     await page.click('button');
@@ -223,12 +234,42 @@ async function pageSaves(page, url, errors) {
   console.log('[PASS] browser native-compatible IndexedDB startup, 6 MiB quicksave, autosave and reload');
 }
 
+async function staticConsole(page, url, errors) {
+  await page.addInitScript(() => {
+    localStorage.setItem('pen.preferences', '[0.375]');
+    localStorage.setItem('pen.engine-preferences', '[2,0.5,1.25,1]');
+    localStorage.setItem('pen.bindings', JSON.stringify({actions: [
+      {index: 0, name: 'jump', kind: 'button', defaults: [[0, 32, 1]]},
+    ]}));
+  });
+  await page.goto(url + '?qualify');
+  await page.waitForSelector('#shot a[download][href]');
+  await page.focus('canvas');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => JSON.parse(document.querySelector('canvas').dataset.events)
+    .some(e => e[0] === 19 && e[1] === 0 && e[2] === 1));
+  const events = await page.locator('canvas').evaluate(c => JSON.parse(c.dataset.events));
+  for (const [index, value] of [[0, .375], [64, 2], [65, .5], [66, 1.25], [67, 1]]) {
+    assert.ok(events.some(e => e[0] === 10 && e[1] === index && e[2] === value), JSON.stringify(events));
+  }
+  for (const [id, magic] of [['recording', 'PENREC'], ['save', 'GDEVSAVE'], ['shot', 'PNG']]) {
+    const data = await page.locator('#' + id + ' a[download]').evaluate(async link => {
+      const file = await (await fetch(link.href)).arrayBuffer();
+      return Array.from(new Uint8Array(file, 0, 8));
+    });
+    assert.ok(Buffer.from(data).toString('ascii').includes(magic), id);
+  }
+  assert.deepEqual(errors, []);
+  console.log('[PASS] static plugin console, recording, save, screenshot, preferences and action bindings');
+}
+
 async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  if (mode === 'console') return staticConsole(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'saves') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   await page.addInitScript(observeCanvas);
   if (mode === 'replay') return replay(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
@@ -573,8 +614,9 @@ async function exercise() {
     console.log(`[PASS] browser ${mode} matched ${samples.length} desktop audio samples`);
   }
   if (mode === 'audio') {
-    const stored = await page.evaluate(() => JSON.stringify(localStorage));
-    assert.ok(stored.includes('preferences.json') && !stored.includes('game.wasm'), stored.slice(0, 256));
+    const stored = await page.evaluate(() => ({...localStorage}));
+    assert.deepEqual(JSON.parse(stored['pen.preferences']), [.5]);
+    assert.ok(Object.keys(stored).every(name => !name.includes('game.wasm')));
   }
   // SwiftShader and Vulkan round interpolated UVs differently at half levels.
   const tolerance = ['solids', 'indirect', 'diffusion', 'lines', 'outline', 'world', 'cluster', 'detail', 'radiance'].includes(mode) ? 1 : 0;

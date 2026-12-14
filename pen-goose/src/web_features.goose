@@ -12,12 +12,14 @@ struct WebPlan {
     gpu: bool = false,
     flat: bool = false,
     full: bool = false,
+    tools: bool = false,
 }
 
 fn request_web_feature(plan: WebPlan&, value: const u8[:]) -> bool {
     let feature = trim(value);
     if feature.len == 0 { return true; }
     // Shared runtime services are available in every tier.
+    if feature == "devtools" { plan.full = true; return true; }
     if feature == "gamepad" || feature == "locales" || feature == "kernels" ||
        feature == "saved-adapter" || feature == "sound-recipes" || feature == "audio-advanced" ||
        feature == "mesh-json" || feature == "texture-recipes" { return true; }
@@ -87,7 +89,7 @@ fn web_plan(plan: WebPlan&, dir: const u8[:], checkout: bool, explicit: bool, fe
 }
 
 fn web_player(plan: const WebPlan&) -> const u8[:] {
-    if plan.full { return "player.wasm"; }
+    if plan.tools || plan.full { return "player.wasm"; }
     if plan.flat { return "player_2d.wasm"; }
     if plan.compact && !plan.gpu { return "player_compact.wasm"; }
     return "player.wasm";

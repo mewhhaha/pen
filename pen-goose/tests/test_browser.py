@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 from pathlib import Path
 import struct
@@ -15,6 +16,7 @@ import wave
 import zipfile
 
 from edits import editor
+from images import recipe
 from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
 from occlusion import deferred_fixture, occlusion_fixture
@@ -77,10 +79,12 @@ def check_linked_replay(tmp, game):
     site = tmp / "replay-site"
     expected = tmp / "replay.png"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
-    subprocess.run([PEN_GOOSE, "run", game, "--size", "320x240", "--fps", "30",
+    native = subprocess.run([PEN_GOOSE, "run", game, "--size", "320x240", "--fps", "30",
                     "--script", "wait=3 down=ArrowRight wait=17", "--frames", "21",
-                    "--record-input", site / "movie.penrec", "--shot", expected], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "replay"], check=True)
+                    "--record-input", site / "movie.penrec", "--shot", expected],
+                    check=True, stdout=subprocess.PIPE, text=True)
+    packet = re.search(r"fnv1a=([0-9a-f]{16})", native.stdout)[1]
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "replay", packet], check=True)
 
 
 def check_export(site, archive):
@@ -407,6 +411,14 @@ if __name__ == "__main__":
             mesh = tmp / "mesh"
             prepare_mesh(mesh)
             large_mesh_textures(mesh)
+            # A full-size RGBA float64 temporary used to exceed one
+            # browser memory region before the first mesh could draw.
+            material = mesh / "assets/mesh.material.json"
+            material.write_text(material.read_text().replace("rough.png", "rough.gtex"))
+            graph = [dict(op="source"), dict(op="luma", input=0, weights=[.3, .6, .1]),
+                     dict(op="join", a=0, b=1),
+                     dict(op="scale", input=2, scale=[0]*4, offset=[30/255, 181/255, 50/255, 1], clamp=True)]
+            (mesh / "assets/rough.gtex").write_bytes(recipe(graph, width=1024, height=1024))
             # Startup submits a histogram pass with no readback. The
             # zero-time game frames retain those stops on both devices.
             startup = [4670534, 1] + [0] * 264

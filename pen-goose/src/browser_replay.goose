@@ -13,6 +13,7 @@ const REPLAY_DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234
 
 extern fn page_download(image: bool,path: const u8[:],data: const u8[:]) = "pen_download";
 extern fn page_choose() = "pen_choose";
+extern fn page_file_name(name: u8[:]) -> i32 = "pen_file_name";
 extern fn page_file_kind() -> i32 = "pen_file_kind";
 extern fn page_read_file(data: u8[:]) -> i32 = "pen_read_file";
 extern fn page_viewport(width: i32,height: i32) = "pen_viewport";
@@ -59,7 +60,7 @@ fn share_recording(path: const u8[:], raw: const u8[:]) {
 
 // Links may only start recordings. Saves come from a file the player
 // selected or dropped and take effect at the next live frame boundary.
-fn page_arrival(candidate: RecordingData&, schema: i64, imported: f32[>..]&, pending: bool&) -> i64,i64 {
+fn page_arrival(candidate: RecordingData&, schema: i64, imported: f32[>..]&, pending: bool&, name: u8[>..]&) -> i64,i64 {
     var upload: u8[>..] = [];
     let count = page_read_file(upload) as i64;
     if count <= 0 || count > LINK_LIMIT { return 0,0; }
@@ -73,6 +74,9 @@ fn page_arrival(candidate: RecordingData&, schema: i64, imported: f32[>..]&, pen
     var state: f32[>..] = [];
     let version,valid = decode_save_file(upload,state,err);
     if valid && version == schema {
+        name.resize(4096,0);
+        let n = page_file_name(name) as i64;
+        name.resize(n,0);
         imported.clear();
         imported.append(state);
         pending = true;

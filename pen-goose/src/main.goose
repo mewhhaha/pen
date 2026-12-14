@@ -775,7 +775,16 @@ fn cli_main() -> i64 {
         if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
+        compiler.check_devtools = web && opts.checkout;
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
+        if compiled && web {
+            plan.tools = if opts.checkout { compiler.tools_ms >= 0 }
+                         else { file_exists(str(opts.game_dir,"/devtools.wasm")) };
+            if compact && plan.tools {
+                write_stderr("--web-compact cannot include a dev tools program\n");
+                return 2;
+            }
+        }
         var package_out = Package {
             web: web, browser: plan, loose: loose, desktop: desktop, gpu: plan.gpu, aot: opts.aot,
             deadlines: deadlines, network: network, optimize: optimize && !loose,

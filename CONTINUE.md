@@ -1535,3 +1535,14 @@ Wasmtime 49 verified all three strings from each codegen fixture. The
 wit-component 0.258.3 logging examples have SHA-256
 bc9b7566fb826fcb6e1f4d597a61ccf01204159b8dc82739f0a6aaee4616f118 and
 7ca51a225dae507e3f19b6edfe7948e804dd904669f48ab1bf5ecd20442c5b72.
+
+Static web tools. CLI 7d1d821a2669a70c40e7aeb5c650606078d6eeecdf51b50692abca9cb85a3e14
+and web player 156c281793911a0a537b2f66e2fec23cdd3a4e6b79a8410ab42b20871ec867ad
+exported Gdev with its developer console. The 1024² GTEX recipes now
+fit the browser's data regions. Chromium replayed the 480×320 native
+recording d688f36a8a9c23fe11bcff1c63c631ea81e656247d61d2e92d0f78da38b10113
+on game.tar 11e8416388a9252d135c312c34a9dc64cba3658eadaecd2f6646a8a1a016a484
+to frame nine, packet ae95f0fafac2a0dc. Native play loaded the console's
+3,876-byte save. The original pen-web input test replayed all 38 events
+on the Rust example. On Gdev's slow software renderer the test found none
+in the five-second replay window.

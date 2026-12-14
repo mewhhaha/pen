@@ -211,6 +211,6 @@ fn ship_optimize(source: const u8[:], selected: u8[>..]&) -> bool {
         write_stderr("build: wasm-opt changed the guest ABI\n"); return false;
     }
     format(selected,dir,"/shipping.wasm");
-    write_stderr(str("game.wasm: wasm-opt -O3 ",bytes.len," -> ",shipping.len," bytes (",settings,")\n"));
+    write_stderr(str(if ends_with(source,"/devtools.wasm") { "devtools.wasm" } else { "game.wasm" },": wasm-opt -O3 ",bytes.len," -> ",shipping.len," bytes (",settings,")\n"));
     return write_file(selected,shipping);
 }

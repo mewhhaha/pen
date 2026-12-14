@@ -58,10 +58,10 @@ fn lanczos_weights(input: i64, size: i64, taps: FilterWindow[>..]&, weights: f32
     }
 }
 
-fn resize_rgb(rgba: const u8[:], iw: i64, ih: i64, w: i64, h: i64, output: f64[:]) {
+fn resize_rgb(rgba: const u8[:], iw: i64, ih: i64, w: i64, h: i64, output: f64[:][:]) {
     if iw == w && ih == h {
         for i in w*h {
-            for c in 3 { output[i*3+c] = (rgba[i*4+c] as f64)/255.0; }
+            for c in 3 { output[c][i] = (rgba[i*4+c] as f64)/255.0; }
         }
         return;
     }
@@ -93,7 +93,7 @@ fn resize_rgb(rgba: const u8[:], iw: i64, ih: i64, w: i64, h: i64, output: f64[:
             for c in 3 {
                 var value: f32 = 0.0;
                 for k in u.count { value += row[(u.first+k)*3+c]*weights[u.start+k]; }
-                output[(y*w+x)*3+c] = floor(clamp_f64(value,0.0,255.0)+0.5)/255.0;
+                output[c][y*w+x] = floor(clamp_f64(value,0.0,255.0)+0.5)/255.0;
             }
         }
     }

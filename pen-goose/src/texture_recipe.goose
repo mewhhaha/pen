@@ -21,7 +21,6 @@ struct ImageStep {
     channels: i64 = 3,
     last_use: i64 = 0,
     start: i64 = 0,
-    bank: i64 = 0,
 }
 
 fn image_numbers(node: json::Node?, count: i64, data: f64[:]) -> bool {
@@ -115,32 +114,24 @@ fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]
     }
     if work > 400000000 || steps[steps.len-1].channels != channels { return false; }
 
-    // Each growable array has a separate memory limit in Direct Wasm.
-    // Reuse dead channels and choose the bank with the lowest resulting
-    // peak. A 1024² RGB operation can otherwise exhaust one region simply
-    // by keeping two previous images alive while producing the next.
+    // Plan contiguous channel slots. Interleave them across independent
+    // Wasm regions so even a full-size RGBA result fits in the web host.
+    // Keep at least three slots for the source and normal mip generation.
+    var used: i64 = 3;
     for i in steps.len {
-        let size = area*steps[i].channels;
-        var best: i64 = 0;
-        for bank in sizes.len {
-            var offset: i64 = 0;
-            var j: i64 = 0;
-            while j < i {
-                let prev = steps[j];
-                if prev.bank == bank && prev.last_use >= i && prev.start < offset+size && offset < prev.start+prev.channels*area {
-                    offset = prev.start+prev.channels*area;
-                    j = 0;
-                } else { j += 1; }
-            }
-            if bank == 0 || offset+size < best {
-                steps[i].bank = bank;
-                steps[i].start = offset;
-                best = offset+size;
-            }
+        var offset: i64 = 0;
+        var j: i64 = 0;
+        while j < i {
+            let prev = steps[j];
+            if prev.last_use >= i && prev.start < offset+steps[i].channels && offset < prev.start+prev.channels {
+                offset = prev.start+prev.channels;
+                j = 0;
+            } else { j += 1; }
         }
-        let bank = steps[i].bank;
-        sizes[bank] = max(sizes[bank],best);
+        steps[i].start = offset;
+        used = max(used,offset+steps[i].channels);
     }
+    for i in used { sizes[i%sizes.len] += area; }
     return true;
 }
 
@@ -175,7 +166,7 @@ fn image_blur(w: i64, h: i64, sigma: f64, input: const f64[:], out: f64[:]) {
     }
 }
 
-fn image_tile(w: i64, h: i64, channels: i64, exponent: f64, input: const f64[:], out: f64[:]) {
+fn image_tile(w: i64, h: i64, channels: i64, exponent: f64, input: f64[:][:], out: f64[:][:]) {
     var weights: f64[>..] = [];
     for x in w { weights.push(pow_pure(sin_pure(PI*((x as f64)+0.5)/(w as f64)),exponent)); }
     for y in h {
@@ -183,14 +174,14 @@ fn image_tile(w: i64, h: i64, channels: i64, exponent: f64, input: const f64[:],
         let other = ((y+h/2)&(h-1))*w;
         for x in w {
             let weight = weights[x]*wy;
-            let at = (y*w+x)*channels;
-            let shifted = (other+((x+w/2)&(w-1)))*channels;
-            for c in channels { out[at+c] = input[at+c]*weight+input[shifted+c]*(1.0-weight); }
+            let at = y*w+x;
+            let shifted = other+((x+w/2)&(w-1));
+            for c in channels { out[c][at] = input[c][at]*weight+input[c][shifted]*(1.0-weight); }
         }
     }
 }
 
-fn image_normal(w: i64, h: i64, strength: f64, input: const f64[:], out: f64[:]) {
+fn image_normal(w: i64, h: i64, strength: f64, input: const f64[:], out: f64[:][:]) {
     for y in h {
         let above = ((y-1)&(h-1))*w;
         let below = ((y+1)&(h-1))*w;
@@ -198,52 +189,49 @@ fn image_normal(w: i64, h: i64, strength: f64, input: const f64[:], out: f64[:])
             let dx = (input[y*w+((x+1)&(w-1))]-input[y*w+((x-1)&(w-1))])*0.5*strength;
             let dy = (input[below+x]-input[above+x])*0.5*strength;
             let length = sqrt(dx*dx+dy*dy+1.0);
-            out[(y*w+x)*2] = -dx/length*0.5+0.5;
-            out[(y*w+x)*2+1] = dy/length*0.5+0.5;
+            out[0][y*w+x] = -dx/length*0.5+0.5;
+            out[1][y*w+x] = dy/length*0.5+0.5;
         }
     }
 }
 
-fn image_apply(s: ImageStep, w: i64, h: i64, a: const f64[:], b: const f64[:], out: f64[:]) -> bool {
+fn image_apply(s: ImageStep, w: i64, h: i64, a: f64[:][:], b: f64[:][:], out: f64[:][:]) -> bool {
     match s.op {
         Source => { return false; },
         Tile => { image_tile(w,h,s.channels,s.factor,a,out); },
-        Blur => { image_blur(w,h,s.factor,a,out); },
-        Normal => { image_normal(w,h,s.factor,a,out); },
+        Blur => { image_blur(w,h,s.factor,a[0],out[0]); },
+        Normal => { image_normal(w,h,s.factor,a[0],out); },
         Power => {
-            for value,i in a {
+            for c in s.channels { for value,i in a[c] {
                 let v = if s.clamp { clamp_f64(value,0.0,1.0) } else { value };
-                if v == 0.0 { out[i] = 0.0; continue; }
+                if v == 0.0 { out[c][i] = 0.0; continue; }
                 if v < 0.0 && floor(s.factor) != s.factor { return false; }
                 let exponent = s.factor*log_pure(abs(v));
                 if exponent > 709.782712893384 { return false; }
                 let y = if exponent > 709.0 { exp_pure(exponent-LN2)*2.0 } else { exp_pure(exponent) };
                 let odd = s.factor < 9007199254740992.0 && ((s.factor as! i64)&1) != 0;
-                out[i] = if v < 0.0 && odd { -y } else { y };
-            }
+                out[c][i] = if v < 0.0 && odd { -y } else { y };
+            } }
         },
         Scale => {
-            for value,i in a {
-                let c = i%s.channels;
+            for c in s.channels { for value,i in a[c] {
                 let v = value*s.scale[c]+s.offset[c];
-                out[i] = if s.clamp { clamp_f64(v,0.0,1.0) } else { v };
-            }
+                out[c][i] = if s.clamp { clamp_f64(v,0.0,1.0) } else { v };
+            } }
         },
         Luma => {
-            for i in w*h { out[i] = a[i*3]*s.scale[0]+a[i*3+1]*s.scale[1]+a[i*3+2]*s.scale[2]; }
+            for i in w*h { out[0][i] = a[0][i]*s.scale[0]+a[1][i]*s.scale[1]+a[2][i]*s.scale[2]; }
         },
-        Abs => { for v,i in a { out[i] = abs(v); } },
-        Subtract => { for v,i in a { out[i] = v-b[i]; } },
+        Abs => { for c in s.channels { for v,i in a[c] { out[c][i] = abs(v); } } },
+        Subtract => { for c in s.channels { for v,i in a[c] { out[c][i] = v-b[c][i]; } } },
         Join => {
-            let n = a.len/(w*h);
-            let m = s.channels-n;
-            for i in w*h {
-                for j in n { out[i*s.channels+j] = a[i*n+j]; }
-                for j in m { out[i*s.channels+n+j] = b[i*m+j]; }
+            for c in s.channels {
+                let src = if c < a.len { a[c] } else { b[c-a.len] };
+                for v,i in src { out[c][i] = v; }
             }
         },
     }
-    for v in out { if !is_finite_f64(v) { return false; } }
+    for plane in out { for v in plane { if !is_finite_f64(v) { return false; } } }
     return true;
 }
 
@@ -257,7 +245,7 @@ fn texture_linear(v: f64) -> f64 {
 
 // The first level is quantized once. Downsample its linear color or
 // three-dimensional normals without re-quantizing between successive levels.
-fn recipe_mips(width: i64, height: i64, kind: u8, channels: i64, values: f64[:], pixels: u8[>..]&) {
+fn recipe_mips(width: i64, height: i64, kind: u8, channels: i64, values: f64[:][:], pixels: u8[>..]&) {
     var w = width;
     var h = height;
     var total: i64 = 0;
@@ -268,22 +256,22 @@ fn recipe_mips(width: i64, height: i64, kind: u8, channels: i64, values: f64[:],
     }
     var start = pixels.len+total;
     pixels.resize(start+width*height*channels,0);
-    for i in width*height*channels { pixels[start+i] = texture_byte(values[i]); }
+    for c in channels { for i in width*height { pixels[start+i*channels+c] = texture_byte(values[c][i]); } }
     let stride = if kind == 4 { 3 } else { channels };
     var linear: f64[256] = [0.0; 256];
     if kind == 1 { for j in 256 { linear[j] = texture_linear((j as f64)/255.0); } }
     for i in width*height {
-        let at = i*stride;
+        let at = i;
         for c in channels {
             let b = pixels[start+i*channels+c];
-            values[at+c] = if kind == 1 && c < 3 { linear[b] } else { (b as f64)/255.0 };
+            values[c][at] = if kind == 1 && c < 3 { linear[b] } else { (b as f64)/255.0 };
         }
         if kind == 4 {
-            let x = values[at]*2.0-1.0;
-            let y = values[at+1]*2.0-1.0;
-            values[at] = x;
-            values[at+1] = y;
-            values[at+2] = sqrt(max(0.0,1.0-x*x-y*y));
+            let x = values[0][at]*2.0-1.0;
+            let y = values[1][at]*2.0-1.0;
+            values[0][at] = x;
+            values[1][at] = y;
+            values[2][at] = sqrt(max(0.0,1.0-x*x-y*y));
         }
     }
 
@@ -295,24 +283,24 @@ fn recipe_mips(width: i64, height: i64, kind: u8, channels: i64, values: f64[:],
         start -= nw*nh*channels;
         for y in nh {
             for x in nw {
-                let top = (2*y*w+2*x)*stride;
-                let bottom = top+min(h-1,1)*w*stride;
-                let right = min(w-1,1)*stride;
-                let at = (y*nw+x)*stride;
+                let top = 2*y*w+2*x;
+                let bottom = top+min(h-1,1)*w;
+                let right = min(w-1,1);
+                let at = y*nw+x;
                 let pos = start+(y*nw+x)*channels;
                 for c in stride {
-                    values[at+c] = (values[top+c]+values[top+right+c]+values[bottom+c]+values[bottom+right+c])*0.25;
+                    values[c][at] = (values[c][top]+values[c][top+right]+values[c][bottom]+values[c][bottom+right])*0.25;
                 }
                 if kind == 4 {
-                    let nx = values[at];
-                    let ny = values[at+1];
-                    let nz = values[at+2];
+                    let nx = values[0][at];
+                    let ny = values[1][at];
+                    let nz = values[2][at];
                     let norm = max(0.000001,sqrt(nx*nx+ny*ny+nz*nz));
                     pixels[pos] = texture_byte(nx/norm*0.5+0.5);
                     pixels[pos+1] = texture_byte(ny/norm*0.5+0.5);
                 } else {
                     for c in channels {
-                        let v = values[at+c];
+                        let v = values[c][at];
                         pixels[pos+c] = if kind == 1 && c < 3 { linear_to_srgb_u8(v) } else { texture_byte(v) };
                     }
                 }
@@ -330,36 +318,42 @@ fn generate_texture(body: const u8[:], w: i64, h: i64, kind: u8, channels: i64, 
     if size > 65536 || size+4 >= body.len { return false; }
     let area = w*h;
     var graph: ImageStep[>..] = [];
-    var sizes: i64[4] = [0;4];
+    var sizes: i64[8] = [0;8];
     if !image_graph(body[4..4+size],area,channels,graph,sizes) { return false; }
-    var first: f64[>..] = [];
-    var second: f64[>..] = [];
-    var third: f64[>..] = [];
-    var fourth: f64[>..] = [];
-    first.resize(max(sizes[0],area*channels),0.0);
-    second.resize(sizes[1],0.0);
-    third.resize(sizes[2],0.0);
-    fourth.resize(sizes[3],0.0);
-    var work = [first[..],second[..],third[..],fourth[..]];
+    var a0: f64[>..] = []; var a1: f64[>..] = [];
+    var a2: f64[>..] = []; var a3: f64[>..] = [];
+    var a4: f64[>..] = []; var a5: f64[>..] = [];
+    var a6: f64[>..] = []; var a7: f64[>..] = [];
+    // The full browser build fits three 1024² planes per region.
+    // Reject graphs that exceed this working set before allocating.
+    if sizes[0] > 3*1024*1024 { return false; }
+    a0.resize(sizes[0],0.0); a1.resize(sizes[1],0.0);
+    a2.resize(sizes[2],0.0); a3.resize(sizes[3],0.0);
+    a4.resize(sizes[4],0.0); a5.resize(sizes[5],0.0);
+    a6.resize(sizes[6],0.0); a7.resize(sizes[7],0.0);
+    var banks = [a0[..],a1[..],a2[..],a3[..],a4[..],a5[..],a6[..],a7[..]];
+    var work = [a0[..0];128]; // 32 graph nodes with at most four channels each
+    for bank,i in banks {
+        for j in bank.len/area { work[i+j*banks.len] = bank[j*area..(j+1)*area]; }
+    }
     {
         var input: u8[>..] = [];
         let iw,ih,ok = jpeg_decode(body[4+size..],input,4096*4096,false);
         if !ok { return false; }
-        resize_rgb(input,iw,ih,w,h,work[0][..area*3]);
+        resize_rgb(input,iw,ih,w,h,work[..3]);
     }
     for i in 1..graph.len {
         let s = graph[i];
         let a = graph[s.a];
         let b = if s.b >= 0 { graph[s.b] } else { ImageStep {channels: 0} };
-        if !image_apply(s,w,h,work[a.bank][a.start..a.start+area*a.channels],work[b.bank][b.start..b.start+area*b.channels],
-                        work[s.bank][s.start..s.start+area*s.channels]) { return false; }
+        if !image_apply(s,w,h,work[a.start..a.start+a.channels],work[b.start..b.start+b.channels],
+                        work[s.start..s.start+s.channels]) { return false; }
     }
     let last = graph[graph.len-1];
-    // Output and every temporary are dead after level zero is converted.
-    // Reuse the arena (at least three channels for RGB) for the pyramid.
-    if last.bank != 0 || last.start != 0 {
-        for i in area*channels { work[0][i] = work[last.bank][last.start+i]; }
-    }
-    recipe_mips(w,h,kind,channels,work[0],pixels);
+    // All other planes are dead. Borrow one to reconstruct normal Z.
+    var result = [work[0];4];
+    for c in channels { result[c] = work[last.start+c]; }
+    if kind == 4 { result[2] = work[if last.start == 0 { 2 } else { 0 }]; }
+    recipe_mips(w,h,kind,channels,result,pixels);
     return true;
 }

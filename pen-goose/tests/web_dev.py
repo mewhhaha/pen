@@ -115,6 +115,16 @@ def check_web_dev(pen, tmp, gpu=False):
                 '  {"name":"gravity", "min":-20, "max":0, "default": -10}\n'
                 ']}\n')
     tunables.write_text(original)
+    # The static site must run the same plugin-built console without
+    # a watcher. A failed compact export must leave the site intact.
+    site = tmp / "static-console"
+    (src / "tools.bin").write_bytes((tmp / "record/game.wasm").read_bytes())
+    build = [pen, "build", "--project", project, "--web", "--out", site]
+    subprocess.run(build, check=True)
+    rejected = subprocess.run([*build, "--web-compact"], capture_output=True)
+    assert rejected.returncode and b"cannot include a dev tools program" in rejected.stderr, rejected
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, tmp, "console"], check=True)
+    (src / "tools.bin").write_bytes(tools)
     log = b""
     options = ["--gpu"] if gpu else []
     host = tmp / ("development GPU host" if gpu else "development host")

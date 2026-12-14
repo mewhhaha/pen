@@ -213,7 +213,8 @@ fn run_browser<Render>(use_gpu: bool) {
     var touches = TouchState {};
     var mouse = MouseState {};
     var monitor = AudioMonitor {};
-    if opts.dev_dir.len > 0 { monitor.buffer = -1; monitor.latency = page_latency(); }
+    let tools = opts.dev_dir.len > 0 || file_exists("game/.pen/runtime/devtools.wasm");
+    if tools { monitor.buffer = -1; monitor.latency = page_latency(); }
     var sound: f32[>..] = [];
     let status = page_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
@@ -242,7 +243,7 @@ fn run_browser<Render>(use_gpu: bool) {
                 gfx::end_pass();
             }
         } else {
-            let start = if opts.dev_dir.len > 0 { clock_ns() } else { 0 };
+            let start = if tools { clock_ns() } else { 0 };
             if use_gpu { browser_pace(2); }
             running = gfx::frame();
             if start != 0 { graphics.timing.poll_ns = clock_ns()-start; }

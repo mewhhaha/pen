@@ -213,5 +213,6 @@ export function webGPU(memory, canvas) {
       return 1;
     }),
   };
-  return { imports, repaint, dispose: () => { context?.unconfigure(); device?.destroy(); } };
+  return { imports, repaint, pending: () => compiling.size, finished: () => Promise.all(submitted),
+    dispose: () => { context?.unconfigure(); device?.destroy(); } };
 }

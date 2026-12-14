@@ -8,6 +8,7 @@ import graphics_presets;
 import browser_access;
 import browser_replay;
 import browser_saves;
+import browser_hooks;
 import developer_tuning;
 import asset_data;
 import std;
@@ -668,7 +669,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
     var composite = Framebuffer {};
     let local = !networking && !watching && !replay_mode && !streaming;
-    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven && (!opts.browser || developing) &&
+    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven &&
         (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
     if available && !local {
         write_stderr("error: the developer console needs a local live session\n"); return 2;
@@ -946,9 +947,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
     var file_playback = false;
+    var hooks = PageHooks {};
+    const if WEB_GUEST { hooks.enabled = page_qualify(); }
     var saves = PageSaves {};
     const if WEB_GUEST { saves.previous = clock_ns(); }
     var pending_save = false;
+    var imported_name: u8[>..] = [];
     var imported: f32[>..] = [];
     let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
         !developing && !has_script && !making_movie;
@@ -1104,7 +1108,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     }
                 }
                 page_shortcuts(debug,sc,history,tl);
-                let width,height = page_arrival(candidate,active.sess.schema,imported,pending_save);
+                let width,height = page_arrival(candidate,active.sess.schema,imported,pending_save,imported_name);
                 if width > 0 {
                     // Only commit to the new timeline and display size after
                     // the spare guest has accepted the starting checkpoint.
@@ -1221,7 +1225,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     debug.record_first = at;
                     debug.recording = true;
                     debug.numbers[DEVTOOLS_FRAME_RECORDING] = (debug.base+at) as f32;
-                    remote_log(debug,str("recording input to ",debug.record_path," from frame ",debug.base+at),false);
+                    const if WEB_GUEST { remote_log(debug,str("recording input from frame ",debug.base+at),false); }
+                    else { remote_log(debug,str("recording input to ",debug.record_path," from frame ",debug.base+at),false); }
                     var keep = tl.moments.len;
                     while keep > 0 && tl.moments[keep-1].frame_idx >= at { keep -= 1; }
                     timeline_truncate(tl,keep);
@@ -1585,6 +1590,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if cap_strip > 0 {
                 strip_trailing_input_events(input_pkt, cap_strip);
             }
+            const if WEB_GUEST { page_ran(hooks,input_pkt); }
             if !trace_tick(trace,opts.trace_file,input_pkt,last_pkt,lay,active.scene) { return 1; }
             if debugging {
                 if lay.valid {
@@ -1643,6 +1649,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         pending_save = false;
                         if apply_load<Display>(active,spare,edits,replacement,false,imported) {
                             rec_push_load(history,imported,0);
+                            remote_log(debug,str("loaded ",imported_name),false);
                             if !write_page_save("pen.quicksave",active.sess.schema,imported) {
                                 write_stderr("could not keep imported save\n");
                             }
@@ -1687,6 +1694,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         sc.advancing = true;
                         file_playback = false;
                         debug.live_local = true;
+                    }
+                    const if WEB_GUEST {
+                        if debug.replaying {
+                            page_note(str("the replay ended at frame ",debug.base+history.frames.len,
+                                      if sc.paused { ", paused" } else { ", playing live" }));
+                        }
                     }
                     debug.replaying = false;
                     clock = GameClock {};
@@ -1825,6 +1838,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if timing.draw != 0 { timing.show = clock_ns(); }
                 if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,
                             graphics,gpu_scene,asset_store,active.scene) { break; }
+                const if WEB_GUEST {
+                    if hooks.enabled {
+                        page_drawn(debug.base+final_end,hash_published_frame(last_pkt,last_lay,active.scene),
+                                   page_quality(last_pkt));
+                    } else { page_drawn(0,0,""); }
+                }
             }
             if timing.draw != 0 {
                 timing.end = clock_ns();

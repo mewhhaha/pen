@@ -527,7 +527,7 @@ pen-goose/out/pen build --web --game "$GAME" --out dist/site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 ```
 
-Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Player data uses local storage scoped to the site path and subject to browser quotas. Use a distinct path for each game.
+Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
 
 Static sites use Pen’s service worker on HTTPS or localhost. Play once online to cache the game, then reload to play offline. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
 
@@ -543,7 +543,7 @@ The web build produces three precompiled players. Each site ships only its selec
 | 2D WebGPU | `--web --web-features web-2d` | 4,981,884 | 1,207,633 |
 | Full WebGPU | `--web --gpu` or `--web --web-features web-3d` | 6,900,185 | 1,678,938 |
 
-`PEN_WEB_HOST=DIR` selects a built Goose browser host for `pen web` and ordinary web exports. Use `PEN_WEB_COMPACT_HOST=DIR` for compact exports and feature lists. Supply a copy of `out/browser` or install just the selected player as `player.wasm` with its matching `index.html` and JavaScript files. The development server needs the full player. A missing entry page or module stops the export before replacing the previous site.
+`PEN_WEB_HOST=DIR` selects a built Goose browser host for `pen web` and ordinary web exports. Use `PEN_WEB_COMPACT_HOST=DIR` for compact exports and feature lists that select a smaller player. Supply a copy of `out/browser` or install just the selected player as `player.wasm` with its matching `index.html` and JavaScript files. The development server needs the full player. A missing entry page or module stops the export before replacing the previous site.
 
 Use `--web --gpu --web-compact` for automatic selection. It chooses the 2D WebGPU player when the catalog has no meshes, there is no scene file, and all 60 prefetch frames can draw without a 3D scene pass. Otherwise it keeps the full renderer. Later levels can have different needs. If a level requires a scene pass, the 2D player reports the missing capability and stops. A game with later 3D levels should select `web-3d` explicitly.
 
@@ -555,11 +555,15 @@ In a checkout, the CLI list takes precedence over `web.features` in `pen.json`, 
 {"web":{"features":["render-2d","gamepad"]}}
 ```
 
-Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser copies the finished texture directly to a WebGPU canvas. With an accessibility color filter active, the browser reads the pixels into Goose and uploads the filtered result to that canvas. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
+Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. GTEX v3 recipes use separate color planes so 1024×1024 RGBA images fit within browser memory regions. The working set supports up to 24 full-size planes, shared across the recipe's live intermediates. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser copies the finished texture directly to a WebGPU canvas. With an accessibility color filter active, the browser reads the pixels into Goose and uploads the filtered result to that canvas. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
+
+A checkout that declares `compiler.devtools` builds both programs for the site. A loose game can provide `devtools.wasm` next to `game.wasm`. The exporter optimizes each guest separately and includes the full player. Omit `--web-compact` for these games. The tools run from the bundle with their own state, without a compiler or watcher.
+
+Append `?qualify` for unattended browser checks. The page starts automatically. Wait for the canvas to report `data-ready="true"` and check `data-frame` and `data-packet` for the displayed frame. `data-events` holds up to 512 recent input events, excluding asset notifications and service replies. The browser may require a key or click before sound starts.
 
 Launch an exported game with `?replay=movie.penrec` to play a recording the page can fetch. A `#replay=DATA` fragment takes priority. It contains the recording compressed with raw DEFLATE and encoded as unpadded URL-safe base64. Use the same game build for playback. The recording supplies its starting checkpoint and viewport. Playback pauses at the end and Ctrl+Shift+P resumes live input. In the development console, stop an input recording to reveal a download and a replay link. The file and the link contain the same game state and recorded inputs.
 
-Drop a recording onto a running game to play it at its recorded resolution. Drop a GDEVSAVE file to load it at the next live frame. Pen checks the state in a separate guest before replacing the current session or updating the quicksave. Replay URLs accept recordings only. The development console can also open a file chooser, export a save or capture a screenshot. Dismiss a download to release the page's copy.
+Drop a recording onto a running game to play it at its recorded resolution. Drop a GDEVSAVE file to load it at the next live frame. Pen checks the state in a separate guest before replacing the current session or updating the quicksave. Replay URLs accept recordings only. The console can also open a file chooser, export a save or capture a screenshot. If the browser blocks a download, use the on-screen link. Dismiss it to release the page's copy.
 
 The browser stores native GDEVSAVE bytes in IndexedDB under the same keys as Rust Pen. Each page path has separate game and console autosaves, a quicksave and a scene save. On startup Pen reads the game autosave. Every five seconds it checks for changed snapshots and queues writes. Game-requested saves and normal game exit wait for the commit. Closing a tab between saves can lose recent changes. Browser storage limits and site data settings still apply.
 

@@ -4,6 +4,7 @@
 import aot_wire;
 
 extern "./guest.so" {
+    fn wtime_aot_active_get_global(call: u64, name: const u8&, len: i64, value: u64&, kind: u8&) -> i32;
     fn wtime_aot_active_mem_data(call: u64, address: u64&, size: u64&);
     fn wtime_aot_active_allocate(call: u64, bytes: u32, result: u32&, trap: u8&) -> i32;
 }
@@ -11,14 +12,47 @@ extern "./guest.so" {
 extern "libc.so.6" {
     fn copy_from_guest(dst: u32&, src: u64, n: u64) -> u64 = "memcpy";
     fn copy_to_guest(dst: u64, src: const u32&, n: u64) -> u64 = "memcpy";
+    fn read_name(fd: i32, dst: u8&, n: u64) -> i64 = "read";
+    fn write_words(fd: i32, src: const u32&, n: u64) -> i64 = "write";
     fn read_size(fd: i32, out: u32&, n: u64) -> i64 = "read";
     fn read_body(fd: i32, dst: u64, n: u64) -> i64 = "read";
     fn write_packet(fd: i32, src: u64, n: u64) -> i64 = "write";
 }
 
-fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&) -> bool {
+// Read all length-prefixed names before writing so neither end can block
+// behind a full reply pipe. No guest code runs while inspecting globals.
+fn probe_values(call: u64, fd: i32, capacity: u64) -> bool {
     var count: u32 = 0;
-    if read_size(fd,count,4) != 4 || count < 2 || count > 0x03ffffff { return false; }
+    if read_size(fd,count,4) != 4 || count > 16384 { return false; }
+    var values: u32[>..] = [];
+    values.push(capacity as! u32);
+    var name: u8[>..] = [];
+    for _ in count as i64 {
+        var size: u32 = 0;
+        if read_size(fd,size,4) != 4 || size == 0 || size > 65536 { return false; }
+        name.resize(size as i64,0);
+        var pos: i64 = 0;
+        while pos < name.len {
+            let got = read_name(fd,name[pos],(name.len-pos) as u64);
+            if got <= 0 { return false; }
+            pos += got;
+        }
+        var bits: u64 = 0;
+        var kind: u8 = 0;
+        let rc = wtime_aot_active_get_global(call,name[0],name.len,bits,kind);
+        values.push(if rc == 0 && kind <= 1 { (bits&0xffffffff) as u32 } else { 0 });
+    }
+    let bytes = (values.len*4) as u64;
+    return write_words(1,values[0],bytes) == bytes as i64;
+}
+
+fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: u64) -> bool {
+    var count: u32 = 0;
+    if read_size(fd,count,4) != 4 { return false; }
+    while count == AOT_PROBE {
+        if !probe_values(call,fd,capacity_before) || read_size(fd,count,4) != 4 { return false; }
+    }
+    if count < 2 || count > 0x03ffffff { return false; }
     let bytes = (count+1)*4;
     var ptr: u32 = 0;
     var trap: u8 = 0;
@@ -59,7 +93,7 @@ export fn pen_guest_exchange(state: AotExchange&, call: u64, index: u32, cap: u6
         if n <= 0 { return 1; }
         at += n as! u64;
     }
-    if !receive(call,0,out,state) { return 1; }
+    if !receive(call,0,out,state,capacity) { return 1; }
     state.busy = 0;
     return 0;
 }

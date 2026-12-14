@@ -14,7 +14,7 @@ import time
 from services import packet, recorded_events
 
 
-def counter_guest(game):
+def counter_guest(game, *, declarations='', on_frame='', frame=None):
     """Snapshot one incrementing section and unsorted Ink tuning overrides."""
     assets = game / "assets"
     assets.mkdir(parents=True)
@@ -24,11 +24,12 @@ def counter_guest(game):
     wasm = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
       (memory (export "memory") 2)
+      {declarations}
       (func (export "pen:allocate") (param i32) (result i32) i32.const 32768)
       (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
       (data (i32.const 32) "{packet([1])}")
       (data (i32.const 64) "{packet([4])}")
-      (data (i32.const 512) "{packet([2,4670534,1] + [0]*264)}")
+      (data (i32.const 512) "{packet([2, *frame] if frame else [2,4670534,1] + [0]*264)}")
       (data (i32.const 4096) "{packet(snapshot)}")
       (func (export "pen:main")
         (local $reply i32) (local $op f32) (local $request i32)
@@ -40,6 +41,7 @@ def counter_guest(game):
           (local.set $reply (i32.const 32))
           (if (f32.eq (local.get $op) (f32.const 2)) (then
             (f32.store (i32.const 4132) (f32.add (f32.load (i32.const 4132)) (f32.const 1)))
+            {on_frame}
             (f32.store (i32.const 728) (f32.div (f32.load (i32.const 4132)) (f32.const 256)))
             (local.set $reply (i32.const 512))))
           (if (f32.eq (local.get $op) (f32.const 3)) (then
@@ -48,7 +50,7 @@ def counter_guest(game):
             (f32.store (i32.const 4132) (f32.load offset=40 (local.get $request)))
             (local.set $reply (i32.const 64))))
           br $next)))"""
-    subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
+    subprocess.run(["wat2wasm", "--debug-names", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
 
 
 @contextmanager

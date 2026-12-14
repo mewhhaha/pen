@@ -206,6 +206,7 @@ root struct WasmModule {
     abi_kind: i64 = ABI_NONE,
     abi_version: i64 = 0,
     has_invocation_finish: bool = false,
+    constants: StrSpan[>..] = [],
     signatures: GuestSignature[>..] = [],
     has_tests: bool = false,
     tests: WasmTestEntry[>..] = [],
@@ -244,6 +245,7 @@ fn clear_module(m: WasmModule&) {
     m.abi_kind = ABI_NONE;
     m.abi_version = 0;
     m.has_invocation_finish = false;
+    m.constants.clear();
     m.signatures.clear();
     m.has_tests = false;
     m.tests.clear();
@@ -470,7 +472,7 @@ fn read_signatures(src: const u8[:], r: Rdr&, m: WasmModule&) -> bool {
     let constants = r_uleb(src,r);
     if r.bad || constants > ((r.end-r.pos)/2) as u64 { return false; }
     for _ in constants as i64 {
-        let _ = r_str(src,r,m);
+        m.constants.push(r_str(src,r,m));
         if r_u8(src,r) > 3 || r.bad { return false; }
     }
     return r.pos == r.end;

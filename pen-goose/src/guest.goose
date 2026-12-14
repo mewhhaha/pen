@@ -88,6 +88,11 @@ fn session_extract_yield_packet(sess: PenSession&, vm: const WasmVm&, out: f32[>
 }
 
 fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bool {
+    sess.calls = 0;
+    sess.failed_calls = 0;
+    sess.callbacks = 0;
+    sess.measured_at = 0;
+    sess.observed = 0;
     sess.alive = false;
     sess.err.clear();
     sess.schema = 0;
@@ -103,6 +108,8 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bo
 }
 
 fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
+    vm.profile.clear();
+    vm.sampling = SampleClock {};
     if !decode_game(sess,m,wasm_bytes) { return false; }
     if sess.aot_slot > 0 && !aot_stage(sess,wasm_bytes,m,sess.err) { return false; }
     return session_open(sess, m, vm);
@@ -169,6 +176,7 @@ fn accept_handshake(sess: PenSession&) -> bool {
         sess.err.append("invalid handshake state schema");
         return false;
     }
+    sess.callbacks += 1;
     sess.schema = sc;
     sess.has_scenes = sess.raw_resp[3] == 1.0;
     sess.published = true;
@@ -244,7 +252,13 @@ fn session_request(
     sess.req_buf.append(payload);
     sess.published = false;
 
-    if !session_exchange(sess, m, vm, op) { return false; }
+    let exchanged = session_exchange(sess,m,vm,op);
+    // The guest runs a single entry call suspended across all frame exchanges.
+    if !sess.alive {
+        sess.calls += 1;
+        if !exchanged { sess.failed_calls += 1; }
+    } else if exchanged { sess.callbacks += 1; }
+    if !exchanged { return false; }
     if op == OP_STOP { return true; }
     if sess.raw_resp.len == 1 && sess.raw_resp[0] == -1.0 {
         sess.err.append("game refused state or operation");

@@ -5,6 +5,9 @@ const AOT_OWNERSHIP: i64 = 2;
 const AOT_FINISH: i64 = 4;
 const AOT_RESET: i64 = 8;
 const AOT_PEN_RESET: i64 = 16;
+// Outside the valid packet length range. Ask the suspended callback for
+// memory size and selected global values without resuming the guest.
+const AOT_PROBE: u32 = 0xfffffffe;
 const AOT_FAILED: u32 = 0xffffffff;
 
 struct AotExchange {

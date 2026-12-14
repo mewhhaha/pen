@@ -1155,4 +1155,8 @@ poll timing. Guest SHA-256 f93a6ed569c432260cfa697e86e0470a180c10d04e8545e28f74b
 and console 868925184479bf016f41288cd05524333a1ddae27dd2c4e984d9af7c40b9a1fd.
 Desktop audio meters matched captured PCM within 0.000002 per channel.
 Mute, solo, reset and device availability passed with SDL dummy audio.
-Hardware latency is unknown. Next compare memory counters and guest profiling.
+Hardware latency is unknown. The interpreter and AOT worker reported
+2 MiB in Gdev and matched Rust's exported counters on the growing-memory
+fixture. The interpreter now samples stacks during guest execution.
+Verified start, pause, stop, clear and named caller order. Next compare
+system timing markers in a development guest.

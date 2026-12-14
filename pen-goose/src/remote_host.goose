@@ -12,6 +12,8 @@ import reload;
 import edits;
 import ink_restore;
 import debug_state;
+import debug_memory;
+import debug_profile;
 import developer_assets;
 import tool_atlas;
 import audio_monitor;
@@ -339,7 +341,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         h.peers[id].queried = now; h.peers[id].frame = position;
         h.numbers[DEVTOOLS_FRAME_INTERVAL] = if id == STREAM_CLIENTS { (h.tools_interval*1000.0) as f32 }
             else if previous == 0 { 0.0 } else { ((now-previous)/1000000.0) as f32 };
-        h.numbers[DEVTOOLS_FRAME_MEMORY] = game.vm.mem.len as f32;
+        h.numbers[DEVTOOLS_FRAME_MEMORY] = guest_memory(game) as f32;
         h.numbers[DEVTOOLS_FRAME_POSITION] = position as f32;
         h.numbers[DEVTOOLS_FRAME_REPLAYING] = if h.replaying { 1.0 } else { 0.0 };
         h.numbers[DEVTOOLS_FRAME_PAUSED] = if sc.paused { 1.0 } else { 0.0 };
@@ -366,8 +368,14 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
         sc.paused = op != DEVTOOLS_OP_PLAY;
         h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
+    } else if op == DEVTOOLS_OP_PROFILE {
+        if !whole { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        else if game.sess.aot_slot > 0 { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else { profile_control(game.vm,index,reply); }
+    } else if op == DEVTOOLS_OP_FLAME {
+        flame_answer(game.code,game.vm.profile,reply);
     } else if op == DEVTOOLS_OP_MEMORY {
-        reply.push(game.vm.mem.len as f32); reply.push(h.peak as f32);
+        if !memory_answer(game,h.peak,reply) { reply[1] = SERVICE_STATUS_FAILED as f32; }
     } else if op == DEVTOOLS_OP_HISTORY {
         h.keep = true;
     } else if op == DEVTOOLS_OP_SEEK || op == DEVTOOLS_OP_REWIND || op == DEVTOOLS_OP_REPLAY {

@@ -7,6 +7,7 @@ import math;
 import binary;
 import math_ext;
 import wasm_dec;
+import vm_profile;
 
 const VM_OK: i64 = 0;
 const VM_DONE: i64 = 1;
@@ -16,12 +17,6 @@ const VM_TRAP: i64 = 3;
 const TRAP_SITE_OFFSET: i64 = 772;
 const MAX_CALL_FRAMES: i64 = 4096;
 const MAX_MEM_PAGES: i64 = 4096;
-
-struct VmFrame {
-    func_idx: i64,
-    pc: i64,
-    fp: i64,
-}
 
 root struct WasmVm {
     status: i64 = VM_OK,
@@ -50,6 +45,8 @@ root struct WasmVm {
     // Plugins and isolated guest tests arm the monotonic deadline.
     deadline_ns: i64 = 0,
     next_poll: u64 = 0,
+    sampling: SampleClock = SampleClock {},
+    profile: SampleCall[>..] = [],
 }
 
 fn vm_trap(vm: WasmVm&, m: const WasmModule&, msg: const u8[:]) -> i64 {
@@ -1102,6 +1099,21 @@ fn vm_instantiate(vm: WasmVm&, m: const WasmModule&) -> bool {
 
 // Executes bytecode until frames.len == stop_depth, a host import call yields, or a trap occurs.
 fn vm_run(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
+    if !vm.sampling.active { return vm_execute(vm,m,stop_depth); }
+    vm.sampling.due = clock_ns()+vm.sampling.remaining;
+    vm.next_poll = vm.steps+1;
+    let result = vm_execute(vm,m,stop_depth);
+    // Pause the sample clock across host calls, including paused sessions.
+    let now = clock_ns();
+    if now >= vm.sampling.due {
+        sample_stack(vm.profile,vm.frames);
+        vm.sampling.due = now+SAMPLE_NS;
+    }
+    vm.sampling.remaining = vm.sampling.due-now;
+    return result;
+}
+
+fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
     let code = m.code;
     vm.status = VM_OK;
 
@@ -1115,8 +1127,15 @@ fn vm_run(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
             pc += 1;
             vm.steps += 1;
             if vm.steps == vm.next_poll {
-                if clock_ns() >= vm.deadline_ns { return vm_trap(vm,m,"execution deadline exceeded"); }
-                vm.next_poll += 16384;
+                let now = clock_ns();
+                if vm.deadline_ns > 0 && now >= vm.deadline_ns { return vm_trap(vm,m,"execution deadline exceeded"); }
+                if vm.sampling.active {
+                    if now >= vm.sampling.due {
+                        sample_stack(vm.profile,vm.frames);
+                        vm.sampling.due = now+SAMPLE_NS;
+                    }
+                    vm.next_poll += 1024;
+                } else { vm.next_poll += 16384; }
             }
 
             // Fast-path hot locals, constants, branches, arithmetic

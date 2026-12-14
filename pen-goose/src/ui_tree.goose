@@ -42,3 +42,33 @@ fn interface_nodes(ui: const f32[:],first_visible: bool,nodes: InterfaceNode[>..
         at += UI_NODE_FLOATS+length;
     }
 }
+
+struct Exposure {
+    disabled: bool = false,
+    blocked: bool = false,
+    promoted: bool = false,
+}
+
+// Resolve inherited state before deriving roles and focus. This pass
+// is shared by the browser and the native interface dump.
+fn interface_scope(nodes: const InterfaceNode[:],ui: const f32[:],info: Exposure[>..]&) -> i64 {
+    var modal: i64 = -1;
+    for n,i in nodes {
+        let disabled = ui[n.start-UI_NODE_FLOATS+LANE_UI_NODE_DISABLED] != 0.0 ||
+                       (n.parent >= 0 && info[n.parent].disabled);
+        info.push(Exposure {disabled:disabled});
+        if n.included && n.role == UI_ROLE_DIALOG && n.modal { modal = i; }
+    }
+    // The last visible modal wins, even when it is below another one.
+    for n,i in nodes {
+        if !n.included { continue; }
+        let p = n.parent;
+        info[i].blocked = modal >= 0 && i != modal && (p < 0 || info[p].blocked);
+        if !info[i].blocked && n.role == UI_ROLE_LISTITEM && n.focusable &&
+           p >= 0 && nodes[p].role == UI_ROLE_LIST && !info[p].blocked {
+            info[p].promoted = true;
+            info[i].promoted = true;
+        }
+    }
+    return modal;
+}

@@ -55,12 +55,6 @@ fn same_interface(old: const f32[:],ui: const f32[:]) -> bool {
     return true;
 }
 
-struct Exposure {
-    disabled: bool = false,
-    blocked: bool = false,
-    promoted: bool = false,
-}
-
 fn ui_text(attribute: const u8[:],points: const f32[:]) {
     if points.len == 0 { return; }
     var text: u8[>..] = [];
@@ -102,24 +96,7 @@ fn page_tree(ui: const f32[:],tools: bool) {
     var nodes: InterfaceNode[>..] = [];
     interface_nodes(ui,false,nodes);
     var info: Exposure[>..] = [];
-    var modal: i64 = -1;
-    for n,i in nodes {
-        let disabled = ui[n.start-UI_NODE_FLOATS+LANE_UI_NODE_DISABLED] != 0.0 ||
-                       (n.parent >= 0 && info[n.parent].disabled);
-        info.push(Exposure {disabled:disabled});
-        if n.included && n.role == UI_ROLE_DIALOG && n.modal { modal = i; }
-    }
-    // The last visible modal wins, even when it is below another one.
-    for n,i in nodes {
-        if !n.included { continue; }
-        let p = n.parent;
-        info[i].blocked = modal >= 0 && i != modal && (p < 0 || info[p].blocked);
-        if !info[i].blocked && n.role == UI_ROLE_LISTITEM && n.focusable &&
-           p >= 0 && nodes[p].role == UI_ROLE_LIST && !info[p].blocked {
-            info[p].promoted = true;
-            info[i].promoted = true;
-        }
-    }
+    let modal = interface_scope(nodes,ui,info);
     let previous = ui_begin(tools) as i64;
     var restore: i64 = -1;
     var focused: i64 = -1;

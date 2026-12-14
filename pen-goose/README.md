@@ -787,6 +787,11 @@ The timeline retains up to 3,600 observations and 2 MiB. Goose counts the shared
 
 ### Accessibility reports
 
+Set `PEN_A11Y_DUMP=out/tree.txt` to see the native accessibility tree, including
+the focused control, ranges, actions and active captions. The file starts
+fresh on each run and includes a frame number only when the tree changes.
+It works headlessly without an accessibility service.
+
 ```sh
 PEN_A11Y_AUDIT=out/accessibility.txt pen-goose/out/pen run --project DIR --gpu --frames 60 --screenshot out/game.png
 ```

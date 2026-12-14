@@ -32,6 +32,7 @@ import asset_preview;
 import capture_paths;
 import tools_guest;
 import ui_audit;
+import ui_dump;
 import movie;
 import mixer;
 import audio_monitor;
@@ -657,6 +658,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
     replacement.assets.append(assets_dir);
     if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
+    var interface = TreeDump {};
+    const if !WEB_GUEST {
+        if !tree_dump_open(interface,target_dir,opts.checkout) { return 1; }
+    }
     var audit = UiAudit {};
     if !opts.browser && !audit_open(audit) { return 1; }
     var fb = Framebuffer {};
@@ -1662,6 +1667,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
         }
 
+        const if !WEB_GUEST {
+            if interface.file.len > 0 && last_lay.valid {
+                tree_dump(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,max(0,(if keep_inputs { debug.base+final_end } else { frames_run })-1));
+            }
+        }
         if timing.checked != 0 { remote_completed(debug,timing,graphics.timing.poll_ns); }
         if metrics.started > 0 {
             report_frame(metrics,clock_ns()-metrics.started);

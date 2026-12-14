@@ -1388,3 +1388,9 @@ game tree, modal selection and caption. Blocked controls stay inert.
 ArrowRight sent one increment action and the game changed the slider
 from 50 to 60. The console test observed one action in the tools guest
 and none in the game. The page restores focus after a tree change.
+
+Native PEN_A11Y_DUMP. Compared the 235-frame Gdev menu script, Wchair
+startup and three caption timings with the pinned Rust host. Every tree
+matched. The reference clears the Squid trap word at byte 772 even for
+pen:guest/1. Keep test packets outside that word for comparisons. Goose
+leaves ordinary Wasm guests' memory at that address alone.

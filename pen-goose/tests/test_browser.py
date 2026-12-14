@@ -18,6 +18,7 @@ from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
 from mesh_filters import mesh_filter_fixture
 from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
+from accessibility import controls
 from services import ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -208,47 +209,7 @@ def check_web_profiles(tmp):
 
 def check_browser_access(tmp):
     game = tmp / "interface"
-    assets = game / "assets"
-    assets.mkdir(parents=True)
-    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["bell.wav"]}')
-    with wave.open(str(assets / "bell.wav"), "wb") as stream:
-        stream.setparams((1, 2, 22050, 0, "NONE", "PCM"))
-        stream.writeframes(bytes(4410))
-    (assets / "captions.json").write_text('{"bell.wav":"Chime"}')
-    (game / "text.json").write_text('{"label":"A"}')
-    (game / "locales").mkdir()
-    (game / "locales/ar.json").write_text('{"label":"ب"}')
-
-    def node(key, parent, role, name, desc="", value="", **attrs):
-        text = list(map(ord, name + desc + value))
-        lanes = [key, parent, role, 0, 0, 100, 40] + [0]*14 + [len(text), len(name), len(desc)] + text
-        for field, lane in attrs.items():
-            lanes[dict(focus=7, focused=8, disabled=9, hidden=10, modal=11, checked=12,
-                       selected=14, live=15, number=16, high=18, actions=20)[field]] = lane
-        return lanes
-
-    ui = [
-        node(1, 0, 3, "Play", checked=1, actions=4),
-        node(2, 0, 10, "Confirm", modal=1),
-        node(3, 2, 3, "Exit", focus=1, focused=1, actions=4),
-        node(4, 2, 8, "Difficulty"),
-        node(5, 4, 9, "Hard", focus=1, selected=2),
-        node(6, 2, 0, "Locked", disabled=1),
-        node(7, 6, 3, "Unavailable", actions=4),
-        node(8, 2, 1, "Hidden", hidden=1),
-        node(9, 8, 1, "Child"),
-        node(8, 2, 3, "Duplicate"),
-    ]
-    # Only an Increment event for node 10 changes the copied slider value.
-    number = 64 + 4*(2 + 266 + 7 + sum(map(len, ui)) + 16)
-    ui.append(node(10, 2, 6, "Volume", "Music", "Medium", focus=1, number=50, high=100, actions=24))
-    change = f"""
-      (if (i32.and (f32.eq (f32.load (i32.const 32792)) (f32.const 1))
-            (i32.and (f32.eq (f32.load (i32.const 32800)) (f32.const 12))
-              (i32.and (f32.eq (f32.load (i32.const 32804)) (f32.const 3))
-                       (f32.eq (f32.load (i32.const 32808)) (f32.const 10)))))
-        (then (f32.store (i32.const {number}) (f32.const 60))))"""
-    make_guest(game, [], flags=[156, 175], sounds=[(0, 0, 0.5, 0, 1, 24000, 0)], ui=ui, live_tick=change)
+    controls(game)
     compare(tmp, game, "access", "wait=2")
 
 

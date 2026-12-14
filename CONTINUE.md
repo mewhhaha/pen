@@ -1330,3 +1330,11 @@ These runs use Pen's automatic paragraph direction even for rows with an
 explicit direction. They compare Pen output, leaving Unicode's forced
 directions and internal levels unverified. Regenerate display data with
 Python 3.14 and pen-goose/tools/unicode_tables.py.
+
+Linux SDL upload. Local GPU frames now pass mapped rows with their
+original pitch to SDL. The buffer is unmapped before returning. On
+Xvfb 90 repeated 1200x800 presentations took a median 716 ms vs
+1220 ms. Two live pairs averaged 1608 ms vs 1748 ms on the Rust
+example. Wchair timings ranged from 22 to 54 seconds under load.
+Both games preserved all 90 trace entries and recordings in each run.
+Direct X11 Vulkan surface variants were slower on Xvfb and discarded.

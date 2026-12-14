@@ -284,6 +284,7 @@ fn window_loop<Render>() {
     var mouse = MouseState {};
     var ime = InputMethod { renderer: renderer };
     var picture: u8[>..] = [];
+    var uploaded = false;
     var target = clock_ns();
     var finished = false;
     while read_exact(bytes,4) {
@@ -333,13 +334,16 @@ fn window_loop<Render>() {
         } else if kind == WINDOW_OPUS || kind == WINDOW_OPUS_READ || kind == WINDOW_OPUS_RESET {
             if !opus_request(opus,kind,bytes) { break; }
         } else if kind == WINDOW_GPU || kind == WINDOW_GPU_LOCAL {
-            if !Render(bytes,picture,kind == WINDOW_GPU_LOCAL) { break; }
+            let local = kind == WINDOW_GPU_LOCAL;
+            if !Render(bytes,texture,w,h,local) { break; }
+            if local { uploaded = true; }
         } else if kind == WINDOW_SHOW || kind == WINDOW_SHOW_LOCAL {
-            let size = (w as i64)*h*4;
-            if kind == WINDOW_SHOW && !read_exact(picture,size) { break; }
-            if picture.len != size { break; }
-            if SDL_UpdateTexture(texture,0,picture[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
-            picture.clear();
+            if kind == WINDOW_SHOW {
+                if !read_exact(picture,(w as i64)*h*4) { break; }
+                if SDL_UpdateTexture(texture,0,picture[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
+                picture.clear();
+            } else if !uploaded { break; }
+            uploaded = false;
             if SDL_RenderClear(renderer) != 0 { device_error("SDL_RenderClear"); }
             if SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
             SDL_RenderPresent(renderer);

@@ -700,7 +700,7 @@ fn gpu_submit(d: GpuDevice&) -> bool {
 }
 
 // A headless frame can return only the timestamps, with no pixel copy.
-fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, op: u32) -> bool {
+fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     var id: u64 = 0;
     var width: u32 = 0;
     var height: u32 = 0;
@@ -754,24 +754,14 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, op: u32) -> 
     let address = wgpuBufferGetConstMappedRange(d.readback,0,length);
     let ok = address != 0;
     if ok && d.marks > 0 { gpu_times(d,address+end,clock_ns()-submitted); }
-    if ok && op != G_SUBMIT {
-        let packed = (width*bytes) as i64;
-        pixels.resize(packed*(height as i64),0);
-        if width*bytes == stride {
-            let _ = copy_pixels(pixels[0],address,end);
-        } else {
-            for y in height as i64 {
-                let row = address + (y as u64)*(stride as u64);
-                let _ = copy_pixels(pixels[y*packed],row,packed as u64);
-            }
-        }
-    }
+    // Consume the mapped rows synchronously. Nothing can refer to
+    // this address after the buffer is unmapped, including on failure.
+    let consumed = ok && (op == G_SUBMIT || Read(address,width,height,bytes,stride));
     wgpuBufferUnmap(d.readback);
-    return ok;
+    return consumed;
 }
 
-fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool) -> bool {
-    pixels.clear();
+fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
     var r = GpuReader { bytes: input };
     if d.encoder == 0 {
         d.marks = 0;
@@ -813,7 +803,7 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
         } else if op == G_SUBMIT && d.marks == 0 {
             return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);
         } else if op == G_READ || op == G_READ_RGBA32F || op == G_SUBMIT {
-            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels,op) { return false; }
+            if !finish || d.pass != 0 || !gpu_read_picture<Read>(d,r,op) { return false; }
             return r.pos == input.len && d.error == 0;
         } else if !gpu_pass_op(d,r,op) { return false; }
         if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
@@ -823,19 +813,38 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
 
 // A rejected trial still consumes the rest of the message. This keeps
 // the following input poll aligned even if an early shader failed.
-fn gpu_receive(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, first: u32) -> bool {
+fn gpu_receive_rows<Read>(d: GpuDevice&, input: u8[>..]&, first: u32) -> bool {
     var header = first;
     var ok = true;
     while true {
         let n = header & 0x3fffffff;
         let more = (header&G_MORE) != 0;
         if n == 0 || !read_exact(input,n as i64) { return false; }
-        if ok { ok = gpu_execute(d,input,output,!more); }
+        if ok { ok = gpu_execute<Read>(d,input,!more); }
         if !more { return ok; }
         if !read_exact(input,4) { return false; }
         header = binary::u32le(input,0);
     }
     return false;
+}
+
+// Transfers over the process pipe require a packed owned copy.
+fn gpu_receive(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, first: u32) -> bool {
+    output.clear();
+    return gpu_receive_rows(d,input,first) { address,width,height,bytes,stride =>
+        let packed = (width*bytes) as i64;
+        let size = packed*(height as i64);
+        output.resize(size,0);
+        if width*bytes == stride {
+            let _ = copy_pixels(output[0],address,size as u64);
+        } else {
+            for y in height as i64 {
+                let row = address + (y as u64)*(stride as u64);
+                let _ = copy_pixels(output[y*packed],row,packed as u64);
+            }
+        }
+        true
+    };
 }
 
 // Scratch registrations isolate failed shader and resource changes from

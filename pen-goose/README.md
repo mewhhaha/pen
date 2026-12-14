@@ -471,7 +471,7 @@ The packaged `play` launcher starts the AOT player with access to the package di
 
 Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play. The player polls one tick early so the next simulation can run while the device draws. This can add one frame of input latency. Replay, scripts, debugging, recording a movie and network sessions use the ordinary schedule. Software rendering can overlap SDL presentation only.
 
-On a local GPU window, the device keeps the finished pixels when the player has no use for them. The player still requests pixels for captures, filters and developer tools. The device reads the GPU texture into memory for SDL, so the display path still involves a GPU readback.
+On a local GPU window, the device keeps the finished pixels when the player has no use for them. The player still requests pixels for captures, filters and developer tools. SDL uploads directly from WebGPU's mapped buffer using its padded row pitch. This removes one full image copy for local presentation. Reading the texture back to CPU memory is still necessary.
 
 Live desktop and web sessions accept HTTP and HTTPS addresses up to 2,048 UTF-8 bytes. The player rejects whitespace, controls and double quotes. The desktop device asks SDL to open the address. The browser requests a new tab with `noopener,noreferrer`. The browser may report an unavailable window handle even when a tab opens. Headless runs and replays never open a browser.
 

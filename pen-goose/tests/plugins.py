@@ -83,7 +83,7 @@ def section(tag, data):
     return bytes([tag]) + leb(len(data)) + data
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query"):
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0):
     """Two reactors, one clock import and one public interface, without a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
@@ -114,13 +114,42 @@ def lifted_codegen(core, other_memory=False, module="system", field="query"):
     aliases = b"\x04" + alias(2, 1 if other_memory else 2, "arena")
     aliases += b"".join(alias(0, 2, key) for key in ("reserve", "release", "build"))
     # Lift core function 3 with memory 0, realloc 1, post-return 2 and type 6.
-    lift = bytes([1, 0, 0, 3, 3, 3, 0, 4, 1, 5, 2, 6])
+    lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 1, 5, 2, 6])
     api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
     return (b"\0asm\x0d\0\x01\0" + section(7, clock) + section(10, imports) + section(6, method)
             + section(8, lower) + section(2, bindings) + section(1, core)
             + section(2, b"\x02" + instance * 2) + section(6, aliases)
             + section(7, types) + section(8, lift) + section(5, api)
             + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 1) + b"\0"))
+
+
+def wide_codegen(source, encoding, malformed=False):
+    # Latin-1 extensions, non-BMP settings. Check the tag before echoing
+    # the arguments so matching mistakes on both sides cannot cancel out.
+    if encoding == 2:
+        source = source.replace("i32.const 40 local.get 0", """
+          local.get 3 i32.const 0 i32.lt_s if unreachable end
+          local.get 5 i32.const 0 i32.ge_s if unreachable end
+          i32.const 40 local.get 0""")
+    # A host may grow or shrink a provisional string allocation in place.
+    # This fixture has only one allocation in progress at a time.
+    source = source.replace("    global.get $next\n    global.get $next local.get 3 i32.add global.set $next",
+                            """    local.get 0 if
+      local.get 0 local.get 3 i32.add i32.const 1 i32.add i32.const -2 i32.and global.set $next
+      local.get 0 return
+    end
+    global.get $next
+    global.get $next local.get 3 i32.add i32.const 1 i32.add i32.const -2 i32.and global.set $next""")
+    for i, name in enumerate(("gen/schema", "gen/extensions", "gen/settings", "gen/old")):
+        old = 128 + 16*i
+        new = 256 + 32*i
+        raw = name.encode("utf-16le" if encoding == 1 else "latin-1")
+        if malformed and not i:
+            raw = b"\x00\xd8" + raw[2:]
+        data = "".join(f"\\{b:02x}" for b in raw)
+        source = source.replace(f'(i32.const {old}) "{name}"', f'(i32.const {new}) "{data}"')
+        source = source.replace(f"\\{old:02x}\\00\\00\\00", f"\\{new%256:02x}\\01\\00\\00")
+    return source
 
 
 def forwarding_component(binary, decoy=None):
@@ -159,8 +188,8 @@ def check_plugins(pen, tmp):
     plugins = root / "plugins"
     plugins.mkdir(parents=True)
     manifest = root / "pen.json"
-    settings = {"language": "λ", "x": [2, False]}
-    protocol = {"opaque": [{"id": 2}]}
+    settings = {"language": "λ🪶", "x": [2, False]}
+    protocol = {"opaque": [{"id": 2, "text": "é"}]}
     project = {
         "compiler": {"plugin": "sample", "settings": settings},
         "plugins": {"sample": {"timeout": 1}},
@@ -239,6 +268,14 @@ def check_plugins(pen, tmp):
     wasm.write_bytes(lifted_codegen(wasm.read_bytes()))
     invoke(failure="trapped")
     print("[PASS] component resolves private imports, method, memory, allocator and post-return")
+    for encoding in (1, 2):
+        compile_wat(wide_codegen(private, encoding))
+        wasm.write_bytes(lifted_codegen(wasm.read_bytes(), encoding=encoding))
+        invoke("--check")
+    compile_wat(wide_codegen(private, 1, malformed=True))
+    wasm.write_bytes(lifted_codegen(wasm.read_bytes(), encoding=1))
+    invoke(failure="invalid generated file path")
+    print("[PASS] canonical UTF-16 and compact string arguments, results and rejected lone surrogate")
 
     # Initialization must happen once and before the first allocation.
     init = """(global $ready (mut i32) (i32.const 0))

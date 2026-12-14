@@ -52,6 +52,7 @@ struct WasmType {
 }
 
 struct WasmImport {
+    string_encoding: u8 = 0,
     mod_span: StrSpan,
     name_span: StrSpan,
     kind: u8,
@@ -85,6 +86,7 @@ struct WasmGlobalDef {
 }
 
 struct WasmExport {
+    string_encoding: u8 = 0,
     name_span: StrSpan,
     kind: u8,
     index: i64,

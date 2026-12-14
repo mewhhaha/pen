@@ -228,9 +228,100 @@ fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], s
     var out: u64[>..] = [];
     if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
     let p = u32v(out[0]) as i64;
-    if p+data.len > vm.mem.len { return false; }
+    if p%stride != 0 || p+data.len > vm.mem.len { return false; }
     copy_from(vm.mem[p..p+data.len],data);
     mem_w32(vm.mem,at,p as! u32);
     mem_w32(vm.mem,at+4,(data.len/stride) as! u32);
+    return true;
+}
+
+// Canonical ABI encodings are per function. Imports can differ from the
+// method currently calling them. Bare core reactors default to UTF-8.
+const WIT_UTF16: u8 = 1;
+const WIT_COMPACT: u8 = 2;
+const WIT_WIDE: i64 = 2147483648;
+
+fn method_encoding(m: const WasmModule&, name: const u8[:]) -> u8 {
+    for e in m.exports {
+        if e.kind == 0 && mod_str(m,e.name_span) == name { return e.string_encoding; }
+    }
+    return 0;
+}
+
+fn wide_unit(out: u8[>..]&, value: i64) {
+    out.push((value & 255) as u8);
+    out.push((value >> 8) as u8);
+}
+
+// Compact strings use untagged Latin-1 if every scalar fits. Otherwise
+// the high bit selects UTF-16 and the length counts code units.
+fn canonical_string(text: const u8[:], encoding: u8, out: u8[>..]&) -> i64 {
+    var wide = encoding == WIT_UTF16;
+    if !wide {
+        each_utf8(text) {
+            if it > 255 { wide = true; }
+            else if !wide { out.push(it as u8); }
+        }
+        if !wide { return out.len; }
+        out.clear();
+    }
+    each_utf8(text) {
+        if it < 65536 { wide_unit(out,it); }
+        else {
+            let code = it-65536;
+            wide_unit(out,0xd800+(code>>10));
+            wide_unit(out,0xdc00+(code&1023));
+        }
+    }
+    return out.len/2 + (if encoding == WIT_COMPACT { WIT_WIDE } else { 0 });
+}
+
+fn read_string(mem: const u8[:], p: i64, size: i64, encoding: u8) -> u8[>..],bool {
+    var text: u8[>..] = [];
+    if encoding == 0 {
+        if p+size > mem.len { return text,false; }
+        // Reject malformed byte sequences, retaining literal U+FFFD.
+        var pos = p;
+        var valid = true;
+        each_utf8(mem[p..p+size]) {
+            if it == 0xfffd && (pos+3 > p+size || mem[pos] != 0xef || mem[pos+1] != 0xbf || mem[pos+2] != 0xbd) {
+                valid = false;
+            }
+            pos += if it < 128 { 1 } else if it < 2048 { 2 } else if it < 65536 { 3 } else { 4 };
+        }
+        if valid { text.append(mem[p..p+size]); }
+        return text,valid;
+    }
+    if p%2 != 0 { return text,false; }
+    if encoding == WIT_COMPACT && size < WIT_WIDE {
+        if p+size > mem.len { return text,false; }
+        for b in mem[p..p+size] { push_utf8(text,b as i64); }
+        return text,true;
+    }
+    let count = if encoding == WIT_COMPACT { size-WIT_WIDE } else { size };
+    let end = p+count*2;
+    if end > mem.len { return text,false; }
+    var i = p;
+    while i < end {
+        var c = (mem[i] as i64) | ((mem[i+1] as i64)<<8);
+        i += 2;
+        if c >= 0xd800 && c <= 0xdfff {
+            if c >= 0xdc00 || i >= end { return text,false; }
+            let low = (mem[i] as i64) | ((mem[i+1] as i64)<<8);
+            i += 2;
+            if low < 0xdc00 || low > 0xdfff { return text,false; }
+            c = 65536+((c-0xd800)<<10)+(low-0xdc00);
+        }
+        push_utf8(text,c);
+    }
+    return text,true;
+}
+
+fn return_string(vm: WasmVm&, m: const WasmModule&, at: i64, text: const u8[:], encoding: u8) -> bool {
+    if encoding == 0 { return return_bytes(vm,m,at,text); }
+    var data: u8[>..] = [];
+    let size = canonical_string(text,encoding,data);
+    if !return_bytes(vm,m,at,data,2) { return false; }
+    mem_w32(vm.mem,at+4,size as u32);
     return true;
 }

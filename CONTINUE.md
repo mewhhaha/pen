@@ -1528,3 +1528,10 @@ Browser persistence. Full player b2902d4cdf9ab1f6bcfda43fdb2e88c6d72d9bb0fb65aa9
 with web/storage.js opened the Rust IndexedDB layout, advanced a seeded
 counter and resumed a 6 MiB autosave. The previous player failed to
 persist that quicksave. The game and tools keep independent snapshots.
+
+Plugin strings. CLI b8166dda2bb2dc3e5fe5198c8db6b8302eadaa36eb1b3e5f17b69ecb5ed82297
+accepted UTF-16 and compact adapters with direct shim table arguments.
+Wasmtime 49 verified all three strings from each codegen fixture. The
+wit-component 0.258.3 logging examples have SHA-256
+bc9b7566fb826fcb6e1f4d597a61ccf01204159b8dc82739f0a6aaee4616f118 and
+7ca51a225dae507e3f19b6edfe7948e804dd904669f48ab1bf5ecd20442c5b72.

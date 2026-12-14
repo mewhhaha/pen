@@ -90,6 +90,13 @@ async function exercise() {
     const instantiate = WebAssembly.instantiate;
     window.games = [];
     WebAssembly.instantiate = async function (...args) {
+      // Native reference pictures run at 60 Hz. Drive the same elapsed
+      // times here, except for the guest that checks uneven intervals.
+      if (args[1]?.env?.gs_os_clock_ns) {
+        args[1].env.gs_os_clock_ns = mode === 'gamepads'
+          ? () => BigInt(1000 + 10 * window.draws + (window.draws >= 2 ? 115 : 0)) * 1000000n
+          : () => 1000000000n + BigInt(window.draws) * 1000000000n / 60n;
+      }
       const instance = await instantiate.apply(this, args);
       if (game(args[0])) window.games.push(instance);
       return instance;
@@ -105,6 +112,7 @@ async function exercise() {
         return module;
       };
     }
+    window.ticks = [];
     window.draws = 0;
     window.samples = [];
     if (mode === 'kernels') Object.defineProperty(navigator, 'hardwareConcurrency', { value: 3 });
@@ -189,6 +197,8 @@ async function exercise() {
     window.picture = function () {
       window.draws++;
       if (mode === 'gamepads') {
+        const memory = window.games[0].exports['squid:memory'];
+        window.ticks.push(new DataView(memory.buffer).getFloat32(32780, true));
         const rect = this.canvas.getBoundingClientRect();
         const touch = (type, pointerId, x) => this.canvas.dispatchEvent(new PointerEvent(type, {
           pointerType: 'touch', pointerId, cancelable: true,
@@ -368,6 +378,8 @@ async function exercise() {
   if (mode === 'color') assert.ok(maps > 0, 'color filter did not read pixels');
   else assert.equal(maps, 0, 'unexpected CPU readback during presentation');
   if (mode === 'gamepads') {
+    assert.deepEqual(await page.evaluate(() => window.ticks.slice(0, 4)),
+      [0, Math.fround(0.01), 0.125, Math.fround(0.01)]);
     const strong = {strongMagnitude: 1, weakMagnitude: 0.25, duration: 16, startDelay: 0};
     const weak = {strongMagnitude: 0.5, weakMagnitude: 0, duration: 50, startDelay: 0};
     assert.deepEqual(await page.evaluate(() => window.rumbles.filter(([draw]) => draw < 4)), [

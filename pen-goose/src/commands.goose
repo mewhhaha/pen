@@ -924,7 +924,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
         !developing && !has_script && !making_movie;
     let desktop = !opts.headless && !opts.browser && !driven;
-    let realtime = desktop && !opts.steady_fps && !making_movie && !networking;
+    let realtime = !opts.headless && !driven && !opts.steady_fps && !making_movie && !networking;
     let paced = desktop || (opts.headless && interface.dir.len > 0);
     var clock = GameClock {};
     var prefetched = false;
@@ -1164,6 +1164,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if sc.advancing || debug.replaying {
                 past = true;
                 fidx = debug.cursor;
+                const if WEB_GUEST {
+                    if debug.replaying && !sc.paused {
+                        let at = history.frames[fidx].input_start;
+                        if !replay_ready(clock,history.inputs_pool[at]) { continue; }
+                    }
+                }
             } else if !sc.paused || sc.has_load {
                 restored_next = history.frames[debug.cursor].restored;
                 sem_branch(observations,debug.base+debug.cursor);
@@ -1560,7 +1566,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if lay.valid && net.next%NET_INTERVAL == 0 && !net_checkpoint(active,tl,history,edits) { return 1; }
             } else if past {
                 debug.cursor += 1;
-                if debug.cursor == history.frames.len { debug.cursor = -1; debug.replaying = false; }
+                if debug.cursor == history.frames.len {
+                    debug.cursor = -1;
+                    debug.replaying = false;
+                    clock = GameClock {};
+                }
             } else if !replay_mode || streaming {
                 let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
                 if !keep_inputs {

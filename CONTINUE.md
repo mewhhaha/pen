@@ -1507,3 +1507,8 @@ and player ef0eb5ecd94a27bfba3001cbc02f3fdf8e20b6bc7e6482ff8d03f5fe0cb9b064
 were tested in Xvfb with SDL disk audio and under a private AT-SPI bus.
 Update the player and window device together. The poll and presentation
 headers carry audio counts. SDL2 provides only two display sync modes.
+
+Browser time. Full player 9e6f2ed5cb4deb6cd62771c58ba83bcd46126f0b9697238976b3f19b1cc2cfd9
+carries elapsed time through the guest exchange. Headless Chromium checked
+uneven frame intervals and a held replay clock. Pixel comparisons control
+the test page's clock at the same 60 Hz used by the headless reference.

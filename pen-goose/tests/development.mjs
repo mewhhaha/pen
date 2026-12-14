@@ -22,6 +22,15 @@ try {
     const guests = [];
     const instantiate = WebAssembly.instantiate;
     WebAssembly.instantiate = async function (...args) {
+      const env = args[1]?.env;
+      if (env?.pen_input) {
+        const { gs_os_clock_ns: clock, pen_input: input } = env;
+        env.gs_os_clock_ns = () => window.heldTime ?? clock();
+        env.pen_input = (...params) => {
+          if (window.heldTime != null) window.replayPolls++;
+          return input(...params);
+        };
+      }
       const instance = await instantiate.apply(this, args);
       if (args[1]?.['pen:guest/1']) guests.push(instance.exports.memory);
       return instance;
@@ -151,8 +160,20 @@ try {
   assert.equal(await frame(), held + 1);
   await page.keyboard.press('Control+Shift+Comma');
   await untilFrame(held);
+  // A replay waits for recorded time even when the page repaints faster.
+  // Hold the session clock and let the browser keep polling input.
+  await page.evaluate(() => {
+    window.replayPolls = 0;
+    window.heldTime = BigInt(Math.floor(performance.now() * 1e6));
+  });
   await page.keyboard.press('Control+Shift+r');
   await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) < n, held);
+  await page.waitForFunction(() => window.replayPolls > 6);
+  const stopped = await frame();
+  const polls = await page.evaluate(() => window.replayPolls);
+  await page.waitForFunction(n => window.replayPolls > n + 4, polls);
+  assert.equal(await frame(), stopped, 'repaint advanced replay ahead of the game clock');
+  await page.evaluate(() => { delete window.heldTime; });
   await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n, held);
   await update('tools.bin', 'devtools: reload rejected', upload('bad-tools.wasm'));
   assert.deepEqual(await color(48, 48), [0, 0, 255]);

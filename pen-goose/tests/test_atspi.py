@@ -119,7 +119,7 @@ def main():
         if "--aarch64" in sys.argv:
             from test_aarch64 import emulate
 
-            for name in ("pen", "pen-fs", "pen-access"):
+            for name in ("pen", "pen-access"):
                 emulate(package / name)
         env = dict(os.environ, XDG_RUNTIME_DIR=tmp, GSETTINGS_BACKEND="memory", SDL_AUDIODRIVER="dummy")
         for key in (

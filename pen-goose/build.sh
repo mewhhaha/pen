@@ -61,8 +61,11 @@ for arg in "$@"; do
   esac
 done
 
-# At -O2 the full CLI's inlined checks exceed wtime-aot v0.10.0's
-# expanded signature limit. Smaller targets still fit at -O2.
+# The packager reads the entire CLI and player. Give the CLI enough virtual
+# address space for both ARM64 images in separate Goose allocation regions.
+if [[ $entry == main ]]; then max_pages=1048576; fi
+
+# Keep the CLI smaller for packaging. Both optimization levels build.
 wasm_opt="${opt_flag:--O2}"
 if [[ -z "$opt_flag" && "$entry" == main ]]; then wasm_opt=-O1; fi
 opt_flag="${opt_flag:--O2}"
@@ -113,51 +116,6 @@ resolve_goosew() {
   printf '%s\n' "$here/toolchain/goosew/bin/goosew"
 }
 
-resolve_wtime_aot() {
-  set -e  # Bash clears errexit in command substitutions.
-  if [[ -n "${WTIME_AOT_BIN:-}" && -x "$WTIME_AOT_BIN" ]]; then
-    printf '%s\n' "$WTIME_AOT_BIN"
-    return 0
-  fi
-  for cand in \
-    "$parent_root/wtime/tools/wtime-aot/target/release/wtime-aot" \
-    "$grand_root/wtime/tools/wtime-aot/target/release/wtime-aot" \
-    "$HOME/src/wtime/tools/wtime-aot/target/release/wtime-aot" \
-    "$HOME/.local/lib/pen-runtime/wtime-aot" \
-    "$here/toolchain/wtime/wtime-aot"; do
-    if [[ -x "$cand" ]]; then
-      printf '%s\n' "$cand"
-      return 0
-    fi
-  done
-  if command -v wtime-aot >/dev/null 2>&1; then
-    command -v wtime-aot
-    return 0
-  fi
-  local ver="${WTIME_AOT_VERSION:-v0.10.0}"
-  local arch target
-  arch="$(uname -m)"
-  case "$(uname -s)-$arch" in
-    Linux-x86_64) target="x86_64-unknown-linux-gnu" ;;
-    Linux-aarch64) target="aarch64-unknown-linux-gnu" ;;
-    *)
-      echo "pen-goose/build.sh: set WTIME_AOT_BIN (no prebuilt wtime-aot for $(uname -s)-$arch)" >&2
-      exit 1
-      ;;
-  esac
-  mkdir -p "$here/toolchain/wtime"
-  local archive="wtime-aot-${ver}-${target}.tar.gz"
-  local tmp="$here/toolchain/$archive"
-  curl -fsSL "https://github.com/mewhhaha/wtime/releases/download/${ver}/${archive}" -o "$tmp"
-  if [[ "$archive" == wtime-aot-v0.10.0-x86_64-unknown-linux-gnu.tar.gz ]]; then
-    echo "085de9038736631d64c9b58b6f9d6cec562a97a117105e2a29dfbc0181784232  $tmp" | sha256sum --check --quiet >&2
-  fi
-  tar -xzf "$tmp" -C "$here/toolchain/wtime" wtime-aot
-  rm -f "$tmp"
-  chmod +x "$here/toolchain/wtime/wtime-aot"
-  printf '%s\n' "$here/toolchain/wtime/wtime-aot"
-}
-
 if ((arm)) && [[ $entry != main && $entry != player ]]; then
   echo "pen-goose: --aarch64 supports the CLI and player builds." >&2
   exit 2
@@ -166,7 +124,7 @@ GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
 backend=x64
 bin="$here/out"
-stdlib_args=()
+
 case "$(uname -m)" in
   aarch64|arm64) backend=aarch64 ;;
 esac
@@ -177,7 +135,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose access.sh filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose access.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
@@ -255,9 +213,6 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
     "$GOOSEW" "$here/src/guest_aot.goose" --target c "$opt_flag" -o "$bin/guest_aot.c"
     "${device_cc[@]}" "$opt_flag" "$bin/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$bin/pen-guest.new"
     publish_device pen-guest guest
-    if (( !arm )); then
-      ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$bin/test-compiler"
-    fi
   fi
 fi
 
@@ -306,44 +261,21 @@ if [[ "$entry" == browser ]]; then
   exit 0
 fi
 
-if [[ $backend == aarch64 ]]; then
-  # The pinned backend has no list_dir or write_file_atomic imports.
-  # Build against a private copy. Never edit the compiler installation.
-  std="$(dirname "$GOOSEW")/stdlib"
-  test -f "$std/os.goose" || { echo "missing Goose standard library: $std" >&2; exit 1; }
-  mkdir -p "$bin/stdlib"
-  cp -R "$std/." "$bin/stdlib/"
-  sed '/^extern fn list_dir(/d; /^extern fn write_file_atomic(/d' "$std/os.goose" > "$bin/stdlib/os.goose"
-  cat "$here/arm_os.goose" >> "$bin/stdlib/os.goose"
-  stdlib_args=(--stdlib "$bin/stdlib")
-  # The AArch64 backend exceeds its register allocation limit on the O2 player.
-  if [[ $wasm_opt == -O2 ]]; then wasm_opt=-O1; fi
-  if [[ $entry == player ]]; then
-    "$GOOSEW" --check "$here/src/directory_device.goose"
-    if ((!check_only)); then
-      "$GOOSEW" "$here/src/directory_device.goose" --target c -O2 -o "$bin/directory.c"
-      compiler=("${CC:-cc}")
-      if [[ $(uname -m) != aarch64 && $(uname -m) != arm64 ]]; then
-        if [[ -n ${AARCH64_CC:-} ]]; then compiler=("$AARCH64_CC")
-        elif command -v zig >/dev/null 2>&1; then compiler=(zig cc -target aarch64-linux-musl)
-        else compiler=(aarch64-linux-gnu-gcc)
-        fi
-      fi
-      "${compiler[@]}" -O2 -s "$bin/directory.c" -lm -ldl -pthread -o "$bin/pen-fs.new"
-    fi
-  fi
-fi
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
-  "$GOOSEW" --check "${stdlib_args[@]}" "$here/src/$entry.goose"
+  "$GOOSEW" --check "$here/src/$entry.goose"
   if [[ $entry == main && $backend == aarch64 ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
-WTIME_AOT="$(resolve_wtime_aot)"
+WTIME_AOT=$(bash "$here/wtime.sh" "$GOOSEW")
+if [[ $entry == main && $arm == 0 ]]; then
+  # The compiler launcher finds wtime-aot.elf relative to its real path.
+  ln -sfn "$WTIME_AOT" "$bin/test-compiler"
+fi
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
 "$GOOSEW" "$here/src/$entry.goose" \
-  --target wasm-direct "${stdlib_args[@]}" \
+  --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \
   --wasm-max-pages "$max_pages" \
@@ -364,10 +296,6 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  if [[ $entry == player && $backend == aarch64 ]]; then
-    printf 'pen-goose-fs-v1:%s' "${stamp%% *}" >>"$bin/pen-fs.new"
-    mv -f "$bin/pen-fs.new" "$bin/pen-fs"
-  fi
   printf 'pen-goose-%s-v1:%s' "$role" "${stamp%% *}" >>"$bin/${output}-bin.new"
 fi
 mv -f "$bin/${output}-bin.new" "$bin/${output}-bin"
@@ -389,7 +317,6 @@ bash "$here/build.sh" "$@" --player
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
-install -m 644 "$here/filesystem.sh" "$bin/filesystem.sh"
 install -m 644 "$here/dev.sh" "$bin/dev.sh"
 install -m 644 "$here/test-module.sh" "$bin/test-module.sh"
 install -m 644 "$here/link.sh" "$bin/link.sh"

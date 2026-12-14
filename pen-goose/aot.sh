@@ -17,7 +17,12 @@ aot_identity() (
     (( (8#$bits & 022) == 0 )) || return 1
   done
   features=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo) || return 1
+  # A Goose compiler consists of a launcher and the adjacent ELF. Either
+  # can change independently and must invalidate previously compiled games.
   digest=$(sha256sum <"$guest_compiler") || return 1
+  if [[ -f $guest_compiler.elf ]]; then
+    digest+=$(sha256sum <"$guest_compiler.elf") || return 1
+  fi
   digest=$(printf '%s\n' "$guest_backend" "$features" "$digest" | sha256sum) || return 1
   printf '%s' "${digest:0:64}"
 )

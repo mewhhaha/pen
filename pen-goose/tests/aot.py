@@ -130,7 +130,10 @@ def check_game_aot(pen, bundle, tmp):
     calls = root / "calls"
     compiler.write_text('#!/bin/sh\necho build >> "$CALLS"\nexec "$COMPILER" "$@"\n')
     compiler.chmod(0o700)
-    env.update(COMPILER=env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler")),
+    # The Goose launcher stays the same when only the compiler ELF changes.
+    payload = compiler.with_suffix(".elf")
+    payload.write_bytes(b"first build")
+    env.update(COMPILER=env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler").resolve()),
                CALLS=str(calls), WTIME_AOT_BIN=str(compiler))
 
     def playback(builds, *flags):
@@ -151,9 +154,13 @@ def check_game_aot(pen, bundle, tmp):
     compiler.write_text(compiler.read_text() + "# rebuilt\n")
     playback(4)
     assert len(set(store.iterdir()) - entries) == 2
+    payload.write_bytes(b"next build")
+    playback(5)
+    playback(5)
+    assert len(set(store.iterdir()) - entries) == 3
     invoke(pen, "clean")
     assert not store.exists()
-    playback(5, "--no-wasm-cache")
+    playback(6, "--no-wasm-cache")
     assert not store.exists()
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     print("[PASS] compiled guest reuse, compiler change, corruption recovery, bypass and clean")

@@ -238,7 +238,7 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
     if !package_file(out,str(host,"/kernel.sh"),"kernel.sh",false) { return false; }
     if !package_file(out,str(host,"/movie.sh"),"movie.sh",false) { return false; }
     if out.folder.len == 0 { return true; }
-    let reserved: const u8[:][21] = ["access.sh","pen-access","pen-fs","filesystem.sh","kernel.sh","movie.sh","pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
+    let reserved: const u8[:][19] = ["access.sh","pen-access","kernel.sh","movie.sh","pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
         "module.sha256","guest.so","aot.sh","libpen-aot-callback.so","libpen-gpu-callbacks.so",
         "libwgpu_native.so","LICENSE.WGPU"];
     for item in reserved { if name == item { return true; } }
@@ -323,8 +323,6 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             if out.target[..] == "aarch64-unknown-linux-musl" && (desktop || out.network || aot) {
                 return package_error("AArch64 desktop, network and guest AOT devices require aarch64-unknown-linux-gnu");
             }
-            if !package_arm_device(out,cli,"fs") ||
-               !package_file(out,str(path_dir(exe),"/filesystem.sh"),"filesystem.sh",false) { return false; }
             if desktop && (!package_arm_device(out,cli,"access") ||
                            !package_arm_device(out,cli,"window")) { return false; }
             if gpu {

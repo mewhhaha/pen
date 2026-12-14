@@ -18,7 +18,11 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-`build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
+The native build uses [wtime’s `rewrite/goose` branch at 288d45d](https://github.com/mewhhaha/wtime/tree/288d45d346efbe9319d7d0cead7453b3452d1d8c). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. The first build uses a checksum-verified v0.10.0 executable only to bootstrap the Goose compiler. It caches the new compiler and its launcher under `pen-goose/toolchain/`. Web builds and type checks only need `goosew`.
+
+Install Git, curl, tar, patch, flock and Python 3.10+ for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline, set `WTIME_REPO` to a local Git repository containing the pinned revision (default `~/src/wtime`) and `WTIME_BOOTSTRAP_BIN` to the previous compiler. The build exports the commit into a temporary directory, so local changes stay untouched. If the commit is missing, it fetches that exact revision from GitHub.
+
+[The build patch](wtime.patch) supplies Goose path resolution and stdout flushing for the bundled host. It also lets x64 reserve up to 64 GiB of virtual address space, matching ARM64. The CLI needs room in separate Goose allocation regions for the build tools and the shipping player during packaging. The game’s memory limits stay unchanged.
 
 The default build targets the Linux host. The full device suite is tested on x86-64. AArch64 tests use QEMU user emulation.
 
@@ -29,7 +33,7 @@ It produces:
 
 ## Linux AArch64
 
-On Linux x86-64, build both targets to package a game for ARM. Set `AARCH64_CC` to a cross compiler, or install Zig or `aarch64-linux-gnu-gcc`. Zig produces a static musl directory helper. When using a different toolchain, choose one compatible with the target userspace.
+On Linux x86-64, build both targets to package a game for ARM. The basic package needs no C cross compiler. For native devices, set `AARCH64_CC` or install Zig or `aarch64-linux-gnu-gcc`.
 
 ```sh
 just pen-goose
@@ -47,9 +51,9 @@ just pen-goose --aarch64 --desktop --gpu --http --guest-aot
 pen-goose/out/pen build --target aarch64-unknown-linux-gnu --desktop --gpu --network --aot --game GAME --out arm.tar
 ```
 
-Omit `--aot` to interpret the guest. The `--network` package option needs the `--http` build. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching `pen-fs` and requested devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
+Omit `--aot` to interpret the guest. The `--network` package option needs the `--http` build. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
 
-The pinned wtime-aot v0.10.0 AArch64 backend needs `-O1` for the player and lacks two filesystem imports. The build supplies Goose replacements through a private standard library copy. The launchers run a native Goose directory iterator on a private pipe. Direct ELF invocation lacks directory enumeration. File replacement uses a sibling temporary file and rename, without a durability guarantee after power loss.
+Both targets build the player at `-O2` and use the standard Goose directory listing and atomic write imports directly.
 
 Run `just test-pen-goose-aarch64` with QEMU user emulation and Python 3.12+ on Linux x86-64. Set `QEMU_AARCH64` for a custom emulator path.
 
@@ -303,7 +307,7 @@ pen-goose/out/pen bench --project "$CHECKOUT" --aot --frames 600
 
 The game exposes a Pen session over `pen:guest/1::exchange` or the Squid ABI 8 callback. Plain games export `pen:main` with no arguments or results. The host accepts repeated imports of the same exchange function. It uses `memory`, `pen:allocate` and optional `pen:reset`, falling back to `squid:memory`, `squid:allocate` and `squid:reset` when needed. Plain mods require `pen:allocate`. The Goose host binds `wtime:allocate` to the chosen allocator in a private copy and invokes `wtime-aot --cdylib`. Each guest runs in a separate process. A restore reuses the compiled library with new linear memory and globals. The Goose host and worker exchange copied, length-prefixed numeric packets. Guest memory views stay inside the callback, which reacquires the base after guest allocation. Mods and kernel batches continue to use the interpreter.
 
-Development `run --aot` and `desktop --aot` sessions cache native guests of at least 128 KiB under the platform cache's `pen/wasm/guest-v1` directory. Smaller modules compile directly. Pen uses the staged module, compiler executable, backend and native CPU features to identify a build. It checks the SHA-256 digest of a private copy before loading it. Only a guest that passes the opening handshake can populate the cache. Use a trusted cache directory. If the launcher cannot establish ownership and permissions, it skips the cache. Use `--no-wasm-cache` to skip reads and writes for one run or `pen clean` to remove the entries. Shipping builds and benchmarks compile independently.
+Development `run --aot` and `desktop --aot` sessions cache native guests of at least 128 KiB under the platform cache's `pen/wasm/guest-v1` directory. Smaller modules compile directly. Pen uses the staged module, compiler launcher and ELF, backend and native CPU features to identify a build. It checks the SHA-256 digest of a private copy before loading it. Only a guest that passes the opening handshake can populate the cache. Use a trusted cache directory. If the launcher cannot establish ownership and permissions, it skips the cache. Use `--no-wasm-cache` to skip reads and writes for one run or `pen clean` to remove the entries. Shipping builds and benchmarks compile independently.
 
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 

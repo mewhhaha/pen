@@ -1171,7 +1171,7 @@ Twelve JSON replies matched Rust except retained_bytes. Goose stores a
 shared schema and compact JSON. The 4,800-frame run retained 3,600
 observations and evicted 1,200. Packaged report service
 recordings matched Rust on all six requests. Crash and performance reports are queued locally.
-Use default -O1 for the CLI to fit wtime-aot v0.10.0. Other targets use -O2.
+The default CLI uses -O1. Both Linux players use -O2 with Goose wtime.
 The desktop --headless --gpu replay matched the 90-frame windowed PNG.
 For Wchair compare the CLI on the shipped assets. Loose vs packed assets
 differ on 1,504 pixels at frame six (640x480). Gdev requires the same
@@ -1183,7 +1183,7 @@ a local stand-in for curl. Set PEN_REPORTS=off to suppress delivery.
 Eleven material cases matched the Rust CLI on recordings and RGB,
 including missing fields, bad lighting, sprites, particles and ribbons.
 Native --runtime selection matched ten frames on -O0 and -O2. See below
-for AArch64 builds with the pinned wtime-aot v0.10.0 backend.
+for the AArch64 cross-package results.
 Binaryen 133 preserved the six-frame input recordings and packet hashes
 of Gdev and Wchair. The Rust guest matched on screenshots and recordings
 over ten frames with optimization enabled and disabled. Verified the pinned
@@ -1866,3 +1866,20 @@ The full player
 1633c8a82210663b5dda0b9a740323e336dc4a4fa9ee26da78c1887f05f86d6a
 passed preview, save and screenshot exports, dismissal and further edits.
 The browser suite without --gpu does not cover this transition.
+
+Goose wtime integration for pen-goose. The native compiler comes from
+mewhhaha/wtime rewrite/goose 288d45d346efbe9319d7d0cead7453b3452d1d8c.
+Use bash pen-goose/build.sh. Only the bootstrap consumes v0.10.0.
+The local patch adds path resolution, unbuffered flush and a 64 GiB
+x64 virtual reservation ceiling matching ARM64. The CLI needs separate
+regions for the larger CLI and player when packaging. Both targets use
+the stock directory and atomic write imports. Retire the patch as
+upstream adopts those changes. See pen-goose/QUALIFICATION.md for hashes.
+
+A clean fetch and a local archive with goosew v2026.6-2 produced the
+same compiler. Two self-hosted rebuilds matched byte for byte and the
+self-hosted compiler reproduced the CLI ELF. The 71 Linux device checks
+passed. QEMU passed cross-packaging, replay, Vulkan, guest AOT, Opus,
+loopback and AT-SPI. The x64 AOT guest comparison used PEN_KERNELS=0
+at 160x128 for three frames. Input recordings and packet traces matched
+Rust cb01e4dc on Wchair 4bf3d562 and Gdev 04ccbc1d.

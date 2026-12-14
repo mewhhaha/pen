@@ -45,7 +45,7 @@ def desktop(tmp, bundle, runtime):
         "--out",
         archive,
     ]
-    devices = ["pen", "pen-fs", "pen-window", "pen-access", "pen-socket"]
+    devices = ["pen", "pen-window", "pen-access", "pen-socket"]
     gpu = "--gpu" in sys.argv
     if gpu:
         build.append("--gpu")
@@ -70,7 +70,6 @@ def desktop(tmp, bundle, runtime):
         emulate(dest / name)
 
     # A same-build device for a different role must not replace the archive.
-    shutil.copy2(ARM / "pen-fs", runtime.parent / "pen-fs")
     shutil.copy2(ARM / "pen-access", runtime.parent / "pen-access")
     shutil.copy2(ARM / "pen-access", runtime.parent / "pen-window")
     result = subprocess.run([*build, "--runtime", runtime], check=False, capture_output=True)
@@ -216,27 +215,16 @@ def check(tmp):
         archive,
     ]
     subprocess.run(build, check=True)
-    original = archive.read_bytes()
     with tarfile.open(archive) as package:
         package.extractall(dest, filter="data")
-    for name in ("pen", "pen-fs"):
-        assert (dest / name).read_bytes() == (ARM / ("player-bin" if name == "pen" else name)).read_bytes()
-        emulate(dest / name)
-
-    # A missing helper and a same-build player with the wrong role are both invalid.
+    assert (dest / "pen").read_bytes() == (ARM / "player-bin").read_bytes()
+    assert not (dest / "pen-fs").exists() and not (dest / "filesystem.sh").exists()
+    emulate(dest / "pen")
     runtime = dev / "player-bin"
     shutil.copy2(ARM / "player-bin", runtime)
-    for wrong_role in (False, True):
-        if wrong_role:
-            shutil.copy2(runtime, dev / "pen-fs")
-        result = subprocess.run([*build, "--runtime", runtime], check=False, capture_output=True)
-        assert result.returncode and b"incompatible AArch64 pen-fs" in result.stderr, result
-        assert archive.read_bytes() == original
-
-    for source in [ARM / "pen", *ARM.glob("*.sh"), ARM / "pen-bin", ARM / "pen-fs"]:
+    for source in [ARM / "pen", *ARM.glob("*.sh"), ARM / "pen-bin"]:
         shutil.copy2(source, dev)
     emulate(dev / "pen-bin")
-    emulate(dev / "pen-fs")
     project = tmp / "démo"
     subprocess.run([dev / "pen", "new", project], check=True)
     subprocess.run([dev / "pen", "check", "--project", project], check=True)
@@ -261,7 +249,6 @@ def check(tmp):
     assert (dest / "replay.png").read_bytes() == (tmp / "final.png").read_bytes()
     if {"--desktop", "--aot", "--gpu"}.intersection(sys.argv):
         desktop(tmp, bundle, runtime)
-    assert not list(tmp.glob("pen-fs.*")), "directory helper left a temporary directory"
 
 
 if __name__ == "__main__":

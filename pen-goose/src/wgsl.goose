@@ -154,6 +154,7 @@ fn load_wgsl(dir: const u8[:], key: const u8[:], out: u8[>..]&) -> bool {
 // Scan declarations rather than matching substrings in names or comments.
 // A stage annotation can be separated from fn by other WGSL attributes.
 struct VertexStages {
+    margin: f32 = -1.0,
     vertex: bool = false,
     sprite: bool = false,
     skinned: bool = false,
@@ -163,6 +164,37 @@ struct VertexStages {
 
 fn shader_word(c: u8) -> bool {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128;
+}
+
+// A zero margin opts into rigid-mesh LODs. A positive margin permits
+// conservative culling only. Leave unknown expressions unbounded.
+fn shader_margin(code: const u8[:], at: i64) -> f32 {
+    let name = "const bounds_margin";
+    if code.len-at < name.len || code[at..at+name.len] != name { return -1.0; }
+    var i = at;
+    while i > 0 && code[i-1] != '\n' {
+        i -= 1;
+        if code[i] > 32 { return -1.0; }
+    }
+    let rest = trim_start(code[at+name.len..]);
+    var pos: i64 = 0;
+    if rest.len > 0 && rest[0] == ':' {
+        pos += 1;
+        while pos < rest.len && rest[pos] <= 32 { pos += 1; }
+        if rest.len-pos < 3 || rest[pos..pos+3] != "f32" { return -1.0; }
+        pos += 3;
+        while pos < rest.len && rest[pos] <= 32 { pos += 1; }
+    }
+    if pos == rest.len || rest[pos] != '=' { return -1.0; }
+    let start = pos+1;
+    while pos < rest.len && rest[pos] != ';' { pos += 1; }
+    if pos == rest.len { return -1.0; }
+    let value = trim(rest[start..pos]);
+    if value.len == 0 { return -1.0; }
+    let end = if value[value.len-1] == 'f' { value.len-1 } else { value.len };
+    let number,ok = parse_flt(value[..end]);
+    if ok && number >= 0.0 && number <= 3.40282346e38 { return number as! f32; }
+    return -1.0;
 }
 
 fn vertex_stages(code: const u8[:]) -> VertexStages {
@@ -193,6 +225,7 @@ fn vertex_stages(code: const u8[:]) -> VertexStages {
         let start = i;
         while i < code.len && shader_word(code[i]) { i += 1; }
         let word = code[start..i];
+        if word == "const" && stages.margin < 0.0 { stages.margin = shader_margin(code,start); }
         if annotated && word == "vertex" { vertex = true; }
         else if vertex && word == "fn" { declaration = true; }
         else if declaration {

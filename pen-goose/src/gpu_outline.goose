@@ -182,7 +182,7 @@ fn outline_draw(g: GpuFrame&, o: OutlinePass&, p: const f32[:], lay: const Packe
                    G_SET_GROUP,0,group,1,(i*256) as u32,
                    G_VERTEX,0,draw.vertex,draw.vertex_offset,mesh.vertices*((MESH_STRIDE*4) as u32)]);
         if skin { g_words(g,[G_VERTEX,1,mesh.skin,0,mesh.vertices*24]); }
-        g_words(g,[G_INDEX,2,mesh.index,0,mesh.indices*4,G_DRAW_INDEXED,mesh.indices,1,0,0,0]);
+        g_words(g,[G_INDEX,2,mesh.index,0,mesh.indices*4,G_DRAW_INDEXED,draw.count,1,draw.first,0,0]);
     }
     let x = (g.scene_w+7)/8;
     let y = (g.scene_h+7)/8;

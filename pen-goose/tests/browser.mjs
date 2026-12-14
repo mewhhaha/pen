@@ -119,7 +119,7 @@ try {
     assert.ok(stored.includes('preferences.json') && !stored.includes('game.wasm'), stored.slice(0, 256));
   }
   // SwiftShader and Vulkan round interpolated UVs differently at half levels.
-  const tolerance = ['solids', 'indirect', 'diffusion', 'lines', 'outline', 'world', 'radiance'].includes(mode) ? 1 : 0;
+  const tolerance = ['solids', 'indirect', 'diffusion', 'lines', 'outline', 'world', 'detail', 'radiance'].includes(mode) ? 1 : 0;
   const difference = await page.evaluate(async ([reference, tolerance, measure]) => {
     async function pixels(src) {
       const img = new Image();

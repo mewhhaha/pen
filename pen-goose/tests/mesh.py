@@ -1607,3 +1607,46 @@ def check_swarm(tmp, run):
         run(game, "--script", "wait=1 shot=skip", "--shots", game)
         assert shot_pixels(game / "skip.png") == b
     print("[PASS] mesh particle pool, indirect draw, skipped readback and explicit reseeding")
+
+
+def detail_fixture(game, samples=1, margin="0.0f"):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    path = assets / "quad.mesh.json"
+    quad = json.loads(path.read_text())
+    for key in ("skeleton", "skin", "joints", "weights"):
+        del quad[key]
+    quad["lods"] = [{"indices": [0, 1, 2], "error": .01},
+                    {"indices": [2, 3, 0], "error": .02}]
+    path.write_text(json.dumps(quad))
+    shader = assets / "mesh.wgsl"
+    shader.write_text("// const bounds_margin = 0.0;\n" +
+                      (f"  const bounds_margin: f32 = {margin};\n" if margin else "") +
+                      shader.read_text())
+
+    def packet(zoom):
+        result = scene_packet(picture, samples)
+        result[36] = result[41] = zoom
+        return result
+
+    a = packet(.25)
+    make_frames(game, a, packet(.65), packet(1), startup=a, save_clock=True)
+
+
+def check_detail(tmp, run):
+    def sides(image):
+        return tuple(image[4*(y*320+x)] > 50 for x,y in [(140,105),(180,135)])
+
+    for samples in (1, 4):
+        game = tmp / f"detail-{samples}"
+        detail_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a,b,c = [sides(shot_pixels(game / (name+".png"))) for name in "abc"]
+        assert a == (True, False) and b == (False, True) and c == (True, True), (a,b,c)
+
+    for name, margin in (("undeclared", ""), ("displaced", "0.5")):
+        game = tmp / name
+        detail_fixture(game, margin=margin)
+        run(game, "--script", "shot=full", "--shots", game)
+        assert sides(shot_pixels(game / "full.png")) == (True, True)
+    print("[PASS] projected LOD errors and bounds opt-in for rigid meshes")

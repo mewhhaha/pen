@@ -21,6 +21,7 @@ import gpu_environment;
 import gpu_reflections;
 import gpu_particles;
 import gpu_swarm;
+import gpu_detail;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -608,10 +609,13 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     if s.meshes[id].vertex != 0 { return true; }
     let mesh = assets.meshes[id];
     if !mesh.loaded || mesh.vert_count == 0 || mesh.idx_count == 0 { return false; }
-    let indices = assets.indices[mesh.idx_start..mesh.idx_start+mesh.idx_count];
+    var count = mesh.idx_count;
+    for i in 1..mesh.levels { count += mesh.lod_counts[i]; }
+    let indices = assets.indices[mesh.idx_start..mesh.idx_start+count];
     var data: f32[>..] = [];
     mesh_vertices(assets,mesh,data);
-    var buffers = MeshBuffers { vertices: mesh.vert_count as u32, indices: mesh.idx_count as u32 };
+    var buffers = MeshBuffers { vertices: mesh.vert_count as u32, indices: count as u32 };
+    mesh_sphere(assets.positions[mesh.pos_start..mesh.pos_start+3*mesh.vert_count],buffers.sphere);
     var usage = G_BUF_VERTEX;
     if mesh.targets > 0 {
         let deltas = assets.attributes[mesh.morphs..mesh.morphs+mesh.targets*mesh.vert_count*6];
@@ -749,7 +753,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     }
     let at = s.draws.len*DRAW_STRIDE;
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
-    s.draws.push(MeshDraw { source: source, vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
+    s.draws.push(MeshDraw { source: source, count: assets.meshes[mesh].idx_count as u32, vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
         skin_group: if skinned { bones } else { 0 }, offset: (at*4) as u32, translucent: translucent });
     return true;
 }
@@ -886,6 +890,7 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         };
     }
     if !morph_pass(g,s.morphs,assets,p,lay,s.draws,s.meshes,retained.order.len) { return false; }
+    mesh_detail(g,assets,p,s.draws[..s.main_count],s.meshes,s.uniforms);
     if n > 0 { g_upload(g,s.draws_buffer,0,bytes_of(s.uniforms[..])); }
     return true;
 }
@@ -900,7 +905,7 @@ fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
         g_words(g,[G_VERTEX,2,mesh.instances,0,mesh.instance_count*80]);
     }
     let count: u32 = if mesh.instances == 0 { 1 } else { mesh.instance_count };
-    g_words(g,[G_DRAW_INDEXED,mesh.indices,count,0,0,0]);
+    g_words(g,[G_DRAW_INDEXED,draw.count,count,draw.first,0,0]);
 }
 
 fn depth_pass(g: GpuFrame&, s: const GpuScene&, layer: const DepthLayer&, camera: bool) {
@@ -1046,7 +1051,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         var illumination = s.lights_group;
         if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.tracing.reservoirs.area_group; }
         for draw in s.draws[0..s.main_count] {
-            if draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
+            if draw.hidden || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
                ((pass >= 3) != (draw.visible != 0)) { continue; }
             let target = if pass == 4 { draw.visible } else { draw.pipeline };
             if marks != draw.marks {

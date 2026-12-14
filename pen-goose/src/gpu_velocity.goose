@@ -203,7 +203,7 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
             g_words(g,[G_VERTEX,1,mesh.instances,0,mesh.instance_count*80]);
         }
         let instances: u32 = if mesh.instances != 0 { mesh.instance_count } else { 1 };
-        g_words(g,[G_DRAW_INDEXED,mesh.indices,instances,0,0,0]);
+        g_words(g,[G_DRAW_INDEXED,draw.count,instances,draw.first,0,0]);
     }
     g_words(g,[G_END]);
     v.dirty = true;

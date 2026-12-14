@@ -8,10 +8,13 @@ struct MeshBuffers {
     instance_count: u32 = 0,
     vertices: u32 = 0,
     indices: u32 = 0,
+    sphere: f32[4] = [0.0;4],
 }
 
 struct MeshDraw {
     source: i64,
+    first: u32 = 0, count: u32 = 0,
+    hidden: bool = false,
     vertex: u32,
     vertex_offset: u32 = 0,
     mesh: i64,

@@ -1064,3 +1064,5 @@ Six more captures with 2D radiance cascades matched exactly at 1× and
 4× MSAA. Chromium lighting differed by at most one RGB level.
 GPU extension 65005 mesh particles matched six native Rust captures.
 Skipped readbacks preserved motion. Chromium matched native exactly.
+Authored LOD selection matched all six native Rust captures at three
+camera scales. Chromium differed by at most one RGB level.

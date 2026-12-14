@@ -372,6 +372,78 @@ def check_plugins(pen, tmp):
         invoke("--check", failure="component forwarding")
         print("[PASS] nested Squid interfaces, unused component and mismatched import")
         check_starter(pen, Path(tmp), component)
+        checkout = os.getenv("PEN_TEST_SQUID_DIR")
+        if checkout:
+            check_resources(pen, Path(tmp), component, Path(checkout).resolve())
+
+
+def core_sections(data):
+    pos = 8
+    while pos < len(data):
+        size, start = read_leb(data, pos + 1)
+        yield data[pos], start, start + size
+        pos = start + size
+
+
+def private_compiler(component, trap=False):
+    """Change only the private linkage in a real wit-component output."""
+    data = bytearray(Path(component).read_bytes())
+    original = b"pen:plugin/compiler@0.4.0#[dtor]session"
+    renamed = b"wasm.entry/compiler@0.4.0#[dtor]session"
+
+    def rename(args):
+        return args.replace(b"pen:plugin/", b"wasm.entry/").replace(b"wasi:", b"host:")
+
+    found = False
+    for kind, start, end in core_sections(data):
+        if kind == 2:
+            data[start:end] = rename(data[start:end])
+        elif kind == 6:
+            data[start:end] = data[start:end].replace(original, renamed)
+        elif kind == 1 and original in data[start:end]:
+            core = data[start:end]
+            sections = {k: (a, b) for k, a, b in core_sections(core)}
+            a, b = sections[2]
+            core[a:b] = rename(core[a:b])
+            a, b = sections[7]
+            name = core.index(original, a, b)
+            core[name:name + len(original)] = renamed
+            found = True
+            if trap:
+                # The reactor imports only functions. Keep the body length
+                # fixed so all section sizes and export indices stay intact.
+                imports, _ = read_leb(core, sections[2][0])
+                index, _ = read_leb(core, name + len(original) + 1)
+                count, pos = read_leb(core, sections[10][0])
+                assert imports <= index < imports + count
+                for _ in range(index - imports + 1):
+                    size, body = read_leb(core, pos)
+                    pos = body + size
+                assert size >= 3
+                core[body:pos] = b"\0\0" + b"\x01" * (size - 3) + b"\x0b"
+            data[start:end] = core
+    assert found
+    return data
+
+
+def check_resources(pen, tmp, component, checkout):
+    plugins = tmp / "private compiler"
+    plugins.mkdir()
+    module = plugins / "squid.wasm"
+    env = {**os.environ, "PEN_PLUGINS": str(plugins)}
+    game = tmp / "sessions"
+    module.write_bytes(private_compiler(component))
+    subprocess.run([pen, "new", game, "--squid", checkout], env=env, check=True, timeout=30)
+    cmd = [pen, "compile", "--project", game]
+    subprocess.run(cmd, check=True, env=env, timeout=30)
+    output = game / ".pen/runtime/game.wasm"
+    expected = output.read_bytes()
+    subprocess.run([pen, "test-squid", "--project", game], env=env, check=True, timeout=30)
+    module.write_bytes(private_compiler(component, trap=True))
+    result = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=30)
+    assert result.returncode and "[dtor]session trapped" in result.stderr, result
+    assert output.read_bytes() == expected
+    print("[PASS] private compiler handles, guest tests and session destructor trap")
 
 
 def check_starter(pen, tmp, component):

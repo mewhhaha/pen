@@ -12,6 +12,9 @@ struct LinkName {
     index: i64,
     lower: i64 = -1,
     is_table: bool = false,
+    intrinsic: u8 = 0,
+    resource: i64 = -1,
+    forward: i64 = -1,
 }
 
 struct CoreGroup {
@@ -50,6 +53,8 @@ root struct LiftTable {
     names: LinkName[>..] = [],
     selected: i64 = -1,
     compiler_group: i64 = -1,
+    types: ResourceType[>..] = [],
+    session: i64 = -1,
 }
 
 fn link_name(src: const u8[:], r: Rdr&) -> StrSpan {
@@ -67,6 +72,73 @@ fn link_count(src: const u8[:], r: Rdr&) -> i64 {
     let n = link_index(src,r);
     if n > r.end-r.pos { r.bad = true; return 0; }
     return n;
+}
+
+// Track component type indices separately from functions. An alias of an
+// imported resource identifies its host interface. The Pen compiler owns
+// the session type and can provide a destructor through a table shim.
+struct ResourceType {
+    group: i64 = -1,
+    name: StrSpan = StrSpan {0,0},
+    dtor: i64 = -1,
+    local: bool = false,
+}
+
+fn skip_optional_value(src: const u8[:], r: Rdr&) -> bool {
+    let present = r_u8(src,r);
+    if present == 1 { let _ = link_index(src,r); }
+    return present <= 1 && !r.bad;
+}
+
+// Skip value declarations before a local resource in the same section.
+// A value type is either a one-byte primitive or a signed LEB type index.
+fn skip_component_type(src: const u8[:], r: Rdr&, tag: u8) -> bool {
+    if (tag >= 0x73 && tag <= 0x7f) || tag == 0x64 { return true; }
+    if tag == 0x70 || tag == 0x6b || tag == 0x69 || tag == 0x68 {
+        let _ = link_index(src,r);
+    } else if tag == 0x6a {
+        return skip_optional_value(src,r) && skip_optional_value(src,r);
+    } else if tag == 0x40 || (tag >= 0x6d && tag <= 0x72) {
+        for _ in link_count(src,r) {
+            if tag != 0x6f { let _ = component_name(src,r); }
+            if tag == 0x71 {
+                if !skip_optional_value(src,r) || r_u8(src,r) != 0 { return false; }
+            } else if tag != 0x6d && tag != 0x6e { let _ = link_index(src,r); }
+        }
+        if tag == 0x40 {
+            let result = r_u8(src,r);
+            if result == 0 { let _ = link_index(src,r); }
+            else if result != 1 || r_u8(src,r) != 0 { return false; }
+        }
+    } else { return false; }
+    return !r.bad;
+}
+
+fn link_types(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
+    let count = link_count(src,r);
+    var scan = true;
+    for _ in count {
+        var item = ResourceType {};
+        if scan {
+            let tag = r_u8(src,r);
+            if tag == 0x3f {
+                if r_u8(src,r) != VT_I32 { return false; }
+                let destructor = r_u8(src,r);
+                if destructor == 1 {
+                    item.dtor = link_index(src,r);
+                    if item.dtor >= t.functions.len { return false; }
+                } else if destructor != 0 { return false; }
+                item.local = true;
+            } else if !skip_component_type(src,r,tag) {
+                // Nested types introduce their own index spaces. Their
+                // declarations are opaque to this single-reactor linker.
+                scan = false;
+            }
+        }
+        t.types.push(item);
+    }
+    r.pos = r.end;
+    return !r.bad;
 }
 
 fn core_instance(src: const u8[:], r: Rdr&, t: LiftTable&, total: i64) -> bool {
@@ -114,6 +186,7 @@ fn link_alias(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
     let name = link_name(src,r);
     if r.bad || from >= t.groups.len { return false; }
     if sort == 1 { t.lifts.push(PluginLift { interface_name: t.groups[from].import_name, member: name }); }
+    if sort == 3 { t.types.push(ResourceType { group: from, name: name }); }
     return sort == 1 || sort == 3;
 }
 
@@ -123,7 +196,16 @@ fn link_canonical(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
     // They cannot themselves implement a public Pen export.
     if kind != 0 { t.functions.push(LinkName { name: StrSpan {0,0}, index: -1 }); }
     if kind >= 2 && kind <= 4 {
-        let _ = link_index(src,r);
+        let index = link_index(src,r);
+        if index >= t.types.len { return false; }
+        let fi = t.functions.len-1;
+        t.functions[fi].intrinsic = kind;
+        t.functions[fi].resource = index;
+        // The compiler session is the only resource Pen plugins create.
+        if kind == 2 {
+            if !t.types[index].local || (t.session >= 0 && t.session != index) { return false; }
+            t.session = index;
+        }
         return !r.bad;
     }
     if kind > 1 || r_u8(src,r) != 0 { return false; }
@@ -189,8 +271,13 @@ fn read_lifts(src: const u8[:], iface: const u8[:], total: i64, t: LiftTable&) -
         if r.bad { return false; }
         let end = r.pos+size;
         if id == 4 { t.shims.push(ReactorModule { first: r.pos, end: end }); }
-        if id == 0 || id == 1 || id == 3 || id == 4 || id == 7 { r.pos = end; continue; }
+        if id == 0 || id == 1 || id == 3 || id == 4 { r.pos = end; continue; }
         r.end = end;
+        if id == 7 {
+            if !link_types(src,r,t) { return false; }
+            r.end = src.len;
+            continue;
+        }
         for _ in link_count(src,r) {
             if id == 2 {
                 if !core_instance(src,r,t,total) { return false; }
@@ -205,6 +292,7 @@ fn read_lifts(src: const u8[:], iface: const u8[:], total: i64, t: LiftTable&) -
                 let name = link_name(src,r);
                 let sort = r_u8(src,r);
                 if !link_type(src,r,sort) { return false; }
+                if sort == 3 { t.types.push(ResourceType {}); }
                 if sort == 5 { t.groups.push(LiftGroup { import_name: name }); }
                 if sort == 1 { t.lifts.push(PluginLift {}); }
             } else if id == 11 {
@@ -376,6 +464,7 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
         if !same_core_signature(shim,shim.funcs[index].type_idx,fix,fix.funcs[fi].type_idx) { return false; }
         let lower = t.functions[args[fi]].lower;
         t.functions[i].lower = lower;
+        t.functions[i].forward = args[fi];
     }
     return true;
 }
@@ -394,6 +483,39 @@ fn resolve_tables(src: const u8[:], modules: const ReactorModule[:], t: LiftTabl
     return true;
 }
 
+fn bind_resource(src: const u8[:], t: const LiftTable&, binding: LinkName, m: WasmModule&, i: i64) -> bool {
+    if binding.resource < 0 || binding.resource >= t.types.len { return false; }
+    let ty = t.types[binding.resource];
+    var ns = StrSpan {0,0};
+    var name = StrSpan {0,0};
+    if ty.local {
+        if binding.resource != t.session || t.compiler_group < 0 { return false; }
+        ns = mod_push_str(m,"[export]pen:plugin/compiler@0.4.0");
+        if binding.intrinsic == 2 { name = mod_push_str(m,"[resource-new]session"); }
+        if binding.intrinsic == 3 { name = mod_push_str(m,"[resource-drop]session"); }
+        if binding.intrinsic == 4 { name = mod_push_str(m,"[resource-rep]session"); }
+    } else {
+        if ty.group < 0 || binding.intrinsic != 3 { return false; }
+        let iface = t.groups[ty.group].import_name;
+        if iface.len == 0 { return false; }
+        ns = mod_push_str(m,src[iface.start..iface.start+iface.len]);
+        name = mod_push_str(m,str("[resource-drop]",src[ty.name.start..ty.name.start+ty.name.len]));
+    }
+    m.imports[i].mod_span = ns;
+    m.imports[i].name_span = name;
+    return name.len > 0;
+}
+
+fn bind_destructor(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModule&, exports: WasmExport[>..]&) -> bool {
+    if t.session < 0 { return true; }
+    let idx = t.types[t.session].dtor;
+    if idx < 0 { return true; }
+    let dtor = t.functions[idx];
+    let actual = if dtor.forward >= 0 { t.functions[dtor.forward] } else { dtor };
+    if actual.index != owner { return false; }
+    return bind_method(m,exports,"pen:plugin/compiler@0.4.0#[dtor]session",linked_export(src,m,actual,0),0);
+}
+
 // A core module can use private names on both sides of the import dot.
 // Follow its instantiation arguments and the inline instance's function
 // exports back to the component import that the canonical ABI lowered.
@@ -408,7 +530,7 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, allocator: 
         let binding = t.functions[func];
         // Resource intrinsics have no canonical lower instruction.
         if binding.lower < 0 {
-            if binding.index >= 0 { return false; }
+            if !bind_resource(src,t,binding,m,i) { return false; }
             continue;
         }
         let lower = t.lowerings[binding.lower];
@@ -488,12 +610,9 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
         }
     }
     if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,allocator,m) { return false; }
-    // Preserve the reactor initializer and resource destructor. Neither
-    // appears among the lifted methods of an exported interface.
+    if !bind_destructor(src,t,owner,m,exports) { return false; }
     for exp in m.exports {
-        let key = mod_str(m,exp.name_span);
-        if exp.kind == 0 && (key == "cm32p2_initialize" || key == "pen:plugin/compiler@0.4.0#[dtor]session" ||
-            key == "cm32p2|pen:plugin/compiler@0.4|session_dtor") { exports.push(exp); }
+        if exp.kind == 0 && mod_str(m,exp.name_span) == "cm32p2_initialize" { exports.push(exp); }
     }
     m.exports.clear();
     m.exports.append(exports);

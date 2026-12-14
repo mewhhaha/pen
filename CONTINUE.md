@@ -1454,3 +1454,11 @@ b652f24396b51238c58823da763f009d5d5ff4483d86a009c8d1dc960e2822b4.
 Private names for files, guest execution, logging and monotonic clocks
 preserved the generated sources, Bounce hash and seven tests above.
 The independent fixture also binds a private clock called now to resolution.
+
+Resource bindings. CLI ceda8d23eee79d880c4bedece892d5828f9d04d558a095bddc0cfb46cb7a323d
+matched Bounce and its seven tests after renaming session, child and WASI
+imports and the destructor in dc61c9d56efe3c2758e46523b1fa4f4e24b42f3caa030f4205c0aa3d6560896f.
+With PEN_TEST_COMPONENT 3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720
+and PEN_TEST_SQUID_DIR compiler 674950e13b9b2276725747aa6ed4e9ce1fccbcd65b352b6ef3f0e17056d9db66
+the native run passed 135 checks including the fresh starter's three tests
+and a teardown trap before publication. Use a matching plugin and compiler.

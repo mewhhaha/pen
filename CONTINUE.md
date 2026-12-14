@@ -1269,3 +1269,9 @@ bypasses it. Over 45 frames at 320x240 the median of three interleaved
 runs went from 1.947 to 1.127 s for Gdev 04ccbc1d and 1.297 to 0.618 s for
 Wchair 4bf3d562. Traces and recordings were identical. The Rust example
 was slower with caching, so guests under 128 KiB compile directly.
+
+Browser kernels. Each Web Worker loads the existing compiled player with
+its own memory. Chromium's exported three-slot guest matched native RGB.
+In all three profiles, a direct worker probe returned 42, 51, 64 in order
+three times, accepted a replacement module, timed out at 509–516 ms on
+a 500 ms budget, then doubled 9 to 18. The offline export check passed.

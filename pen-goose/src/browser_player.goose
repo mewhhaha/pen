@@ -3,6 +3,7 @@
 import std;
 import os;
 import commands;
+import worker_package;
 import gfx;
 import mixer;
 import gpu_scene;
@@ -160,6 +161,14 @@ fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
 }
 
 fn run_browser<Render>(use_gpu: bool) {
+    if arg_count() == 3 {
+        var mode: u8[>..] = [];
+        arg(1,mode);
+        if mode[..] == "--kernel-worker" {
+            if kernel_worker() != 0 { abort("kernel worker failed"); }
+            return;
+        }
+    }
     var opts = RunOpts {};
     opts.game_dir.append("game");
     opts.data_dir.append("data");

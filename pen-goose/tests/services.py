@@ -355,7 +355,7 @@ def worker_recording(pen, game, rec, extra=(), count=12, delay=.02):
     return list(recorded_events(rec))
 
 
-def kernel_context(tmp):
+def kernel_context(tmp, live_tick=ONCE):
     game = Path(tmp) / "kernel-context"
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
@@ -372,7 +372,7 @@ def kernel_context(tmp):
     ]
     # This fixture adds the context to the first item of each invocation.
     # All three values change only when three separate slices execute.
-    make_guest(game, requests, live_tick=ONCE)
+    make_guest(game, requests, live_tick=live_tick)
     return game, binding, geometry
 
 

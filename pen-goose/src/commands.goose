@@ -773,7 +773,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var kh = KernelHost {};
     var k_vm = WasmVm {};
     kernel_init(kh, active.code);
-    if !opts.browser && !replay_mode && !networking { kernel_devices(kh,active.bytes); }
+    if !replay_mode && !networking { kernel_devices(kh,active.bytes); }
     if kh.enabled {
         let manifest_dir = if opts.asset_path.len == 0 { path_dir(assets_dir) }
                            else if file_exists(target_dir) { path_dir(target_dir) } else { target_dir };
@@ -909,7 +909,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     mesh_cut(gpu_scene);
                     kernel_fence(kh);
                     kernel_init(kh,active.code);
-                    if !opts.browser { kernel_devices(kh,active.bytes); }
+                    kernel_devices(kh,active.bytes);
                     reloaded = true;
                     write_stderr(str("game reloaded at frame ",frames_run,", state preserved\n"));
                 }

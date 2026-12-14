@@ -38,6 +38,7 @@ await Promise.race([
 ]);
 const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
 const { webGPU } = await import('./webgpu.js');
+const { kernelDevices } = await import('./kernels.js');
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
 const message = document.querySelector('output');
@@ -52,7 +53,7 @@ button.addEventListener('click', async () => {
   button.hidden = true;
   canvas.focus();
   message.textContent = 'Loading…';
-  let player, audioContext, gpu;
+  let player, audioContext, gpu, kernels;
   const listeners = new AbortController();
   try {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
@@ -96,6 +97,7 @@ button.addEventListener('click', async () => {
       fileExists(path) { return bundle.fileExists(path) || super.fileExists(path); }
     }
     const fs = new PlayerFS({ prefix: new URL('.', location.href).pathname });
+    kernels = kernelDevices(fs, () => player.module);
     // The Goose player writes a block of interleaved stereo floats per
     // published frame. Bound the queue if the display runs ahead of audio.
     let next = 0;
@@ -320,7 +322,7 @@ button.addEventListener('click', async () => {
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
-      env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),
+      env: { LANG: navigator.language, ...kernels.env }, onStderr: (_, text) => console.error(text),
       onFrame: () => {
         if (development) bundle = development();
         message.textContent = '';
@@ -334,6 +336,7 @@ button.addEventListener('click', async () => {
     console.error(error);
   } finally {
     listeners.abort();
+    kernels?.stop();
     gpu?.dispose();
     await player?.dispose();
     await audioContext?.close();

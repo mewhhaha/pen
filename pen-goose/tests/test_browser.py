@@ -18,7 +18,7 @@ from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
 from mesh_filters import mesh_filter_fixture
 from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
-from services import make_guest
+from services import ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -56,6 +56,36 @@ def check_export(site, archive):
           if (!raw.equals(fs.readFileSync(name.slice(0, -3)))) throw new Error(name);
         }
     """], cwd=site, check=True)
+
+
+def check_browser_kernels(tmp):
+    # The guest changes its clear color only when it receives the last
+    # two data events of the three-worker context reply (42, 51, 64).
+    tick = ONCE + """
+    (local.set $seen (i32.const 32800))
+    (block $done (loop $events
+      (br_if $done (i32.ge_u (local.get $seen)
+        (i32.add (i32.const 32800) (i32.mul (i32.const 20)
+         (i32.trunc_f32_u (f32.load (i32.const 32792)))))))
+      (if (i32.and
+          (i32.and (f32.eq (f32.load (local.get $seen)) (f32.const 14))
+                   (f32.eq (f32.load offset=4 (local.get $seen)) (f32.const 0)))
+          (i32.and (f32.eq (f32.load offset=12 (local.get $seen)) (f32.const 42))
+                   (f32.eq (f32.load offset=16 (local.get $seen)) (f32.const 51))))
+        (then
+          (if (f32.ne (f32.load offset=28 (local.get $seen)) (f32.const 64)) (then unreachable))
+          (f32.store (i32.const 16600) (f32.const 1))))
+      (local.set $seen (i32.add (local.get $seen) (i32.const 20)))
+      (br $events)))
+    """
+    game, _, _ = kernel_context(tmp, tick)
+    site = tmp / "kernels"
+    expected = tmp / "kernel.png"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--web-compact", "--game", game, "--out", site], check=True)
+    make_guest(game, [], clear=(1, 0, 0))
+    subprocess.run([PEN_GOOSE, "run", game, "--size", "960x640", "--frames", "1",
+                    "--shot", expected], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "kernels"], check=True)
 
 
 def check_browser_services(tmp):
@@ -223,6 +253,7 @@ if __name__ == "__main__":
         example, _ = ensure_rust_guest_bundle(tmp)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
         check_browser_services(tmp)
+        check_browser_kernels(tmp)
         check_browser_gamepads(tmp)
         game = tmp / "sound"
         assets = game / "assets"

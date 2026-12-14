@@ -34,6 +34,7 @@ try {
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
+    if (mode === 'kernels') Object.defineProperty(navigator, 'hardwareConcurrency', { value: 3 });
     if (mode === 'services') {
       window.links = [];
       window.open = (...args) => { window.links.push(args); return args[0].endsWith('a') ? null : {}; };
@@ -170,6 +171,12 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
+      if (mode === 'kernels') {
+        const color = new Uint8Array(4);
+        this.readPixels(0, 0, 1, 1, this.RGBA, this.UNSIGNED_BYTE, color);
+        if (color[0] > 128) window.frame = this.canvas.toDataURL();
+        return;
+      }
       if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
@@ -205,6 +212,10 @@ try {
     assert.match(errors.shift() || '', /undid an edit/);
   }
   assert.deepEqual(errors, []);
+  if (mode === 'kernels') {
+    assert.equal(page.workers().length, 3);
+    assert.ok(await page.evaluate(() => Object.keys(localStorage).every(key => !key.includes('.pen-workers'))));
+  }
   if (mode === 'services') {
     assert.equal(await page.evaluate(() => window.copied), 'λ🙂語A');
     assert.deepEqual(await page.evaluate(() => window.links.slice(0, 2)), [

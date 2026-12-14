@@ -67,6 +67,9 @@
     i32.const 1 global.set $testing
     i32.const 256 i32.const 0 i32.const 256 memory.fill)
   (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    ;; Tables following variable-length strings need the requested alignment.
+    global.get $next local.get 2 i32.add i32.const 1 i32.sub
+    i32.const 0 local.get 2 i32.sub i32.and global.set $next
     global.get $next
     global.get $next local.get 3 i32.add global.set $next)
   (func (export "pen:plugin/compiler@0.4.0#[static]session.open")

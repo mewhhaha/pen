@@ -221,9 +221,8 @@ fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
 // Imported lists are allocated with the reactor's realloc while its
 // exported function is suspended. The copied bytes belong to the plugin.
 fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {
-    let idx = mod_find_export(m,"cabi_realloc",0);
-    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import || m.funcs[idx].param_slots != 4 ||
-       m.funcs[idx].res_slots != 1 || at+8 > vm.mem.len { return false; }
+    let idx = import_realloc(vm,m);
+    if !hook_allocator(m,idx) || at+8 > vm.mem.len { return false; }
     let args: u64[4] = [0,0,stride as u64,data.len as u64];
     var out: u64[>..] = [];
     if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
@@ -235,17 +234,31 @@ fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], s
     return true;
 }
 
-// Canonical ABI encodings are per function. Imports can differ from the
-// method currently calling them. Bare core reactors default to UTF-8.
+// Each canonical lift and lowering has its own allocator and encoding.
+// A core reactor gets its defaults after name normalization.
+fn hook_allocator(m: const WasmModule&, idx: i64) -> bool {
+    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
+    let ty = m.types[m.funcs[idx].type_idx];
+    if ty.param_len != 4 || ty.res_len != 1 { return false; }
+    for i in 4 { if m.type_pool[ty.param_start+i] != VT_I32 { return false; } }
+    return m.type_pool[ty.res_start] == VT_I32;
+}
+
+// A nested allocator call must finish synchronously, so the suspended
+// import still identifies the allocator for every item in a returned list.
+fn import_realloc(vm: const WasmVm&,m: const WasmModule&) -> i64 {
+    return m.imports[m.funcs[vm.yield_func_idx].import_idx].canonical.realloc;
+}
+
 const WIT_UTF16: u8 = 1;
 const WIT_COMPACT: u8 = 2;
 const WIT_WIDE: i64 = 2147483648;
 
-fn method_encoding(m: const WasmModule&, name: const u8[:]) -> u8 {
+fn method_options(m: const WasmModule&, name: const u8[:]) -> CanonicalOptions {
     for e in m.exports {
-        if e.kind == 0 && mod_str(m,e.name_span) == name { return e.string_encoding; }
+        if e.kind == 0 && mod_str(m,e.name_span) == name { return e.canonical; }
     }
-    return 0;
+    return CanonicalOptions {};
 }
 
 fn wide_unit(out: u8[>..]&, value: i64) {

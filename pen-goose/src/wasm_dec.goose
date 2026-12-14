@@ -51,8 +51,14 @@ struct WasmType {
     res_slots: i64,
 }
 
+// Retained only as indices and the encoding tag. No guest pointers.
+struct CanonicalOptions {
+    encoding: u8 = 0,
+    realloc: i64 = -1,
+}
+
 struct WasmImport {
-    string_encoding: u8 = 0,
+    canonical: CanonicalOptions = CanonicalOptions {},
     mod_span: StrSpan,
     name_span: StrSpan,
     kind: u8,
@@ -86,7 +92,7 @@ struct WasmGlobalDef {
 }
 
 struct WasmExport {
-    string_encoding: u8 = 0,
+    canonical: CanonicalOptions = CanonicalOptions {},
     name_span: StrSpan,
     kind: u8,
     index: i64,

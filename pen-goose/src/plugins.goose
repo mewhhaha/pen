@@ -83,6 +83,13 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
     }
     if !lifted && !decode_wasm_module(data[start..end], m) { return plugin_error(m.err); }
     if !normalize_reactor(m) { return plugin_error("conflicting plugin export names"); }
+    if !lifted {
+        let common = mod_find_export(m,"cabi_realloc",0);
+        let incoming = mod_find_export(m,"cabi_import_realloc",0);
+        let outgoing = mod_find_export(m,"cabi_export_realloc",0);
+        for i in m.imports.len { m.imports[i].canonical.realloc = if incoming >= 0 { incoming } else { common }; }
+        for i in m.exports.len { m.exports[i].canonical.realloc = if outgoing >= 0 { outgoing } else { common }; }
+    }
     for imp in m.imports {
         if !plugin_version(mod_str(m, imp.mod_span)) { return false; }
         if imp.kind != 0 { return plugin_error("expected a reactor with private memory and tables"); }
@@ -95,7 +102,7 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
     let ns = mod_str(m, imp.mod_span);
     let name = mod_str(m, imp.name_span);
     let a = vm.yield_args;
-    let encoding = imp.string_encoding;
+    let encoding = imp.canonical.encoding;
     if ns == "pen:plugin/log@0.4.0" && name == "write" && a.len == 3 {
         let p = u32v(a[1]) as i64;
         let n = u32v(a[2]) as i64;
@@ -122,7 +129,10 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
 }
 
 fn plugin_call(vm: WasmVm&, m: const WasmModule&, name: const u8[:], args: const u64[:], results: i64) -> i64 {
-    let idx = mod_find_export(m, name, 0);
+    return plugin_invoke(vm,m,mod_find_export(m,name,0),name,args,results);
+}
+
+fn plugin_invoke(vm: WasmVm&, m: const WasmModule&, idx: i64, name: const u8[:], args: const u64[:], results: i64) -> i64 {
     if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import {
         let _ = plugin_error(str("missing export ", name));
         return -1;
@@ -151,13 +161,14 @@ fn plugin_call(vm: WasmVm&, m: const WasmModule&, name: const u8[:], args: const
     return if results == 0 { 0 } else { u32v(out[0]) as i64 };
 }
 
-fn plugin_string(vm: WasmVm&, m: const WasmModule&, encoding: u8, data: const u8[:], args: u64[>..]&) -> bool {
+fn plugin_string(vm: WasmVm&, m: const WasmModule&, options: CanonicalOptions, data: const u8[:], args: u64[>..]&) -> bool {
+    let encoding = options.encoding;
     var converted: u8[>..] = [];
     let size = if encoding == 0 { data.len } else { canonical_string(data,encoding,converted) };
     let bytes = if encoding == 0 { data } else { converted[..] };
     let alignment: i64 = if encoding == 0 { 1 } else { 2 };
     let alloc: u64[4] = [0,0,alignment as u64,bytes.len as u64];
-    let p = plugin_call(vm,m,"cabi_realloc",alloc,1);
+    let p = plugin_invoke(vm,m,options.realloc,"cabi_realloc",alloc,1);
     if p < 0 || p%alignment != 0 || p+bytes.len > vm.mem.len { return false; }
     copy_from(vm.mem[p..p+bytes.len],bytes);
     args.push(p as u64);
@@ -371,15 +382,15 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         return true;
     }
     var args: u64[>..] = [];
-    let encoding = method_encoding(m,GENERATE);
-    if !plugin_string(vm,m,encoding,schema,args) ||
-       !plugin_string(vm,m,encoding,raw_field(manifest,"protocol"),args) ||
-       !plugin_string(vm,m,encoding,raw_field(raw_field(manifest,"compiler"),"settings"),args) { return false; }
+    let options = method_options(m,GENERATE);
+    if !plugin_string(vm,m,options,schema,args) ||
+       !plugin_string(vm,m,options,raw_field(manifest,"protocol"),args) ||
+       !plugin_string(vm,m,options,raw_field(raw_field(manifest,"compiler"),"settings"),args) { return false; }
     let result = plugin_call(vm,m,GENERATE,args,1);
     if result < 0 { return false; }
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
-    let valid = plugin_outputs(encoding,vm.mem,result,pool,files);
+    let valid = plugin_outputs(options.encoding,vm.mem,result,pool,files);
     if !plugin_post(vm,m,GENERATE,result) || !valid { return plugin_error("invalid or rejected generation"); }
     if !apply_outputs(dir,pool,files,check) { return false; }
     print("plugin ",name," codegen complete");
@@ -704,7 +715,7 @@ fn watch_path(watch: WatchPaths&, path: const u8[:]) -> bool {
 fn watch_inputs(vm: WasmVm&, m: const WasmModule&, handle: u64, watch: WatchPaths&) -> bool {
     begin_compiler_call(vm);
     let args: u64[1] = [handle];
-    let encoding = method_encoding(m,WATCHED_SESSION);
+    let encoding = method_options(m,WATCHED_SESSION).encoding;
     let result = plugin_call(vm,m,WATCHED_SESSION,args,1);
     if result < 0 { return false; }
     let table,n,valid = plugin_list(vm.mem,result,8);
@@ -816,14 +827,14 @@ fn begin_compiler_call(vm: WasmVm&) {
 }
 
 fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i64 {
-    let encoding = method_encoding(m,OPEN_SESSION);
+    let options = method_options(m,OPEN_SESSION);
     var args: u64[>..] = [];
-    if !plugin_string(vm,m,encoding,compiler.root_dir,args) || !plugin_string(vm,m,encoding,compiler.entry,args) ||
-       !plugin_string(vm,m,encoding,settings,args) { return -1; }
+    if !plugin_string(vm,m,options,compiler.root_dir,args) || !plugin_string(vm,m,options,compiler.entry,args) ||
+       !plugin_string(vm,m,options,settings,args) { return -1; }
     begin_compiler_call(vm);
     compiler.has_session = false;
     let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
-    if !plugin_success(encoding,vm.mem,opened) {
+    if !plugin_success(options.encoding,vm.mem,opened) {
         if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
         return -1;
     }
@@ -838,7 +849,7 @@ fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, coun
     begin_compiler_call(vm);
     let result = plugin_call(vm,m,BUILD_SESSION,build,1);
     if result < 0 { return false; }
-    let built = build_result(method_encoding(m,BUILD_SESSION),vm.mem,result,wasm,diagnostics);
+    let built = build_result(method_options(m,BUILD_SESSION).encoding,vm.mem,result,wasm,diagnostics);
     let released = plugin_post(vm,m,BUILD_SESSION,result);
     return released && built;
 }
@@ -848,7 +859,7 @@ fn close_compiler(vm: WasmVm&, m: const WasmModule&, rep: u64) -> bool {
     begin_compiler_call(vm);
     let closed = plugin_call(vm,m,CLOSE_SESSION,close,1);
     if closed < 0 { return false; }
-    let ok = plugin_success(method_encoding(m,CLOSE_SESSION),vm.mem,closed);
+    let ok = plugin_success(method_options(m,CLOSE_SESSION).encoding,vm.mem,closed);
     if !plugin_post(vm,m,CLOSE_SESSION,closed) || !ok { return false; }
     let dtor = "pen:plugin/compiler@0.4.0#[dtor]session";
     if mod_find_export(m,dtor,0) >= 0 && plugin_call(vm,m,dtor,close,0) != 0 { return false; }
@@ -953,13 +964,13 @@ fn return_names(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, lines:
         start = i+1;
     }
     sort(names) { x,y => compare(lines[x.start..x.start+x.len],lines[y.start..y.start+y.len]) < 0 };
-    let alloc = mod_find_export(m,"cabi_realloc",0);
-    if alloc < 0 || !hook_allocator(m,alloc) { return false; }
+    let alloc = import_realloc(vm,m);
+    if !hook_allocator(m,alloc) { return false; }
     var out: u64[>..] = [];
     let args: u64[4] = [0,0,4,(names.len*8) as u64];
     if vm_call_nested(vm,m,alloc,args,out) != VM_DONE { return false; }
     let table = u32v(out[0]) as i64;
-    if table+names.len*8 > vm.mem.len { return false; }
+    if table%4 != 0 || table+names.len*8 > vm.mem.len { return false; }
     for span,i in names {
         if !return_string(vm,m,table+i*8,lines[span.start..span.start+span.len],encoding) { return false; }
     }
@@ -967,11 +978,6 @@ fn return_names(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, lines:
     mem_w32(vm.mem,at+4,table as u32);
     mem_w32(vm.mem,at+8,names.len as u32);
     return true;
-}
-
-fn hook_allocator(m: const WasmModule&, idx: i64) -> bool {
-    return idx >= 0 && idx < m.funcs.len && !m.funcs[idx].is_import &&
-           m.funcs[idx].param_slots == 4 && m.funcs[idx].res_slots == 1;
 }
 
 fn configure_read_roots() -> bool {
@@ -1101,28 +1107,28 @@ fn read_test_plan(encoding: u8, mem: const u8[:], result: i64, plan: TestPlan&) 
     return true;
 }
 
-fn allocate_table(vm: WasmVm&, m: const WasmModule&, size: i64) -> i64 {
+fn allocate_table(vm: WasmVm&, m: const WasmModule&, options: CanonicalOptions, size: i64) -> i64 {
     if size == 0 { return 4; }
     let args: u64[4] = [0,0,4,size as u64];
-    let p = plugin_call(vm,m,"cabi_realloc",args,1);
-    if p < 0 || p+size > vm.mem.len { return -1; }
+    let p = plugin_invoke(vm,m,options.realloc,"cabi_realloc",args,1);
+    if p < 0 || p%4 != 0 || p+size > vm.mem.len { return -1; }
     return p;
 }
 
-fn lower_text(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, value: const u8[:]) -> bool {
+fn lower_text(options: CanonicalOptions, vm: WasmVm&, m: const WasmModule&, at: i64, value: const u8[:]) -> bool {
     var ptr: u64[>..] = [];
-    if !plugin_string(vm,m,encoding,value,ptr) || at+8 > vm.mem.len { return false; }
+    if !plugin_string(vm,m,options,value,ptr) || at+8 > vm.mem.len { return false; }
     mem_w32(vm.mem,at,ptr[0] as u32);
     mem_w32(vm.mem,at+4,ptr[1] as u32);
     return true;
 }
 
 fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan: TestPlan&) -> bool {
-    let encoding = method_encoding(m,FIND_TESTS);
+    let options = method_options(m,FIND_TESTS);
     var args: u64[>..] = [];
-    if !plugin_string(vm,m,encoding,compiler.root_dir,args) || !plugin_string(vm,m,encoding,compiler.entry,args) ||
-       !plugin_string(vm,m,encoding,settings,args) { return false; }
-    let table = allocate_table(vm,m,tests_request.paths.len*8);
+    if !plugin_string(vm,m,options,compiler.root_dir,args) || !plugin_string(vm,m,options,compiler.entry,args) ||
+       !plugin_string(vm,m,options,settings,args) { return false; }
+    let table = allocate_table(vm,m,options,tests_request.paths.len*8);
     if table < 0 { return false; }
     for span,i in tests_request.paths {
         let path = tests_request.names[span.start..span.start+span.len];
@@ -1131,32 +1137,32 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
         if !resolve_path(local,full) || !file_exists(full) {
             return plugin_error(str("there is no test module ",path));
         }
-        if !under_checkout(full) || !lower_text(encoding,vm,m,table+8*i,full) { return plugin_error("invalid test path"); }
+        if !under_checkout(full) || !lower_text(options,vm,m,table+8*i,full) { return plugin_error("invalid test path"); }
     }
     args.push(table as u64);
     args.push(tests_request.paths.len as u64);
     if tests_request.filter.len == 0 { args.push(0); args.push(0); args.push(0); }
     else {
         args.push(1);
-        if !plugin_string(vm,m,encoding,tests_request.filter,args) { return false; }
+        if !plugin_string(vm,m,options,tests_request.filter,args) { return false; }
     }
     let result = plugin_call(vm,m,FIND_TESTS,args,1);
     if result < 0 { return false; }
-    let valid = read_test_plan(encoding,vm.mem,result,plan);
+    let valid = read_test_plan(options.encoding,vm.mem,result,plan);
     if !plugin_post(vm,m,FIND_TESTS,result) || !valid { return plugin_error("invalid test discovery result"); }
     return true;
 }
 
 fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, test: const TestModule&) -> i64,i64,bool {
-    let encoding = method_encoding(m,BUILD_SESSION);
-    let table = allocate_table(vm,m,test.count*20);
+    let options = method_options(m,BUILD_SESSION);
+    let table = allocate_table(vm,m,options,test.count*20);
     if table < 0 { return 0,0,false; }
     for i in test.count {
         let overlay = plan.overlays[test.start+i];
         let at = table+20*i;
-        if !lower_text(encoding,vm,m,at,plan_text(plan,overlay.path)) { return 0,0,false; }
+        if !lower_text(options,vm,m,at,plan_text(plan,overlay.path)) { return 0,0,false; }
         vm.mem[at+8] = if overlay.present { 1 } else { 0 };
-        if overlay.present && !lower_text(encoding,vm,m,at+12,plan_text(plan,overlay.contents)) { return 0,0,false; }
+        if overlay.present && !lower_text(options,vm,m,at+12,plan_text(plan,overlay.contents)) { return 0,0,false; }
     }
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];

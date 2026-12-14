@@ -1546,3 +1546,9 @@ to frame nine, packet ae95f0fafac2a0dc. Native play loaded the console's
 3,876-byte save. The original pen-web input test replayed all 38 events
 on the Rust example. On Gdev's slow software renderer the test found none
 in the five-second replay window.
+
+Plugin allocation. CLI a22cf424ec0daf6d6ed72236b88ea332504bba932e72f42efaa08fe409b6a4d9
+passed 138 native checks. Wasmtime 49 and Goose accepted separate import
+and export allocators on both wit-component examples with SHA-256
+1d05661e1a9b5e1a94843e0ae257f4a92c9134a46d7cd8462f4e4d0b76661c16 and
+e5b0cf8b9e7a624a13940469a534729342ef5a2f33a0ab1278224efa8c20c0ed.

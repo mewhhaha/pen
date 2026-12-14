@@ -541,7 +541,7 @@ fn bind_destructor(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmMod
 // A core module can use private names on both sides of the import dot.
 // Follow its instantiation arguments and the inline instance's function
 // exports back to the component import that the canonical ABI lowered.
-fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, allocator: i64, m: WasmModule&) -> bool {
+fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModule&) -> bool {
     for i in m.imports.len {
         let imp = m.imports[i];
         let group = core_field(src,t,t.core[owner],mod_str(m,imp.mod_span),false);
@@ -562,10 +562,12 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, allocator: 
             let mem = t.memories[lower.memory];
             if mem.index != owner || linked_export(src,m,mem,2) != 0 { return false; }
         }
+        var allocator: i64 = -1;
         if lower.realloc >= 0 {
             if lower.realloc >= t.functions.len { return false; }
             let alloc = t.functions[lower.realloc];
-            if alloc.index != owner || linked_export(src,m,alloc,0) != allocator { return false; }
+            allocator = linked_export(src,m,alloc,0);
+            if alloc.index != owner || !hook_allocator(m,allocator) { return false; }
         }
         let ns = t.lifts[lower.func].interface_name;
         let key = t.lifts[lower.func].member;
@@ -574,7 +576,7 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, allocator: 
         let member = mod_push_str(m,src[key.start..key.start+key.len]);
         m.imports[i].mod_span = module_name;
         m.imports[i].name_span = member;
-        m.imports[i].string_encoding = lower.encoding;
+        m.imports[i].canonical = CanonicalOptions {lower.encoding,allocator};
     }
     return true;
 }
@@ -593,7 +595,6 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
 
     // Restrict calls to the selected methods and their ABI helpers.
     var owner: i64 = -1;
-    var allocator: i64 = -1;
     var exports: WasmExport[>..] = [];
     for method,i in methods {
         let lift = t.lifts[method.index];
@@ -613,27 +614,25 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
         if owner != func.index || linked_export(src,m,mem,2) != 0 { return false; }
         let label = method.name;
         let method_name = src[label.start..label.start+label.len];
+        var allocator: i64 = -1;
         if lift.realloc >= 0 {
             let alloc = t.functions[lift.realloc];
             if alloc.index != owner { return false; }
-            let index = linked_export(src,m,alloc,0);
-            if allocator < 0 {
-                allocator = index;
-                if !bind_method(m,exports,"cabi_realloc",allocator,0) { return false; }
-            } else if allocator != index { return false; }
+            allocator = linked_export(src,m,alloc,0);
+            if !hook_allocator(m,allocator) { return false; }
         } else if method_name != "[method]session.watched" && method_name != "[method]session.close" {
             return false;
         }
         let api = if i < first_compiler { iface } else { "pen:plugin/compiler@0.4.0" };
         let name = str(api,"#",method_name);
         if !bind_method(m,exports,name,linked_export(src,m,func,0),0) { return false; }
-        exports[exports.len-1].string_encoding = lift.encoding;
+        exports[exports.len-1].canonical = CanonicalOptions {lift.encoding,allocator};
         if lift.post >= 0 {
             let post = t.functions[lift.post];
             if post.index != owner || !bind_method(m,exports,str("cabi_post_",name),linked_export(src,m,post,0),0) { return false; }
         }
     }
-    if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,allocator,m) { return false; }
+    if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,m) { return false; }
     if !bind_destructor(src,t,owner,m,exports) { return false; }
     for exp in m.exports {
         if exp.kind == 0 && mod_str(m,exp.name_span) == "cm32p2_initialize" { exports.push(exp); }

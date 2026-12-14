@@ -83,8 +83,8 @@ def section(tag, data):
     return bytes([tag]) + leb(len(data)) + data
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0):
-    """Two reactors, one clock import and one public interface, without a component assembler."""
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None):
+    """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
 
@@ -101,7 +101,7 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
     method = b"\x01\x01\0\0" + string("resolution")
     lower = bytes([1, 1, 0, 0, 0])
     bindings = b"\x01\x01\x01" + string(field) + b"\0\0"
-    instance = b"\0\0\x01" + string(module) + b"\x12\0"
+    instance = b"\0\0\x01" + string(module) + bytes([0x12, int(forwarding is not None)])
 
     # The result and function types from wit/pen-plugin.wit.
     file = b"\x72\x02" + string("path") + b"\x73" + string("contents") + b"\x73"
@@ -116,10 +116,30 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
     # Lift core function 3 with memory 0, realloc 1, post-return 2 and type 6.
     lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 1, 5, 2, 6])
     api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
-    return (b"\0asm\x0d\0\x01\0" + section(7, clock) + section(10, imports) + section(6, method)
-            + section(8, lower) + section(2, bindings) + section(1, core)
-            + section(2, b"\x02" + instance * 2) + section(6, aliases)
-            + section(7, types) + section(8, lift) + section(5, api)
+    if forwarding is None:
+        reactor = (section(7, clock) + section(10, imports) + section(6, method)
+                   + section(8, lower) + section(2, bindings) + section(1, core)
+                   + section(2, b"\x02" + instance * 2) + section(6, aliases))
+    else:
+        # A returned list needs the reactor's memory. Instantiate with a
+        # forwarding table, then fill it with the lower using reserve-list.
+        shim, fixup = forwarding
+        key = "get-random-bytes"
+        random = b"\x01\x42\x03\x01\x70\x7d\x01\x40\x01" + string("len") + b"\x77\0\0\x04" + export(key, 1, 1)
+        imports = b"\x01" + export("wasi:random/random@0.2.0", 5, 0)
+        aliases = b"\x03" + alias(2, 2, "arena") + b"\x01\0\0" + string(key) + alias(0, 2, "reserve-list")
+        lower = bytes([1, 1, 0, 0, 2, 3, 0, 4, 1])
+        actual = b"\x02\x01\x01" + string("0") + b"\0\x02\0\x02\x02"
+        actual += string("actual") + b"\x12\x03" + string("shim") + b"\x12\0"
+        methods = b"\x03" + b"".join(alias(0, 2, key) for key in ("build", "reserve", "release"))
+        reactor = (section(7, random) + section(10, imports) + section(1, core) + section(1, shim)
+                   + section(2, b"\x01\0\x01\0") + section(6, b"\x01" + alias(0, 0, "0"))
+                   + section(2, b"\x02" + bindings[1:] + instance)
+                   + section(1, fixup) + section(6, aliases) + section(8, lower)
+                   + section(2, actual) + section(6, methods))
+        # Core function 3, memory 0, realloc 4, post-return 5.
+        lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 4, 5, 5, 6])
+    return (b"\0asm\x0d\0\x01\0" + reactor + section(7, types) + section(8, lift) + section(5, api)
             + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 1) + b"\0"))
 
 
@@ -243,6 +263,37 @@ def check_plugins(pen, tmp):
     private = (wat.replace('"memory"', '"arena"').replace('"cabi_realloc"', '"reserve"')
                .replace('"cabi_post_pen:plugin/codegen@0.4.0#generate"', '"release"')
                .replace('"pen:plugin/codegen@0.4.0#generate"', '"build"'))
+    compile_wat("""(module
+      (type $t (func (param i64 i32)))
+      (table (export "$imports") 1 1 funcref)
+      (func (export "0") (type $t) local.get 0 local.get 1 i32.const 0 call_indirect (type $t)))""")
+    shim = wasm.read_bytes()
+    compile_wat("""(module
+      (import "actual" "0" (func (param i64 i32)))
+      (import "shim" "$imports" (table 1 1 funcref))
+      (elem (i32.const 0) func 0))""")
+    fixup = wasm.read_bytes()
+    # Only the import allocator can return 512. The larger codegen
+    # arguments must use the separate allocator specified by the lift.
+    separate = private.replace("(module", """(module
+      (import "system" "query" (func $bytes (param i64 i32)))
+      (func (export "reserve-list") (param i32 i32 i32 i32) (result i32)
+        local.get 3 i32.const 16 i32.ne if unreachable end i32.const 512)""")
+    separate = separate.replace("i32.const 40 local.get", """i64.const 16 i32.const 400 call $bytes
+        i32.const 400 i32.load i32.const 512 i32.ne if unreachable end
+        i32.const 404 i32.load i32.const 16 i32.ne if unreachable end
+        i32.const 40 local.get""")
+    compile_wat(separate)
+    wasm.write_bytes(lifted_codegen(wasm.read_bytes(), forwarding=(shim, fixup)))
+    invoke("--check")
+    compile_wat(separate.replace('"reserve-list"', '"cabi_import_realloc"')
+                .replace('"reserve"', '"cabi_export_realloc"').replace('"arena"', '"memory"')
+                .replace('"build"', '"pen:plugin/codegen@0.4.0#generate"')
+                .replace('"release"', '"cabi_post_pen:plugin/codegen@0.4.0#generate"')
+                .replace('"system" "query"', '"wasi:random/random@0.2.0" "get-random-bytes"'))
+    invoke("--check")
+    print("[PASS] separate codegen and WASI result allocators in a component and core reactor")
+
     private = private.replace("(module", '(module (import "system" "query" (func $query (result i64)))')
     private = private.replace("i32.const 40 local.get", "call $query i64.const 1 i64.ne if unreachable end i32.const 40 local.get")
     # A name-based lookup would call this decoy instead of the lifted method.

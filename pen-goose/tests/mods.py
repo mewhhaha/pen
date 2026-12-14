@@ -69,10 +69,20 @@ def check_mods(tmp, pen, game, run):
     bad = make_mod(root, "bad", ["unsupported"], 777)
     error = run([*opts, "--mod", str(dirs[0]), "--mod", str(bad), "--frames", "1"], check=False)
     assert error.returncode and "unknown mod capability" in error.stderr
-    slow = make_mod(root, "slow", ["input"], 888, body="(loop $again br $again)")
+    # This loop never leaves the interpreter's scalar path. Its deadline
+    # and word-access traps must still isolate the failure to one mod.
+    faults = {
+        "slow": ("(loop $again i32.const 1 br_if $again)", "deadline"),
+        "load": ("i32.const -1 i32.load offset=1 drop", "i32.load out of bounds"),
+        "store": ("i32.const 65533 f32.const 1 f32.store", "f32.store out of bounds"),
+    }
+    failing = []
+    for name, (body, _) in faults.items():
+        failing.extend(["--mod", str(make_mod(root, name, ["input"], 888, body=body))])
     continued = run(
-        [*opts, "--mod", str(slow), "--mod", str(dirs[0]), "--frames", "2", "--record-input", str(rec)]
+        [*opts, *failing, "--mod", str(dirs[0]), "--frames", "2", "--record-input", str(rec)]
     )
-    assert continued.stderr.count("mod slow stopped:") == 1 and "deadline" in continued.stderr
+    for name, (_, reason) in faults.items():
+        assert continued.stderr.count(f"mod {name} stopped:") == 1 and reason in continued.stderr, continued.stderr
     assert [events[-1][1] for events in recorded_events(rec)] == [111, 111]
     print("[PASS] simultaneous mods, permissions, failure isolation and replay")

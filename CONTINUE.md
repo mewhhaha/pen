@@ -1280,3 +1280,12 @@ codegen --rust FILE exports or verifies the CLI's bundled host contract.
 Run just sync-protocol after schema edits and rebuild. With plugin 3e7dc1f0
 both CLIs produced the same eight Squid files. A clean pinned pen-codegen
 run matched all 322,204 Rust bytes (SHA-256 9d8976accf128cbaa0d633b8221f580a69ae309d311ded95c8eadefb3d6c1f84).
+
+Interpreter. Against bacae71, two interleaved pairs on Linux x86-64
+reduced mean process CPU time from 6.53 to 3.12 s for Gdev 04ccbc1d,
+19.26 to 8.38 s for Wchair 4bf3d562 and 3.86 to 2.27 s for Squid
+codegen --check (plugin 3e7dc1f0). Four frames at 160x128, including
+startup, gave identical traces and recordings for both games and the
+Rust example. These are interpreter measurements under contention.
+The guest AOT path is separate. All three browser profiles timed out
+a spinning worker in 508–511 ms and ran the next job successfully.

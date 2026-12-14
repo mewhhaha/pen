@@ -1,4 +1,4 @@
-// SDL scancodes shared by the Goose web event adapter and SDL2.
+// Translate SDL2 scancodes and logical key symbols to protocol keys.
 import packets;
 
 fn button_code(scan: i32, key: i32) -> f32 {

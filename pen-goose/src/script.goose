@@ -142,15 +142,8 @@ fn parse_ui_action(s: const u8[:]) -> f64 {
     return -1.0;
 }
 
-fn printable(cp: f32) -> bool {
-    return cp >= 32.0 && (cp < 127.0 || cp > 159.0);
-}
-
-// A key identifier occupies one UTF-16 unit. TextInput carries the full scalar.
 fn add_character(sc: ScriptRunner&, kind: i64, cp: f32) {
-    var code = cp;
-    if cp > 65535.0 { code = 0.0; }
-    if cp >= 97.0 && cp <= 122.0 { code -= 32.0; }
+    let code = character_key(cp);
     sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 },
         a: code, b: cp, c: 0.0, d: 0.0, count: 0 });
 }

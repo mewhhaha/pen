@@ -1200,4 +1200,7 @@ frames (Rust guest). Virtual SDL2 and Chromium gamepads
 verified input and rumble on two controllers. Both devices passed synthetic two-finger pan,
 pinch and lift tests. Xvfb and headless Chromium verified right-button
 lock, raw deltas and release. Wheel units passed in packaged replay and a
-browser guest. Next qualify input methods for focused text boxes.
+browser guest. Headless Chromium verified field bounds, Unicode
+composition and clearing on focus change. Xvfb recorded Azé, and synthetic
+SDL poll events covered composition. Next check Wasm component layout
+assumptions in the language plugin host.

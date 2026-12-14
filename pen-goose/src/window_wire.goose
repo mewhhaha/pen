@@ -13,6 +13,8 @@ const WINDOW_MOVIE: u32 = 10;
 // The negotiated sample count, or zero when no device opened.
 const WINDOW_AUDIO: u32 = 11;
 const WINDOW_RUMBLE: u32 = 12;
+// Focus flag followed by the logical text rectangle as four f32 lanes.
+const WINDOW_TEXT_FIELD: u32 = 13;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;

@@ -5,6 +5,59 @@ import math_ext;
 import packets;
 import protocol;
 
+// The position of the active input method comes from the displayed
+// packet. Never retain a reference to the guest's variable-length UI.
+struct TextField {
+    active: bool = false,
+    x: f32 = 0.0, y: f32 = 0.0,
+    width: f32 = 0.0, height: f32 = 0.0,
+}
+
+fn focused_field(packet: const f32[:], layout: const PacketLayout&) -> TextField {
+    var at = layout.ui_start;
+    for _ in layout.ui_count {
+        if packet[at+LANE_UI_NODE_FOCUSED] != 0.0 && packet[at+LANE_UI_NODE_HIDDEN] == 0.0 &&
+           packet[at+LANE_UI_NODE_ROLE] == UI_ROLE_TEXTBOX as f32 {
+            return TextField { active: true, x: packet[at+LANE_UI_NODE_X], y: packet[at+LANE_UI_NODE_Y],
+                width: packet[at+LANE_UI_NODE_WIDTH], height: packet[at+LANE_UI_NODE_HEIGHT] };
+        }
+        at += UI_NODE_FLOATS + packet[at+LANE_UI_NODE_TEXT_LENGTH] as i64;
+    }
+    return TextField {};
+}
+
+fn printable(cp: f32) -> bool {
+    return cp >= 32.0 && (cp < 127.0 || cp > 159.0);
+}
+
+// A key identifier occupies one UTF-16 unit. TextInput carries the full scalar.
+fn character_key(cp: f32) -> f32 {
+    if cp > 65535.0 { return 0.0; }
+    if cp >= 97.0 && cp <= 122.0 { return cp-32.0; }
+    return cp;
+}
+
+// Browser carets are UTF-16 offsets. SDL2 supplies character positions.
+// Both length and caret in the protocol count Unicode scalar values.
+fn text_events(value: u8[:], composing: bool, cursor: i64, utf16: bool, events: EventRecord[>..]&) {
+    let start = events.len;
+    if composing { events.push(ev_make(EV_COMPOSITION,0.0,0.0,0.0,0.0)); }
+    var units: i64 = 0;
+    var caret: i64 = 0;
+    each_utf8(value) {
+        if units < cursor { caret += 1; }
+        units += if utf16 && it > 65535 { 2 } else { 1 };
+        if printable(it as f32) {
+            events.push(ev_make(EV_TEXT_INPUT,it as f32,if composing { 1.0 } else { 0.0 },0.0,0.0));
+        }
+    }
+    if composing {
+        let n = events.len-start-1;
+        events[start].b = n as f32;
+        events[start].c = if cursor < 0 { n as f32 } else { min(n,caret) as f32 };
+    }
+}
+
 fn distance(x: f32, y: f32) -> f32 {
     let a = x as f64;
     let b = y as f64;

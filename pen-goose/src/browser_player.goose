@@ -10,7 +10,6 @@ import window_wire;
 import vec;
 import protocol;
 import packets;
-import window_keys;
 import devices;
 
 extern fn browser_opus(data: const u8[:], skip: i64, pcm: f32[:]) -> bool = "pen_decode_opus";
@@ -38,13 +37,30 @@ fn poll_browser_pads(p: Gamepads&, events: EventRecord[>..]&) {
 }
 
 // Each record from the DOM adapter has a kind and four numeric fields.
-// Use one queue for touches and mouse events so they retain their order.
-extern fn browser_pointers(data: f64[:]) -> i32 = "pen_pointers";
+// Keys and composition updates reference ranges of the same UTF-8 batch.
+extern fn browser_input(data: f64[:], text: u8[:]) -> i32 = "pen_input";
+extern fn browser_field(active: i32, x: f32, y: f32, w: f32, h: f32) = "pen_text_field";
+
+fn browser_key(key: u8[:], down: bool, repeat: bool, typed: bool, events: EventRecord[>..]&) {
+    var code = key_code(key);
+    if code == KEY_F11 as f32 { return; }
+    var count: i64 = 0;
+    var cp: f32 = 0.0;
+    each_utf8(key) { count += 1; cp = it as f32; }
+    if count == 1 { code = character_key(cp); }
+    if !down || !repeat {
+        events.push(ev_make(if down { EV_KEY_DOWN } else { EV_KEY_UP },code,0.0,0.0,0.0));
+    }
+    if down && typed && count == 1 && printable(cp) {
+        events.push(ev_make(EV_TEXT_INPUT,cp,0.0,0.0,0.0));
+    }
+}
 
 fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events: EventRecord[>..]&) -> bool {
     if !gfx::frame() { return false; }
     var raw: f64[5120] = [0.0;5120];
-    let count = browser_pointers(raw) as i64;
+    var text: u8[16384] = [0;16384];
+    let count = browser_input(raw,text) as i64;
     if count < 0 {
         cancel_touches(touches,events);
         events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
@@ -61,21 +77,17 @@ fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events
             else if kind == 2 { mouse_motion(mouse,x,y,u,v,events); }
             else if kind == 3 || kind == 4 { mouse_button(mouse,kind == 3,x,events); }
             else if kind == 5 { mouse_wheel(mouse,x,y as i64,u,events); }
-        }
-    }
-    for ev in gfx::events() {
-        let kind = ev.kind;
-        if kind == gfx::EVENT_KEY_UP || kind == gfx::EVENT_KEY_DOWN {
-            let code = button_code(ev.scancode,ev.keycode);
-            if code > 0.0 {
-                let tag = if kind == gfx::EVENT_KEY_UP { EV_KEY_UP } else { EV_KEY_DOWN };
-                events.push(ev_make(tag,code,0.0,0.0,0.0));
+            else if kind >= 6 && kind <= 9 {
+                let start = x as i64;
+                let end = start + y as i64;
+                if start >= 0 && end >= start && end <= text.len {
+                    if kind <= 7 { browser_key(text[start..end],kind == 6,u != 0.0,v != 0.0,events); }
+                    else { text_events(text[start..end],kind == 8,u as i64,true,events); }
+                }
+            } else if kind == 10 {
+                cancel_touches(touches,events);
+                events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
             }
-        } else if kind == gfx::EVENT_TEXT {
-            events.push(ev_make(EV_TEXT_INPUT,ev.keycode as f32,0.0,0.0,0.0));
-        } else if kind == gfx::EVENT_FOCUS_LOST {
-            cancel_touches(touches,events);
-            events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
         }
     }
     poll_browser_pads(pads,events);
@@ -92,7 +104,6 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.gpu = use_gpu;
     opts.frames = 2147483647;
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
-    gfx::text_input(true);
     var pads = Gamepads {};
     var touches = TouchState {};
     var mouse = MouseState {};
@@ -107,6 +118,8 @@ fn run_browser<Render>(use_gpu: bool) {
         if kind == WINDOW_GPU {
             running = Render(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
         } else if kind == WINDOW_SHOW {
+            let field = focused_field(packet,layout);
+            browser_field(if field.active { 1 } else { 0 },field.x,field.y,field.width,field.height);
             each_haptic(packet,layout) { slot,low,high,ms =>
                 if pads.slots[slot].connected { browser_rumble(pads.keys[slot],low,high,ms); }
             };

@@ -19,10 +19,12 @@ def packet(lanes):
 
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
-               second_frame="", haptics=(), live_tick=""):
+               second_frame="", haptics=(), live_tick="", ui=()):
     header = [4670534, 1] + [0] * 264
     header[7] = len(sounds)
     header[249] = len(haptics)
+    nodes = [value for node in ui for value in node]
+    header[159:161] = [len(ui), len(nodes)]
     header[11] = len(preferences)
     header[163:165] = [len(buses), len(voices)]
     for flag in flags:
@@ -39,7 +41,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
     clips = [lane for sound in sounds for lane in sound]
     mix = [lane for item in (*buses, *voices) for lane in item]
     pulses = [lane for pulse in haptics for lane in pulse]
-    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *body, *mix, *pulses]))
+    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *nodes, *body, *mix, *pulses]))
     wat = game / "services.wat"
     wasm = game / "game.wasm"
     wat.write_text(source)

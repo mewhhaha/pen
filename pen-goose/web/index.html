@@ -117,9 +117,12 @@ button.addEventListener('click', async () => {
     }
     // Pass device events to Goose in DOM order. The browser requires
     // the lock request itself to run inside the user gesture.
-    const pointers = [];
+    const input = [];
+    const text = new Uint8Array(16384);
+    const encoder = new TextEncoder();
+    let used = 0;
     function enqueue(kind, a = 0, b = 0, c = 0, d = 0) {
-      if (pointers.length <= 5120) pointers.push(kind, a, b, c, d);
+      if (input.length <= 5120) input.push(kind, a, b, c, d);
     }
     const signal = listeners.signal;
     if (window.PointerEvent) {
@@ -134,7 +137,7 @@ button.addEventListener('click', async () => {
           if (event.pointerType !== 'touch') return;
           if (type === 'pointerdown') {
             event.preventDefault();
-            canvas.focus({preventScroll: true});
+            (typing ? field : canvas).focus({preventScroll: true});
           }
           const rect = canvas.getBoundingClientRect();
           if (!rect.width || !rect.height) return;
@@ -183,12 +186,75 @@ button.addEventListener('click', async () => {
       const mode = event.deltaMode;
       enqueue(5, event.deltaY, mode, window.innerHeight);
     }, {passive: false, signal});
-    function readPointers(ptr, len) {
-      const n = pointers.length;
+    function enqueueText(kind, value, a, b) {
+      if (input.length > 5120) return;
+      const {read, written} = encoder.encodeInto(value, text.subarray(used));
+      if (read !== value.length) { input.length = 5125; return; }
+      enqueue(kind, used, written, a, b);
+      used += written;
+    }
+    const field = document.createElement('textarea');
+    field.style.cssText = 'position:fixed;opacity:0;pointer-events:none;resize:none;border:0;margin:0;padding:0;font-size:16px';
+    field.tabIndex = -1;
+    field.autocomplete = 'off';
+    field.setAttribute('aria-label', 'Game text input');
+    document.body.appendChild(field);
+    signal.addEventListener('abort', () => field.remove());
+    let composing = false, typing = false;
+    function finishComposition(value) {
+      if (composing) enqueueText(8, '', 0);
+      composing = false;
+      if (value) enqueueText(9, value);
+      field.value = '';
+    }
+    function textField(active, x, y, w, h) {
+      if (active) {
+        const rect = canvas.getBoundingClientRect();
+        const sx = rect.width / canvas.width, sy = rect.height / canvas.height;
+        field.style.left = rect.left + x * sx + 'px';
+        field.style.top = rect.top + y * sy + 'px';
+        field.style.width = Math.max(1, w * sx) + 'px';
+        field.style.height = Math.max(1, h * sy) + 'px';
+        if (!typing || document.activeElement === canvas) field.focus({preventScroll: true});
+      } else if (typing) {
+        finishComposition('');
+        canvas.focus({preventScroll: true});
+      }
+      typing = !!active;
+    }
+    field.addEventListener('compositionstart', () => { composing = true; }, {signal});
+    field.addEventListener('compositionend', event => finishComposition(event.data), {signal});
+    field.addEventListener('input', event => {
+      if (event.inputType === 'insertCompositionText' && composing) {
+        enqueueText(8, field.value, field.selectionStart);
+      } else if (event.inputType === 'insertText') {
+        enqueueText(9, event.data ?? '');
+      }
+      if (!composing) field.value = '';
+    }, {signal});
+    for (const target of [canvas, field]) {
+      for (const name of ['keydown', 'keyup']) {
+        target.addEventListener(name, event => {
+          if (event.isComposing || event.key === 'Process') return;
+          if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '`'].includes(event.key) ||
+              (!typing && event.key === ' ')) event.preventDefault();
+          enqueueText(name === 'keydown' ? 6 : 7, event.key, +event.repeat,
+            +(!typing && !event.ctrlKey && !event.metaKey));
+        }, {signal});
+      }
+    }
+    window.addEventListener('blur', () => enqueue(10), {signal});
+    function readInput(ptr, len, bytes, size) {
+      const n = input.length;
       if (!n) return 0;
-      if (n <= Number(len)) new Float64Array(player.instance.exports.memory.buffer, Number(ptr), n).set(pointers);
-      pointers.length = 0;
-      return n <= Number(len) ? n / 5 : -1;
+      const fits = n <= Number(len) && used <= Number(size);
+      if (fits) {
+        const memory = player.instance.exports.memory.buffer;
+        new Float64Array(memory, Number(ptr), n).set(input);
+        if (used) new Uint8Array(memory, Number(bytes), used).set(text.subarray(0, used));
+      }
+      input.length = used = 0;
+      return fits ? n / 5 : -1;
     }
     function readGamepads(ptr, len, buttons, axes) {
       if (!navigator.getGamepads) return 0;
@@ -218,7 +284,7 @@ button.addEventListener('click', async () => {
     gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, pen_pointers: readPointers, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
+      imports: { env: { ...gpu.imports, pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),

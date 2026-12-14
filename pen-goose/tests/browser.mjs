@@ -90,6 +90,39 @@ try {
           clientY: rect.top + rect.height * 80 / this.canvas.height,
         }));
         switch (window.draws) {
+          case 11: {
+            const field = document.activeElement;
+            field.dispatchEvent(new CompositionEvent('compositionstart'));
+            field.value = 'か';
+            field.dispatchEvent(new InputEvent('input', {inputType: 'insertCompositionText'}));
+            break;
+          }
+          case 12:
+            if (document.activeElement !== this.canvas) throw new Error('text field retained focus');
+            break;
+          case 9: {
+            const field = document.activeElement;
+            if (field.tagName !== 'TEXTAREA') throw new Error('missing focused input field');
+            const area = field.getBoundingClientRect();
+            if (area.left !== rect.left + 20 || area.top !== rect.top + 10 ||
+                area.width !== 60 || area.height !== 15) throw new Error('incorrect IME bounds');
+            field.dispatchEvent(new CompositionEvent('compositionstart'));
+            field.value = '😀漢';
+            field.setSelectionRange(2, 2);
+            field.dispatchEvent(new InputEvent('input', {inputType: 'insertCompositionText'}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Process', isComposing: true}));
+            field.dispatchEvent(new CompositionEvent('compositionend', {data: '😁字'}));
+            break;
+          }
+          case 10: {
+            const field = document.activeElement;
+            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'é', code: 'KeyE'}));
+            field.dispatchEvent(new InputEvent('input', {inputType: 'insertText', data: 'é\n'}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'é', code: 'KeyE', repeat: true}));
+            field.dispatchEvent(new InputEvent('input', {inputType: 'insertText', data: 'é'}));
+            field.dispatchEvent(new KeyboardEvent('keyup', {key: 'é', code: 'KeyE'}));
+            break;
+          }
           case 8: {
             // Half-width canvas, so relative motion scales by two but
             // the guest still sees the raw device motion in CSS pixels.
@@ -125,7 +158,7 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'gamepads' ? 9 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');

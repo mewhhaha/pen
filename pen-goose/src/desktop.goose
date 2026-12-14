@@ -31,6 +31,7 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
     send_word(opts.height as u32);
     var mix = Mixer {};
     var offline = Mixer {};
+    var field = TextField {};
     var capture = Movie {};
     var bytes: u8[>..] = [];
     var failed = false;
@@ -51,6 +52,17 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
                 capture.pcm.clear();
             } else { mix_frame(mix,assets,catalog,packet,layout,bytes); }
             if kind == WINDOW_SHOW {
+                let next_field = focused_field(packet,layout);
+                if next_field.active != field.active || next_field.x != field.x || next_field.y != field.y ||
+                   next_field.width != field.width || next_field.height != field.height {
+                    field = next_field;
+                    send_word(WINDOW_TEXT_FIELD);
+                    send_word(if field.active { 1 } else { 0 });
+                    send_word(binary::bits_of_f32(field.x));
+                    send_word(binary::bits_of_f32(field.y));
+                    send_word(binary::bits_of_f32(field.width));
+                    send_word(binary::bits_of_f32(field.height));
+                }
                 each_haptic(packet,layout) { slot,low,high,ms =>
                     let a = (low*65535.0+0.5) as! u32;
                     let b = (high*65535.0+0.5) as! u32;

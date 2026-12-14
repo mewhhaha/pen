@@ -35,6 +35,8 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyWindow(window: u64);
     fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
     fn SDL_StartTextInput();
+    fn SDL_SetTextInputRect(rect: const i32&);
+    fn SDL_RenderLogicalToWindow(renderer: u64, x: f32, y: f32, wx: i32&, wy: i32&);
     fn SDL_PollEvent(event: u8&) -> i32;
     fn SDL_GameControllerOpen(index: i32) -> u64;
     fn SDL_GameControllerGetAttached(controller: u64) -> i32;
@@ -97,14 +99,41 @@ fn read_pads(dev: Controllers&, events: EventRecord[>..]&) {
     pad_finish(dev.pads,events);
 }
 
-fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&) -> bool {
+struct InputMethod {
+    renderer: u64,
+    field: TextField = TextField {},
+    composing: bool = false,
+}
+
+fn locate_field(ime: const InputMethod&) {
+    let box = ime.field;
+    if !box.active { return; }
+    var rect: i32[4] = [0;4];
+    SDL_RenderLogicalToWindow(ime.renderer,box.x,box.y,rect[0],rect[1]);
+    SDL_RenderLogicalToWindow(ime.renderer,box.x+box.width,box.y+box.height,rect[2],rect[3]);
+    rect[2] = max(rect[2]-rect[0],1);
+    rect[3] = max(rect[3]-rect[1],1);
+    SDL_SetTextInputRect(rect[0]);
+}
+
+fn end_composition(ime: InputMethod&, events: EventRecord[>..]&) {
+    if ime.composing {
+        events.push(ev_make(EV_COMPOSITION,0.0,0.0,0.0,0.0));
+        ime.composing = false;
+    }
+}
+
+fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
+    if !ime.field.active { end_composition(ime,events); }
     while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-MAX_TOUCHES-32 && SDL_PollEvent(raw[0]) != 0 {
         let kind = integer(raw,0);
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
+        if kind == 0x200 && raw[12] == 6 { locate_field(ime); }
         if kind == 0x200 && raw[12] == 13 {
+            end_composition(ime,events);
             if mouse.locked { let _ = SDL_SetRelativeMouseMode(0); mouse.locked = false; }
             cancel_touches(touches,events);
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
@@ -117,13 +146,13 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, tou
         } else if kind == 0x303 || kind == 0x302 {
             var end: i64 = 12;
             while end < 44 && raw[end] != 0 { end += 1; }
-            let composing = kind == 0x302;
-            let start = events.len;
-            if composing { events.push(ev_make(EV_COMPOSITION,0.0,integer(raw,44) as f32,0.0,0.0)); }
-            each_utf8(raw[12..end]) {
-                events.push(ev_make(EV_TEXT_INPUT,it as f32,if composing { 1.0 } else { 0.0 },0.0,0.0));
-            }
-            if composing { events[start].b = (events.len-start-1) as f32; }
+            if kind == 0x303 {
+                end_composition(ime,events);
+                text_events(raw[12..end],false,0,false,events);
+            } else if ime.field.active && end > 12 {
+                text_events(raw[12..end],true,integer(raw,44) as i64,false,events);
+                ime.composing = true;
+            } else { end_composition(ime,events); }
         } else if kind >= 0x400 && kind <= 0x403 && integer(raw,12) != -1 {
             if kind == 0x400 {
                 if mouse.locked {
@@ -238,6 +267,7 @@ fn window_loop<Render>() {
     var controllers = Controllers {};
     var touches = TouchState {};
     var mouse = MouseState {};
+    var ime = InputMethod { renderer: renderer };
     var target = clock_ns();
     var finished = false;
     while read_exact(bytes,4) {
@@ -248,7 +278,13 @@ fn window_loop<Render>() {
             if target > now { sleep_ms((target-now)/1000000); }
             if now > target+16666667 { target = now; }
             target += 16666667;
-            if !poll_input(w,h,controllers,mouse,touches) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,mouse,touches,ime) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_TEXT_FIELD {
+            if !read_exact(bytes,20) { break; }
+            ime.field = TextField { active: binary::u32le(bytes,0) != 0,
+                x: binary::f32_of_bits(binary::u32le(bytes,4)), y: binary::f32_of_bits(binary::u32le(bytes,8)),
+                width: binary::f32_of_bits(binary::u32le(bytes,12)), height: binary::f32_of_bits(binary::u32le(bytes,16)) };
+            locate_field(ime);
         } else if kind == WINDOW_RUMBLE {
             if !read_exact(bytes,12) { break; }
             let slot = binary::u32le(bytes,0) as i64;

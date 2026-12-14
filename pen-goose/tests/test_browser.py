@@ -80,6 +80,11 @@ def check_browser_gamepads(tmp):
         10: [(5, 0, 120, 80, 0), (3, 2, 120, 80, 0), (22, 0, -4, 3, 0),
              (5, 0, 112, 86, 0), (4, 2, 112, 86, 0), (6, 0, 112, 86, 3.5),
              (6, 0, 112, 86, -200), (6, 0, 112, 86, 640), (5, 0, 120, 80, 0)],
+        11: [(21, 2, 1, 0, 0), (20, ord("😀"), 1, 0, 0), (20, ord("漢"), 1, 0, 0),
+             (21, 0, 0, 0, 0), (20, ord("😁"), 0, 0, 0), (20, ord("字"), 0, 0, 0)],
+        12: [(1, 233, 0, 0, 0), (20, 233, 0, 0, 0), (20, 233, 0, 0, 0), (2, 233, 0, 0, 0)],
+        13: [(21, 1, 1, 0, 0), (20, ord("か"), 1, 0, 0)],
+        14: [(21, 0, 0, 0, 0)],
     }
     # The asset prefetch pass has no hardware. Start checking when a
     # controller connects and require the subsequent disconnect/reuse.
@@ -95,7 +100,16 @@ def check_browser_gamepads(tmp):
                 checks.append(f"(if (f32.ne (f32.load (i32.const {addr})) (f32.const {value})) (then unreachable))")
         checks.append("))")
     checks.append("))")
-    make_guest(game, [], haptics=[(1, 1.5, 0.25, 0.001), (0, 0.5, -1, 0)], live_tick="\n".join(checks))
+    # Hidden boxes cannot take the input method, even if marked focused.
+    hidden = [1, 0, 22, 8, 4, 10, 10, 1, 1, 0, 1, *([0] * 10), 1, 1, 0, 65]
+    field = [2, 0, 22, 40, 20, 120, 30, 1, 1, *([0] * 15)]
+    # Drop focus mid-composition. FRAME starts at 64 with a length, ack
+    # and render header. The focused bit is lane 8 of the second node.
+    focus = 64 + 4 * (2 + 266 + len(hidden) + 8)
+    checks.append(f"(if (i32.eq (local.get $frames) (i32.const 13)) "
+                  f"(then (f32.store (i32.const {focus}) (f32.const 0))))")
+    make_guest(game, [], haptics=[(1, 1.5, 0.25, 0.001), (0, 0.5, -1, 0)],
+               live_tick="\n".join(checks), ui=[hidden, field])
     compare(tmp, game, "gamepads", "wait=1")
 
 

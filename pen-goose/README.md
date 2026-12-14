@@ -430,6 +430,8 @@ Clipboard access is off by default. For a trusted game, pass `--clipboard` to `p
 
 Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
 
+A visible, focused text box in the UI packet positions the input method. Both players send composition length and caret in Unicode characters. Ending input or dropping focus clears the composition. Committed text arrives as one event per printable character.
+
 Hold the right mouse button to request pointer lock. While locked, the game receives raw motion followed by the updated position in game pixels. Wheel deltas are positive down, with 100 pixels per line.
 
 Desktop and browser players track up to 32 simultaneous contacts. One finger drives the pointer until a second finger joins. The game then receives pan and pinch gestures. Losing focus cancels the active contacts.

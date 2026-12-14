@@ -510,6 +510,9 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.multisample = 0;
     g.target = 0;
     g.console_target = 0;
+    g.atlas_image = 0;
+    g.atlas_group = 0;
+    g.atlas_revision = -1;
     g.previous = 0;
     g.mip_layout = 0;
     g.mip_color = 0;
@@ -1196,7 +1199,9 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
 
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
-               width: i64, height: i64, pixels: u8[>..]&) -> bool {
+               viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
+    let width = if g.preview { g.width as i64 } else { viewport_w };
+    let height = if g.preview { g.height as i64 } else { viewport_h };
     if g.target == 0 {
         send_word(WINDOW_GPU);
         send_word(G_QUERY_FAMILIES);
@@ -1439,7 +1444,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_words(g,[G_END]);
     }
     g_stamp(g,G_OVERLAY_MS);
-    if g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
+    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
     else { g_words(g,[G_READ,g.target,g.width,g.height]); }
     return true;
 }

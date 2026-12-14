@@ -23,6 +23,7 @@ from spectate import check_spectate
 from netplay import check_netplay
 from transfer import check_push
 from material_panel import check_materials
+from tool_pictures import check_slots, check_tool_pictures
 from remote_tools import check_capture, check_overlay, check_remote
 from ui_audit import check_audit
 from gltf import check_scene_import
@@ -420,6 +421,7 @@ def main():
 
         check_visual(PEN_GOOSE, bundle_dir, tmp)
         check_overlay(PEN_GOOSE, tmp)
+        check_tool_pictures(PEN_GOOSE, tmp)
         check_audit(PEN_GOOSE, tmp)
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_relay(PEN_GOOSE)
@@ -429,6 +431,7 @@ def main():
             check_remote(PEN_GOOSE, tmp)
             check_capture(PEN_GOOSE, tmp)
             check_materials(PEN_GOOSE, Path(tmp))
+            check_slots(PEN_GOOSE, tmp)
         check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)

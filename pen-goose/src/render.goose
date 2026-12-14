@@ -209,6 +209,16 @@ fn sample_sprite(
 }
 
 fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: const AssetStore&, decode: const f64[:]) {
+    let mat_idx = packet[base + LANE_SPRITE_MATERIAL] as! i64;
+    if mat_idx < 0 || mat_idx >= assets.materials.len { return; }
+    let m = assets.materials[mat_idx];
+    var tex = TextureInfo {};
+    if m.texture_id >= 0 { tex = assets.textures[m.texture_id]; }
+    sprite_pixels(fb,packet,base,m,tex,assets.pixels,decode);
+}
+
+fn sprite_pixels(fb: Framebuffer&,packet: const f32[:],base: i64,m: const MaterialRec&,
+                 tex: const TextureInfo&,pixels: const u8[:],decode: const f64[:]) {
     let sx: f64 = packet[base + LANE_SPRITE_X];
     let sy: f64 = packet[base + LANE_SPRITE_Y];
     let sw: f64 = packet[base + LANE_SPRITE_WIDTH];
@@ -218,11 +228,7 @@ fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: con
     let cg: f64 = packet[base + LANE_SPRITE_COLOR + 1];
     let cb: f64 = packet[base + LANE_SPRITE_COLOR + 2];
     let ca: f64 = packet[base + LANE_SPRITE_COLOR + 3];
-    let mat_idx = packet[base + LANE_SPRITE_MATERIAL] as! i64;
-    if ca <= 0.0 || mat_idx < 0 || mat_idx >= assets.materials.len { return; }
-    let m = assets.materials[mat_idx];
-    var tex = TextureInfo {};
-    if m.texture_id >= 0 { tex = assets.textures[m.texture_id]; }
+    if ca <= 0.0 { return; }
     let u0: f64 = packet[base + LANE_SPRITE_U0];
     let v0: f64 = packet[base + LANE_SPRITE_V0];
     let du = (packet[base + LANE_SPRITE_U1] - u0)/sw;
@@ -244,21 +250,21 @@ fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: con
             var r = cr; var g = cg; var b = cb; var a = ca;
             if tex.levels > 0 {
                 let u = u0 + local_x*du;
-                let red = sample_sprite(assets.pixels,tex,u,v,0,decode);
+                let red = sample_sprite(pixels,tex,u,v,0,decode);
                 if m.distance_field {
                     // WGSL fwidth uses derivatives inside each aligned 2x2 quad.
                     let ux = if (px & 1) == 0 { u+du } else { u-du };
                     let vy = if (py & 1) == 0 { v+dv } else { v-dv };
-                    let dx = sample_sprite(assets.pixels,tex,ux,v,0,decode) - red;
-                    let dy = sample_sprite(assets.pixels,tex,u,vy,0,decode) - red;
+                    let dx = sample_sprite(pixels,tex,ux,v,0,decode) - red;
+                    let dy = sample_sprite(pixels,tex,u,vy,0,decode) - red;
                     let edge = max_f64((abs_f64(dx)+abs_f64(dy))*0.7,0.001);
                     let t = clamp_f64((red-0.5)/(2.0*edge)+0.5,0.0,1.0);
                     a *= t*t*(3.0-2.0*t);
                 } else {
                     r *= red;
-                    g *= sample_sprite(assets.pixels,tex,u,v,1,decode);
-                    b *= sample_sprite(assets.pixels,tex,u,v,2,decode);
-                    a *= sample_sprite(assets.pixels,tex,u,v,3,decode);
+                    g *= sample_sprite(pixels,tex,u,v,1,decode);
+                    b *= sample_sprite(pixels,tex,u,v,2,decode);
+                    a *= sample_sprite(pixels,tex,u,v,3,decode);
                 }
             } else if m.rounded {
                 let ix = abs_f64(local_x-half_w) - (half_w-radius);

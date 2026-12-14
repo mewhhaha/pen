@@ -900,6 +900,14 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;
     }
+    if (size & G_PREVIEW) != 0 {
+        if gpu_trial(d,input,output,size & ~G_PREVIEW) && output.len > 0 {
+            send_word(output.len as u32);
+            write_stdout(output);
+            flush_stdout();
+        } else { send_word(0); }
+        return true;
+    }
     if !gpu_receive(d,input,output,size) {
         write_stderr("WebGPU command failed\n");
         send_word(0);

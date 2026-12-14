@@ -1,6 +1,7 @@
 // The renderer records a frame as ordinary WebGPU operations. Only the
 // device consumes these instructions. No guest receives a resource ID.
 import asset_data;
+import tool_atlas;
 import std;
 import os;
 import binary;
@@ -91,6 +92,10 @@ root struct GpuFrame {
     texture_families: u32 = 0,
     discard_before: u32 = 0,
     trial: bool = false,
+    preview: bool = false,
+    atlas_image: u32 = 0,
+    atlas_group: u32 = 0,
+    atlas_revision: i64 = -1,
     streaming: bool = false,
     width: u32 = 0,
     height: u32 = 0,
@@ -426,7 +431,7 @@ fn g_adapter(name: u8[>..]&) -> bool {
 
 fn g_chunk(g: GpuFrame&, more: bool) {
     if !g.streaming { send_word(WINDOW_GPU); }
-    let trial = if g.trial { G_TRIAL } else { 0 };
+    let trial = if g.trial { G_TRIAL } else if g.preview && !g.streaming { G_PREVIEW } else { 0 };
     send_word((g.bytes.len as u32) | trial | (if more { G_MORE } else { 0 }));
     if g.bytes.len != 0 { write_stdout(g.bytes); }
     g.bytes.clear();
@@ -447,9 +452,40 @@ fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     return read_exact(pixels,count);
 }
 
+// Keep the full atlas resident. After the first upload send just the
+// slots changed since the previous console presentation.
+fn g_atlas(g: GpuFrame&, atlas: const ToolAtlas&) {
+    if g.atlas_revision == atlas.revision { return; }
+    if g.atlas_image == 0 {
+        g.atlas_image = g_id(g);
+        g.atlas_group = g_id(g);
+    }
+    if g.atlas_revision < atlas.opened {
+        let w = atlas.info.width as u32;
+        let h = atlas.info.height as u32;
+        let fmt = if atlas.info.srgb { G_SRGBA8 } else { G_RGBA8 };
+        g_words(g,[G_TEXTURE,g.atlas_image,w,h,1,1,1,fmt,G_TEX_UPLOAD|G_TEX_SAMPLE,G_D2]);
+        g_texels(g,g.atlas_image,0,w,h,w*4,atlas.pixels);
+        g_bind(g,g.atlas_group,g.sprite_layout,[g.screen,g.sprites,g.atlas_image,g.linear,g.white]);
+    } else {
+        for revision,slot in atlas.written {
+            if revision <= g.atlas_revision { continue; }
+            let x = (slot%SLOT_COLS)*SLOT_W;
+            let y = (slot/SLOT_COLS)*SLOT_H;
+            g_words(g,[G_TEXELS,g.atlas_image,0,0,x as u32,y as u32,SLOT_W as u32,SLOT_H as u32,
+                       (4*SLOT_W) as u32,(4*SLOT_W*SLOT_H) as u32]);
+            for row in SLOT_H {
+                let at = ((y+row)*atlas.info.width+x)*4;
+                g.bytes.append(atlas.pixels[at..at+SLOT_W*4]);
+            }
+        }
+    }
+    g.atlas_revision = atlas.revision;
+}
+
 // Compose over the completed game image. Keep the clean color target intact
 // for ordinary shots and for new developer frames while the game is paused.
-fn g_console(g: GpuFrame&,dir: const u8[:],assets: const AssetStore&,p: const f32[:],
+fn g_console(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets: const AssetStore&,p: const f32[:],
              lay: const PacketLayout&,pixels: u8[>..]&) -> bool {
     if g.target == 0 { return false; }
     g.bytes.clear();
@@ -461,7 +497,18 @@ fn g_console(g: GpuFrame&,dir: const u8[:],assets: const AssetStore&,p: const f3
     g_words(g,[G_COPY,clean,g.target,g.width,g.height,0,0]);
     let ready = g_prepare_sprites(g,dir,assets,p,lay) { chunk => g_chunk(chunk,true); };
     if ready {
+        // Only the console sees the atlas. Restore the game's original
+        // sprite binding before the next presentation.
+        let id = atlas.material;
+        let active = atlas.info.levels > 0 && id >= 0 && id < g.sprite_groups.len;
+        var original: u32 = 0;
+        if active {
+            original = g.sprite_groups[id];
+            g_atlas(g,atlas);
+            g.sprite_groups[id] = g.atlas_group;
+        }
         g_sprite_range(g,assets,p,lay,0,lay.sprites_count);
+        if active { g.sprite_groups[id] = original; }
         g_words(g,[G_READ,g.target,g.width,g.height]);
     }
     g.target = clean;

@@ -31,6 +31,7 @@ fn tool_script(s: const u8[:]) -> bool {
 }
 
 root struct ToolsGuest {
+    previous: i64 = 0,
     packet: f32[>..] = [],
     events: EventRecord[>..] = [],
     keys: EventRecord[>..] = [],
@@ -128,6 +129,7 @@ fn tools_start(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,root_dir: c
         if !session_request(program.sess,program.code,program.vm,OP_CREATE,state,answer) { return false; }
     }
     session_accept(program.sess);
+    t.previous = 0;
     t.opening = open;
     t.events.push(ev_make(EV_SESSION_STARTED,if restored { 1.0 } else { 0.0 },0.0,0.0,0.0));
     return tools_frame(t,program,cat,w,h,0.0);
@@ -143,6 +145,7 @@ fn tools_resume(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,w: i64,h: 
     if program.sess.schema != schema { t.err.append("developer state schema changed"); return false; }
     var reply: f32[>..] = [];
     if !reload_state(program,OP_RESTORE,state,reply,t.err) { return false; }
+    t.previous = 0;
     t.events.push(ev_make(EV_SESSION_STARTED,1.0,0.0,0.0,0.0));
     return tools_frame(t,program,cat,w,h,0.0);
 }
@@ -174,7 +177,7 @@ fn tools_reload(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,root_dir: 
     return restored;
 }
 
-fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,dt: f64,
+fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,
               events: EventRecord[>..]&,host: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,sc: ScriptRunner&,
               history: const RecordingData&,tl: const Timeline&) -> bool {
     tools_route(t,events);
@@ -190,7 +193,11 @@ fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,dt
         }
         if t.pending == t.keys.len { t.keys.clear(); t.pending = 0; }
     }
-    if !tools_frame(t,program,game.cat,w,h,dt) { return false; }
+    // The tools keep polling during a pause, independently of game time.
+    let now = clock_ns();
+    host.tools_interval = if t.previous == 0 { 0.0 } else { (now-t.previous)/1000000000.0 };
+    t.previous = now;
+    if !tools_frame(t,program,game.cat,w,h,host.tools_interval) { return false; }
     var reply: f32[>..] = [];
     var cur = t.layout.services_start;
     for _ in t.layout.services_count {

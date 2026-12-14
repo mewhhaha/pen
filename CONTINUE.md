@@ -1146,5 +1146,11 @@ Goose batches deferred asset events on tick two with --no-settle.
 See pen-goose/QUALIFICATION.md for hashes. The remote and checkout consoles now share
 asset enumeration, swaps, material inspection and atomic writes.
 Nine paused and stepped Vulkan pictures, including invalid edits and
-recovery, matched Rust in both the VM and AOT. Next qualify the
-developer timeline atlas and mesh/material previews.
+recovery, matched Rust in both the VM and AOT. The developer
+atlas captures every 30 ticks and renders isolated previews. Verified
+16-slot rollover, unchanged screenshots and recordings in software and
+Vulkan. Gdev's 248-frame overlay run matched Rust's recording, with a
+0.159/255 mean RGB difference inside the preview and differences in
+poll timing. Guest SHA-256 f93a6ed569c432260cfa697e86e0470a180c10d04e8545e28f74b41a86881e61
+and console 868925184479bf016f41288cd05524333a1ddae27dd2c4e984d9af7c40b9a1fd.
+Next compare live audio meters and mute/solo controls.

@@ -21,6 +21,8 @@ import spectate;
 import broadcast;
 import remote_host;
 import developer_assets;
+import tool_atlas;
+import asset_preview;
 import capture_paths;
 import tools_guest;
 import ui_audit;
@@ -269,12 +271,12 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
     return true;
 }
 
-fn draw_tools(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,
+fn draw_tools(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,atlas: const ToolAtlas&,
               dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,gpu: bool) -> bool {
     dst.width = clean.width;
     dst.height = clean.height;
     if gpu && tools.layout.sprites_count > 0 {
-        if !g_console(g,dir,assets,tools.packet,tools.layout,dst.rgba) {
+        if !g_console(g,atlas,dir,assets,tools.packet,tools.layout,dst.rgba) {
             write_stderr("error: could not draw developer tools\n");
             return false;
         }
@@ -285,8 +287,11 @@ fn draw_tools(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGues
         let decode = srgb_decode_table();
         for i in tools.layout.sprites_count {
             let at = tools.layout.sprites_start+i*SPRITE_FLOATS;
-            prepare_sprite(dir,assets,tools.packet[at+LANE_SPRITE_MATERIAL] as! i64);
-            draw_sprite_2d(dst,tools.packet,at,assets,decode);
+            let id = tools.packet[at+LANE_SPRITE_MATERIAL] as! i64;
+            prepare_sprite(dir,assets,id);
+            if id == atlas.material && atlas.info.levels > 0 {
+                sprite_pixels(dst,tools.packet,at,assets.materials[id],atlas.info,atlas.pixels,decode);
+            } else { draw_sprite_2d(dst,tools.packet,at,assets,decode); }
         }
     }
     return true;
@@ -741,7 +746,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     let t_start = clock_ns();
 
     var editor = DeveloperAssets {};
-    var debug = RemoteHost {assets:editor,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
+    var atlas = ToolAtlas {};
+    var debug = RemoteHost {assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
@@ -849,6 +855,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if reloaded || refreshed {
                 editor.originals.clear();
                 editor.versions.clear();
+                atlas_reset(atlas);
                 pictured = false;
                 load_assets(assets_dir,active.cat,asset_store);
                 services_reload_text(svcs,assets_dir);
@@ -888,7 +895,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     audit_read(audit,ui,empty,0,0,0);
                 }
             }
-            if running && !tools_tick(tools,program,active,opts.width,opts.height,if turn == 0 { 0.0 } else { 1.0/opts.fps },
+            if running && !tools_tick(tools,program,active,opts.width,opts.height,
                                      events,debug,packet_trace,audit,sc,history,tl) {
                 write_stderr(str("devtools: stopped ",tools.err,tools_session.err,"\n"));
                 let _ = session_stop(program.sess,program.code,program.vm);
@@ -902,7 +909,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     load_assets(assets_dir,active.cat,asset_store);
                     if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,true); }
                 }
+                for &preview in atlas.previews { preview.drawn = false; }
                 editor_apply(editor,active.cat,asset_store);
+            }
+            if !draw_previews<Display>(atlas,active.cat,assets_dir,asset_store,opts.gpu) {
+                remote_log(debug,"devtools: could not draw asset preview",true);
             }
             if debug.record_pending {
                 // Both playback and this live branch start by validating
@@ -1196,6 +1207,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
 
         var picture_due = false;
+        var thumbnail: i64 = -1;
         if !sc.paused || sc.advancing {
             let started = if debugging { clock_ns() } else { 0 };
             if !session_request(active.sess, active.code, active.vm, OP_FRAME, input_pkt, render_pkt) {
@@ -1225,7 +1237,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
                 graphics.timing.enabled = opts.gpu && !opts.browser &&
                     (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
-                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu);
+                if atlas.taking && atlas.info.levels > 0 {
+                    let pos = debug.base+remote_cursor(debug,history)+1;
+                    if pos%MOMENT_INTERVAL == 0 { thumbnail = pos; }
+                }
+                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu) || thumbnail >= 0;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = startup_loading || (covered && !loading);
                 loading = covered;
@@ -1393,7 +1409,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 audit_read(audit,last_pkt[last_lay.ui_start..last_lay.services_start],fb.rgba,fb.width,fb.height,turn);
                 audit.wanted = false;
             }
-            if overlay && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if thumbnail >= 0 { atlas_capture(atlas,thumbnail,fb); }
+            if overlay && !draw_tools(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
             if tool_shot {
                 if overlay { remote_shots(debug,composite); }
                 else { remote_shots(debug,fb); }
@@ -1476,7 +1493,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             shots_written += 1;
         }
         if opts.overlay_file.len > 0 {
-            if running && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if running && !draw_tools(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
             let saved = if running { save_fb_png(composite,opts.overlay_file) } else { save_fb_png(fb,opts.overlay_file) };
             if !saved { write_stderr(str("cannot write ",opts.overlay_file,"\n")); return 1; }
             shots_written += 1;

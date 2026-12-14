@@ -661,6 +661,8 @@ Use the backquote key in a window, `--overlay` or `PEN_OVERLAY=1` to open the co
 
 The console gets window events and the answers to its own developer service requests. Focused UI nodes take keyboard input, and dialogs take pointer input except during a game drag. Console frames continue during a pause. The console uses an independent VM or, with `--aot`, its own worker. This path supports live local play. Replay and network sessions do not run the console. The separate F8 inspection overlay and some developer service operations remain open.
 
+Use `pictures 1 MATERIAL` to capture a clean image every 30 game ticks, or `pictures 0 -1` to stop and list the retained slot and frame pairs. The console supplies a material with a 1024×640 RGBA atlas. Slots 0–15 hold timeline thumbnails, oldest first in the response. `preview KIND INDEX OTHER SLOT` uses slots 16–63. For a mesh (kind 0), OTHER is its material. For a material (kind 1), OTHER is its mesh. A repeated request returns 1 once drawn. The original game texture stays unchanged. The console clock uses elapsed wall time, so polling and status text can differ between machines.
+
 ### Accessibility reports
 
 ```sh

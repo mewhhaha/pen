@@ -9,6 +9,9 @@ const G_TRIAL: u32 = 0x80000000;
 // Large uploads can span several length-prefixed chunks. Each ends on
 // an instruction boundary. Only the last one submits and reads the frame.
 const G_MORE: u32 = 0x40000000;
+// A console preview uses isolated resources like a trial, but returns
+// its color attachment to the console. Only set on the first chunk.
+const G_PREVIEW: u32 = 0x20000000;
 // Reserved control exchange before preparing the first GPU frame.
 const G_QUERY_ADAPTER: u32 = 0x3ffffffd;
 const G_CHECK_SHADER: u32 = 0x3ffffffe;

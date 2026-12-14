@@ -13,6 +13,7 @@ import edits;
 import ink_restore;
 import debug_state;
 import developer_assets;
+import tool_atlas;
 import developer_tuning;
 import capture_paths;
 import assets;
@@ -31,9 +32,11 @@ struct RemotePeer {
 
 root struct RemoteHost {
     assets: DeveloperAssets&,
+    atlas: ToolAtlas&,
     pipe: u8[>..] = [],
     adapter: u8[>..] = [],
     project: u8[>..] = [],
+    tools_interval: f64 = 0.0,
     measuring: bool = false,
     peers: RemotePeer[>..] = [],
     events: u8[>..] = [],
@@ -275,6 +278,8 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_PICTURES || op == DEVTOOLS_OP_PREVIEW {
+        if !atlas_request(h.atlas,request,reply) { reply[1] = SERVICE_STATUS_FAILED as f32; }
     } else if op == DEVTOOLS_OP_ASSETS || op == DEVTOOLS_OP_SWAP ||
               op == DEVTOOLS_OP_MATERIAL || op == DEVTOOLS_OP_MATERIAL_SET {
         var message: u8[>..] = [];
@@ -323,7 +328,8 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         let previous = h.peers[id].queried;
         let ran = h.peers[id].frame != position;
         h.peers[id].queried = now; h.peers[id].frame = position;
-        h.numbers[DEVTOOLS_FRAME_INTERVAL] = if previous == 0 { 0.0 } else { ((now-previous)/1000000.0) as f32 };
+        h.numbers[DEVTOOLS_FRAME_INTERVAL] = if id == STREAM_CLIENTS { (h.tools_interval*1000.0) as f32 }
+            else if previous == 0 { 0.0 } else { ((now-previous)/1000000.0) as f32 };
         h.numbers[DEVTOOLS_FRAME_MEMORY] = game.vm.mem.len as f32;
         h.numbers[DEVTOOLS_FRAME_POSITION] = position as f32;
         h.numbers[DEVTOOLS_FRAME_REPLAYING] = if h.replaying { 1.0 } else { 0.0 };

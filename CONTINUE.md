@@ -1056,3 +1056,7 @@ Chromium differed from native by at most one RGB level for lines and
 outlines. Four antialiased shape corner pixels differed by more than ten
 levels (peak 64, mean 0.00125 across the frame). Current candidate hashes
 are in pen-goose/QUALIFICATION.md.
+
+GPU extension 65009 tilemaps and sprites matched six PR base Rust
+captures, including camera rotation, atlas animation and Y sorting.
+Chromium differed by at most one RGB level.

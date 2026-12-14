@@ -372,6 +372,10 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## 2D worlds
+
+GPU players draw extension 65009 before base shapes. The 2D camera controls center, zoom and rotation. Tilemaps use packed atlas cells with animation and orientation flags. Sprites support pivots, rotation, tint, nine-slice borders and flips. Sorting by layer and optional world Y happens across materials before batching adjacent atlas draws.
+
 ## 2D shapes
 
 Extension 65008 draws rounded rectangles, ellipses and capsules with solid or gradient fills, borders, shadows and rounded clipping. GPU players draw base shapes behind sprites and insets, then overlay shapes and screen lines. Up to 65,536 shapes share one instance buffer per frame.

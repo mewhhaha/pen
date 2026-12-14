@@ -23,6 +23,7 @@ import gpu_particles;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
+import gpu_world2d;
 import ray_scene;
 import gpu_ddgi;
 import gpu_volume;
@@ -81,6 +82,8 @@ root struct GpuScene {
     indirect: IndirectLight = IndirectLight {},
     rays: RayPool = RayPool {},
     objects: RayObject[>..] = [],
+    world_groups: u32[>..] = [],
+    world: WorldPass = WorldPass {},
     shapes: ShapePass = ShapePass {},
     outline: OutlinePass = OutlinePass {},
     lines: LinePass = LinePass {},
@@ -512,6 +515,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.particles = ParticlePass {};
     s.lines = LinePass {};
     s.shapes = ShapePass {};
+    s.world = WorldPass {};
+    s.world_groups.clear();
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
@@ -1236,6 +1241,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         effects_finish(g,s.post.effects,source,depth,p);
     }
     g.sized = false;
+    if lay.extensions_count > 0 { world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay); }
     shape_prepare<Flush>(g,s.shapes,p,lay);
     shape_draw(g,s.shapes,0,s.shapes.base);
     mesh_overlay(g,s,p,lay,assets);

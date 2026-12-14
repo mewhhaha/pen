@@ -1488,3 +1488,49 @@ def check_shapes(tmp, run):
         assert pixel(100, 122)[0] > 245 and 120 < pixel(60, 122)[0] < 155
         assert pixel(100, 180) == [255, 0, 0] and pixel(146, 180) == pixel(146, 180, b)
     print("[PASS] 2D shapes, gradients, borders, rounded clipping and sprite layering")
+
+
+def world_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    (assets / "sheet.png").write_bytes(png(4, 2, 8, 6, bytes([0] + [255, 0, 0, 255]*2 + [0, 255, 0, 255]*2)*2))
+    (assets / "mesh.material.json").write_text(json.dumps({"shader": "mesh.wgsl", "texture": "sheet.png",
+                                                           "color": [1]*4, "lighting": "lit"}))
+    scene = scene_packet(picture, samples)
+    if samples == 1:
+        scene = scene[:266]
+        scene[3] = 0
+
+    def sprite(material, x, y, layer, tint, flip=0):
+        return [material, x, y, 80, 52, .5, .5, 0, layer, 0, 0, 1, 1, *tint, 1, 1, 1, 1, flip, 0, 4, 2]
+
+    def packet(time, flags, rotation=0):
+        cells = [1, 2, 1+(2 << 19), 0, 2+(1 << 16), 1]
+        tiles = [0, -135, 105, 45, 28, 3, 2, 2, 1, time, 2, 1, 1, 1, 1, *cells]
+        layers = sprite(-1, -60, -8, 1, [0, 0, 1, 1]) + sprite(0, -60, 8, 1, [1]*4)
+        layers += sprite(0, 65, -38, 0, [1]*4, 1) + sprite(-1, 65, 16, -1, [1, 1, 0, 1])
+        world = [0, 0, 1, rotation, 1, 4, 0, flags, *tiles, *layers]
+        return scene + [5260632, 1, 65009, len(world), *world]
+
+    first = packet(0, 4)
+    make_frames(game, first, packet(.5, 0), packet(1, 4, .25), startup=first, save_clock=True)
+
+
+def check_world(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"world-{samples}"
+        world_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+
+        def pixel(image, x, y):
+            i = 4*(y*320+x)
+            return list(image[i:i+3])
+
+        red, green, blue = [255, 0, 0], [0, 255, 0], [0, 0, 255]
+        assert pixel(a, 35, 30) == pixel(a, 130, 30) == red
+        assert pixel(a, 85, 30) == pixel(b, 130, 30) == green
+        assert pixel(a, 80, 120) == blue and pixel(b, 80, 120) == red
+        assert pixel(a, 200, 158) == green and pixel(a, 250, 158) == red
+        assert pixel(c, 35, 30) != red and pixel(c, 130, 30) == red
+    print("[PASS] 2D camera, tile animation, sprite order across atlases and nine-slice flips")

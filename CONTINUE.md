@@ -1438,3 +1438,12 @@ gave recording 37130fb514d7c795c9ac712a3343cd2e8599d3db484947fce72ef20d1789556d.
 Live and replay first differed in view translation lanes 33 and 34.
 The game rebuilds the follow camera on restore. Keep guest-specific
 camera state out of the host.
+
+Component lifts. CLI ac94c8011d51b11ad03942f9e00c68d0aca2cdbb4e21322f08a81e7d9eeefddb
+ran the validated Squid component with renamed core exports and allocator
+67be6cb1df8bff29bd0309f8f74a0393e24a6aa83448eca10e48fb5331832302.
+Rust generated eight files. Goose checked them, compiled Bounce to
+70b5c04cad53ea27faa609e2583769e304ee844cd080fdfb2b88cdef6e0ed613
+and passed all seven guest tests. The independent direct-instance
+fixture exercises a decoy, post-return and a mismatched memory owner.
+Canonical calls still require one synchronous UTF-8 wasm32 reactor.

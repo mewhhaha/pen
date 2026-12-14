@@ -75,14 +75,45 @@ def adapter_first(component):
     return binary[:8] + b"".join(sections)
 
 
+def leb(n):
+    return bytes([n]) if n < 128 else bytes([(n & 127) | 128]) + leb(n >> 7)
+
+
+def section(tag, data):
+    return bytes([tag]) + leb(len(data)) + data
+
+
+def lifted_codegen(core, other_memory=False):
+    """Two core instances, one public interface. No dependency on a component assembler."""
+    def string(name):
+        return leb(len(name)) + name.encode()
+
+    def alias(kind, owner, name):
+        return bytes([0, kind, 1, owner]) + string(name)
+
+    def export(name, kind, index):
+        return b"\0" + string(name) + bytes([kind, index])
+
+    # The result and function types from wit/pen-plugin.wit.
+    file = b"\x72\x02" + string("path") + b"\x73" + string("contents") + b"\x73"
+    lists = b"\x70\x00\x70\x73"
+    generation = b"\x72\x02" + string("files") + b"\x01" + string("remove") + b"\x02"
+    result = b"\x6a\x01\x03\x01\x73"
+    generate = b"\x40\x03" + b"".join(string(s) + b"\x73" for s in ("schema-json", "extensions-json", "settings"))
+    types = b"\x06" + file + lists + generation + result + generate + b"\0\x04"
+
+    aliases = b"\x04" + alias(2, 0 if other_memory else 1, "arena")
+    aliases += b"".join(alias(0, 1, key) for key in ("reserve", "release", "build"))
+    # Lift core function 2 with memory 0, realloc 0, post-return 1 and type 5.
+    lift = bytes([1, 0, 0, 2, 3, 3, 0, 4, 0, 5, 1, 5])
+    api = bytes([1, 1, 3]) + export("generated-file", 3, 0) + export("generation", 3, 3) + export("generate", 1, 0)
+    return (b"\0asm\x0d\0\x01\0" + section(1, core) + section(2, b"\x02" + bytes(6)) + section(6, aliases)
+            + section(7, types) + section(8, lift) + section(5, api)
+            + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 0) + b"\0"))
+
+
 def forwarding_component(binary, decoy=None):
     """Wrap a complete component and pass its imported instances through by name."""
-    def leb(n):
-        return bytes([n]) if n < 128 else bytes([(n & 127) | 128]) + leb(n >> 7)
-
-    def section(tag, data):
-        return bytes([tag]) + leb(len(data)) + data
-
     pos = 8
     out = binary[:8]
     imports = []
@@ -168,6 +199,24 @@ def check_plugins(pen, tmp):
     invoke("--rust", rust)
     invoke("--rust", rust, "--check")
     print("[PASS] fixed Rust host bindings, plugin outputs and read-only stale checks")
+
+    private = (wat.replace('"memory"', '"arena"').replace('"cabi_realloc"', '"reserve"')
+               .replace('"cabi_post_pen:plugin/codegen@0.4.0#generate"', '"release"')
+               .replace('"pen:plugin/codegen@0.4.0#generate"', '"build"'))
+    # A name-based lookup would call this decoy instead of the lifted method.
+    private = private.rstrip()[:-1] + """
+      (func (export "pen:plugin/codegen@0.4.0#generate")
+        (param i32 i32 i32 i32 i32 i32) (result i32) unreachable))"""
+    compile_wat(private)
+    core = wasm.read_bytes()
+    wasm.write_bytes(lifted_codegen(core))
+    invoke("--check")
+    wasm.write_bytes(lifted_codegen(core, other_memory=True))
+    invoke(failure="canonical bindings")
+    compile_wat(private.replace('release") (param i32)', 'release") (param i32) unreachable'))
+    wasm.write_bytes(lifted_codegen(wasm.read_bytes()))
+    invoke(failure="trapped")
+    print("[PASS] component lift selects the public method, memory, allocator and post-return")
 
     # Initialization must happen once and before the first allocation.
     init = """(global $ready (mut i32) (i32.const 0))
@@ -283,6 +332,12 @@ def check_plugins(pen, tmp):
         manifest.write_text(json.dumps(project))
         invoke("--check", timeout=30)
         print("[PASS] repository Squid component with application and adapter in either order")
+        # Keep the public WIT surface intact while changing private names
+        # on both sides of the alias sections in the wit-component output.
+        renamed = wasm.read_bytes().replace(b"pen:plugin/codegen@0.4.0#", b"wasm.entry/codegen@0.4.0#")
+        assert renamed != wasm.read_bytes()
+        wasm.write_bytes(renamed.replace(b"cabi_realloc", b"alloc_buffer"))
+        invoke("--check", timeout=30)
         # Select the actual nested instance even when an unused copy of
         # the same component precedes it. A renamed import must fail closed.
         base = Path(component).read_bytes()

@@ -1,6 +1,5 @@
-// Canonical UTF-8 / wasm32 bindings for wit/pen-plugin.wit. A wit-bindgen
-// reactor can also be supplied as a bare core module. The interpreter calls
-// the versioned exports directly, without running any component adapters.
+// Canonical UTF-8 / wasm32 bindings for wit/pen-plugin.wit. Resolve
+// component lifts or use the export names of a bare core reactor.
 import std;
 import os;
 import json;
@@ -12,6 +11,7 @@ import protocol;
 import guest;
 import generator;
 import plugin_abi;
+import plugin_lifts;
 import plugin_wasi;
 import packed_program;
 
@@ -38,6 +38,7 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
     if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
     var end = data.len;
+    var lifted = false;
     while mem_r32(data,start+4) == 0x1000d {
         let base = start;
         let src = data[base..end];
@@ -50,9 +51,6 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             if r.bad || n > (r.end - r.pos) as u64 { return plugin_error("truncated component"); }
             let next = r.pos + (n as i64);
             if id == 1 { modules.push(ReactorModule { first: r.pos, end: next }); }
-            if id == 2 && !reactor_instances(src[r.pos..next],modules) {
-                return plugin_error("invalid or unsupported core instances");
-            }
             if id == 11 {
                 var ex = Rdr { pos: r.pos, end: next, bad: false };
                 let count = r_uleb(src, ex);
@@ -77,17 +75,13 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             end = base+last;
             continue;
         }
-        for core in modules {
-            if core.instantiated && reactor_exports(src[core.first..core.end],iface) {
-                if start != base { return plugin_error(str("ambiguous component reactors for ",iface)); }
-                start = base+core.first;
-                end = base+core.end;
-            }
+        if !decode_lifted(src,iface,modules,m) {
+            return plugin_error(str("invalid or unsupported canonical bindings for ",iface));
         }
-        if start == base { return plugin_error(str("missing reactor for ",iface)); }
+        lifted = true;
         break;
     }
-    if !decode_wasm_module(data[start..end], m) { return plugin_error(m.err); }
+    if !lifted && !decode_wasm_module(data[start..end], m) { return plugin_error(m.err); }
     if !normalize_reactor(m) { return plugin_error("conflicting plugin export names"); }
     for imp in m.imports {
         if !plugin_version(mod_str(m, imp.mod_span)) { return false; }

@@ -46,7 +46,7 @@ fn effects_blit(g: GpuFrame&, fx: GpuEffects&, image: u32) -> u32 {
         fx.blit_layout = g_id(g);
         g_words(g,[G_LAYOUT,fx.blit_layout,1,0,G_FS,G_BIND_IMAGE,G_D2,0]);
         var code: u8[>..] = [];
-        sampled_shader(embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),1,code);
+        sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),1,code);
         let shader = g_shader(g,code);
         fx.blit_pipeline = g_screen_pipeline(g,shader,fx.blit_layout,G_RGBA8,1,G_REPLACE);
     }
@@ -96,7 +96,7 @@ fn effects_finish(g: GpuFrame&, fx: GpuEffects&, source: u32, depth: u32, p: con
     copy_lanes(data,16,[clamp_f32(p[HDR_GRADE_GRAIN],0.0,1.0),seed,
                         clamp_f32(p[HDR_GRADE_FLARE],0.0,2.0),0.85,
                         0.65,0.85,1.2,3.0,0.02,0.02,0.04,clamp_f32(p[HDR_GRADE_OUTLINE_STRENGTH],0.0,1.0),
-                        0.15,0.45,1.0,0.1,200.0,0.0,0.0,1.0]);
+                        0.15,0.45,1.0,0.1,200.0,g_reverse_flag(g),0.0,1.0]);
     g_upload(g,fx.fx_uniform,0,bytes_of(data[..]));
     g_words(g,[G_DISPATCH,fx.fx,1,fx.fx_group,(g.width+7)/8,(g.height+7)/8,1]);
     g_fullscreen(g,g.target,fx.blit_pipeline,fx.fx_blit);

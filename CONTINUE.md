@@ -1419,3 +1419,22 @@ errors of 7.35 and 7.34 RGB levels at 1× and 4×. Both are now zero.
 Disabling the second meshlet pass delayed the reveal by one frame in all
 four flat and hierarchical cases. Chromium matched both native reveals.
 These comparisons used forward depth. See tests/occlusion.py.
+
+GPU depth convention. CLI c6b81ce98e826adadcd70bce0632872b8b75fd70c8ca383f57898dc90f4c9fd3
+matched all 12 steady reversed-depth Vulkan captures against Rust
+cb01e4dc. On a projection switch, Rust had zero draws during shader
+variant loading. Goose kept the object visible. The next frame and the
+capture after 30 more ticks matched at both sample counts. The Chromium
+switch matched native Goose exactly. 63 device and 45 browser checks
+passed. Bounce matched Rust on three images. Both failed the same six
+Citadel and Showcase goldens. Fresh host-to-host mean absolute RGB errors
+on those six ranged from 0.33 to 1.25 levels, with peak difference 167.
+
+Wchair 4bf3d562. Rust, Goose VM and AOT agreed on the six-frame input
+recordings and on each live and replay trace. With clean data, live
+matched replay. A quicksave with SHA-256
+d0bfe5dd26e61264820f444ebee861764da40fd474de0b9837f485e24815273e
+gave recording 37130fb514d7c795c9ac712a3343cd2e8599d3db484947fce72ef20d1789556d.
+Live and replay first differed in view translation lanes 33 and 34.
+The game rebuilds the follow camera on restore. Keep guest-specific
+camera state out of the host.

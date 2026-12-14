@@ -113,7 +113,7 @@ fn cloud_parameters(g: GpuFrame&, sky: const PhysicalSky&, a: const f32[:]) {
     g_floats(g,[6360.0,a[32],a[33],a[34],min(a[52],1.0),max(a[36],0.0),max(a[37],0.0),max(a[38],0.0),0.65,
                 0.28,0.36,0.48,1.5,a[53]*0.01,0.0,a[54]*0.01,4.0,
                 sky.cloud_width as f32,sky.cloud_height as f32,0.35,0.8,32.0,45.0,0.001,0.2,
-                1.0,0.0,g.scene_w as f32,g.scene_h as f32]);
+                1.0,g_reverse_flag(g),g.scene_w as f32,g.scene_h as f32]);
 }
 
 // Depth early-out sees this frame's occluders, before translucent draws.

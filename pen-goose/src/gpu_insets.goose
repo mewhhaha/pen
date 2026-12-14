@@ -24,6 +24,7 @@ struct InsetTarget {
     width: u32 = 0,
     height: u32 = 0,
     pixelated: bool = false,
+    reversed_z: bool = false,
     color: u32 = 0,
     multisample: u32 = 0,
     depth: u32 = 0,

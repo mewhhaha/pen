@@ -85,7 +85,7 @@ fn swarm_prepare(g: GpuFrame&, s: Swarm&, v: const f32[:], samples: u32, depth: 
         g_words(g,[G_PIPELINE,s.pipeline,s.shader]); g_blob(g,"vs_main");
         g_words(g,[s.shader]); g_blob(g,"fs_main");
         g_words(g,[1,s.draw_layout,1,1,24,2,G_FLOAT3,0,0,G_FLOAT3,12,1,4,G_CULL_BACK,1,samples,
-                   G_DEPTH_STENCIL,G_LEQUAL,1,0,0,0,1,G_RGBA16F,G_REPLACE,15]);
+                   G_DEPTH_STENCIL,g_nearer_equal(g),1,0,0,0,1,G_RGBA16F,G_REPLACE,15]);
     }
     let slots = clamp_f64((v[0] as f64)+0.5,1.0,262144.0) as! u32;
     if s.slots != slots {
@@ -143,7 +143,7 @@ fn swarm_draw(g: GpuFrame&, s: Swarm&, p: const f32[:], v: const f32[:], color: 
         params[35] = 1.0;
         params[39] = dt;
         copy_lanes(params,40,[max(v[5],0.0),v[6],max(v[7],0.05),s.time]);
-        copy_lanes(params,44,[clamp_f32(v[8],0.0,1.0),clamp_f32(v[9],0.0,1.0),clamp_f32(v[10],0.01,20.0),0.0]);
+        copy_lanes(params,44,[clamp_f32(v[8],0.0,1.0),clamp_f32(v[9],0.0,1.0),clamp_f32(v[10],0.01,20.0),g_reverse_flag(g)]);
         let children = clamp_f64((v[12] as f64)+0.5,0.0,8.0) as! u32;
         copy_lanes(params,48,[s.slots as f32,children as f32,max(v[13],0.5),max(v[14],0.15)]);
         params[55] = 36.0;

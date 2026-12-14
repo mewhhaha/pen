@@ -103,6 +103,7 @@ root struct GpuFrame {
     height: u32 = 0,
     // Scene attachments, post-processing surfaces and display output
     // can all have different dimensions.
+    reversed_z: bool = false,
     scene_w: u32 = 0,
     scene_h: u32 = 0,
     post_w: u32 = 0,
@@ -133,6 +134,13 @@ fn g_id(g: GpuFrame&) -> u32 {
     if g.sized { g.resize_ids.push(id); }
     return id;
 }
+
+// Shadow maps have their own projection and always use forward depth.
+fn g_nearer(g: const GpuFrame&) -> u32 { return if g.reversed_z { G_GREATER } else { G_LESS }; }
+fn g_nearer_equal(g: const GpuFrame&) -> u32 { return if g.reversed_z { G_GEQUAL } else { G_LEQUAL }; }
+fn g_farther(g: const GpuFrame&) -> u32 { return if g.reversed_z { G_LESS } else { G_GREATER }; }
+fn g_depth_clear(g: const GpuFrame&) -> u32 { return if g.reversed_z { 0 } else { 0x3f800000 }; }
+fn g_reverse_flag(g: const GpuFrame&) -> f32 { return if g.reversed_z { 1.0 } else { 0.0 }; }
 
 fn g_stamp(g: GpuFrame&, section: u32) {
     if g.timing.active { g_words(g,[G_STAMP,section]); }

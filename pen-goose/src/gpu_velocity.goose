@@ -59,7 +59,7 @@ fn velocity_pipeline(g: GpuFrame&, shader: u32, camera: u32, draws: u32, skin: u
     else { g_words(g,[1,(MESH_STRIDE*4) as u32,1,G_FLOAT3,0,0]); }
     if instanced { g_words(g,[2,80,5,G_FLOAT4,0,3,G_FLOAT4,16,4,G_FLOAT4,32,5,G_FLOAT4,48,6,G_FLOAT4,64,7]); }
     if skin != 0 { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
-    g_words(g,[4,G_CULL_BACK,1,1,G_DEPTH,G_LESS,1,0,0,0]);
+    g_words(g,[4,G_CULL_BACK,1,1,G_DEPTH,g_nearer(g),1,0,0,0]);
     if thin { g_words(g,[3,G_RGBA16F,G_REPLACE,15,G_RGBA16F,G_REPLACE,15]); }
     else { g_words(g,[1]); }
     g_words(g,[G_RG16F,G_REPLACE,15]);
@@ -178,7 +178,7 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
     if thin {
         g_words(g,[G_BEGIN,3,v.normal,0,2,0,0,0,0,v.albedo,0,2,0,0,0,0]);
     } else { g_words(g,[G_BEGIN,1]); }
-    g_words(g,[t.motion_map,0,2,0x44800000,0x44800000,0,0,v.depth,2,0x3f800000,0]);
+    g_words(g,[t.motion_map,0,2,0x44800000,0x44800000,0,0,v.depth,2,g_depth_clear(g),0]);
     var last: u32 = 0;
     for draw in draws {
         let mesh = meshes[draw.mesh];

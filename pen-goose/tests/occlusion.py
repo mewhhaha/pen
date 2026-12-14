@@ -40,7 +40,7 @@ def occlusion_fixture(game, samples, cut=False):
     make_frames(game, first, second, second, startup=first)
 
 
-def deferred_fixture(game, samples, mode):
+def deferred_fixture(game, samples, mode, *, reverse=False, infinite=False, switch=False):
     cluster_fixture(game, samples)
     (game / "assets/mesh.wgsl").write_text("""
         @group(0) @binding(0) var<uniform> scene: array<vec4f,43>;
@@ -53,9 +53,13 @@ def deferred_fixture(game, samples, mode):
         }
     """)
 
-    def packet(covered):
+    def packet(covered, reversed_z):
         lanes = picture(samples, 1 + int(covered))
-        lanes[36:52] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1.01, -1, 0, 0, -0.101, 0]
+        # Near 0.1 and either far 10.1 or an infinite far plane.
+        a, b = (-1.01, -0.101)
+        if reversed_z:
+            a, b = (0, 0.1) if infinite else (0.01, 0.101)
+        lanes[36:52] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, a, -1, 0, 0, b, 0]
         # The object remains in the first draw slot across the reveal.
         for scale, z in [(0.2, -2), (1, -0.5)][: 1 + int(covered)]:
             model = IDENTITY.copy()
@@ -64,8 +68,30 @@ def deferred_fixture(game, samples, mode):
             lanes.extend([0, 0, *model, *([0] * 6)])
         return lanes + [5260632, 1, 65010, 2, mode, 0.25]
 
-    first, second = packet(True), packet(False)
-    make_frames(game, first, second, second, startup=first)
+    first = packet(True, reverse and not switch)
+    second = packet(switch, reverse)
+    make_frames(game, first, second, first if switch else second, startup=first)
+
+
+def capture_depth(game, pen):
+    subprocess.run(
+        [
+            pen,
+            "run",
+            "--game",
+            game,
+            "--gpu",
+            "--size",
+            "321x241",
+            "--script",
+            "shot=a shot=b shot=c",
+            "--shots",
+            game,
+        ],
+        check=True,
+    )
+    a, b, c = [shot_pixels(game / (name + ".png")) for name in "abc"]
+    return a, b, c
 
 
 def check_occlusion(tmp, pen):
@@ -76,23 +102,7 @@ def check_occlusion(tmp, pen):
                 occlusion_fixture(game, samples, kind == "cut")
             else:
                 deferred_fixture(game, samples, 1 if kind == "flat" else 2)
-            subprocess.run(
-                [
-                    pen,
-                    "run",
-                    "--game",
-                    game,
-                    "--gpu",
-                    "--size",
-                    "321x241",
-                    "--script",
-                    "shot=a shot=b shot=c",
-                    "--shots",
-                    game,
-                ],
-                check=True,
-            )
-            a, b, c = [shot_pixels(game / (name + ".png")) for name in "abc"]
+            a, b, c = capture_depth(game, pen)
             offset = 4 * (120 * 321 + 160)
             assert a[offset] > 200 and c[offset + 1] > 200
             if kind == "instances":
@@ -102,3 +112,20 @@ def check_occlusion(tmp, pen):
                 # On cuts, and for deferred clusters, visibility is immediate.
                 assert b == c
     print("[PASS] prior depth for batches, cuts and same-frame flat and DAG recovery at 1x and 4x")
+
+
+def check_reversed_depth(tmp, pen):
+    center = 4 * (120 * 321 + 160)
+    for samples, mode in [(1, 0), (4, 0), (1, 1), (4, 2)]:
+        for switch in (False, True):
+            game = tmp / f"reverse-{samples}-{mode}-{switch}"
+            deferred_fixture(game, samples, mode, reverse=True, infinite=samples == 4, switch=switch)
+            a, b, c = capture_depth(game, pen)
+            assert a[center] > 200
+            if switch:
+                # The near object stays in place. Switching the projection
+                # must not expose the farther object or blank the frame.
+                assert a == b == c
+            else:
+                assert b[center + 1] > 200 and b == c
+    print("[PASS] finite and infinite reversed depth, mixed camera sequences and uncovered meshlets")

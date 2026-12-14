@@ -142,9 +142,10 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
     let camera = mat4_inverse(view);
     let eye = v3(camera.m[12],camera.m[13],camera.m[14]);
     var near: f64 = 0.0;
+    let denom = if g.reversed_z { 1.0+proj.m[10] } else { proj.m[10] };
     if mode == 2 && proj.m[11] < -0.5 && abs_f64(proj.m[15]) <= 0.5 &&
-       abs_f64(proj.m[5]) > 1.0e-5 && abs_f64(proj.m[10]) > 1.0e-6 {
-        near = proj.m[14]/proj.m[10];
+       abs_f64(proj.m[5]) > 1.0e-5 && abs_f64(denom) > 1.0e-6 {
+        near = proj.m[14]/denom;
     }
     for &draw in draws {
         // A transform batch owns its instance ranges and culling. Only
@@ -185,7 +186,9 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
         let cam: i64 = if dag { 56 } else { 72 };
         copy_lanes(values,cam,[eye.x as! f32,eye.y as! f32,eye.z as! f32]);
         values[flags] = binary::f32_of_bits(mesh.count);
-        if det > 1.0e-6 { values[flags+3] = binary::f32_of_bits(1); }
+        var bits: u32 = if det > 1.0e-6 { 1 } else { 0 };
+        if g.reversed_z { bits |= 2; }
+        values[flags+3] = binary::f32_of_bits(bits);
         if dag {
             let local = mat4_mul(vp,model);
             let local_planes = clipping_planes(local);

@@ -226,7 +226,7 @@ def check_browser_access(tmp):
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("undo", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
+    gpu = ["--gpu"] if mode in ("undo", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
     if mode in ("shapes", "world"):
@@ -362,6 +362,8 @@ if __name__ == "__main__":
             compare(tmp, tmp / "wall", "uncover", "wait=2")
             deferred_fixture(tmp / "pieces", 1, 2)
             compare(tmp, tmp / "pieces", "retest", "wait=2")
+            deferred_fixture(tmp / "infinite", 4, 2, reverse=True, infinite=True, switch=True)
+            compare(tmp, tmp / "infinite", "reverse", "wait=2")
             cluster_fixture(tmp / "packed")
             compare(tmp, tmp / "packed", "cluster", "wait=1")
             detail_fixture(tmp / "levels")

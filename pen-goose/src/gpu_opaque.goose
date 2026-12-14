@@ -48,11 +48,11 @@ struct OpaqueScene {
     backdrop_pipeline: u32 = 0,
 }
 
-fn sampled_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
-    sampled_variant(source,samples,code,"depth >= 1.0",false);
+fn sampled_shader(g: const GpuFrame&, source: const u8[:], samples: u32, code: u8[>..]&) {
+    sampled_variant(g,source,samples,code,if g.reversed_z { "depth <= 0.0" } else { "depth >= 1.0" },false);
 }
 
-fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, empty: const u8[:], paint: bool) {
+fn sampled_variant(g: const GpuFrame&, source: const u8[:], samples: u32, code: u8[>..]&, empty: const u8[:], paint: bool) {
     var pos: i64 = 0;
     while pos < source.len {
         let start = find(source[pos..],"${");
@@ -85,13 +85,13 @@ fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, empty: con
             code.append("vec4f(0.000921600, 0.000035216, 0.000010366, 1.000000000)");
             code.append(");");
         }
-        else if key == "init_depth" { code.append("0.0"); }
-        else if key == "far_op" { code.append("max"); }
+        else if key == "init_depth" { code.append(if g.reversed_z { "1.0" } else { "0.0" }); }
+        else if key == "far_op" { code.append(if g.reversed_z { "min" } else { "max" }); }
         else if key == "samples" { code.append(str(samples)); }
-        else if key == "depth_sign" { code.append("1.0"); }
-        else if key == "depth_clear" { code.append("1.0"); }
-        else if key == "sample_empty_cond" { code.append("sample_depth >= 1.0"); }
-        else if key == "nearer_op" { code.append("min"); }
+        else if key == "depth_sign" { code.append(if g.reversed_z { "-1.0" } else { "1.0" }); }
+        else if key == "depth_clear" { code.append(if g.reversed_z { "0.0" } else { "1.0" }); }
+        else if key == "sample_empty_cond" { code.append(if g.reversed_z { "sample_depth <= 0.0" } else { "sample_depth >= 1.0" }); }
+        else if key == "nearer_op" { code.append(if g.reversed_z { "max" } else { "min" }); }
         else if key == "sample_param" {
             if samples == 4 { code.append(", @builtin(sample_index) sample_idx: u32"); }
         }
@@ -118,7 +118,7 @@ fn opaque_enabled(p: const f32[:]) -> bool {
 fn prepare_bounce(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], source: u32) {
     if o.bounce_pipeline == 0 {
         var code: u8[>..] = [];
-        sampled_shader(embed_file("../../crates/pen-render/src/shaders/ssgi.wgsl"),o.samples,code);
+        sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/ssgi.wgsl"),o.samples,code);
         let shader = g_shader(g,code);
         let ms: u32 = if o.samples > 1 { 1 } else { 0 };
         o.bounce_layout = g_id(g);
@@ -151,7 +151,7 @@ fn prepare_bounce(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], source: u32) {
 fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
                source: u32, volume: u32, blank: u32) {
     var code: u8[>..] = [];
-    sampled_shader(embed_file("../../crates/pen-render/src/shaders/opaque_depth.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/opaque_depth.wgsl"),samples,code);
     let fs = g_shader(g,code);
     let layout = g_id(g);
     let ms: u32 = if samples > 1 { 1 } else { 0 };
@@ -181,7 +181,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
         if i > 0 { o.groups[i] = g_bind_group(g,mip,[o.colors[i-1],g.linear]); }
     }
     code.clear();
-    sampled_shader(embed_file("../../crates/pen-render/src/shaders/occlusion.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/occlusion.wgsl"),samples,code);
     let occ_shader = g_shader(g,code);
     let occ = g_id(g);
     g_words(g,[G_LAYOUT,occ,2,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_DEPTH,G_D2,ms]);
@@ -191,7 +191,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     o.ao_pipeline = g_screen_pipeline(g,occ_shader,occ,G_R8,1,G_REPLACE);
 
     code.clear();
-    sampled_shader(embed_file("../../crates/pen-render/src/shaders/atmosphere.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/atmosphere.wgsl"),samples,code);
     let air_shader = g_shader(g,code);
     o.atmosphere_layout = g_id(g);
     g_words(g,[G_LAYOUT,o.atmosphere_layout,10,
@@ -206,7 +206,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
     o.atmosphere_pipeline = g_screen_pipeline(g,air_shader,o.atmosphere_layout,G_RGBA16F,1,G_REPLACE);
 
     code.clear();
-    sampled_shader(embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),samples,code);
     let back_shader = g_shader(g,code);
     let back = g_id(g);
     g_words(g,[G_LAYOUT,back,1,0,G_FS,G_BIND_IMAGE,G_D2,0]);
@@ -304,7 +304,7 @@ fn opaque_prepare(g: GpuFrame&, o: OpaqueScene&, p: const f32[:], lay: const Pac
 fn opaque_diffuse(g: GpuFrame&, o: OpaqueScene&, source: u32, depth: u32, p: const f32[:]) {
     if o.diffuse_pipeline == 0 {
         var code: u8[>..] = [];
-        sampled_shader(embed_file("../../crates/pen-render/src/shaders/subsurface.wgsl"),o.samples,code);
+        sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/subsurface.wgsl"),o.samples,code);
         let fs = g_shader(g,code);
         let ms: u32 = if o.samples > 1 { 1 } else { 0 };
         let layout = g_id(g);
@@ -342,7 +342,7 @@ fn opaque_occlusion(g: GpuFrame&, o: const OpaqueScene&, p: const f32[:]) {
     write_matrix(data,16,inverse);
     let w = g.scene_w as f32;
     let h = g.scene_h as f32;
-    copy_lanes(data,32,[0.95,1.5,0.04,0.0,w,h,w/(((g.scene_w+1)/2) as f32),h/(((g.scene_h+1)/2) as f32)]);
+    copy_lanes(data,32,[0.95,1.5,0.04,g_reverse_flag(g),w,h,w/(((g.scene_w+1)/2) as f32),h/(((g.scene_h+1)/2) as f32)]);
     g_upload(g,o.ao_uniform,0,bytes_of(data[..]));
     g_fullscreen(g,o.ao,o.ao_pipeline,o.ao_group);
 }

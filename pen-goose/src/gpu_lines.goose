@@ -1,6 +1,7 @@
 // Pen line extension 65006. Keep segment widths and dash phase in
 // pixels, including across connected paths that cross the near plane.
 import std;
+import binary;
 import math;
 import math_ext;
 import packets;
@@ -58,7 +59,7 @@ fn line_pipeline(g: GpuFrame&, lines: LinePass&, pass: i64, samples: u32) {
     g_words(g,[1,lines.layout,0,5,G_CULL_NONE,1]);
     if pass == 3 { g_words(g,[1,0,1,G_RGBA8,G_ALPHA,15]); }
     else {
-        let compare = if pass == 0 { G_GREATER } else if pass == 1 { G_LEQUAL } else { G_ALWAYS };
+        let compare = if pass == 0 { g_farther(g) } else if pass == 1 { g_nearer_equal(g) } else { G_ALWAYS };
         g_words(g,[samples,G_DEPTH_STENCIL,compare,0,0,0,0,1,G_RGBA16F,G_ALPHA,15]);
     }
 }
@@ -152,7 +153,11 @@ fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const Pack
         if lines.count[pass] != 0 { line_pipeline(g,lines,pass,samples); }
     }
     let world = lines.first[3] != 0;
-    if world { g_upload(g,lines.uniforms[0],0,bytes_of(view[..])); }
+    if world {
+        if g.reversed_z { view[20] = binary::f32_of_bits(1); }
+        g_upload(g,lines.uniforms[0],0,bytes_of(view[..]));
+        view[20] = 0.0;
+    }
     if lines.count[3] > 0 {
         let identity = mat4_identity();
         write_matrix(view,0,identity);

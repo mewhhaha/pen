@@ -50,7 +50,7 @@ fn outdoor_pipeline(g: GpuFrame&, tag: i64, layout: u32, samples: u32) -> u32 {
     g_blob(g,"vs_main");
     g_words(g,[shader]);
     g_blob(g,"fs_main");
-    g_words(g,[1,layout,0,4,G_CULL_NONE,1,samples,G_DEPTH_STENCIL,G_LEQUAL,1,0,0,0,1,G_RGBA16F,G_REPLACE,15]);
+    g_words(g,[1,layout,0,4,G_CULL_NONE,1,samples,G_DEPTH_STENCIL,g_nearer_equal(g),1,0,0,0,1,G_RGBA16F,G_REPLACE,15]);
     return id;
 }
 

@@ -121,17 +121,28 @@ fn temporal_camera(t: TemporalView&, p: const f32[:], g: const GpuFrame&, moved:
     return changed;
 }
 
-fn screen_light(sky: f32[:], t: const TemporalView&, p: const f32[:], frame: u32) {
+// Contact shadows and reflections share a forward-depth texture even
+// when the primary camera uses reversed depth.
+fn contact_projection(g: const GpuFrame&, p: const f32[:], result: f32[:]) {
+    copy_lanes(result,0,p[HDR_PROJECTION..HDR_PROJECTION+16]);
+    if g.reversed_z {
+        for col in 4 { result[4*col+2] = result[4*col+3]-result[4*col+2]; }
+    }
+}
+
+fn screen_light(g: const GpuFrame&, sky: f32[:], t: const TemporalView&, p: const f32[:], frame: u32) {
     let level = screen_level(p);
     if level <= 0 { return; }
     let view = mat4_from_f32(p,HDR_VIEW);
-    let proj = mat4_from_f32(p,HDR_PROJECTION);
+    var projection: f32[16] = [0.0;16];
+    contact_projection(g,p,projection);
+    let proj = mat4_from_f32(projection,0);
     let clip = mat4_mul(proj,view);
     let inverse = mat4_inverse(clip);
     let ready: f32 = if t.accumulated && t.contacts >= 2 { 1.0 } else { 0.0 };
     let scale = level as f32;
     copy_lanes(sky,52,[16.0*scale,(frame % 16) as f32,0.04,20.0*scale,t.layer as f32,
-                       (1-t.layer) as f32,ready,2.0+2.0*scale,p[HDR_PROJECTION+10],p[HDR_PROJECTION+14]]);
+                       (1-t.layer) as f32,ready,2.0+2.0*scale,projection[10],projection[14]]);
     write_matrix(sky,64,clip);
     write_matrix(sky,80,inverse);
     if t.accumulated { write_matrix(sky,96,t.previous); }
@@ -144,7 +155,7 @@ fn history_image(g: GpuFrame&) -> u32 {
 
 fn temporal_init(g: GpuFrame&, t: TemporalView&, samples: u32) {
     var code: u8[>..] = [];
-    sampled_shader(embed_file("../../crates/pen-render/src/shaders/taa.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/taa.wgsl"),samples,code);
     let shader = g_shader(g,code);
     let ms: u32 = if samples > 1 { 1 } else { 0 };
     t.layout = g_id(g);
@@ -183,7 +194,7 @@ fn temporal_resolve(g: GpuFrame&, t: TemporalView&, samples: u32, source: u32, d
     let split: f32 = if opaque != 0 { 1.0 } else { 0.0 };
     let w = g.post_w as f32;
     let h = g.post_h as f32;
-    copy_lanes(data,32,[t.offset[0],t.offset[1],0.1,reset,w,h,g.scene_w as f32,g.scene_h as f32,0.0,t.phases as f32,split,1.0]);
+    copy_lanes(data,32,[t.offset[0],t.offset[1],0.1,reset,w,h,g.scene_w as f32,g.scene_h as f32,g_reverse_flag(g),t.phases as f32,split,1.0]);
     g_upload(g,t.uniform,0,bytes_of(data[..]));
     g_words(g,[G_BEGIN,2,t.colors[j],0,2,0,0,0,0,t.locks[j],0,2,0,0,0,0,0,
                G_SET_PIPELINE,t.pipeline,G_SET_GROUP,0,t.groups[i],0,G_DRAW,3,1,0,0,G_END]);
@@ -199,11 +210,11 @@ fn lens_draw(g: GpuFrame&, lens: LensPass&, samples: u32, source: u32, depth: u3
         let ms: u32 = if samples > 1 { 1 } else { 0 };
         lens.layout = g_id(g);
         if velocity == 0 {
-            sampled_variant(embed_file("../../crates/pen-render/src/shaders/dof.wgsl"),samples,code,"d >= 0.999999",false);
+            sampled_variant(g,embed_file("../../crates/pen-render/src/shaders/dof.wgsl"),samples,code,if g.reversed_z { "d <= 0.000001" } else { "d >= 0.999999" },false);
             g_words(g,[G_LAYOUT,lens.layout,4,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
                        2,G_FS,G_BIND_DEPTH,G_D2,ms,3,G_FS,G_BIND_SAMPLER,0,0]);
         } else {
-            sampled_shader(embed_file("../../crates/pen-render/src/shaders/motion_blur.wgsl"),samples,code);
+            sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/motion_blur.wgsl"),samples,code);
             g_words(g,[G_LAYOUT,lens.layout,5,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
                        2,G_FS,G_BIND_IMAGE,G_D2,0,3,G_FS,G_BIND_DEPTH,G_D2,ms,4,G_FS,G_BIND_SAMPLER,0,0]);
         }

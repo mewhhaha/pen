@@ -62,7 +62,7 @@ fn outline_mask_pipeline(g: GpuFrame&, shader: u32, layout: u32, skin: bool) -> 
     g_words(g,[shader]); g_blob(g,"depth_r32_mask_fs");
     g_words(g,[1,layout,if skin { 2 } else { 1 },1,(MESH_STRIDE*4) as u32,1,G_FLOAT3,0,0]);
     if skin { g_words(g,[1,24,2,G_UINT16X4,0,9,G_FLOAT4,8,10]); }
-    g_words(g,[4,G_CULL_NONE,1,1,G_DEPTH,G_LEQUAL,1,0,0,0,1,G_R32UINT,G_REPLACE,15]);
+    g_words(g,[4,G_CULL_NONE,1,1,G_DEPTH,g_nearer_equal(g),1,0,0,0,1,G_R32UINT,G_REPLACE,15]);
     return pipeline;
 }
 
@@ -160,6 +160,7 @@ fn outline_draw(g: GpuFrame&, o: OutlinePass&, p: const f32[:], lay: const Packe
         copy_lanes(models,start,uniforms[at..at+16]);
         write_matrix(models,start+16,clip);
         models[start+32] = binary::f32_of_bits(targets[index]);
+        if g.reversed_z { models[start+33] = binary::f32_of_bits(1); }
         models[start+34] = if v[2] > 0.0 { v[2] } else { 0.0001 };
         if draw.skin_group != 0 {
             let skin = palettes[index].now;
@@ -172,7 +173,7 @@ fn outline_draw(g: GpuFrame&, o: OutlinePass&, p: const f32[:], lay: const Packe
     if selected.len == 0 { return; }
     g_upload(g,o.models,0,bytes_of(models[..]));
     let radius = outline_styles(g,o,v);
-    g_words(g,[G_BEGIN,1,o.mask,0,2,0,0,0,0,o.depth,2,0x3f800000,0]);
+    g_words(g,[G_BEGIN,1,o.mask,0,2,0,0,0,0,o.depth,2,g_depth_clear(g),0]);
     for index,i in selected {
         let draw = draws[index];
         let mesh = meshes[draw.mesh];

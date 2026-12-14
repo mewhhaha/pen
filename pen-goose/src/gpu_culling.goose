@@ -171,6 +171,7 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     if z.ready {
         values[2] = binary::f32_of_bits(1);
         values[3] = binary::f32_of_bits(z.levels as u32);
+        if g.reversed_z { values[7] = binary::f32_of_bits(1); }
         let width = g.scene_w as f32;
         let height = g.scene_h as f32;
         copy_lanes(values,12,[width,height,1.0/width,1.0/height]);

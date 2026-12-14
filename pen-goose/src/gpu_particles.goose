@@ -222,7 +222,7 @@ fn trail_pipeline(g: GpuFrame&, fx: ParticlePass&, kind: i64, additive: bool, sa
     else { g_words(g,[1,1,40,4,G_FLOAT3,0,0,G_FLOAT2,12,1,G_FLOAT4,20,2,G_FLOAT,36,3]); }
     // Preserve scene alpha for the post-processing passes.
     let mode = if additive { G_ADD } else { G_PREMULTIPLIED };
-    g_words(g,[4,G_CULL_NONE,1,samples,G_DEPTH_STENCIL,G_LESS,0,0,0,0,1,G_RGBA16F,mode,7,G_DROP,shader]);
+    g_words(g,[4,G_CULL_NONE,1,samples,G_DEPTH_STENCIL,g_nearer(g),0,0,0,0,1,G_RGBA16F,mode,7,G_DROP,shader]);
     g.unused_ids.push(shader);
 }
 

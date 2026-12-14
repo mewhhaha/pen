@@ -1,5 +1,5 @@
-// Conservative farthest depth at each mip. The ordinary depth attachment
-// is forward Z. Build after opaque draws and before sampling scene color.
+// Keep the farthest depth at each mip, including all samples and odd edges.
+// This is the maximum for forward projections and minimum for reversed ones.
 import std;
 import binary;
 import packets;
@@ -20,7 +20,7 @@ struct DepthPyramid {
 
 fn pyramid_stage(g: GpuFrame&,source: const u8[:],samples: u32,depth: bool) -> u32,u32 {
     var code: u8[>..] = [];
-    sampled_shader(source,samples,code);
+    sampled_shader(g,source,samples,code);
     let layout = g_id(g);
     let input = if depth { G_BIND_DEPTH } else { G_BIND_FLOAT };
     let ms: u32 = if samples > 1 { 1 } else { 0 };

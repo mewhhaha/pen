@@ -252,7 +252,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     let inverse = mat4_inverse(clip);
     write_matrix(data,0,inverse);
     for k in 3 { data[16+k] = eye.m[12+k] as! f32; }
-    data[19] = 1.0;
+    data[19] = 1.0-g_reverse_flag(g);
     g_words(g,[G_UPLOAD,r.sync.uniform,0,96]);
     g_floats(g,data[..20]);
     g_words(g,[w,h,0,0]);
@@ -332,7 +332,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     }
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;
     g_words(g,[G_UPLOAD,r.composite.uniform,0,32]);
-    g_floats(g,[1.0,if bounce { 1.0 } else { 0.0 },if bounce && !probes { 0.85 } else { 0.0 },
+    g_floats(g,[data[19],if bounce { 1.0 } else { 0.0 },if bounce && !probes { 0.85 } else { 0.0 },
                 if csm { 0.84 } else { 0.25 },if reuse && !probes { 1.0 } else { 0.0 },
                 if r.direct { 3.14159265 } else { 0.0 },1.0,0.0]);
     let direct = r.filter.direct[(index+1)%3];

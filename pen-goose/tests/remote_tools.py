@@ -54,7 +54,7 @@ def check_remote(pen, scratch, *, client=None, mode=()):
     rec = game / "run.penrec"
     counter_guest(game)
     proc = subprocess.Popen([pen, "run", game, *mode, "--size", "320x240", "--frames", "240",
-                             "--devtools-listen", "127.0.0.1:0", "--record-input", rec],
+                             "--history", "--devtools-listen", "127.0.0.1:0", "--record-input", rec],
                             start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True)
     try:
@@ -73,6 +73,7 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         assert run("pause") == "ok 0"
         details = dict(line.split() for line in run().splitlines())
         assert details["paused"] == "1" and details["width"] == "320", details
+        assert details["history"] == "1", details
         start = int(details["position"])
         assert run("history") == "ok 0"
         assert run("tuned") == "ok 0: 2 7 8 3"

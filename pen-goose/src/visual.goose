@@ -208,6 +208,8 @@ fn visual_case(s: VisualOptions&, base: const RunOpts&, name: const u8[:], entry
     var opts = RunOpts { checkout: base.checkout, aot: base.aot, width: s.width, height: s.height,
                          fps: s.fps, visual: true, gpu: s.gpu };
     opts.game_dir.append(base.game_dir);
+    opts.asset_path.append(base.asset_path);
+    opts.scene_file.append(base.scene_file);
     opts.mod_path.append(base.mod_path);
     format(opts.data_dir,s.scratch,"/",name,"/data");
     format(opts.shots_dir,s.scratch,"/",name,"/shots");

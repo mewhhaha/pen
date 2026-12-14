@@ -24,10 +24,10 @@ root struct ReplayStep {
     valid: bool = false,
 }
 
-fn open_replay(game: LiveGame&, dir: const u8[:], checkout: bool, rec: const RecordingData&, opts: const RunOpts&) -> bool {
+fn open_replay(game: LiveGame&, dir: const u8[:], reference: bool, rec: const RecordingData&, opts: const RunOpts&) -> bool {
     var assets: u8[>..] = [];
     var scene: u8[>..] = [];
-    if !load_game_and_catalog(dir,game.bytes,assets,scene,game.cat,game.sess.err,checkout) ||
+    if !load_game_and_catalog(dir,game.bytes,assets,scene,game.cat,game.sess.err,opts,reference) ||
        !read_adapter(game.adapter,assets,false) ||
        !session_start(game.sess,game.code,game.vm,game.bytes) { return false; }
     if rec.schema != game.sess.schema {
@@ -70,11 +70,11 @@ fn step_replay(game: LiveGame&, rec: const RecordingData&, i: i64, result: Repla
 fn compare_replays(ref_game: LiveGame&, game: LiveGame&, rec: const RecordingData&, opts: const RunOpts&) -> bool {
     let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
     let other = if opts.against.len > 0 { opts.against[..] } else { dir };
-    if !open_replay(ref_game,other,opts.against.len == 0 && opts.checkout,rec,opts) {
+    if !open_replay(ref_game,other,opts.against.len > 0,rec,opts) {
         write_stderr(str("the reference build cannot replay the recording: ",ref_game.sess.err,"\n"));
         return false;
     }
-    if !open_replay(game,dir,opts.checkout,rec,opts) {
+    if !open_replay(game,dir,false,rec,opts) {
         write_stderr(str("the builds diverge at the start: ",game.sess.err,"\n"));
         return false;
     }

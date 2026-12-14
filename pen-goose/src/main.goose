@@ -112,6 +112,8 @@ fn print_usage() {
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
     print("Common options:");
+    print("  --assets DIR                  Use an alternate bundle asset directory");
+    print("  --scene FILE                  Read and edit this scene in place for a bundle");
     print("  --game DIR                    Use an existing bundle or checkout build");
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test, fuzz or diverge");
@@ -136,6 +138,7 @@ fn print_usage() {
     print("  --record FILE                 Record MP4, MKV or WebM with ffmpeg");
     print("  --mute                        Disable desktop sound and omit the recorded audio track");
     print("  --audio-buffer N              Request a desktop audio buffer in samples");
+    print("  --history                     Retain 30 seconds of game time for rewind and reports");
     print("  --trace FILE                  Write tick positions and input and packet hashes");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
     print("  --replay FILE.penrec          Replay inputs from a .penrec file");
@@ -319,6 +322,16 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
+        if cur[..] == "--assets" || cur[..] == "--scene" {
+            if i+1 >= argc { write_stderr(str("missing path for ",cur,"\n")); return 2; }
+            var value: u8[>..] = [];
+            arg(i+1,value);
+            if value.len == 0 { write_stderr(str("empty path for ",cur,"\n")); return 2; }
+            if cur[..] == "--assets" { opts.asset_path.clear(); opts.asset_path.append(value); }
+            else { opts.scene_file.clear(); opts.scene_file.append(value); }
+            i += 2;
+            continue;
+        }
         // Options taking a value
         if str_eq(cur, "--game") || str_eq(cur, "--project") {
             if i + 1 >= argc { write_stderr("error: missing value for --game/--project\n"); return 2; }
@@ -486,6 +499,13 @@ fn cli_main() -> i64 {
         }
     }
 
+    if opts.asset_path.len > 0 || opts.scene_file.len > 0 {
+        if opts.checkout || opts.dev_dir.len > 0 ||
+           (cmd[..] != "run" && cmd[..] != "test" && cmd[..] != "bench" &&
+            cmd[..] != "packets" && cmd[..] != "diverge" && cmd[..] != "fuzz") {
+            write_stderr("--assets and --scene are for playback of a prebuilt bundle\n"); return 2;
+        }
+    }
     if str_eq(cmd, "run") {
         if opts.game_dir.len == 0 && pos_args.len > 0 {
             let p0 = pos_args[0];
@@ -517,7 +537,7 @@ fn cli_main() -> i64 {
         }
         if opts.frames < 0 { opts.frames = 600; }
         if opts.frames <= BENCH_WARMUP {
-            write_stderr(str("error: a bench needs more frames than its ",opts.frames," warm-up frames (--frames)\n"));
+            write_stderr(str("error: a bench needs more frames than its ",BENCH_WARMUP," warm-up frames (--frames)\n"));
             return 1;
         }
         if !prepare_game(opts) { return 1; }

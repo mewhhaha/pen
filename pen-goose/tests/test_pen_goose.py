@@ -503,6 +503,20 @@ def main():
             assert positions == sorted(positions) and "FAIL" in result.stderr, result
         print("[PASS] isolated test modules, ordered results and failure propagation")
 
+        # Retain a checkpoint at least 30 seconds back at the actual
+        # game rate. Keep absolute report positions across input rotation.
+        for rate, start in [("2", 90), ("3.5", 30)]:
+            slow = Path(tmp) / "slow.penbug"
+            live = run([PEN_GOOSE, "run", bundle_dir, "--fps", rate, "--history", "--script",
+                        f"wait=158 pause report={slow} rewind=150 resume wait=4"])
+            assert f"history starts at frame {start}" in live.stderr
+            assert "frames=163 " in live.stdout
+            with tarfile.open(slow, "r:") as archive:
+                assert b"at frame 158" in archive.extractfile("report.txt").read()
+            replay = run([PEN_GOOSE, "run", bundle_dir, "--replay", slow])
+            assert f"frames={158-start} " in replay.stdout
+        print("[PASS] elapsed history limits, report positions and standalone suffix replay")
+
         # A report captures state before its tick, including steps while paused.
         report = Path(tmp) / "reports" / "test.penbug"
         saved = Path(tmp) / "before.save"

@@ -134,13 +134,7 @@ fn remote_cursor(h: const RemoteHost&,history: const RecordingData&) -> i64 {
 }
 
 fn remote_before(h: const RemoteHost&,history: const RecordingData&,seconds: f32) -> i64 {
-    var end = remote_cursor(h,history);
-    var time: f64 = 0.0;
-    while end > 0 && time < seconds {
-        end -= 1;
-        time += history.inputs_pool[history.frames[end].input_start];
-    }
-    return end;
+    return history_before(history,remote_cursor(h,history),seconds);
 }
 
 fn remote_state(game: LiveGame&,state: const f32[:],key: i64,offset: i64,reply: f32[>..]&) -> bool {
@@ -347,12 +341,13 @@ fn remote_trim(h: RemoteHost&,tl: Timeline&,history: RecordingData&) {
     if tl.moments.len < 2 { return; }
     var keep = tl.moments.len-1;
     if h.keep {
-        // Keep roughly one minute at 60 Hz, within the host's data regions.
-        let latest = tl.moments[keep].frame_idx;
+        // Keep the checkpoint at or before the time cutoff, within the
+        // host's bounded snapshot and edit-history regions.
+        let start = history_before(history,history.frames.len,HISTORY_SECONDS);
         keep = 0;
         while keep+1 < tl.moments.len {
             let head = tl.moments[keep];
-            if latest-head.frame_idx <= 3600 && tl.states_pool.len-head.state_start <= 4194304 &&
+            if tl.moments[keep+1].frame_idx > start && tl.states_pool.len-head.state_start <= 4194304 &&
                tl.histories.len-head.edits.start <= 16777216 { break; }
             keep += 1;
         }

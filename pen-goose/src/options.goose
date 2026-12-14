@@ -21,6 +21,7 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
+    if cur == "--history" { opts.history = true; return 1; }
     if cur == "--mute" { opts.mute = true; return 1; }
     if cur == "--audio-buffer" {
         if i+1 >= argc { write_stderr("expected --audio-buffer N\n"); return -1; }

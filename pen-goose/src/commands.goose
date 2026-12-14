@@ -75,6 +75,8 @@ root struct RunOpts {
     dev_dir: u8[>..] = [],
     aot: bool = false,
     game_dir: u8[>..] = [],
+    asset_path: u8[>..] = [],
+    scene_file: u8[>..] = [],
     data_dir: u8[>..] = [],
     mod_path: u8[>..] = [],
     script_text: u8[>..] = [],
@@ -87,6 +89,7 @@ root struct RunOpts {
     shot_file: u8[>..] = [],
     trace_file: u8[>..] = [],
     movie_dir: u8[>..] = [],
+    history: bool = false,
     mute: bool = false,
     audio_pipe: bool = false,
     audio_buffer: i64 = 0,
@@ -111,6 +114,19 @@ root struct RunOpts {
     verbose: bool = false,
 }
 
+// Only the candidate uses explicit paths in a two-bundle comparison.
+// The checkout plugin and the reference retain their own source trees.
+fn playback_paths(dir: const u8[:], wasm: u8[>..]&, assets: u8[>..]&, scene: u8[>..]&,
+                  err: u8[>..]&, opts: const RunOpts&, reference: bool) -> bool {
+    let source = !reference && (opts.checkout || opts.dev_dir.len > 0);
+    if !resolve_game_paths(dir,wasm,assets,scene,err,source) { return false; }
+    if !reference && !source {
+        if opts.asset_path.len > 0 { assets.clear(); assets.append(opts.asset_path); }
+        if opts.scene_file.len > 0 { scene.clear(); scene.append(opts.scene_file); }
+    }
+    return true;
+}
+
 fn load_game_and_catalog(
     dir: const u8[:],
     wasm_bytes: u8[>..]&,
@@ -118,10 +134,11 @@ fn load_game_and_catalog(
     scene_path: u8[>..]&,
     cat: Catalog&,
     err: u8[>..]&,
-    checkout: bool,
+    opts: const RunOpts&,
+    reference: bool,
 ) -> bool {
     var wasm_path: u8[>..] = [];
-    if !resolve_game_paths(dir, wasm_path, assets_dir, scene_path, err, checkout) {
+    if !playback_paths(dir,wasm_path,assets_dir,scene_path,err,opts,reference) {
         return false;
     }
     if !read_file(wasm_path, wasm_bytes) {
@@ -363,7 +380,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts.checkout || developing) {
+    if !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts, false) {
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
@@ -402,6 +419,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var edited: u8[>..] = [];
     path_join(data_dir, "quicksave.bin", quicksave);
     path_join(data_dir, "main.scene", edited);
+    let kept_scene = opts.scene_file.len == 0 || opts.scene_file[..] == edited[..] ||
+                     opts.scene_file[..] == quicksave[..];
+    if opts.scene_file.len > 0 { edited.clear(); edited.append(scene_path); }
     var empty_f32: f32[>..] = [];
     var initial: f32[>..] = [];
     var response: f32[>..] = [];
@@ -642,7 +662,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var k_vm = WasmVm {};
     kernel_init(kh, active.code);
     if kh.enabled {
-        let bounded,valid = worker_deadlines(path_dir(assets_dir));
+        let manifest_dir = if opts.asset_path.len == 0 { path_dir(assets_dir) }
+                           else if file_exists(target_dir) { path_dir(target_dir) } else { target_dir };
+        let bounded,valid = worker_deadlines(manifest_dir);
         if !valid { write_stderr("invalid worker_deadlines in game.json\n"); return 1; }
         if bounded || developing { kh.batch_budget_ns = BATCH_DEADLINE_NS; }
     }
@@ -666,7 +688,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
     let t_start = clock_ns();
 
-    var debug = RemoteHost {};
+    var debug = RemoteHost {recording: recording_active};
+    debug.keep = opts.history || !opts.headless || developing || replay_mode;
+    for step in sc.steps {
+        if step.kind == STEP_REWIND || step.kind == STEP_REPORT { debug.keep = true; break; }
+    }
     var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
     if debugging && !listening { remote_setup(debug,opts.width,opts.height,recording_active); }
@@ -868,6 +894,15 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if networking && (sc.rewind_frames > 0 || sc.has_load || sc.paused) {
                 write_stderr("net: time travel and local loads are unavailable in net sessions\n"); return 2;
             }
+            if sc.rewind_frames > 0 {
+                let earliest = debug.base+tl.moments[0].frame_idx;
+                let wanted = debug.base+remote_cursor(debug,history)-sc.rewind_frames;
+                if earliest > 0 && wanted < earliest {
+                    write_stderr(str("time travel: the history starts at frame ",earliest,"\n"));
+                    sc.rewind_frames = 0;
+                    sc.paused = true;
+                }
+            }
             if (sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0 {
                 var target = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history)-sc.rewind_frames };
                 if target < 0 { target = 0; }
@@ -980,7 +1015,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         path.append(data_dir);
                         format(path, "/reports/report-", time_ns(), ".penbug");
                     }
-                    if !write_report(path,active.bytes,history,tl,bytes,remote_cursor(debug,history),
+                    if !write_report(path,active.bytes,history,tl,bytes,debug.base,remote_cursor(debug,history),
                                      rejected_frames,hash_published_frame(last_pkt,last_lay,active.scene)) {
                         write_stderr("error: could not write bug report\n"); return 1;
                     }
@@ -1137,7 +1172,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     restored_next = false;
                 }
                 if !networking && lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
-                   !player_requests<Display>(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
+                   !player_requests<Display>(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path,kept_scene) { return 1; }
                 if sc.has_save {
                     var snapshot: f32[>..] = [];
                     if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
@@ -1167,9 +1202,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 if debug.cursor == history.frames.len { debug.cursor = -1; debug.replaying = false; }
             } else if !replay_mode || streaming {
                 let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
-                if !debugging && !streaming && !opts.headless && !has_script && !recording_active {
-                    // A continuous live player without rewind need not keep
-                    // past input or snapshots for the life of the tab.
+                if !debug.keep && !debugging && !streaming && !recording_active && !has_script && !driven {
+                    // Headless playback without a history consumer can
+                    // release each input immediately.
                     rec_truncate(history,0);
                 } else if lay.valid && (checkpoint_at % MOMENT_INTERVAL) == 0 {
                     var msnap: f32[>..] = [];
@@ -1180,7 +1215,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     session_accept(active.sess);
                     if streaming && (replay_mode || !has_script) { timeline_truncate(tl,0); }
                     timeline_push_moment(tl,edits,checkpoint_at,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
-                    if debugging && !has_script { remote_trim(debug,tl,history); }
+                    if !streaming && !driven { remote_trim(debug,tl,history); }
                 }
             }
         }
@@ -1519,7 +1554,7 @@ fn cmd_packets(opts: const RunOpts&, timing: const BenchOptions&) -> i64 {
     var game_mod = WasmModule {};
     var best = BenchMetrics {};
     let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !resolve_game_paths(dir,path,assets_dir,scene_path,sess.err,opts.checkout) {
+    if !playback_paths(dir,path,assets_dir,scene_path,sess.err,opts,false) {
         write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
     let started = clock_ns();

@@ -1102,3 +1102,9 @@ synth fixture matched all ten Rust silent frames and raw stereo
 samples at 60 and 29.97 fps on CPU and Vulkan. The mux keeps the
 full video even when FFmpeg -shortest trims the Rust output. Packaged
 headless and Xvfb AOT captures passed, including mute and buffer size.
+
+Goose --history retains checkpoints by simulation time. Rust and Goose
+matched traces, report states and recordings at 2 and 3.5 fps. A game
+with separate --assets and --scene paths matched all four reference
+ticks and saved scene bytes in VM and AOT. See pen-goose/QUALIFICATION.md
+for the tested binaries. Dynamic GPU resolution remains to qualify.

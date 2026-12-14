@@ -260,7 +260,7 @@ fn cmd_play_checks(opts: const RunOpts&,out: const u8[:],seed: u64,runs: i64) ->
     else if opts.checkout { path_join(opts.game_dir,".pen/fuzz",dir); }
     else { dir.append(".pen/fuzz"); }
     let root_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(root_dir,wasm,assets,path,cat,sess.err,opts.checkout) ||
+    if !load_game_and_catalog(root_dir,wasm,assets,path,cat,sess.err,opts,false) ||
        !decode_game(sess,code,wasm) { write_stderr(str("fuzz: ",sess.err,"\n")); return 1; }
     if opts.aot {
         sess.aot_slot = 1;

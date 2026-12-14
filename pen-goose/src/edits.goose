@@ -13,6 +13,7 @@ import aot_client;
 import recording;
 import reload;
 import saves;
+import assets;
 import ink_saved;
 
 root struct Replacement {
@@ -165,7 +166,7 @@ fn load_player_file<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHisto
 
 fn player_requests<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHistory&, result: Replacement&,
                    history: RecordingData&, lay: const PacketLayout&,
-                   quicksave: const u8[:], edited: const u8[:], bundled: const u8[:]) -> bool {
+                   quicksave: const u8[:], edited: const u8[:], bundled: const u8[:], kept_scene: bool) -> bool {
     for pass in 2 {
         let scene = pass == 0;
         if scene && !game.sess.has_scenes { continue; }
@@ -176,7 +177,13 @@ fn player_requests<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHistor
             let op = if scene { OP_SCENE } else { OP_SNAPSHOT };
             var state: f32[>..] = [];
             if !session_state_lanes(game,op,state) { return false; }
-            if !write_kept(dest,game.sess.schema,state) {
+            if scene && !kept_scene {
+                var bytes: u8[>..] = [];
+                encode_save_file(game.sess.schema,state,bytes);
+                if !ensure_directory(path_dir(dest)) || !write_file_atomic(dest,bytes) {
+                    write_stderr(str("warning: could not write scene ",dest,"\n"));
+                }
+            } else if !write_kept(dest,game.sess.schema,state) {
                 write_stderr(str("warning: could not keep save ",dest,"\n"));
             }
         }

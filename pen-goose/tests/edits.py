@@ -115,6 +115,27 @@ def check_edits(tmp, run, pen):
     tmp = Path(tmp)
     game = tmp / "editor"
     base = [pen, "run", str(game), "--size", "320x240"]
+    # The scene override is both the initial scene and the write target.
+    # The player keeps independent quicksaves and leaves data/main.scene alone.
+    custom = tmp / "custom bundle"
+    editor(custom, [(45, "write"), (89, ""), (None, "read"), (None, "save")], verify={1: 21, 4: 45})
+    art = tmp / "separate assets"
+    (custom / "assets").rename(art)
+    scene = tmp / "working scene"
+    data = custom / "data"
+    data.mkdir()
+    prefix = b"GDEVSAVE" + struct.pack("<III", 1, 1, 1)
+    scene.write_bytes(prefix + struct.pack("<f", 21))
+    (data / "main.scene").write_bytes(prefix + struct.pack("<f", 105))
+    rec = tmp / "custom.penrec"
+    run([pen, "run", custom, "--assets", art, "--scene", scene, "--data", data, "--size", "320x240",
+         "--script", "move=10,20 " * 4, "--record-input", rec])
+    assert scene.read_bytes() == prefix + struct.pack("<f", 45)
+    assert read_slot(data / "main.scene") == (105,)
+    assert read_slot(data / "quicksave.bin")[1] == 45
+    assert hashlib.sha256(rec.read_bytes()).hexdigest() == (
+        "d128e93e077fbead406a831f15b5731f82c753f2822778ffe3ea83becd994426")
+    print("[PASS] external asset catalog, editable scene and independent player data")
     modes = [("vm", [])]
     if Path(pen).with_name("pen-guest").exists():
         modes.append(("native", ["--aot"]))

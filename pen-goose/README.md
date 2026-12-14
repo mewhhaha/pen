@@ -208,6 +208,10 @@ This mode uses Bash, named pipes, and two native Goose FFI targets built with `g
 
 ## Comparing saves and replays
 
+For a prebuilt game, `--assets DIR` replaces its asset root and `--scene FILE` selects an initial scene. A scene save requested by the game updates that file. Quicksaves still use `--data`. Replays use their recorded initial state.
+
+Use `--history` to keep rewind checkpoints in headless runs. Windowed sessions, development and replay already keep them. Pen retains the checkpoint at or before the last 30 seconds of simulation, subject to memory and frame limits. Bug reports include that recent interval. A complete input recording still starts at the beginning of the run.
+
 Use `--trace FILE` on a live run or a replay. Each line contains a zero-based tick position, the FNV-1a hash of its recorded input and the hash of the last accepted render packet. The hashes are 16 hexadecimal digits. Live-only kernel events are excluded. A rewind writes the ticks executed again from the checkpoint, so positions can repeat. The input recording keeps the final branch.
 
 After a rewind, `step=N` follows the recorded inputs up to the old head. `resume` switches back to live input at the current position. This lets you inspect a past frame before deciding where to branch.

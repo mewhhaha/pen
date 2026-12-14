@@ -331,6 +331,21 @@ fn timeline_truncate(tl: Timeline&, count: i64) {
     tl.histories.resize(size,0);
 }
 
+// Timelines count game time. A pause adds no input, and recorded ticks
+// can have different durations even within one session.
+const HISTORY_SECONDS: f64 = 30.0;
+const MAX_KEPT_FRAMES: i64 = 20000;
+
+fn history_before(history: const RecordingData&, end: i64, seconds: f64) -> i64 {
+    var at = end;
+    var elapsed: f64 = 0.0;
+    while at > 0 && end-at < MAX_KEPT_FRAMES && elapsed < seconds {
+        at -= 1;
+        elapsed += history.inputs_pool[history.frames[at].input_start];
+    }
+    return at;
+}
+
 // Retain the checkpoint at keep and its suffix, adjusting all pooled
 // offsets. Recordings still need their complete input and load streams.
 fn timeline_forget(tl: Timeline&,history: RecordingData&,keep: i64,cut: i64) {

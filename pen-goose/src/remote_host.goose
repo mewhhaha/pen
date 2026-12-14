@@ -15,6 +15,8 @@ import debug_state;
 import debug_memory;
 import system_trace;
 import debug_profile;
+import semantic_history;
+import semantic_query;
 import developer_assets;
 import tool_atlas;
 import audio_monitor;
@@ -35,6 +37,7 @@ struct RemotePeer {
 }
 
 root struct RemoteHost {
+    observations: Observations&,
     assets: DeveloperAssets&,
     atlas: ToolAtlas&,
     monitor: AudioMonitor&,
@@ -369,6 +372,14 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
         sc.paused = op != DEVTOOLS_OP_PLAY;
         h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
+    } else if op == DEVTOOLS_OP_SEMANTIC {
+        let start = if h.keep && tl.moments.len > 0 { h.base+earliest } else { -1 };
+        let target = semantic_answer(h.observations,request[8..],reply,start,h.base+history.frames.len);
+        if h.observations.tag > 0 { h.keep = true; }
+        if target >= 0 {
+            h.seek = target-h.base;
+            h.step = 0; h.replaying = false; sc.paused = true;
+        }
     } else if op == DEVTOOLS_OP_SYSTEMS {
         let first,valid = whole_nonneg(b);
         if !valid || (a != 0.0 && a != 1.0) { reply[1] = SERVICE_STATUS_FAILED as f32; }
@@ -533,4 +544,7 @@ fn remote_trim(h: RemoteHost&,tl: Timeline&,history: RecordingData&) {
     let cut = if h.recording { 0 } else { tl.moments[keep].frame_idx };
     timeline_forget(tl,history,keep,cut);
     h.base += cut;
+    if tl.moments.len > 0 {
+        sem_trim(h.observations,sem_lower(h.observations,h.base+tl.moments[0].frame_idx));
+    }
 }

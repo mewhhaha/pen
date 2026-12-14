@@ -15,6 +15,7 @@ import wasm_dec;
 import wasm_vm;
 import guest;
 import system_trace;
+import semantic_history;
 import assets;
 import script;
 import recording;
@@ -762,7 +763,8 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
 
     var editor = DeveloperAssets {};
     var atlas = ToolAtlas {};
-    var debug = RemoteHost {monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
+    var observations = Observations {};
+    var debug = RemoteHost {observations:observations,monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
@@ -853,6 +855,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                     last_lay = layout;
                     loading = last_pkt[HDR_LOADING] != 0.0;
                     startup_loading = loading;
+                    sem_reset(observations,SEM_REBUILT);
                     debug.record_first = 0;
                     debug.record_state.clear();
                     debug.record_edits.clear();
@@ -995,6 +998,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                 fidx = debug.cursor;
             } else if !sc.paused || sc.has_load {
                 restored_next = history.frames[debug.cursor].restored;
+                sem_branch(observations,debug.base+debug.cursor);
                 rec_truncate(history,debug.cursor);
                 var count = tl.moments.len;
                 while count > 1 && tl.moments[count-1].frame_idx > debug.cursor { count -= 1; }
@@ -1114,6 +1118,9 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                        !replay_loads<Display>(active,spare,edits,replacement,history,idx) {
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
+                    }
+                    if rlay.valid {
+                        let _ = sem_record(observations,debug.base+idx+1,last_pkt,rlay,rf.restored || replacement.changed,false);
                     }
                     if replacement.changed {
                         last_pkt.clear();
@@ -1337,6 +1344,16 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
                 }
                 if sc.has_load {
                     let _ = load_player_file<Display>(active,spare,edits,replacement,history,sc.load_path,false);
+                }
+            }
+            if observations.tag > 0 && lay.valid {
+                let frame = if past || replay_mode { fidx } else { history.frames.len-1 };
+                let restored = replacement.changed || history.frames[frame].restored;
+                if sem_record(observations,debug.base+frame+1,last_pkt,lay,restored,true) {
+                    sc.paused = true;
+                    debug.replaying = false;
+                    debug.step = 0;
+                    remote_log(debug,str("semantic watch: paused at position ",observations.paused_at),false);
                 }
             }
             reset_time = replacement.changed;

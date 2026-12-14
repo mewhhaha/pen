@@ -25,6 +25,7 @@ from transfer import check_push
 from material_panel import check_materials
 from tool_pictures import check_slots, check_tool_pictures
 from guest_probe import check_probe
+from semantic import check_semantic
 from system_trace import check_systems, check_system_pages
 from remote_tools import check_capture, check_overlay, check_remote
 from ui_audit import check_audit
@@ -434,6 +435,7 @@ def main():
             check_remote(PEN_GOOSE, tmp)
             check_capture(PEN_GOOSE, tmp)
             check_system_pages(PEN_GOOSE, tmp)
+            check_semantic(PEN_GOOSE, tmp)
             check_probe(PEN_GOOSE, Path(tmp) / "probe")
             if Path(PEN_GOOSE).resolve().with_name("pen-guest").is_file():
                 check_probe(PEN_GOOSE, Path(tmp) / "probe-aot", "--aot")

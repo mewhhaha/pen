@@ -1166,4 +1166,7 @@ aborted nested spans. Unrecorded headless runs without a history consumer
 skip the opening snapshot. Rebuild --session before testing --sessions.
 Verified the rebuilt Wasm64 and AOT sessions against the Rust example,
 Gdev (120 frames) and Wchair (10 frames), with main.scene when present.
-Next compare semantic extension capture.
+Verified semantic capture over the shared console on the VM and AOT.
+Twelve JSON replies matched Rust except retained_bytes. Goose stores a
+shared schema and compact JSON. The 4,800-frame run retained 3,600
+observations and evicted 1,200. Next compare packaged reporting services.

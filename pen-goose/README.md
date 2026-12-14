@@ -663,6 +663,14 @@ The console gets window events and the answers to its own developer service requ
 
 Use `pictures 1 MATERIAL` to capture a clean image every 30 game ticks, or `pictures 0 -1` to stop and list the retained slot and frame pairs. The console supplies a material with a 1024×640 RGBA atlas. Slots 0–15 hold timeline thumbnails, oldest first in the response. `preview KIND INDEX OTHER SLOT` uses slots 16–63. For a mesh (kind 0), OTHER is its material. For a material (kind 1), OTHER is its mesh. A repeated request returns 1 once drawn. The original game texture stays unchanged. The console clock uses elapsed wall time, so polling and status text can differ between machines.
 
+### Semantic observations
+
+A game can publish version 1 observations as UTF-8 bytes in a numbered render extension. Capture is off until the console requests a tag. For example, run `pen remote ADDRESS semantic --text '{"op":"capture","tag":42}'`, then send `{"op":"status"}`. As in Pen, successful remote answers carry JSON as Unicode code points after the numeric header. Positions and simulation ticks are decimal strings.
+
+Use `schema`, `objects` and `values` at a position, `diff` between two positions, and `decisions` across a range. Pages return `next` for the next request's `first`. A `watch` can pause on a change to an object or field. Seeking rebuilds observations without firing the watch. Use `unwatch` to disarm it and `{"op":"capture","tag":null}` to clear capture.
+
+The timeline retains up to 3,600 observations and 2 MiB. Goose counts the shared schema, frame entries and compact JSON payloads in `retained_bytes`. Rust measures its own object storage, so byte totals and the eviction point under memory pressure can differ. An invalid observation is unavailable for inspection and leaves the simulation frame intact.
+
 ### Accessibility reports
 
 ```sh

@@ -270,7 +270,7 @@ if [[ $entry == main ]]; then
   if [[ ! -f $stdlib/std.goose ]]; then stdlib="$(dirname "$stdlib")/../stdlib"; fi
   module_dir=$(mktemp -d "$here/out/.modules-XXXXXXXX")
   trap 'rm -rf "$module_dir"' EXIT
-  ln -s "$stdlib"/* "$sources"/{types,validate,decode,runtime} "$module_dir/"
+  ln -s "$stdlib"/* "$sources"/{types,validate,decode,runtime,wasi,component,aot} "$module_dir/"
   modules=(--stdlib "$module_dir")
 fi
 

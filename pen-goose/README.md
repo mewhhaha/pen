@@ -148,7 +148,9 @@ For a bare module, the plugin host accepts UTF-8 wasm32 reactors with wit-bindge
 
 For components that share core objects across modules, the CLI links the declared instances in one Goose wtime store. Each module receives its explicit arguments. A synthetic instance can select and rename functions, memories, tables and globals. Aliases refer to the original object, so active data segments, start functions, indirect calls and memory growth work across modules. Each public method can select its own memory, allocator and post-return hook. An imported function can use a separate allocator for its result. Only explicit canonical lowerings and resource operations can reach the plugin host. Calling a lowered function during canonical allocation or post-return traps before publication.
 
-Conventional single-reactor components with direct imports or recognized forwarding tables still use Pen’s interpreter. The shipping player does not link the plugin runtime. General composition of component instances and arbitrary resource types is still open.
+For a self-contained code generator with nested components, Goose wtime instantiates the selected component as a unit. One child can supply a typed interface to another and maintain its own state across calls. Pen checks the `generate` signature, collects the result after canonical post-return and applies the same path, size and duplicate checks as for bare reactors. The test pairs a stateful provider with a separate generator and verifies that rejected output leaves the checkout unchanged.
+
+Conventional single-reactor components with direct imports or recognized forwarding tables still use Pen’s interpreter. The shipping player does not link the plugin runtime. General composition involving host imports and arbitrary resource types remains open.
 
 The Goose host provides WASI Preview 2 clocks, timers, poll, randomness and standard streams to plugins. Standard input is closed. The argument list, environment and list of preopened directories are empty. A WASI library can enumerate its directories without receiving any checkout paths. Stream subscriptions must be released before their parent stream. Each complete stdout or stderr line goes to Pen’s log. The plugin timeout also bounds a wait for a timer. File and process access still use Pen’s explicit grants.
 
@@ -774,7 +776,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `audio_source.goose`, `opus_device.goose`, `ogg.goose` | On-demand WAV and Opus decoding, independent stream cursors and Ogg page ranges |
 | `audio_dsp.goose`, `synth.goose` | Bus routing, filters, dynamics and procedural voices |
 | `spatial_audio.goose`, `rooms.goose`, `reverb.goose`, `convolution.goose` | Listener and source placement, reverb zones, impulse responses and stereo convolution |
-| `plugins.goose`, `plugin_abi.goose`, `plugin_lifts.goose`, `plugin_wasi.goose` | Compiler sessions, component bindings, WASI and code generation via `pen:plugin@0.4.0` |
+| `plugins.goose`, `plugin_abi.goose`, `plugin_lifts.goose`, `plugin_component.goose`, `plugin_wasi.goose` | Compiler sessions, component bindings, WASI and code generation via `pen:plugin@0.4.0` |
 | `wasm_dec.goose` | WebAssembly binary decoder and bytecode compiler (Core 1.0, sign-ext, sat-trunc, bulk memory, multi-value, reference types/`externref`, tail calls, SIMD128) + `squid:abi`, `squid:tests`, `squid:traps`, `squid:kernels`, and `name` custom sections |
 | `wasm_vm.goose` | Resumable stack-based Wasm bytecode VM with linear memory, multi-table support, SIMD128 and relaxed SIMD execution, and `squid:traps` site reporting |
 | `mods.goose` | Manifest capabilities, isolated frame calls and event merging |

@@ -14,6 +14,7 @@ import generator;
 import plugin_abi;
 import plugin_lifts;
 import plugin_core;
+import plugin_component;
 import plugin_wasi;
 import plugin_json;
 import packed_program;
@@ -21,13 +22,6 @@ import packed_program;
 import launcher;
 
 const GENERATE: const u8[:] = "pen:plugin/codegen@0.4.0#generate";
-const MAX_PLUGIN_FILES: i64 = 4096;
-
-fn plugin_error(msg: const u8[:]) -> bool {
-    write_stderr("plugin: "); write_stderr(msg); write_stderr("\n");
-    return false;
-}
-
 fn plugin_version(name: const u8[:]) -> bool {
     if starts_with(name, "pen:plugin/") || starts_with(name, "[export]pen:plugin/") {
         if !ends_with(name, "@0.4.0") { return plugin_error(str("expected pen:plugin@0.4.0, got ", name)); }
@@ -37,7 +31,7 @@ fn plugin_version(name: const u8[:]) -> bool {
 
 // Resolve the reactor implementing the requested interface and its
 // private core dependencies before instantiating any of them.
-fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
+fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, closed: ClosedGenerator&) -> bool {
     if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
     var end = data.len;
@@ -52,6 +46,8 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
                             else { data[route.compiler.start..route.compiler.start+route.compiler.len] };
         var exported = false;
         var has_core_instance = false;
+        var nested = false;
+        var imports = false;
         var modules: ReactorModule[>..] = [];
         while r.pos < r.end {
             let id = r_u8(src, r);
@@ -60,6 +56,8 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             let next = r.pos + (n as i64);
             if id == 1 { modules.push(ReactorModule { first: r.pos, end: next }); }
             if id == 2 { has_core_instance = true; }
+            if id == 4 { nested = true; }
+            if id == 10 { imports = true; }
             if id == 11 {
                 var ex = Rdr { pos: r.pos, end: next, bad: false };
                 let count = r_uleb(src, ex);
@@ -75,6 +73,18 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             r.pos = next;
         }
         if !exported { return plugin_error(str("component does not expose ",iface)); }
+        // An import-free generator may compose sibling components. Its
+        // internal arguments are WIT values, not forwarded Pen bindings.
+        if nested && !imports && iface == "pen:plugin/codegen@0.4.0" {
+            closed.component = StrSpan {base,end-base};
+            closed.iface = route.iface;
+            if route.methods.len != 0 {
+                let generate = forwarded_method(data,route.methods,"generate");
+                if generate.owner < 0 { return plugin_error("missing generate method"); }
+                closed.method = generate.inner;
+            }
+            return true;
+        }
         if !has_core_instance {
             let first,last = forwarding_component(data,base,end,local,compiler_name,route);
             if last-first < 8 || mem_r32(data,first) != 0x6d736100 || mem_r32(data,first+4) != 0x1000d {
@@ -227,12 +237,6 @@ fn plugin_text(mem: const u8[:], encoding: u8, p: i64) -> u8[>..],bool {
     return read_string(mem,mem_r32(mem,p) as i64,mem_r32(mem,p+4) as i64,encoding);
 }
 
-struct Generated {
-    path: StrSpan,
-    data: StrSpan,
-    remove: bool,
-}
-
 // Copy before post-return. Validate the entire change set before writing.
 fn plugin_outputs(encoding: u8, mem: const u8[:], p: i64, pool: u8[>..]&, files: Generated[>..]&) -> bool {
     if p < 0 || p+12 > mem.len { return false; }
@@ -248,20 +252,11 @@ fn plugin_outputs(encoding: u8, mem: const u8[:], p: i64, pool: u8[>..]&, files:
         for i in n {
             let at = base+i*stride;
             let name, valid = plugin_text(mem,encoding,at);
-            if !valid || !safe_relative(name) { return plugin_error("invalid generated file path"); }
-            for f in files {
-                if pool[f.path.start..f.path.start+f.path.len] == name { return plugin_error("duplicate generated file"); }
-            }
-            let path = StrSpan { start: pool.len, len: name.len };
-            pool.append(name);
-            var contents = StrSpan { start: pool.len, len: 0 };
+            if !valid { return plugin_error("invalid generated file path"); }
             if k == 0 {
-                let s, good = plugin_text(mem,encoding,at+8);
-                if !good || s.len + pool.len > 67108864 { return plugin_error("invalid generated contents"); }
-                contents.len = s.len;
-                pool.append(s);
-            }
-            files.push(Generated { path: path, data: contents, remove: k == 1 });
+                let contents,good = plugin_text(mem,encoding,at+8);
+                if !good || !add_generated(pool,files,name,contents,false) { return false; }
+            } else if !add_generated(pool,files,name,"",true) { return false; }
         }
     }
     return true;
@@ -389,7 +384,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var m = WasmModule {};
     var vm = WasmVm {};
     let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
-    if !plugin_decode(bytes,iface,m) { return plugin_error("cannot decode plugin reactor"); }
+    var closed = ClosedGenerator {};
+    if !plugin_decode(bytes,iface,m,closed) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
     if limit {
@@ -442,22 +438,26 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         }
         return true;
     }
-    if mod_find_export(m,GENERATE,0) < 0 { return plugin_error(str("missing export ",GENERATE)); }
-    if !start_reactor(vm,m,timeout) { return false; }
-    var args: u64[>..] = [];
-    let options = method_options(m,GENERATE);
     var extensions: u8[>..] = [];
     if !json::member(root,"protocol") { extensions.append("null"); }
     else if !plugin_json(raw_field(manifest,"protocol"),extensions) { return plugin_error("invalid protocol extensions"); }
-    if !plugin_string(vm,m,options,schema,args) ||
-       !plugin_string(vm,m,options,extensions,args) ||
-       !plugin_string(vm,m,options,settings,args) { return false; }
-    let result = plugin_call(vm,m,GENERATE,args,1);
-    if result < 0 { return false; }
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
-    let valid = plugin_outputs(options.encoding,vm.mem,result,pool,files);
-    if !plugin_post(vm,m,GENERATE,result) || !valid { return plugin_error("invalid or rejected generation"); }
+    if closed.component.len > 0 {
+        if !closed_generate(bytes,closed,schema,extensions,settings,timeout,pool,files) { return false; }
+    } else {
+        if mod_find_export(m,GENERATE,0) < 0 { return plugin_error(str("missing export ",GENERATE)); }
+        if !start_reactor(vm,m,timeout) { return false; }
+        var args: u64[>..] = [];
+        let options = method_options(m,GENERATE);
+        if !plugin_string(vm,m,options,schema,args) ||
+           !plugin_string(vm,m,options,extensions,args) ||
+           !plugin_string(vm,m,options,settings,args) { return false; }
+        let result = plugin_call(vm,m,GENERATE,args,1);
+        if result < 0 { return false; }
+        let valid = plugin_outputs(options.encoding,vm.mem,result,pool,files);
+        if !plugin_post(vm,m,GENERATE,result) || !valid { return plugin_error("invalid or rejected generation"); }
+    }
     if !apply_outputs(dir,pool,files,check) { return false; }
     print("plugin ",name," codegen complete");
     return true;
@@ -1342,7 +1342,8 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     // tests.find may live in a different core instance with its own memory.
     if mem_r32(plugin,4) == 0x1000d {
         var finder = WasmModule {};
-        if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder) ||
+        var unused = ClosedGenerator {};
+        if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder,unused) ||
            !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
     } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }
     if !tests_request.session { plan_test_modules(plan.modules.len); }

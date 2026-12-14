@@ -2023,3 +2023,11 @@ window.penOptions for on-demand material and inset pipeline preloads.
 A held compile left at least three other pictures free to draw in
 Chromium with and without JSPI. Both paths matched native pixels.
 All 74 browser checks passed, including live tier switching.
+
+Goose component codegen. x64 10c3975b and ARM64 e7c3d2d0 use the
+pinned wtime component runtime for import-free generator graphs.
+The sibling clock fixture returned 41 then 42 and agreed with Rust
+11402b7 on schema, extensions and settings. The plugin suite passed
+19 checks with the matched Squid pair. QEMU passed this fixture and
+both shared-storage fixtures. Wchair and Gdev traces and recordings
+still matched. Host-importing graphs retain the existing Pen linker.

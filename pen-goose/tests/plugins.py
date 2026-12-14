@@ -93,6 +93,25 @@ def method_group(owner, first_type, method, source, exposed):
     return section(6, aliases) + section(5, members)
 
 
+def composed_clock(child, core):
+    """Lower a sibling component's clock into the code generator."""
+    def string(name):
+        return leb(len(name)) + name.encode()
+    header = child[:8]
+    label = string("resolution")
+    interface = string("wasi:clocks/monotonic-clock@0.2.0")
+    codegen = string("pen:plugin/codegen@0.4.0")
+    clock = (header + section(1, core) + section(2, bytes([1, 0, 0, 0]))
+             + section(6, bytes([1, 0, 0, 1, 0]) + string("query"))
+             + section(7, bytes([1, 0x40, 0, 0, 0x77]))
+             + section(8, bytes([1, 0, 0, 0, 0, 0]))
+             + section(11, bytes([1, 0]) + label + bytes([1, 0, 0])))
+    return (header + section(4, clock) + section(4, child)
+            + section(5, bytes([2, 0, 0, 0, 0, 1, 1]) + interface + bytes([5, 0]))
+            + section(6, bytes([1, 5, 0, 1]) + codegen)
+            + section(11, bytes([1, 0]) + codegen + bytes([5, 2, 0])))
+
+
 def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False, project=False, shared=None, list_provider=None):
     """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
@@ -493,6 +512,24 @@ def check_plugins(pen, tmp):
         i32.const 0 i32.const 0 i32.load i32.const 1 i32.add i32.store
         i32.const 0 i64.load))""")
     provider = wasm.read_bytes()
+    # The sibling's start sets the counter to 40. Two calls across WIT
+    # must return 41 then 42 without sharing either reactor's memory.
+    nested = composed_clock(lifted_codegen(consumer), provider)
+    wasm.write_bytes(nested)
+    invoke("--check")
+    (output / "schema").unlink()
+    invoke()
+    assert (output / "schema").read_bytes() == Path("protocol/schema.json").read_bytes()
+    # Malformed output types and missing exports must leave files alone.
+    (output / "schema").write_text("keep")
+    wasm.write_bytes(nested.replace(b"contents", b"unusable"))
+    invoke(failure="invalid codegen signature")
+    wasm.write_bytes(composed_clock(lifted_codegen(consumer), provider.replace(b"query", b"wrong")))
+    invoke(failure="plugin:")
+    assert (output / "schema").read_text() == "keep"
+    wasm.write_bytes(nested)
+    invoke()
+    print("[PASS] sibling WIT generator, stateful provider and rejected graph publication")
     compile_wat("""(module (import "system" "query" (func $source (result i64)))
       (func (export "query") (export "next") (result i64) call $source))""")
     middle = wasm.read_bytes()

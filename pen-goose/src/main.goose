@@ -140,6 +140,7 @@ fn print_usage() {
     print("  --review [--port N]           Serve the visual review and accept selected goldens");
     print("  --last                        Reopen the last review without running the game");
     print("  --update                      Write the selected screenshots as golden PNGs");
+    print("  --licenses                    Show third-party notices for the packager");
     print("  --version, -V                 Print version");
     print("  --help, -h                    Print this help");
 }
@@ -194,6 +195,10 @@ fn cli_main() -> i64 {
     arg(1, cur);
     if str_eq(cur, "--help") || str_eq(cur, "-h") || str_eq(cur, "help") {
         print_usage();
+        return 0;
+    }
+    if cur[..] == "--licenses" {
+        write_stdout(embed_file("../LICENSE-meshopt-rs"));
         return 0;
     }
     if str_eq(cur, "--version") || str_eq(cur, "-V") {

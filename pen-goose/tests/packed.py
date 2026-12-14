@@ -191,3 +191,26 @@ def check_baked_meshlets(tmp, run, pen):
     path.write_bytes(packed)
     run([pen, "check", str(game)])
     print("[PASS] packaged meshlets preserve all oriented triangles and respect cluster limits")
+
+    # An explicit empty list suppresses automatic levels, even on a large
+    # curved grid. Omitting it enables the packager's simplifier.
+    del quad["lods"]
+    path.write_text(json.dumps(quad))
+    auto = Path(tmp) / "levels.tar"
+    run([pen, "build", "--game", str(game), "--out", str(auto)])
+    with tarfile.open(auto) as tar:
+        packed = tar.extractfile("game/assets/quad.mesh.json").read()
+    assert packed[5] == 138
+    raw = zlib.decompress(packed[16:]) if packed[4] == 2 else packed
+    at = 16+vertices*32+len(indices)*2
+    levels = struct.unpack_from("<I", raw, at)[0]
+    assert 1 <= levels <= 3
+    previous, error = len(indices), 0
+    for i in range(levels):
+        size, bound = struct.unpack_from("<If", raw, at+4+i*8)
+        assert 0 < size <= previous*.75 and size % 3 == 0
+        assert error < bound <= .04
+        previous, error = size, bound
+    path.write_bytes(packed)
+    run([pen, "check", str(game)])
+    print("[PASS] automatic simplification, increasing detail errors and explicit opt-out")

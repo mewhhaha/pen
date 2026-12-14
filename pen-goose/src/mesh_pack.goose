@@ -6,6 +6,7 @@ import asset_data;
 import geometry;
 import mesh_format;
 import meshlets;
+import mesh_simplify;
 import mesh_hierarchy;
 import mesh_collapse;
 import math_ext;
@@ -190,7 +191,7 @@ fn mesh_pack(source: const u8[:], packed: u8[>..]&) -> bool {
     var store = AssetStore {};
     reset_geometry(store,1);
     if !read_mesh(source,store,0) { return false; }
-    let rec = store.meshes[0];
+    var rec = store.meshes[0];
     packed.clear();
     if source.len >= 4 && (source[..4] == "PMSH" || source[..4] == "PMRP") {
         packed.append(source);
@@ -207,10 +208,14 @@ fn mesh_pack(source: const u8[:], packed: u8[>..]&) -> bool {
         return true;
     }
     mesh_quantize(store,rec);
+    let extent = mesh_extent(store.positions);
+    if extent > 0.0 && rec.instance_count == 0 && !rec.authored_lods && rec.levels == 1 && rec.idx_count >= 768 {
+        generate_lods(store.positions,extent,store.indices,rec);
+    }
     var raw: u8[>..] = [];
     mesh_raw(store,rec,raw);
     if rec.joints < 0 && rec.targets == 0 && rec.instance_count == 0 && rec.idx_count >= 384 &&
-       mesh_extent(store.positions) > 0.0 {
+       extent > 0.0 {
         mesh_bake(store.positions,store.indices[..rec.idx_count],raw);
     }
     if raw.len > MESH_LIMIT { packed.append(raw); return true; }

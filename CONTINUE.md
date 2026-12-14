@@ -1073,3 +1073,6 @@ Flat meshlet baking matched Rust descriptors and reordered indices on
 15 meshes (257,751 triangles), including six Gdev and Wchair samples.
 Baked hierarchies matched the PR base Rust packer byte for byte for
 all eight eligible cases, with six matching native grid captures.
+Automatic LODs matched Rust errors and index streams on the same 15
+meshes and all six native RGB captures at three camera scales. CLI
+sessions passed with the candidate in pen-goose/QUALIFICATION.md.

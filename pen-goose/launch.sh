@@ -62,7 +62,7 @@ run_cli() {
   esac
   for arg in "$@"; do
     if [[ $1 == tool && $arg == -- ]]; then break; fi
-    case "$arg" in --help|-h|-V|--version) exec "${pen[@]}" "$@";; esac
+    case "$arg" in --help|-h|-V|--version|--licenses) exec "${pen[@]}" "$@";; esac
   done
   if ((http)); then
     if [[ ! -x "$dir/pen-socket" ]]; then

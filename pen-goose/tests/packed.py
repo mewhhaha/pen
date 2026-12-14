@@ -131,3 +131,50 @@ def check_instances(tmp, draw):
             assert pixels == expected
         expected = pixels
     print("[PASS] persistent WGSL draws from fixed point, PMSH, JSON graph and compressed PMRP")
+
+
+def check_baked_meshlets(tmp, run, pen):
+    import tarfile
+    game = Path(tmp) / "meshlets"
+    prepare_mesh(game)
+    n = 16
+    positions, indices = [], []
+    for y in range(n+1):
+        for x in range(n+1):
+            positions.extend([x/n-.5, y/n-.5, (x*y)/(n*n)])
+            if x*y:
+                z = y*(n+1)+x
+                indices.extend([z-n-2, z-n-1, z, z, z-1, z-n-2])
+    vertices = (n+1)**2
+    quad = dict(positions=positions, normals=[0,0,1]*vertices, uvs=[0,0]*vertices, indices=indices, lods=[])
+    path = game / "assets/quad.mesh.json"
+    path.write_text(json.dumps(quad))
+    archive = Path(tmp) / "meshlets.tar"
+    run([pen, "build", "--game", str(game), "--out", str(archive)])
+    with tarfile.open(archive) as tar:
+        packed = tar.extractfile("game/assets/quad.mesh.json").read()
+    assert packed[:4] == b"PMSH" and packed[5] == 130
+    raw = zlib.decompress(packed[16:]) if packed[4] == 2 else packed
+    at = 16+vertices*32+len(indices)*2
+    mode, count, size = struct.unpack_from("<3I", raw, at)
+    assert mode == 1 and count >= 2 and size == len(indices)
+    at += 12
+
+    def records(offset, stride, count):
+        block = raw[offset:offset+stride*count]
+        if packed[4] == 1:
+            return [block[i:i+stride] for i in range(0,len(block),stride)]
+        return [block[i::count] for i in range(count)]
+
+    reordered = [int.from_bytes(b, "little") for b in records(at+64*count, 2, size)]
+    triangles = []
+    for record in records(at, 64, count):
+        first, length, base, faces, unique = struct.unpack_from("<5I", record, 32)
+        assert base == 0 and length == 3*faces and 0 < faces <= 124
+        group = reordered[first:first+length]
+        assert len(set(group)) == unique <= 64
+        triangles.extend(tuple(group[i:i+3]) for i in range(0, length, 3))
+    assert sorted(triangles) == sorted(tuple(indices[i:i+3]) for i in range(0, len(indices), 3))
+    path.write_bytes(packed)
+    run([pen, "check", str(game)])
+    print("[PASS] packaged meshlets preserve all oriented triangles and respect cluster limits")

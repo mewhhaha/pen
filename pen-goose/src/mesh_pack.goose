@@ -5,6 +5,7 @@ import binary;
 import asset_data;
 import geometry;
 import mesh_format;
+import meshlets;
 import math_ext;
 import deflate;
 
@@ -54,6 +55,39 @@ fn mesh_write_indices(indices: const u32[:], flags: u8, out: u8[>..]&) {
     if (flags&MESH_SHORT) != 0 {
         for index in indices { binary::write_u16le(out,index as! u16); }
     } else { out.append(bytes_of(indices)); }
+}
+
+// Axis-aligned grids often rely on vertex displacement. Keep their
+// original topology even when a rest-pose simplifier sees a flat plane.
+fn mesh_extent(points: const f32[:]) -> f32 {
+    var largest: f32 = 0.0;
+    var smallest: f32 = 0.0;
+    for j in 3 {
+        var low = points[j];
+        var high = low;
+        for i in points.len/3 {
+            low = min(low,points[3*i+j]);
+            high = max(high,points[3*i+j]);
+        }
+        let size = high-low;
+        if j == 0 || size < smallest { smallest = size; }
+        largest = max(largest,size);
+    }
+    if smallest <= largest*1.0e-5 || !is_finite_f32(largest) { return 0.0; }
+    return largest;
+}
+
+fn mesh_bake(points: const f32[:], indices: const u32[:], out: u8[>..]&) {
+    var descriptors: u8[>..] = [];
+    var packed: u32[>..] = [];
+    build_meshlets(points,indices,descriptors,packed);
+    if descriptors.len <= 64 { return; }
+    out[5] |= MESH_MESHLETS;
+    binary::write_u32le(out,1);
+    binary::write_u32le(out,(descriptors.len/64) as u32);
+    binary::write_u32le(out,packed.len as u32);
+    out.append(descriptors);
+    mesh_write_indices(packed,out[5],out);
 }
 
 fn mesh_raw(store: const AssetStore&, rec: const MeshRec&, out: u8[>..]&) {
@@ -142,6 +176,10 @@ fn mesh_pack(source: const u8[:], packed: u8[>..]&) -> bool {
     mesh_quantize(store,rec);
     var raw: u8[>..] = [];
     mesh_raw(store,rec,raw);
+    if rec.joints < 0 && rec.targets == 0 && rec.instance_count == 0 && rec.idx_count >= 384 &&
+       mesh_extent(store.positions) > 0.0 {
+        mesh_bake(store.positions,store.indices[..rec.idx_count],raw);
+    }
     if raw.len > MESH_LIMIT { packed.append(raw); return true; }
     let layout = mesh_layout(raw);
     if !layout.valid { return false; }

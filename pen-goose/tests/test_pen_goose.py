@@ -24,7 +24,7 @@ from transfer import check_push
 from remote_tools import check_remote
 from gltf import check_scene_import
 from loudness import check_loudness
-from packed import check_packed
+from packed import check_packed, check_baked_meshlets
 from packing import check_packing
 from pipeline import check_pipeline
 from patches import check_patches
@@ -408,6 +408,7 @@ def main():
         check_edits(tmp, run, PEN_GOOSE)
         check_gameplay(tmp, PEN_GOOSE, run)
         check_packed(tmp, run, PEN_GOOSE)
+        check_baked_meshlets(tmp, run, PEN_GOOSE)
         check_packing(tmp, run, PEN_GOOSE)
         check_pipeline(PEN_GOOSE, tmp)
 

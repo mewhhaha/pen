@@ -164,6 +164,63 @@ def check_urls(tmp):
     print("[PASS] HTTP address policy, Unicode byte limit, unavailable device and replay")
 
 
+def check_workshop(tmp, game, env):
+    data = tmp / "workshop-data"
+    data.mkdir()
+
+    def save(lane):
+        return struct.pack("<8sIIIf", b"GDEVSAVE", 1, 1, 1, lane)
+
+    original = save(12.5)
+    installed = save(8.25)
+    scene = data / "main.scene"
+    scene.write_bytes(original)
+    for name, payload in [("valid", installed), ("bad", save(float("nan")))]:
+        (tmp / name).mkdir()
+        (tmp / name / "main.scene").write_bytes(payload)
+    item = str(2**64 - 2)
+    requests = [
+        (12, 2, 0, " 新\0 "), (12, 3, 1, "123\n Level "),
+        (13, 0, 0, ""), (14, 0, 0, item), (15, 0, 0, "404"),
+        (16, 0, 0, item), (16, 0, 0, "33"), (16, 0, 0, "77"),
+        (14, 0, 0, str(2**64)), (12, 1, 0, "x" * 129),
+    ]
+    # Submit once. Subsequent frames return the empty startup packet.
+    make_guest(game, [(i, 0, op, [a, b, 0, 0], list(map(ord, text)))
+                      for i, (op, a, b, text) in enumerate(requests, 1)],
+               live_tick="(if (i32.ge_u (local.get $frames) (i32.const 3)) "
+                         "(then (local.set $reply (i32.const 16384))))")
+    log = tmp / "workshop.log"
+    rec = tmp / "workshop.penrec"
+    env = dict(env, PEN_TEST_WORKSHOP=str(tmp), PEN_TEST_LOG=str(log))
+    result = subprocess.run([PEN_GOOSE, "desktop", game, "--mute", "--size", "64x64",
+                             "--data", data, "--frames", "4", "--record-input", rec],
+                            capture_output=True, env=env, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    frames = list(recorded_events(rec))
+    answers = [e for rows in frames for e in rows if e[0] == 13]
+    assert sorted(answers, key=lambda e: e[2]) == [
+        (13, 0, 1, 1, 20), (13, 0, 2, 0, 3), (13, 0, 3, 1, 20),
+        (13, 0, 4, 0, 0), (13, 2, 5, 0, 0), (13, 0, 6, 0, 20),
+        (13, 2, 7, 0, 0), (13, 2, 8, 0, 0), (13, 2, 9, 0, 0), (13, 2, 10, 0, 0)
+    ], answers
+    assert (13, 0, 1, 1, 20) in frames[2] and (13, 0, 2, 0, 3) in frames[1]
+    for rid, text in [(1, item), (2, "123"), (3, item), (6, item)]:
+        points = [v for rows in frames for e in rows if e[:2] == (14, rid) for v in e[2:]]
+        assert points[:len(text)] == list(map(ord, text)), points
+    assert scene.read_bytes() == installed
+    calls = log.read_text().splitlines()
+    assert calls.count("create") == 1 and calls.count("submit") == calls.count("download") == 2, calls
+    uploads = [Path(p) for p in calls if p.startswith("/")]
+    assert len(set(uploads)) == 2 and not any(p.exists() for p in uploads)
+    scene.write_bytes(original)
+    log.unlink()
+    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--data", data, "--replay", rec],
+                   env=env, check=True, timeout=15)
+    assert not log.exists() and scene.read_bytes() == original
+    print("[PASS] Workshop callbacks, 64-bit IDs, private scene staging, validation and replay")
+
+
 def check_steam(tmp):
     # Compile a local ABI fixture so testing does not need Steam or an account.
     game = tmp / "steam"
@@ -222,6 +279,7 @@ def check_steam(tmp):
     subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
                    env=env, check=True, timeout=15)
     assert not log.exists()
+    check_workshop(tmp, game, env)
     print("[PASS] Steam SDK stand-in, overlay focus, stats, achievements, presence, actions and replay")
 
 

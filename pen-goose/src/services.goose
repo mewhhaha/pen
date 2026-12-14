@@ -13,6 +13,7 @@ import locale;
 import display;
 import window_wire;
 import binary;
+import guest;
 
 // =========================================================================
 // Actions & Bindings (`service::INPUT`)
@@ -74,6 +75,8 @@ root struct HostServices {
     clipboard: bool = false,
     urls: bool = false,
     steam: bool = false,
+    workshop_scene: u8[>..] = [],
+    workshop_pending: i64 = 0,
     device_epoch: u32 = 0,
     clipboard_waiting: i64 = 0,
     calls: i64 = 0,
@@ -683,14 +686,58 @@ fn openable_url(vals: const f32[:], address: u8[>..]&) -> bool {
     return true;
 }
 
-fn steam_answer(enabled: bool, op: i64, a: f32, values: const f32[:], out: f32[>..]&) -> i64,f32 {
-    if !enabled { return SERVICE_STATUS_UNAVAILABLE,0.0; }
+fn workshop_poll(s: HostServices&) -> bool {
+    send_word(WINDOW_WORKSHOP_POLL);
+    var bytes: u8[>..] = [];
+    if !read_exact(bytes,4) { return false; }
+    let count = binary::u32le(bytes,0) as i64;
+    if count > s.workshop_pending { return false; }
+    for i in count {
+        if !read_exact(bytes,20) { return false; }
+        let epoch = binary::u32le(bytes,0);
+        let id = binary::u32le(bytes,4);
+        let status = binary::u32le(bytes,8) as i64;
+        let legal = binary::u32le(bytes,12) as f32;
+        let n = binary::u32le(bytes,16) as i64;
+        if n > 20 || !read_exact(bytes,n) { return false; }
+        if epoch == s.device_epoch {
+            var values: f32[>..] = [];
+            utf8_to_codepoints(bytes,values);
+            push_service_answer_events(id,status,legal,values,s.pending_answers);
+        }
+    }
+    s.workshop_pending -= count;
+    return true;
+}
+
+fn workshop_install(path: const u8[:], scene: const u8[:]) -> bool {
+    var state: f32[>..] = [];
+    var error: u8[>..] = [];
+    let _,valid = decode_save_file(scene,state,error);
+    return valid && ensure_directory(path_dir(path)) && write_file_atomic(path,scene);
+}
+
+fn steam_answer(s: HostServices&, req: ServiceReqEntry, values: const f32[:], out: f32[>..]&) -> i64,f32 {
+    if !s.steam { return SERVICE_STATUS_UNAVAILABLE,0.0; }
+    let op = req.operation;
+    let a = req.a;
     var bytes: u8[>..] = [];
     binary::write_u32le(bytes,WINDOW_STEAM);
     binary::write_u32le(bytes,op as u32);
     binary::write_u32le(bytes,binary::bits_of_f32(a));
     binary::write_u32le(bytes,values.len as u32);
     for v in values { binary::write_u32le(bytes,binary::bits_of_f32(v)); }
+    if op >= STEAM_OP_WORKSHOP_PUBLISH && op <= STEAM_OP_WORKSHOP_USE {
+        var scene: u8[>..] = [];
+        if op == STEAM_OP_WORKSHOP_PUBLISH {
+            if !read_file(s.workshop_scene,scene) || scene.len > WORKSHOP_SCENE_LIMIT { scene.clear(); }
+        }
+        binary::write_u32le(bytes,s.device_epoch);
+        binary::write_u32le(bytes,req.request_id);
+        binary::write_u32le(bytes,binary::bits_of_f32(req.b));
+        binary::write_u32le(bytes,scene.len as u32);
+        bytes.append(scene);
+    }
     write_stdout(bytes);
     flush_stdout();
     if !read_exact(bytes,12) { return SERVICE_STATUS_FAILED,0.0; }
@@ -699,6 +746,15 @@ fn steam_answer(enabled: bool, op: i64, a: f32, values: const f32[:], out: f32[>
     let n = binary::u32le(bytes,8) as i64;
     if n > MAX_SERVICE_DATA || !read_exact(bytes,n) { return SERVICE_STATUS_FAILED,0.0; }
     utf8_to_codepoints(bytes,out);
+    if op == STEAM_OP_WORKSHOP_USE {
+        if !read_exact(bytes,4) { return SERVICE_STATUS_FAILED,0.0; }
+        let size = binary::u32le(bytes,0) as i64;
+        if size > WORKSHOP_SCENE_LIMIT || !read_exact(bytes,size) ||
+           (status == SERVICE_STATUS_OK && !workshop_install(s.workshop_scene,bytes)) {
+            out.clear();
+            return SERVICE_STATUS_FAILED,0.0;
+        }
+    }
     return status,value;
 }
 
@@ -756,7 +812,8 @@ fn services_answer_one(
         status = url_answer(svcs.urls,req.operation,vals);
         if status == SERVICE_STATUS_OK { val = 1.0; }
     } else if req.service == SERVICE_STEAM {
-        status,val = steam_answer(svcs.steam,req.operation,req.a,vals,ans_vals);
+        status,val = steam_answer(svcs,req,vals,ans_vals);
+        if status == WORKSHOP_DEFERRED { svcs.workshop_pending += 1; return; }
     } else if req.service == SERVICE_NOISE {
         status = noise_answer(req, vals, ans_vals);
         val = ans_vals.len as f32;

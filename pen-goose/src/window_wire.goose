@@ -23,6 +23,11 @@ const WINDOW_URL: u32 = 16;
 // Operation, numeric argument and counted f32 lanes. Replies carry status, value and counted UTF-8.
 const WINDOW_STEAM: u32 = 17;
 const WINDOW_STEAM_BIND: u32 = 18;
+const WINDOW_WORKSHOP_POLL: u32 = 19;
+const WORKSHOP_QUEUE_LIMIT: i64 = 64;
+const WORKSHOP_SCENE_LIMIT: i64 = 96+MAX_STATE_FLOATS*4;
+// Private device reply, never emitted as a service status.
+const WORKSHOP_DEFERRED: i64 = SERVICE_STATUS_COUNT;
 const WINDOW_URL_BYTES: i64 = 2048;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;

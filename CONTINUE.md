@@ -1297,3 +1297,10 @@ under Xvfb. Both packaged serial and --overlap runs read the two mock
 controllers, emitted action changes and released them on disconnect.
 Neither a real Steam account nor the overlay was exercised. The SDK is
 supplied by the game developer. No client or SDK is needed for replay.
+
+Steam Workshop. The pinned SDK headers and Linux64 symbols match the
+18 Workshop functions. A Wasm session and local ABI fixture covered ten
+requests, including a 20-digit id, two-step creation, an existing update,
+subscribe, failed unsubscribe, installation and missing downloads. A
+nonfinite scene preserved the prior scene. Private staging directories
+were removed after callbacks. Replay left player data alone.

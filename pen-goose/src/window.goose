@@ -1,5 +1,6 @@
 // Linux device process. Goose's native FFI supplies SDL2. The AOT player
-// owns the guest VM, software renderer, audio mixing and all file access.
+// owns the guest VM, renderer, audio mixing and player data. The optional
+// Steam device reads installed Workshop scenes and stages copies for upload.
 import std;
 import os;
 import binary;
@@ -10,6 +11,7 @@ import window_wire;
 import opus_device;
 import window_keys;
 import steam_device;
+import steam_workshop;
 
 extern "libSDL2-2.0.so.0" {
     fn SDL_Init(flags: u32) -> i32;
@@ -132,11 +134,12 @@ fn lose_focus(ime: InputMethod&, mouse: MouseState&, touches: TouchState&, event
     events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
 }
 
-fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&, steam: SteamDevice&) -> bool {
+fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&, steam: SteamDevice&,
+              workshop: Workshop&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
-    let overlay = steam_frame(steam);
+    let overlay = steam_frame(steam,workshop);
     steam_input_frame(steam.input,events);
     if overlay { lose_focus(ime,mouse,touches,events); }
     if !ime.field.active { end_composition(ime,events); }
@@ -274,7 +277,8 @@ fn window_loop<Render>() {
     let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
     if samples > 0 && audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
     var steam = SteamDevice {};
-    steam_init(steam);
+    var workshop = Workshop {};
+    steam_init(steam,workshop);
     var controllers = Controllers {};
     var touches = TouchState {};
     var mouse = MouseState {};
@@ -290,7 +294,7 @@ fn window_loop<Render>() {
             if target > now { sleep_ms((target-now)/1000000); }
             if now > target+16666667 { target = now; }
             target += 16666667;
-            if !poll_input(w,h,controllers,mouse,touches,ime,steam) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop) { send_word(WINDOW_CLOSE); }
         } else if kind == WINDOW_TEXT_FIELD {
             if !read_exact(bytes,20) { break; }
             ime.field = TextField { active: binary::u32le(bytes,0) != 0,
@@ -306,10 +310,12 @@ fn window_loop<Render>() {
             }
         } else if kind == WINDOW_AUDIO {
             send_word(if audio_id != 0 { samples } else { 0 });
+        } else if kind == WINDOW_WORKSHOP_POLL {
+            workshop_replies(workshop);
         } else if kind == WINDOW_STEAM_BIND {
             if !steam_bind(steam.input,bytes) { break; }
         } else if kind == WINDOW_STEAM {
-            if !steam_request(steam,bytes) { break; }
+            if !steam_request(steam,workshop,bytes) { break; }
         } else if kind == WINDOW_URL {
             if !read_exact(bytes,4) { break; }
             let n = binary::u32le(bytes,0) as i64;
@@ -346,7 +352,7 @@ fn window_loop<Render>() {
     for controller in controllers.handles {
         if controller != 0 { SDL_GameControllerClose(controller); }
     }
-    steam_shutdown(steam);
+    steam_shutdown(steam,workshop);
     close_tracks(opus);
     if audio_id != 0 { SDL_CloseAudioDevice(audio_id); }
     SDL_DestroyTexture(texture);

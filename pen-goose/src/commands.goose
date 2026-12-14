@@ -770,6 +770,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     svcs.urls = !opts.headless && !opts.browser && !driven;
     var steam_app: u8[>..] = [];
     svcs.steam = !opts.headless && !opts.browser && !driven && env("SteamAppId",steam_app);
+    if svcs.steam { svcs.workshop_scene.append(edited); }
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
@@ -1247,6 +1248,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 // loads before script input. Only loading overlays request Ready.
                 var queued: EventRecord[>..] = [];
                 if opts.browser { let _ = Page(svcs,PAGE_POLL,0,0 as u32,empty_f32); }
+                if svcs.workshop_pending > 0 && !workshop_poll(svcs) {
+                    write_stderr("error: invalid Workshop response from display device\n");
+                    return 1;
+                }
                 services_take_answers(svcs, queued);
                 if reloaded || refreshed || (opening_assets && (settle || frames_run > 0)) {
                     opening_assets = false;

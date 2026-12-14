@@ -7,13 +7,8 @@ import packets;
 import protocol;
 import window_wire;
 
-extern "libc.so.6" {
-    fn steam_open(name: const u8&, mode: i32) -> u64 = "dlopen";
-    fn steam_lookup(lib: u64, name: const u8&) -> u64 = "dlsym";
-    fn steam_close(lib: u64) -> i32 = "dlclose";
-    fn steam_length(src: u64, n: u64) -> u64 = "strnlen";
-    fn steam_copy(dst: u8&, src: u64, n: u64) -> u64 = "memcpy";
-}
+import steam_native;
+import steam_workshop;
 
 extern "libsteam_api.so" {
     fn SteamAPI_InitFlat(error: u8&) -> i32;
@@ -47,13 +42,6 @@ struct SteamDevice {
     stored: i64 = 0,
 }
 
-fn steam_symbol(lib: u64, name: const u8[:]) -> bool {
-    var bytes: u8[>..] = [];
-    bytes.append(name);
-    bytes.push(0);
-    return steam_lookup(lib,bytes[0]) != 0;
-}
-
 fn steam_symbols(lib: u64) -> bool {
     return steam_symbol(lib,"SteamAPI_InitFlat") &&
            steam_symbol(lib,"SteamAPI_Shutdown") &&
@@ -75,7 +63,7 @@ fn steam_symbols(lib: u64) -> bool {
            steam_symbol(lib,"SteamAPI_ISteamFriends_ClearRichPresence");
 }
 
-fn steam_init(s: SteamDevice&) {
+fn steam_init(s: SteamDevice&, workshop: Workshop&) {
     var app: u8[>..] = [];
     var game: u8[>..] = [];
     var enable: u8[>..] = [];
@@ -108,6 +96,7 @@ fn steam_init(s: SteamDevice&) {
     SteamAPI_ManualDispatch_Init();
     s.lib = lib;
     steam_input_init(s.input,lib);
+    workshop_init(workshop,lib);
     s.stored = clock_ns();
 }
 
@@ -118,16 +107,17 @@ fn steam_store(s: SteamDevice&) {
     s.stored = clock_ns();
 }
 
-fn steam_shutdown(s: SteamDevice&) {
+fn steam_shutdown(s: SteamDevice&, workshop: Workshop&) {
     if s.lib == 0 { return; }
     if s.dirty { steam_store(s); }
     if s.input.api != 0 { let _ = SteamAPI_ISteamInput_Shutdown(s.input.api); }
     SteamAPI_Shutdown();
+    for job in workshop.jobs { workshop_cleanup(job); }
     let _ = steam_close(s.lib);
     s.lib = 0;
 }
 
-fn steam_frame(s: SteamDevice&) -> bool {
+fn steam_frame(s: SteamDevice&, workshop: Workshop&) -> bool {
     if s.lib == 0 { return false; }
     SteamAPI_ManualDispatch_RunFrame(s.pipe);
     var overlay = false;
@@ -142,6 +132,10 @@ fn steam_frame(s: SteamDevice&) -> bool {
                 let _ = steam_copy(active,ptr,1);
                 if active != 0 { overlay = true; }
             }
+        }
+        if binary::u32le(msg,4) == 703 && binary::u32le(msg,16) >= 16 {
+            let ptr = binary::u64le(msg,8);
+            if ptr != 0 { workshop_callback(workshop,s.pipe,ptr); }
         }
         SteamAPI_ManualDispatch_FreeLastCallback(s.pipe);
     }
@@ -218,7 +212,7 @@ fn steam_call(s: SteamDevice&, op: i64, a: f32, values: const f32[:], glyph: u8[
     return SERVICE_STATUS_OK,result;
 }
 
-fn steam_request(s: SteamDevice&, bytes: u8[>..]&) -> bool {
+fn steam_request(s: SteamDevice&, workshop: Workshop&, bytes: u8[>..]&) -> bool {
     if !read_exact(bytes,12) { return false; }
     let op = binary::u32le(bytes,0) as i64;
     let a = binary::f32_of_bits(binary::u32le(bytes,4));
@@ -226,13 +220,29 @@ fn steam_request(s: SteamDevice&, bytes: u8[>..]&) -> bool {
     if count > MAX_SERVICE_DATA || !read_exact(bytes,count*4) { return false; }
     var values: f32[>..] = [];
     for i in count { values.push(binary::f32_of_bits(binary::u32le(bytes,i*4))); }
-    var glyph: u8[>..] = [];
-    let status,result = steam_call(s,op,a,values,glyph);
+    var text: u8[>..] = [];
+    var scene: u8[>..] = [];
+    var status = SERVICE_STATUS_UNAVAILABLE;
+    var result: f32 = 0.0;
+    if op >= STEAM_OP_WORKSHOP_PUBLISH && op <= STEAM_OP_WORKSHOP_USE {
+        if !read_exact(bytes,16) { return false; }
+        var job = WorkshopJob { epoch: binary::u32le(bytes,0), request: binary::u32le(bytes,4) };
+        let b = binary::f32_of_bits(binary::u32le(bytes,8));
+        let n = binary::u32le(bytes,12) as i64;
+        if n > WORKSHOP_SCENE_LIMIT || !read_exact(scene,n) { return false; }
+        status,result = workshop_request(workshop,job,op,a,b,values,text,scene);
+    } else {
+        status,result = steam_call(s,op,a,values,text);
+    }
     bytes.clear();
     binary::write_u32le(bytes,status as u32);
     binary::write_u32le(bytes,binary::bits_of_f32(result));
-    binary::write_u32le(bytes,glyph.len as u32);
-    bytes.append(glyph);
+    binary::write_u32le(bytes,text.len as u32);
+    bytes.append(text);
+    if op == STEAM_OP_WORKSHOP_USE {
+        binary::write_u32le(bytes,scene.len as u32);
+        bytes.append(scene);
+    }
     write_stdout(bytes);
     flush_stdout();
     return true;

@@ -8,6 +8,7 @@ import deflate;
 import assets;
 import launcher;
 import staging;
+import transfer;
 
 root struct WebZip {
     target: u8[>..] = [],
@@ -94,15 +95,41 @@ fn zip_entry(zip: WebZip&, name: const u8[:], at: i64, streamed: bool, method: u
 
 fn zip_file(zip: WebZip&, name: const u8[:], bytes: const u8[:]) -> bool {
     if zip.partial.len == 0 { return true; }
-    let at = zip.offset;
     let crc = crc32_update(0,bytes);
     var packed: u8[>..] = [];
     deflate_fixed(bytes,packed);
-    let compress = packed.len < bytes.len;
+    return zip_encoded(zip,name,bytes,packed,crc);
+}
+
+fn zip_encoded(zip: WebZip&, name: const u8[:], bytes: const u8[:], packed: const u8[:], crc: u32) -> bool {
+    if zip.partial.len == 0 { return true; }
+    let at = zip.offset;
+    let compress = packed.len > 0 && packed.len < bytes.len;
     let method: u16 = if compress { 8 } else { 0 };
-    let data = if compress { packed[..] } else { bytes };
+    let data = if compress { packed } else { bytes };
     return zip_header(zip,name,false,method,crc,data.len,bytes.len) && zip_write(zip,data) &&
            zip_entry(zip,name,at,false,method,crc,data.len,bytes.len);
+}
+
+// Already compressed copies go into the archive verbatim.
+fn zip_copy(zip: WebZip&, name: const u8[:], path: const u8[:], size: i64) -> bool {
+    if zip.partial.len == 0 { return true; }
+    let at = zip.offset;
+    if !zip_header(zip,name,true,0,0,0,0) { return false; }
+    var chunk: u8[>..] = [];
+    var crc: u32 = 0;
+    var offset: i64 = 0;
+    while offset < size {
+        if size <= 8388608 {
+            if !read_file(path,chunk) || chunk.len != size { return false; }
+        } else if !package_block(path,offset/PUSH_BLOCK,chunk) || chunk.len != min(PUSH_BLOCK,size-offset) {
+            return false;
+        }
+        crc = crc32_update(crc,chunk);
+        if !zip_write(zip,chunk) { return false; }
+        offset += chunk.len;
+    }
+    return zip_entry(zip,name,at,true,0,crc,size,size);
 }
 
 fn zip_close(zip: WebZip&) -> bool {

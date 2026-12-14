@@ -1,4 +1,5 @@
 """WebGL presentation, live keyboard input and Web Audio in exported games."""
+import gzip
 import hashlib
 import json
 import math
@@ -31,11 +32,28 @@ def check_export(site, archive):
         for name in names:
             data = (site / name).read_bytes()
             assert z.read(name) == data
-            if name != "service-worker.js":
+            if name.endswith((".br", ".gz")):
+                base, encoding = name.rsplit(".", 1)
+                assert encoding in manifest["files"][base]
+                original = site / base
+                assert len(data) * 10 <= original.stat().st_size * 9
+                assert z.getinfo(name).compress_type == zipfile.ZIP_STORED
+                if encoding == "gz":
+                    assert gzip.decompress(data) == original.read_bytes()
+            elif name != "service-worker.js":
                 digest.update(name.encode() + b"\0" + struct.pack("<Q", len(data)) + data)
         assert z.getinfo("player.wasm").compress_type == zipfile.ZIP_DEFLATED
     assert manifest["version"] == digest.hexdigest()[:16]
-    assert sorted(manifest["files"]) == sorted(set(names) - {"service-worker.js"})
+    packed = {f"{base}.{ext}" for base, encodings in manifest["files"].items() for ext in encodings}
+    assert sorted(manifest["files"]) == sorted(set(names) - packed - {"service-worker.js"})
+    assert manifest["files"]["player.wasm"] == ["br", "gz"]
+    subprocess.run(["node", "-e", """
+        const fs = require('node:fs'), zlib = require('node:zlib');
+        for (const name of fs.readdirSync('.').filter(n => n.endsWith('.br'))) {
+          const raw = zlib.brotliDecompressSync(fs.readFileSync(name));
+          if (!raw.equals(fs.readFileSync(name.slice(0, -3)))) throw new Error(name);
+        }
+    """], cwd=site, check=True)
 
 
 def compare(tmp, game, mode, script):

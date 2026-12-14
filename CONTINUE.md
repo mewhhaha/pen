@@ -1051,3 +1051,8 @@ the active display. Both players are identified in pen-goose/QUALIFICATION.md.
 Static export now reuses the Pen service worker. Chromium offline play
 matched the live keyboard frame. The Gdev site ZIP passed both Python and
 unzip checks, including streamed game.tar (32,218,112 bytes).
+
+Goose now writes Brotli and gzip copies. Node and Python decoded all
+retained copies in the 64-file Gdev site ZIP. Chromium loaded the compact
+Brotli player (789,149 bytes) then replayed offline. The encoder uses a
+32 KiB search window and does not target quality-11 output sizes.

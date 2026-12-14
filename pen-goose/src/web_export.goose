@@ -10,6 +10,7 @@ import staging;
 import transfer;
 import web_zip;
 import deflate;
+import brotli;
 import png;
 
 root struct SiteHash {
@@ -39,31 +40,75 @@ fn site_header(hash: SiteHash&, name: const u8[:], size: i64) {
     site_hash(hash,header);
 }
 
-// Read the staged tar once. The AOT launcher provides ranged reads.
-fn site_bundle(hash: SiteHash&, zip: WebZip&, path: const u8[:], size: i64) -> bool {
-    let archive = zip.partial.len > 0;
+// A gzip copy and a ZIP entry can share the same raw DEFLATE data.
+// Only the gzip framing differs. Zero mtime keeps repeated exports stable.
+const GZIP_HEADER: u8[10] = [31,139,8,0,0,0,0,0,0,255];
+
+fn site_file(hash: SiteHash&, zip: WebZip&, site: const u8[:], name: const u8[:],
+             bundle_size: i64, worker: u8[>..]&) -> bool {
+    let path = str(site,"/",name);
+    let stream = name == "game.tar" && bundle_size > 8388608;
+    var bytes: u8[>..] = [];
+    if !stream && !read_file(path,bytes) { return false; }
+    let size = if stream { bundle_size } else { bytes.len };
+    site_header(hash,name,size);
+    if size < 1024 {
+        worker.append("[]");
+        site_hash(hash,bytes);
+        return zip_file(zip,name,bytes);
+    }
+    let gzip = str(path,".gz");
+    let brotli_path = str(path,".br");
+    let archive = stream && zip.partial.len > 0;
     let at = zip.offset;
-    if archive && !zip_header(zip,"game.tar",true,8,0,0,0) { return false; }
+    if archive && !zip_header(zip,name,true,8,0,0,0) { return false; }
+    if !write_file(gzip,GZIP_HEADER) || !write_file(brotli_path,"") { return false; }
     let start = zip.offset;
-    var chunk: u8[>..] = [];
     var packed: u8[>..] = [];
     var bits = DeflateBits {};
+    var br_bits = DeflateBits {};
     var crc: u32 = 0;
     var offset: i64 = 0;
+    var gz_size: i64 = 18;
+    var br_size: i64 = 0;
     while offset < size {
-        if !package_block(path,offset/PUSH_BLOCK,chunk) || chunk.len != min(PUSH_BLOCK,size-offset) {
+        if stream && (!package_block(path,offset/PUSH_BLOCK,bytes) || bytes.len != min(PUSH_BLOCK,size-offset)) {
             return staging_error("could not read game.tar chunk");
         }
-        offset += chunk.len;
-        site_hash(hash,chunk);
-        if archive {
-            crc = crc32_update(crc,chunk);
-            packed.clear();
-            deflate_block(chunk,packed,bits,offset == size);
-            if !zip_write(zip,packed) { return false; }
-        }
+        let first = offset == 0;
+        offset += bytes.len;
+        let final = offset == size;
+        site_hash(hash,bytes);
+        crc = crc32_update(crc,bytes);
+        packed.clear();
+        deflate_block(bytes,packed,bits,final);
+        gz_size += packed.len;
+        if !append_file(gzip,packed) { return false; }
+        if archive && !zip_write(zip,packed) { return false; }
+        if !stream && !zip_encoded(zip,name,bytes,packed,crc) { return false; }
+        if final && gz_size*10 > size*9 { break; }
+        packed.clear();
+        brotli_block(bytes,packed,br_bits,first,final);
+        br_size += packed.len;
+        if !append_file(brotli_path,packed) { return false; }
     }
-    return !archive || zip_entry(zip,"game.tar",at,true,8,crc,zip.offset-start,size);
+    if archive && !zip_entry(zip,name,at,true,8,crc,zip.offset-start,size) { return false; }
+    if gz_size*10 > size*9 {
+        worker.append("[]");
+        return delete_file(gzip) && delete_file(brotli_path);
+    }
+    packed.clear();
+    binary::write_u32le(packed,crc);
+    binary::write_u32le(packed,size as! u32);
+    if !append_file(gzip,packed) { return false; }
+    if br_size*10 <= size*9 {
+        worker.append("[\"br\",\"gz\"]");
+        if !zip_copy(zip,str(name,".br"),brotli_path,br_size) { return false; }
+    } else {
+        worker.append("[\"gz\"]");
+        if !delete_file(brotli_path) { return false; }
+    }
+    return zip_copy(zip,str(name,".gz"),gzip,gz_size);
 }
 
 fn prepare_site(site: const u8[:], size: i64, zip: WebZip&) -> bool {
@@ -83,23 +128,12 @@ fn prepare_site(site: const u8[:], size: i64, zip: WebZip&) -> bool {
     var worker: u8[>..] = [];
     worker.append(source[..at]);
     worker.append("const EXPORT = {\"files\":{");
-    var bytes: u8[>..] = [];
     for i in files.names.len {
         let name = file_key(files,i);
-        let path = str(site,"/",name);
         if i > 0 { worker.push(','); }
         json::format_string(worker,name);
-        worker.append(":[]");
-        if name == "game.tar" && size > 8388608 {
-            site_header(hash,name,size);
-            if !site_bundle(hash,zip,path,size) { return false; }
-        } else {
-            bytes.clear();
-            if !read_file(path,bytes) { return staging_error(str("cannot read ",name)); }
-            site_header(hash,name,bytes.len);
-            site_hash(hash,bytes);
-            if !zip_file(zip,name,bytes) { return staging_error(str("cannot archive ",name)); }
-        }
+        worker.push(':');
+        if !site_file(hash,zip,site,name,size,worker) { return staging_error(str("cannot export ",name)); }
     }
     sha256_blocks(hash.state,hash.tail,true);
     let digest = sha256_result(hash.state);

@@ -8,10 +8,13 @@ import path from 'node:path';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const [site, expected, mode] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
+const requests = new Set();
 const server = http.createServer(async (req, res) => {
   const name = req.url === '/' ? 'index.html' : path.basename(req.url);
   try {
     const data = await fs.readFile(path.join(site, name));
+    requests.add(name);
+    if (mode === 'keyboard' && name.endsWith('.br')) res.setHeader('Content-Encoding', 'br');
     res.setHeader('Content-type', types[name.split('.').at(-1)] || 'application/octet-stream');
     res.end(data);
   } catch { res.writeHead(404).end(); }
@@ -77,6 +80,7 @@ try {
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
   if (mode === 'keyboard') {
+    assert.ok(requests.has('player.wasm.br') && !requests.has('player.wasm'));
     const live = await page.evaluate(() => window.frame);
     await page.waitForFunction(async () => {
       const resources = ['index.html', 'index.js', 'files.json', 'game.tar', 'player.wasm'];

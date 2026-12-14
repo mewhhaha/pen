@@ -62,6 +62,18 @@ fn deflate_fixed(raw: const u8[:], out: u8[>..]&) {
 // match history, so a large archive needs only one input chunk.
 fn deflate_block(raw: const u8[:], out: u8[>..]&, bits: DeflateBits&, final: bool) {
     emit_bits(out,bits,if final { 3 } else { 2 },3);
+    lz_matches(raw) { start,at,length,distance =>
+        for byte in raw[start..at] { fixed_code(out,bits,byte as u32); }
+        if length > 0 { emit_match(out,bits,length,distance); }
+    };
+    fixed_code(out,bits,256);
+    if final && bits.used > 0 { out.push(bits.word as! u8); }
+}
+
+// Emit runs of literals followed by one backreference. The last run
+// can have just literals. Both web encodings share the same search.
+fn lz_matches<Emit>(raw: const u8[:]) {
+    var start: i64 = 0;
     var head: i32[>..] = [];
     var previous: i32[>..] = [];
     head.resize(65536,-1);
@@ -89,9 +101,11 @@ fn deflate_block(raw: const u8[:], out: u8[>..]&, bits: DeflateBits&, final: boo
             candidate = previous[candidate&32767] as i64;
         }
         if best < 3 || (best == 3 && distance > 4096) {
-            fixed_code(out,bits,raw[at] as u32);
             best = 1;
-        } else { emit_match(out,bits,best,distance); }
+        } else {
+            Emit(start,at,best,distance);
+            start = at+best;
+        }
         let end = at+best;
         while at < end && at+2 < raw.len {
             let hash = match_key(raw,at);
@@ -101,12 +115,7 @@ fn deflate_block(raw: const u8[:], out: u8[>..]&, bits: DeflateBits&, final: boo
         }
         at = end;
     }
-    while at < raw.len {
-        fixed_code(out,bits,raw[at] as u32);
-        at += 1;
-    }
-    fixed_code(out,bits,256);
-    if final && bits.used > 0 { out.push(bits.word as! u8); }
+    if start < raw.len { Emit(start,raw.len,0 as i64,0 as i64); }
 }
 
 fn deflate_stored(raw: const u8[:], out: u8[>..]&) {

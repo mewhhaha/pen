@@ -360,6 +360,8 @@ Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembl
 
 Static sites use Pen’s service worker on HTTPS or localhost. Play once online to cache the game, then reload to play offline. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
 
+The Goose exporter writes deterministic gzip and Brotli copies for files of at least 1,024 bytes when gzip saves at least 10%. It keeps Brotli if it meets the same threshold. A server can serve these files with the matching `Content-Encoding`. The worker checks for Brotli support and falls back to original files on plain static hosts. The encoder uses a 32 KiB match search, so sizes differ from the original quality-11 Brotli output.
+
 Add `--zip dist/game.zip` to package the site for upload. Keep the ZIP outside the site directory. The exporter streams large game bundles in 1 MiB chunks and warns about itch.io upload limits. The archive uses ZIP32.
 
 For a software-rendered game, add `--web-compact` to leave the WebGPU code and shaders out of the player. The pinned compiler produced a 3,075,007-byte compact player and a 4,984,855-byte full player (757,330 and 1,233,809 bytes with gzip level 6). Only the selected player ships as `player.wasm`. Per-game GPU feature selection remains open.

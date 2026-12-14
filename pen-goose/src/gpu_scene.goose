@@ -109,6 +109,7 @@ root struct GpuScene {
     decals: DecalLayer = DecalLayer {},
     pbr_decals: DecalLayer = DecalLayer {},
     translucent: bool = false,
+    filters: i64 = 0,
     subsurface: bool = false,
     overlays: bool = false,
     empty_lights: u32 = 0,
@@ -747,12 +748,13 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
         write_stderr("persistent mesh instances require an opaque material with vertex_persistent and no pose\n");
         return false;
     }
+    let filter = translucent && m.scene_filter && !inset && !overlay;
     var weighted: u32 = 0;
     if translucent && !inset {
         s.translucent = true;
-        if s.weighted && !overlay { weighted = oit_program(g,dir,assets,m.shader_id); }
+        if s.weighted && !overlay && !filter { weighted = oit_program(g,dir,assets,m.shader_id); }
         if weighted != 0 { s.oit.active = true; }
-        else { s.oit.fallback = true; }
+        else if !filter { s.oit.fallback = true; }
     }
     let layer: u32 = if overlay { 1 } else if weighted != 0 { 3 } else { 0 };
     let module_id = if weighted != 0 { weighted } else { shader };
@@ -773,7 +775,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
     s.draws.push(MeshDraw { source: source, count: assets.meshes[mesh].idx_count as u32,
         solid: mesh >= assets.solid_base, batch_shader: if batchable { shader } else { 0 },
-        vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, casts: casts, marks: m.marks,
+        vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, filter: filter, casts: casts, marks: m.marks,
         skin_group: if skinned { bones } else { 0 }, offset: (at*4) as u32, translucent: translucent });
     return true;
 }
@@ -798,6 +800,8 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
     }
     if a.translucent != b.translucent { return !a.translucent; }
     if a.translucent {
+        if a.filter != b.filter { return a.filter; }
+        if a.filter { return a.offset < b.offset; }
         if a.sort_depth != b.sort_depth { return a.sort_depth < b.sort_depth; }
     } else {
         if a.marks != b.marks { return a.marks < b.marks; }
@@ -911,8 +915,10 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     }
     if !morph_pass(g,s.morphs,assets,p,lay,s.draws,s.meshes,retained.order.len) { return false; }
     mesh_detail(g,assets,p,s.draws[..s.main_count],s.meshes,s.uniforms);
+    s.filters = 0;
     for draw in s.draws[..s.main_count] {
         if draw.hidden { g.stats.culled += 1; }
+        else if draw.filter { s.filters += 1; }
     }
     if n > 0 { g_upload(g,s.draws_buffer,0,bytes_of(s.uniforms[..])); }
     return true;
@@ -1014,6 +1020,11 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         changed = true;
     }
     if s.opaque.color != 0 {
+        if s.filters > 1 && s.opaque.feedback == 0 {
+            s.opaque.feedback = g_texture(g,g.scene_w,g.scene_h,G_RGBA16F,G_TEX_SAMPLE|G_TEX_UPLOAD);
+            s.opaque.feedback_group = g_id(g);
+            changed = true;
+        }
         if opaque_prepare(g,s.opaque,p,lay,s.scene_layout,s.lights_layout,s.color,s.clear,s.translucent,s.tracing.active) { changed = true; }
     }
     g.sized = false;
@@ -1028,7 +1039,38 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
             g_bind(g,s.opaque.scene_group,s.scene_layout,[
                 s.scene_data,far,s.comparison,sun,s.environment.cube,s.environment.table_image,g.linear,s.sky_data,s.environment.probes,
                 z,cubes,table,screen,reflected,s.opaque.color,s.opaque.nearest,volume,s.opaque.fog]);
+            if s.opaque.feedback != 0 {
+                g_bind(g,s.opaque.feedback_group,s.scene_layout,[
+                    s.scene_data,far,s.comparison,sun,s.environment.cube,s.environment.table_image,g.linear,s.sky_data,s.environment.probes,
+                    z,cubes,table,screen,reflected,s.opaque.feedback,s.opaque.nearest,volume,s.opaque.fog]);
+            }
         }
+    }
+}
+
+// Mesh scene filters precede ordinary translucent geometry. Each
+// reads the last completed HDR picture and the original opaque depth.
+fn mesh_filters(g: GpuFrame&, s: const GpuScene&, color: u32, resolve: u32) {
+    var first = true;
+    for draw in s.draws[..s.main_count] {
+        if !draw.filter || draw.hidden { continue; }
+        var group = s.opaque.scene_group;
+        if first {
+            g_words(g,[G_BEGIN,1,color,resolve,2,0,0,0,0,0,G_SET_PIPELINE,s.opaque.backdrop_pipeline,
+                       G_SET_GROUP,0,s.opaque.backdrop_group,0,G_DRAW,3,1,0,0,G_END]);
+            first = false;
+        } else {
+            g_words(g,[G_COPY,s.color,s.opaque.feedback,g.scene_w,g.scene_h,0,0]);
+            group = s.opaque.feedback_group;
+        }
+        g_words(g,[G_BEGIN,1,color,resolve,1,0,0,0,0,s.depth,1,0x3f800000,1,
+                   G_SET_PIPELINE,draw.pipeline,G_SET_GROUP,0,group,0,G_SET_GROUP,2,s.lights_group,0,
+                   G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
+        let mesh = s.meshes[draw.mesh];
+        mesh_indexed(g,mesh,draw);
+        g.stats.calls += 1;
+        g.stats.triangles += (draw.count as i64)/3;
+        g_words(g,[G_END]);
     }
 }
 
@@ -1067,6 +1109,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p,s.tracing.active,s.subsurface);
             }
             if !s.translucent { return; }
+            if s.filters > 0 { mesh_filters(g,s,color,resolve); }
             if !s.oit.active { continue; }
             oit_begin(g,s.oit,s.depth);
         }
@@ -1086,7 +1129,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.tracing.reservoirs.area_group; }
         for draw,i in s.draws[0..s.main_count] {
             let r = ranges[i];
-            if r.skip || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
+            if r.skip || draw.filter || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
                ((pass >= 3) != (draw.visible != 0)) { continue; }
             let target = if r.count != 0 || draw.gpu_batch { draw.batch } else if pass == 4 { draw.visible } else { draw.pipeline };
             if marks != draw.marks {

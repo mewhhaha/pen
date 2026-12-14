@@ -17,6 +17,8 @@ struct OpaqueScene {
     samples: u32 = 1,
     volume_image: u32 = 0,
     scene_group: u32 = 0,
+    feedback: u32 = 0,
+    feedback_group: u32 = 0,
     volume: GpuVolume = GpuVolume {},
     depth_view: u32 = 0,
     depth_pipeline: u32 = 0,

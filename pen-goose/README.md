@@ -308,6 +308,11 @@ instance streams and custom uniform data stay separate. Each directional
 cascade and local shadow face uses its own visibility test. A mesh outside
 the main camera can still cast a shadow.
 
+Translucent mesh materials with `scene_filter` run before other
+translucent geometry, in packet order. The first filter reads the opaque
+HDR image. Each following filter sees the previous result at binding 14
+and the original opaque depth at binding 15.
+
 Use `PEN_GPU_TIMES=1` or the developer console's `frame 1` command to see
 draw calls, instanced draws, instances, triangles and culling counts.
 These count the main scene, excluding depth and inset passes.

@@ -2,6 +2,7 @@
 from pathlib import Path
 from packed import check_instances
 from instances import check_frame_batches
+from mesh_filters import check_mesh_filters
 import json
 import struct
 import zlib
@@ -154,6 +155,7 @@ if __name__ == "__main__":
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)
         check_frame_batches(tmp, PEN_GOOSE)
+        check_mesh_filters(tmp, draw_scene)
         check_depth_and_insets(tmp, draw_scene)
         check_transmission(tmp, draw_scene)
         check_post(tmp, draw_scene)

@@ -16,6 +16,7 @@ import zipfile
 from edits import editor
 from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
+from mesh_filters import mesh_filter_fixture
 from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from services import make_guest
 from web_dev import check_web_dev
@@ -60,7 +61,7 @@ def check_export(site, archive):
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("undo", "webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "batches", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
+    gpu = ["--gpu"] if mode in ("undo", "webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
     archive = tmp / "game.zip"
@@ -161,6 +162,8 @@ if __name__ == "__main__":
             probes = tmp / "probes"
             grid_fixture(probes)
             compare(tmp, probes, "indirect", "wait=2")
+            mesh_filter_fixture(tmp / "filtered", 4)
+            compare(tmp, tmp / "filtered", "feedback", "wait=1")
             instance_fixture(tmp / "batched", 35)
             compare(tmp, tmp / "batched", "batches", "wait=1")
             cluster_fixture(tmp / "packed")

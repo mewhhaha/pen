@@ -41,6 +41,7 @@ struct MeshDraw {
     depth_pipeline: u32,
     visible: u32 = 0,
     weighted: bool = false,
+    filter: bool = false,
     casts: bool,
     marks: u32,
     skin_group: u32,

@@ -1236,3 +1236,8 @@ tilemaps and shape layers. --web-compact --gpu selected the full renderer
 on Gdev and Wchair. The mesh-free plugin fixture selected 2D.
 Forced 2D refused Wchair and preserved the old site. Individual Cargo
 feature pruning is outside these three precompiled profiles.
+
+Goose packaging. With --no-optimize on the Gdev 04ccbc1d fixture,
+84f0c14 took 111 s. Indexed face updates took 85 s cold, 8.5 s warm.
+All 657 asset files matched and both new archives were identical.
+Bump meshlets/packed-v1 if the packed output rules change.

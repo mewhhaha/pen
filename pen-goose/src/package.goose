@@ -107,6 +107,39 @@ fn package_file(out: Package&, src: const u8[:], name: const u8[:], executable: 
     return package_member(out,name,data,if executable { 493 } else { 420 });
 }
 
+// Cache the complete packed result, including quantization, generated LODs,
+// meshlets, hierarchy and compression. A cache miss or failed write never
+// prevents a build. Bump the directory version if the packing rules change.
+fn pack_mesh_asset(source: const u8[:], packed: u8[>..]&) -> bool {
+    var root: u8[>..] = [];
+    if source.len < 65536 || source[..4] == "PMSH" || source[..4] == "PMRP" || !platform_cache_root(root) {
+        return mesh_pack(source,packed);
+    }
+    root.append("/meshlets/packed-v1");
+    let digest = sha256_bytes(source);
+    var path = str(root,"/");
+    append_sha256_hex(path,digest);
+    if read_file(path,packed) && packed.len > 64 {
+        let end = packed.len-64;
+        let check = sha256_bytes(packed[..end]);
+        if packed[end..end+32] == digest.bytes[..] && packed[end+32..] == check.bytes[..] {
+            packed.resize(end,0);
+            return true;
+        }
+    }
+    packed.clear();
+    if !mesh_pack(source,packed) { return false; }
+    if ensure_directory(root) {
+        let size = packed.len;
+        let check = sha256_bytes(packed);
+        packed.append(digest.bytes);
+        packed.append(check.bytes);
+        let _ = write_file_atomic(path,packed);
+        packed.resize(size,0);
+    }
+    return true;
+}
+
 fn package_asset(out: Package&, dir: const u8[:], key: const u8[:]) -> bool {
     let path = str(dir,"/",key);
     let name = str("game/assets/",key);
@@ -114,7 +147,7 @@ fn package_asset(out: Package&, dir: const u8[:], key: const u8[:]) -> bool {
     var raw: u8[>..] = [];
     var packed: u8[>..] = [];
     if !read_file(path,raw) { return package_error(str("cannot read ",path)); }
-    if !mesh_pack(raw,packed) {
+    if !pack_mesh_asset(raw,packed) {
         write_stderr(str("build: shipping unrecognized mesh unchanged ",key,"\n"));
         return package_member(out,name,raw,420);
     }

@@ -89,7 +89,7 @@ fn queue_edge(heap: Collapse[>..]&, m: const Metric[:], a: u32, b: u32) {
 
 // Rotating a face to put the changed vertex first preserves its normal.
 fn collapse_safe(points: const f32[:], triangles: const u32[:], metrics: const Metric[:],
-                 adjacency: const u32[:], a: u32, b: u32) -> bool {
+                 adjacency: const u32[:], incident: const u64[:], a: u32, b: u32) -> bool {
     let n = metrics.len;
     let aa = n*(a as i64);
     let bb = n*(b as i64);
@@ -105,56 +105,76 @@ fn collapse_safe(points: const f32[:], triangles: const u32[:], metrics: const M
     var faces: u32[496] = [0;496];
     var count: i64 = 0;
     var opposite: i64 = -1;
-    for i in triangles.len/3 {
-        let t = triangles[i*3..i*3+3];
-        for j in 3 {
-            let v = t[j];
-            if v != a && v != b { continue; }
-            let x = t[(j+1)%3];
-            let y = t[(j+2)%3];
-            if x == a || x == b || y == a || y == b {
-                let other = if x == a || x == b { y } else { x };
-                if opposite == other as i64 { return false; }
-                opposite = other as i64;
-            } else {
-                if v == b && v3_dot(face_normal(points,b,x,y),face_normal(points,a,x,y)) <= 0.0 { return false; }
-                let key = (min(x,y)<<8)|max(x,y);
-                for old in faces[..count] {
-                    if (old&65535) == key && (v == b || old > 65535) { return false; }
+    let stride = incident.len/n;
+    for word in stride {
+        var mask = incident[(a as i64)*stride+word] | incident[(b as i64)*stride+word];
+        while mask != 0 {
+            let i = word*64+(ctz(mask) as i64);
+            mask &= mask-1;
+            let t = triangles[i*3..i*3+3];
+            for j in 3 {
+                let v = t[j];
+                if v != a && v != b { continue; }
+                let x = t[(j+1)%3];
+                let y = t[(j+2)%3];
+                if x == a || x == b || y == a || y == b {
+                    let other = if x == a || x == b { y } else { x };
+                    if opposite == other as i64 { return false; }
+                    opposite = other as i64;
+                } else {
+                    if v == b && v3_dot(face_normal(points,b,x,y),face_normal(points,a,x,y)) <= 0.0 { return false; }
+                    let key = (min(x,y)<<8)|max(x,y);
+                    for old in faces[..count] {
+                        if (old&65535) == key && (v == b || old > 65535) { return false; }
+                    }
+                    faces[count] = key|(if v == b { 65536 } else { 0 });
+                    count += 1;
                 }
-                faces[count] = key|(if v == b { 65536 } else { 0 });
-                count += 1;
+                break;
             }
-            break;
         }
     }
     return true;
 }
 
-fn count_face(adj: u32[:], n: i64, t: const u32[:], add: bool) {
+// Keep face numbers stable until the end of a group. With at most
+// 496 faces a vertex needs at most eight words of incidence bits.
+fn count_face(adj: u32[:], n: i64, incident: u64[:], index: i64, t: const u32[:], add: bool) {
+    let stride = incident.len/n;
+    let bit = (1 as u64) << ((index%64) as u64);
     for k in 3 {
         let i = t[k] as i64;
         let j = t[(k+1)%3] as i64;
-        if add { adj[i*n+j] += 1; adj[j*n+i] += 1; }
-        else { adj[i*n+j] -= 1; adj[j*n+i] -= 1; }
+        if add {
+            adj[i*n+j] += 1; adj[j*n+i] += 1;
+            incident[i*stride+index/64] |= bit;
+        } else {
+            adj[i*n+j] -= 1; adj[j*n+i] -= 1;
+            incident[i*stride+index/64] &= ~bit;
+        }
     }
 }
 
-fn collapse_faces(adj: u32[:], n: i64, triangles: u32[>..]&, a: u32, b: u32) {
-    var write: i64 = 0;
-    for i in triangles.len/3 {
-        let t = triangles[i*3..i*3+3];
-        var face: u32[3] = [t[0],t[1],t[2]];
-        if face[0] == b || face[1] == b || face[2] == b {
-            count_face(adj,n,t,false);
-            if face[0] == a || face[1] == a || face[2] == a { continue; }
-            for j in 3 { if face[j] == b { face[j] = a; } }
-            count_face(adj,n,face,true);
+fn collapse_faces(adj: u32[:], n: i64, incident: u64[:], triangles: u32[:], a: u32, b: u32) -> i64 {
+    let stride = incident.len/n;
+    var removed: i64 = 0;
+    for word in stride {
+        var mask = incident[(b as i64)*stride+word];
+        while mask != 0 {
+            let i = word*64+(ctz(mask) as i64);
+            mask &= mask-1;
+            let face = triangles[i*3..i*3+3];
+            count_face(adj,n,incident,i,face,false);
+            if face[0] == a || face[1] == a || face[2] == a {
+                triangles[i*3] = 0xffffffff;
+                removed += 1;
+            } else {
+                for j in 3 { if triangles[i*3+j] == b { triangles[i*3+j] = a; } }
+                count_face(adj,n,incident,i,triangles[i*3..i*3+3],true);
+            }
         }
-        for j in 3 { triangles[write+j] = face[j]; }
-        write += 3;
     }
-    triangles.resize(write,0);
+    return removed;
 }
 
 fn simplify_group(points: const f32[:], locked: const bool[:], origin: Vec3, triangles: u32[>..]&) -> f64 {
@@ -169,6 +189,9 @@ fn simplify_group(points: const f32[:], locked: const bool[:], origin: Vec3, tri
         m.locked = locked[i];
     }
     let initial = triangles.len/3;
+    var remaining = initial;
+    var incident: u64[>..] = [];
+    incident.resize(n*((initial+63)/64),0);
     for i in initial {
         let t = triangles[i*3..i*3+3];
         let normal = face_normal(points,t[0],t[1],t[2]);
@@ -177,7 +200,7 @@ fn simplify_group(points: const f32[:], locked: const bool[:], origin: Vec3, tri
         let axis = v3(normal.x/length,normal.y/length,normal.z/length);
         let plane = [axis.x,axis.y,axis.z,-v3_dot(axis,metrics[t[0]].point)];
         for v in t { metric_plane(metrics[v],plane); }
-        count_face(adj,n,t,true);
+        count_face(adj,n,incident,i,t,true);
     }
     var heap: Collapse[>..] = [];
     var deferred: Collapse[>..] = [];
@@ -196,13 +219,13 @@ fn simplify_group(points: const f32[:], locked: const bool[:], origin: Vec3, tri
     }
     var error: f64 = -1.0;
     let target = (initial+1)/2;
-    while triangles.len/3 > target && heap.len > 0 {
+    while remaining > target && heap.len > 0 {
         let choice = collapse_pop(heap);
         let a = choice.keep;
         let b = choice.remove;
         if choice.a != metrics[a].revision || choice.b != metrics[b].revision { continue; }
         if adj[(a as i64)*n+(b as i64)] != 2 { continue; }
-        if !collapse_safe(points,triangles,metrics,adj,a,b) {
+        if !collapse_safe(points,triangles,metrics,adj,incident,a,b) {
             deferred.push(choice);
             continue;
         }
@@ -210,14 +233,31 @@ fn simplify_group(points: const f32[:], locked: const bool[:], origin: Vec3, tri
         metrics[a].revision += 1;
         metrics[b].revision += 1;
         error = max(error,sqrt(choice.error));
-        collapse_faces(adj,n,triangles,a,b);
+        // Only faces touching b change. Other rejected edges cannot
+        // become legal until a later collapse changes one of their
+        // endpoints' neighborhoods. Edges on a get fresh costs below.
+        var kept: i64 = 0;
+        let row = (b as i64)*n;
+        for item in deferred {
+            let u = item.keep;
+            let v = item.remove;
+            if u == a || u == b || v == a || v == b { continue; }
+            if adj[row+u] != 0 || adj[row+v] != 0 { collapse_push(heap,item); }
+            else { deferred[kept] = item; kept += 1; }
+        }
+        deferred.resize(kept,choice);
+        remaining -= collapse_faces(adj,n,incident,triangles,a,b);
         for i in n {
             if adj[(a as i64)*n+i] == 2 { queue_edge(heap,metrics,a,i as u32); }
         }
-        // Only the kept endpoint has a new metric. Other edges retain
-        // their cost but a topology change may make a rejected edge legal.
-        for item in deferred { collapse_push(heap,item); }
-        deferred.clear();
     }
+    // Meshlet tie breaking depends on the original triangle order.
+    var write: i64 = 0;
+    for i in initial {
+        if triangles[3*i] == 0xffffffff { continue; }
+        if write != 3*i { for j in 3 { triangles[write+j] = triangles[3*i+j]; } }
+        write += 3;
+    }
+    triangles.resize(write,0);
     return error;
 }

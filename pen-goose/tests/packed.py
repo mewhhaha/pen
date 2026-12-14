@@ -148,11 +148,31 @@ def check_baked_meshlets(tmp, run, pen):
     vertices = (n+1)**2
     quad = dict(positions=positions, normals=[0,0,1]*vertices, uvs=[0,0]*vertices, indices=indices, lods=[])
     path = game / "assets/quad.mesh.json"
-    path.write_text(json.dumps(quad))
     archive = Path(tmp) / "meshlets.tar"
-    run([pen, "build", "--game", str(game), "--out", str(archive)])
-    with tarfile.open(archive) as tar:
-        packed = tar.extractfile("game/assets/quad.mesh.json").read()
+    cache = Path(tmp) / "bake-cache"
+    command = ["env", f"XDG_CACHE_HOME={cache}", pen, "build", "--game", str(game), "--out", str(archive)]
+
+    def build():
+        run(command)
+        with tarfile.open(archive) as tar:
+            return tar.extractfile("game/assets/quad.mesh.json").read()
+
+    # Exercise the cold bake, a real hit, and rebuilding after silent damage.
+    path.write_text(json.dumps(quad, indent=2))
+    packed = build()
+    entry, = (cache / "pen/meshlets").glob("packed-*/*")
+    stamp = entry.stat().st_mtime_ns
+    assert build() == packed and entry.stat().st_mtime_ns == stamp
+    original = entry.read_bytes()
+    damaged = bytearray(original)
+    damaged[len(damaged)//2] ^= 1
+    entry.write_bytes(damaged)
+    assert build() == packed and entry.read_bytes() == original
+    quad["positions"][0] += 0.125
+    path.write_text(json.dumps(quad, indent=2))
+    assert build() != packed
+    quad["positions"][0] -= 0.125
+    print("[PASS] mesh cache hit, damage recovery and source invalidation")
     assert packed[:4] == b"PMSH" and packed[5] == 130
     raw = zlib.decompress(packed[16:]) if packed[4] == 2 else packed
     at = 16+vertices*32+len(indices)*2

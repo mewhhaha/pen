@@ -7,6 +7,15 @@ UI, services, buses and probes project by index. The UI text writer
 appends directly to the destination. The header and UI rows use grouped
 stores. Schema, packet order, ABI 8 and session protocol 2 are unchanged.
 
+Ultra now traces at internal scene resolution, reducing the grid when
+the specular reservoir exceeds the device binding limit. Lower tiers keep
+their existing grids. On the RTX 4080 SUPER, two 872-frame Wchair gate
+runs at 1080p went from 91–94 to 66–68 fps. At 720p the standard deviation
+of luma changes between stationary wheelchair captures fell from 1.26
+to 0.56 levels in the lit crop. The isolated host built on 4ff68ff
+(SHA-256 `16b53f618730b17e4ee7d021a09029e13f5b0658a50f3824064dc8000df815c2`)
+passed both grid tests and all eight wired pipeline tests.
+
 Use `PEN_FRAME_TIMES=1` for [host submission timings](docs/render-performance.md#reading-the-live-diagnostics).
 The `submission` line separates scene preparation, command recording,
 encoder finish and queue submission without enabling GPU timestamps.
@@ -208,7 +217,7 @@ differences with Ray Traced enabled dropped from 1.44 to 1.22 levels per
 color channel in FSR Quality and from 1.47 to 1.20 in Performance. Tracing
 at the FSR input resolution further reduced these to 1.14 and 1.09, but
 sustained 1600×900 Ultra and FSR Quality ran at 119–172 fps instead of 296 fps
-in bounded headless runs. The shader change keeps the existing tracing grid.
+in bounded headless runs. Those figures predate the Ultra grid change above.
 Gdev Main passed all six checks with native renderer SHA-256
 `4f51b944c46923adcea767655f5c1457c5249af2fe8eb41cbe5a367da4d897a7`.
 

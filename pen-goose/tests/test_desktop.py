@@ -380,7 +380,8 @@ def check_local_picture(tmp):
     subprocess.run([PEN_GOOSE, "run", *common, "--frames", "2", "--shot", shot], check=True, timeout=30)
     expected = Image.open(shot).convert("RGB")
     assert expected.getpixel((0, 0))[1] > 50
-    cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--frames", "45", "--mute"]
+    # Immediate presentation can complete in less than one screen poll.
+    cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "45", "--mute"]
     with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True) as proc:
         seen = False
         deadline = time.monotonic() + 15

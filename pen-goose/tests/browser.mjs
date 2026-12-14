@@ -86,9 +86,19 @@ async function replay(page, url, errors) {
       if (this.canvas.dataset.paused === 'true') window.finalPicture = this.canvas.toDataURL();
     };
   });
-  for (const suffix of ['?replay=movie.penrec', '#replay=' + fragment]) {
+  const drop = (name, data) => page.evaluate(([name, data]) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([new Uint8Array(data)], name));
+    window.dispatchEvent(new DragEvent('drop', {dataTransfer}));
+  }, [name, Array.from(data)]);
+  for (const suffix of ['?replay=movie.penrec', '#replay=' + fragment, '?case=drop']) {
     await page.goto(url + suffix);
     await page.click('button');
+    if (suffix === '?case=drop') {
+      await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) >= 3);
+      assert.equal(await page.locator('canvas').getAttribute('width'), '960');
+      await drop('game.penrec', bytes);
+    }
     await page.waitForFunction(() => window.finalPicture || document.querySelector('output').textContent.includes('error'), null, {timeout: 20000});
     assert.deepEqual(errors, []);
     const position = await page.evaluate(() => {
@@ -112,14 +122,44 @@ async function replay(page, url, errors) {
     await page.keyboard.press('Control+Shift+p');
     await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 21);
   }
+  const save = Buffer.from(bytes.subarray(0, 20 + 4*bytes.readUInt32LE(16)));
+  save.write('GDEVSAVE');
+  await drop('game.save', save);
+  await page.waitForFunction(() => JSON.stringify(localStorage).includes('quicksave.bin'));
+  const saved = await page.evaluate(() => JSON.stringify(localStorage));
+  const entries = Object.values(JSON.parse(saved)).flatMap(value => JSON.parse(value));
+  const kept = Buffer.from(entries.find(([path]) => path.endsWith('quicksave.bin'))[1], 'base64');
+  assert.equal(kept.readUInt32LE(8), 2);
+  assert.deepEqual(kept.subarray(12, 20), save.subarray(12, 20));
+  assert.deepEqual(kept.subarray(32 + kept.readUInt32LE(28)*8), save.subarray(20));
+  // This is a valid save with the right schema but only two state lanes.
+  const refused = Buffer.from(save.subarray(0, 28));
+  refused.writeUInt32LE(2, 16);
+  refused.writeFloatLE(2, 20);
+  refused.writeFloatLE(.5, 24);
+  await drop('refused.save', refused);
   const mismatch = Buffer.from(bytes);
   mismatch.writeUInt32LE(42, 12);
+  const current = await page.evaluate(() => Number(document.querySelector('canvas').dataset.frame));
+  await drop('wrong.penrec', mismatch);
+  await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n + 4, current);
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved);
+  assert.ok(errors.some(e => e.includes('could not restore recording')));
+  assert.ok(errors.some(e => e.includes('imported save refused')), errors.join('\n'));
+  errors.length = 0;
+  await fs.writeFile(path.join(site, 'linked.save'), save);
+  await page.goto(url + '?replay=linked.save');
+  await page.click('button');
+  await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 2);
+  assert.ok(errors.some(e => e.includes('could not read replay')));
+  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved);
+  errors.length = 0;
   await page.goto(url + '?case=mismatch#replay=' + deflateRawSync(mismatch).toString('base64url'));
   await page.click('button');
   await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 2);
-  assert.ok(errors.some(e => e.includes('could not restore linked recording')));
+  assert.ok(errors.some(e => e.includes('could not restore recording')));
   assert.equal(await page.locator('canvas').getAttribute('data-replaying'), 'false');
-  console.log('[PASS] browser file and fragment replay, viewport, final pixels, resume and rejected schema');
+  console.log('[PASS] browser link, fragment and dropped replay, save persistence and refused loads');
 }
 
 async function exercise() {

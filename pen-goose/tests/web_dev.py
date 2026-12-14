@@ -89,7 +89,11 @@ def check_web_dev(pen, tmp, gpu=False):
                   on_frame=f"""(global.set $count (i32.add (global.get $count) (i32.const 1)))
                     (f32.store (i32.const {op}) (select (f32.const 10) (f32.const 0)
                       (i32.or (i32.eq (global.get $count) (i32.const 3))
-                              (i32.eq (global.get $count) (i32.const 8)))))""")
+                              (i32.eq (global.get $count) (i32.const 8)))))
+                    (if (i32.eq (global.get $count) (i32.const 10))
+                      (then (f32.store (i32.const {op}) (f32.const 37))))
+                    (if (i32.eq (global.get $count) (i32.const 11))
+                      (then (f32.store (i32.const {op}) (f32.const 11))))""")
     # Two Bake requests in one turn, then Log for all subsequent turns.
     requests = [4670534, 1] + [0]*264
     requests[161:163] = [2, 16]
@@ -180,6 +184,8 @@ def check_web_dev(pen, tmp, gpu=False):
                                  "--size", "960x640", "--replay", tmp / "browser.penrec"],
                                 capture_output=True, text=True, timeout=20)
         assert result.returncode == 0 and "frames=5 " in result.stdout, (result.stdout, result.stderr)
+        subprocess.run([pen, "run", captured, "--assets", assets, "--frames", "2",
+                        "--script", "load=" + str(tmp / "browser.save")], check=True, timeout=20)
     finally:
         server.terminate()
         server.wait(timeout=15)

@@ -9,6 +9,8 @@ import packets;
 // requested stereo frame count in the high 16. The presentation echoes
 // the frame count above the opcode, including after an early input poll.
 const WINDOW_POLL: u32 = 1;
+// Local browser call carrying the new backing size in the display frame.
+const WINDOW_RESIZE: u32 = 23;
 const WINDOW_SHOW: u32 = 2;
 // Host-only display request. The device sees a normal picture with silence.
 const WINDOW_PAUSED: u32 = 9;

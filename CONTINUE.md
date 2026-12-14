@@ -1517,3 +1517,9 @@ Browser replay. Full player 04f53bb3d3617c8319181530f174b14ba42663b0d9a42d3da4f4
 opened both file and fragment links to a 21-frame Rust recording, paused
 at its final picture and resumed live. Native playback of a five-frame
 browser recording passed. QUALIFICATION.md identifies the paired hosts.
+
+Browser file transfers. Full player b46a2dad0cc11a7696a13ed2ddc03b08327561f4329fb9181b06179a2b121807
+matched the final 320×240 native frame for all three transports with
+SwiftShader on both ends. Native NVIDIA versus SwiftShader differed by
+up to 11 RGB levels in 271 channels. The browser retained its previous
+save after a refused load. Native play loaded a browser console export.

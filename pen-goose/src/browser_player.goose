@@ -7,7 +7,6 @@ import worker_package;
 import gfx;
 import browser_sound;
 import browser_replay;
-import recording;
 import audio_monitor;
 import gpu_scene;
 import window_wire;
@@ -156,14 +155,14 @@ fn page_service(svcs: HostServices&, service: i64, op: i64, id: u32, values: con
     return true;
 }
 
-fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, incoming: RecordingData&) -> i64 {
-    return drive_devices<Display,Advance>(opts,monitor,false,incoming) { svcs,service,op,id,values =>
+fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
+    return drive_devices<Display,Advance>(opts,monitor,false) { svcs,service,op,id,values =>
         page_service(svcs,service,op,id,values)
     };
 }
 
-fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&, incoming: RecordingData&) -> i64 {
-    return page_session<Display>(opts,monitor,incoming) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
+    return page_session<Display>(opts,monitor) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
 }
 
 // Dispatch non-visual instances before probing the presentation device.
@@ -180,6 +179,19 @@ fn run_browser_device() -> bool {
     return false;
 }
 
+fn open_page(use_gpu: bool,width: i64,height: i64,image: gfx::Texture&,filter: gfx::Sampler&,pipe: gfx::Pipeline&) {
+    page_viewport(width as i32,height as i32);
+    if use_gpu {
+        if !gfx::open_headless(width,height) { abort(gfx::error()); }
+    } else {
+        if !gfx::open("Pen",width,height) { abort(gfx::error()); }
+        image = gfx::texture2d(width,height);
+        filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
+        pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
+        if pipe.id == 0 { abort(gfx::error()); }
+    }
+}
+
 fn run_browser<Render>(use_gpu: bool) {
     var opts = RunOpts {};
     opts.game_dir.append("game");
@@ -188,38 +200,29 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.browser = true;
     if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = use_gpu;
-    var incoming = RecordingData {};
-    let width,height = linked_recording(incoming);
-    if width > 0 {
-        opts.width = width;
-        opts.height = height;
-        page_viewport(width as i32,height as i32);
-    } else { incoming.frames.clear(); }
     opts.frames = 2147483647;
     // Keep the frame clock in both modes. Only the software player
     // needs a WebGL context and a full-screen presentation pipeline.
     var image = gfx::Texture {0};
     var filter = gfx::Sampler {0};
     var pipe = gfx::Pipeline {0};
-    if use_gpu {
-        if !gfx::open_headless(opts.width,opts.height) { abort(gfx::error()); }
-    } else {
-        if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
-        image = gfx::texture2d(opts.width,opts.height);
-        filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
-        pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
-        if pipe.id == 0 { abort(gfx::error()); }
-    }
+    var screen_width = opts.width;
+    var screen_height = opts.height;
+    open_page(use_gpu,screen_width,screen_height,image,filter,pipe);
     var pads = Gamepads {};
     var touches = TouchState {};
     var mouse = MouseState {};
     var monitor = AudioMonitor {};
     if opts.dev_dir.len > 0 { monitor.buffer = -1; monitor.latency = page_latency(); }
     var sound: f32[>..] = [];
-    let status = page_game(opts,monitor,incoming) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = page_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
-        if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
-            running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
+        if kind == WINDOW_RESIZE {
+            screen_width = graphics.width as i64;
+            screen_height = graphics.height as i64;
+            open_page(use_gpu,screen_width,screen_height,image,filter,pipe);
+        } else if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
+            running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,screen_width,screen_height,rgba);
         } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
             let field = focused_field(packet,layout);
             browser_field(if field.active { 1 } else { 0 },field.x,field.y,field.width,field.height);

@@ -218,6 +218,24 @@ try {
   assert.match(fragment, /^#replay=[A-Za-z0-9_-]+$/);
   assert.deepEqual(inflateRawSync(Buffer.from(fragment.slice(8), 'base64url')), Buffer.from(file));
   await fs.writeFile(path.join(tmp, 'browser.penrec'), Buffer.from(file));
+  async function download(id, name) {
+    const link = page.locator('#' + id + ' a[download][href]');
+    await link.waitFor({timeout: 10000});
+    assert.equal(await link.getAttribute('download'), name);
+    const bytes = await link.evaluate(async a => Array.from(new Uint8Array(await (await fetch(a.href)).arrayBuffer())));
+    await page.locator('#' + id + ' button').click();
+    assert.equal(await link.count(), 0);
+    return Buffer.from(bytes);
+  }
+  const state = await download('save', 'game.save');
+  assert.equal(state.toString('ascii', 0, 8), 'GDEVSAVE');
+  assert.equal(state.readUInt32LE(16), 1);
+  assert.ok(state.readFloatLE(20) > 5);
+  await fs.writeFile(path.join(tmp, 'browser.save'), state);
+  const image = await download('shot', 'game.png');
+  assert.equal(image.toString('hex', 0, 8), '89504e470d0a1a0a');
+  assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [960, 640]);
+  console.log('[PASS] browser console exported a save and screenshot');
   await update('assets/saved.json', 'assets reloaded', upload('tuned/assets/saved.json'));
   await update('input.bin', 'state preserved', upload('tuned/game.wasm'));
   const defaults = path.join(src, 'tunables.json');

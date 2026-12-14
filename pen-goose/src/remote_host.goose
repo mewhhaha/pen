@@ -240,6 +240,22 @@ fn remote_finish_record(h: RemoteHost&, history: const RecordingData&) -> bool {
 // snapshot the guest at a frame boundary. Imports become ordinary recorded
 // loads after a live input, even when requested while paused.
 fn remote_save_request(h: RemoteHost&, writing: bool, values: const f32[:], reply: f32[>..]&) -> bool {
+    const if WEB_GUEST {
+        if !writing {
+            page_choose();
+            utf8_to_codepoints("choose a save or a recording",reply);
+        } else {
+            if h.save_exports.len >= 65536 { return false; }
+            var name: u8[>..] = [];
+            codepoints_to_utf8(values,name);
+            if name.len == 0 { name.append("game.save"); }
+            if contains(name,0) { return false; }
+            h.save_exports.append(name);
+            h.save_exports.push(0);
+            utf8_to_codepoints(name,reply);
+        }
+        return true;
+    }
     let dir = str(h.project,"/.pen/exports");
     var path: u8[>..] = [];
     if values.len == 0 {
@@ -277,7 +293,12 @@ fn remote_exports(h: RemoteHost&, game: LiveGame&) {
     }
     for path in split(h.save_exports,0) {
         if path.len == 0 { continue; }
-        if bytes.len > 0 && write_file_atomic(path,bytes) {
+        var sent = bytes.len > 0;
+        if sent {
+            const if WEB_GUEST { page_download(false,path,bytes); }
+            else { sent = write_file_atomic(path,bytes); }
+        }
+        if sent {
             remote_log(h,str("saved ",path),false);
         } else { remote_log(h,str("could not save ",path),true); }
     }
@@ -369,12 +390,18 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         }
     } else if op == DEVTOOLS_OP_SHOT {
         var path: u8[>..] = [];
-        if h.shots.len >= 65536 || !capture_path(h.project,false,request[8..],path) {
+        var ready = h.shots.len < 65536;
+        const if WEB_GUEST {
+            codepoints_to_utf8(request[8..],path);
+            if path.len == 0 { path.append("game.png"); }
+            if contains(path,0) { ready = false; }
+        } else { ready = ready && capture_path(h.project,false,request[8..],path); }
+        if !ready {
             reply[1] = SERVICE_STATUS_FAILED as f32;
         } else {
             h.shots.append(path);
             h.shots.push(0);
-            if request.len == 8 { h.prune_shots = true; }
+            const if !WEB_GUEST { if request.len == 8 { h.prune_shots = true; } }
             remote_log(h,str("a shot with the dev tools to ",path),false);
         }
     } else if op == DEVTOOLS_OP_AUDIO || op == DEVTOOLS_OP_MUTE || op == DEVTOOLS_OP_SOLO {

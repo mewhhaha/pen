@@ -525,6 +525,19 @@ A script can use `pause step=3 report=trace.penbug resume` to capture a precise 
 
 Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen run GAME --replay trace.penbug` to play its recording directly.
 
+## Sending packages
+
+Build the Linux socket device with `just pen-goose --http`. Run the following in separate terminals on the same machine. The server prints a temporary token if you omit `--token` and leave `PEN_PUSH_TOKEN` unset.
+
+```sh
+pen-goose/out/pen serve --dir ./received
+pen-goose/out/pen push 127.0.0.1 --package .pen/package --token TOKEN
+```
+
+By default the listener uses 127.0.0.1 on port 7811 and installs under the Pen data directory in `pushed`. Use `--listen ADDRESS:PORT` to change the listener and `--name NAME` to override the game's name. Either end can use `PEN_PUSH_TOKEN`. Use a trusted network and a dedicated destination directory. The transfer includes the token in plaintext.
+
+Goose and Rust exchange version 1 manifests and request only files whose contents changed. The receiver checks the staged files before replacing the package and keeps local saves for recognized Pen packages. Goose can forward `--run FILE` to a compatible server. The Goose receiver rejects launch requests. Pushes use the protocol's 16 MiB manifest and 8 GiB package limits. The Linux launcher uses GNU find and dd for file modes and ranged reads.
+
 ## Netplay relay
 
 On Linux, build the socket device with `just pen-goose --http`. Run a local room server with

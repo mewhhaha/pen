@@ -12,6 +12,9 @@ run_cli() {
   local net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     --web-host|relay) http=1 ;;
+    push|serve)
+      link=1
+      pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --) ;;
     bake-lightmaps)
       if [[ ${2:-} == --help || ${2:-} == -h ]]; then exec "${pen[@]}" "$@"; fi
       gpu=1 ;;
@@ -46,7 +49,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    serve|push|relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
@@ -126,6 +129,9 @@ run_cli() {
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   if ((aot)); then aot_start >&4; fi
   if ((link || net)); then link_start >&4; fi
+  if [[ $1 == serve || $1 == push ]]; then
+    trap 'kill "$link_pid" "$pid" 2>/dev/null || true' INT TERM
+  fi
   field() { IFS= read -r -d '' "$1" <&3; }
   reply() { printf '%09d' "$1" >&4; }
   send_bytes() {
@@ -150,6 +156,17 @@ run_cli() {
         (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" \
           exec cargo run --quiet --locked --manifest-path "$output" --bin "$value" -- "${argv[@]}") 3<&- 4>&- || status=$?
         reply "$status" ;;
+      package-list)
+        [[ $1 == push ]] || exit 1
+        field value && [[ $value == /* ]] || exit 1
+        if LC_ALL=C find "$value" -type f -printf '%P\0%s\0%m\0' >"$work/data"; then send_bytes
+        else reply "$timed_out"; fi ;;
+      package-block)
+        [[ $1 == push || $1 == serve ]] || exit 1
+        field value && field n && [[ $value == /* && $n =~ ^[0-9]+$ ]] || exit 1
+        if [[ -f $value && ! -L $value ]] &&
+           dd if="$value" of="$work/data" bs=1048576 skip="$n" count=1 status=none; then send_bytes
+        else reply "$timed_out"; fi ;;
       sizes)
         field value && [[ $value == /* ]] || exit 1
         if LC_ALL=C find "$value" -type f -printf '%s\n' >"$work/data"; then send_bytes

@@ -20,6 +20,7 @@ import bugreport;
 import plugins;
 import launcher;
 import relay;
+import package_server;
 import options;
 import package;
 import pipeline;
@@ -91,6 +92,8 @@ fn print_usage() {
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
+    print("  serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT]");
+    print("  push ADDRESS [--package DIR] [--name NAME] [--token TEXT] [--run FILE]");
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  check-workers DIR             Verify a package's isolated kernel worker");
@@ -192,6 +195,7 @@ fn cli_main() -> i64 {
         print_version();
         return 0;
     }
+    if cur[..] == "serve" || cur[..] == "push" { return transfer_command(cur[..] == "serve"); }
     if cur[..] == "relay" { return relay_command(); }
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }

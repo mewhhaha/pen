@@ -18,20 +18,34 @@ struct Sha256Digest {
     bytes: u8[32],
 }
 
-fn sha256_bytes(data: const u8[:]) -> Sha256Digest {
-    var h0: u32 = 0x6a09e667;
-    var h1: u32 = 0xbb67ae85;
-    var h2: u32 = 0x3c6ef372;
-    var h3: u32 = 0xa54ff53a;
-    var h4: u32 = 0x510e527f;
-    var h5: u32 = 0x9b05688c;
-    var h6: u32 = 0x1f83d9ab;
-    var h7: u32 = 0x5be0cd19;
+struct Sha256State {
+    words: u32[8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                     0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19],
+    size: u64 = 0,
+}
 
+fn sha256_bytes(data: const u8[:]) -> Sha256Digest {
+    var state = Sha256State {};
+    sha256_blocks(state,data,true);
+    return sha256_result(state);
+}
+
+// Supply complete 64-byte blocks until the last call. Only the last
+// block is padded, with the length of the entire file in bits.
+fn sha256_blocks(state: Sha256State&,data: const u8[:],final: bool) {
+    var h0 = state.words[0];
+    var h1 = state.words[1];
+    var h2 = state.words[2];
+    var h3 = state.words[3];
+    var h4 = state.words[4];
+    var h5 = state.words[5];
+    var h6 = state.words[6];
+    var h7 = state.words[7];
     let msg_len = data.len;
-    let bit_len = (msg_len as u64) * 8;
+    state.size += msg_len as u64;
+    let bit_len = state.size*8;
     // Padded length: multiple of 64 bytes with 0x80 + 8-byte big-endian length.
-    var total = msg_len + 9;
+    var total = if final { msg_len+9 } else { msg_len };
     let rem = total % 64;
     if rem != 0 { total += 64 - rem; }
 
@@ -97,10 +111,13 @@ fn sha256_bytes(data: const u8[:]) -> Sha256Digest {
         pos += 64;
     }
 
+    state.words = [h0,h1,h2,h3,h4,h5,h6,h7];
+}
+
+fn sha256_result(state: const Sha256State&) -> Sha256Digest {
     var out = Sha256Digest { bytes: [0; 32] };
-    let hs: u32[8] = [h0, h1, h2, h3, h4, h5, h6, h7];
     for i in 8 {
-        let v = hs[i];
+        let v = state.words[i];
         out.bytes[i * 4] = ((v >> 24) & 0xff) as! u8;
         out.bytes[i * 4 + 1] = ((v >> 16) & 0xff) as! u8;
         out.bytes[i * 4 + 2] = ((v >> 8) & 0xff) as! u8;

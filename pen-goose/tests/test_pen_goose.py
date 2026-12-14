@@ -20,6 +20,7 @@ from play_checks import check_gameplay
 from relay import check_relay
 from spectate import check_spectate
 from netplay import check_netplay
+from transfer import check_push
 from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed
@@ -386,6 +387,7 @@ def main():
             check_relay(PEN_GOOSE)
             check_spectate(PEN_GOOSE, bundle_dir, tmp)
             check_netplay(PEN_GOOSE, bundle_dir, tmp)
+            check_push(PEN_GOOSE, tmp)
         check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)

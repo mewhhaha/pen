@@ -256,6 +256,7 @@ fn link_connect(buf: const u8[:]) -> i32 {
 fn link_device() {
     var buf: u8[>..] = [];
     var fd: i32 = -1;
+    var listener: i32 = -1;
     while read_exact(buf,8) {
         let op = binary::u32le(buf,0);
         let size = binary::u32le(buf,4);
@@ -267,7 +268,26 @@ fn link_device() {
             stream_listen(dev);
             return;
         }
-        if op == LINK_CONNECT {
+        if op == LINK_BIND && size == 56 && listener < 0 {
+            let family = binary::u32le(buf,52) as i32;
+            if buf[47] != 0 || (family != 2 && family != 10) { send_word(LINK_FAILED); continue; }
+            let bound,port = bind_stream(buf[..48],family,binary::u32le(buf,48),false);
+            listener = bound;
+            send_word(port);
+        } else if op == LINK_ACCEPT && listener >= 0 {
+            var fds: i32[4] = [0,1,listener,1];
+            if socket_poll(fds[0],2,-1) <= 0 || fds[1] != 1 { break; }
+            if fd >= 0 { socket_close(fd); }
+            fd = accept(listener,0,0);
+            if fd >= 0 {
+                var timeout: i64[2] = [120,0];
+                setsockopt(fd,1,21,timeout[0],16);
+            }
+            send_word(if fd < 0 { LINK_FAILED } else { 0 });
+        } else if op == LINK_CLOSE {
+            if fd >= 0 { socket_close(fd); fd = -1; }
+            send_word(0);
+        } else if op == LINK_CONNECT {
             if fd >= 0 { socket_close(fd); }
             fd = link_connect(buf);
             send_word(if fd < 0 { LINK_FAILED } else { 0 });
@@ -292,4 +312,5 @@ fn link_device() {
         } else { send_word(LINK_FAILED); }
     }
     if fd >= 0 { socket_close(fd); }
+    if listener >= 0 { socket_close(listener); }
 }

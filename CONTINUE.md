@@ -1027,3 +1027,8 @@ matched after 650 frames. VM and AOT packages matched after 1,100 without
 recording, and in a 75-frame Xvfb desktop session. A spectator received
 440 final frames from a 450-frame session. The network transport supports
 numeric IPs or localhost and checkpoints up to 32 MiB.
+
+Linux push v1 (hashes in pen-goose/QUALIFICATION.md) passed both ways
+with the Rust CLI, including interrupted transfers and checksum failures.
+A 19-file AOT package retained its bytes and executable flags. An unchanged
+push sent zero files. The Goose server rejects launch requests.

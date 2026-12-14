@@ -10,12 +10,16 @@ import assets;
 import services;
 import script;
 
-fn settings_directory(game: const u8[:], out: u8[>..]&) {
+fn data_directory(out: u8[>..]&) {
     if !env("XDG_DATA_HOME", out) || out.len == 0 || out[0] != '/' {
         out.clear();
         if !env("HOME", out) || out.len == 0 { out.append("."); }
         out.append("/.local/share");
     }
+}
+
+fn settings_directory(game: const u8[:], out: u8[>..]&) {
+    data_directory(out);
     out.push('/');
     var path: u8[>..] = [];
     var raw: u8[>..] = [];

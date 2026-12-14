@@ -4,6 +4,8 @@ import os;
 import std;
 import json;
 import text_util;
+import launcher;
+import assets;
 
 struct WebPlan {
     compact: bool = false,
@@ -89,4 +91,32 @@ fn web_player(plan: const WebPlan&) -> const u8[:] {
     if plan.flat { return "player_2d.wasm"; }
     if plan.compact && !plan.gpu { return "player_compact.wasm"; }
     return "player.wasm";
+}
+
+// A host directory can contain the whole Goose build or just one selected
+// player installed as player.wasm. The development server uses the full
+// player since the next project revision can require a different renderer.
+fn browser_host(compact: bool, module: const u8[:], directory: u8[>..]&, player: u8[>..]&) -> bool {
+    let key = if compact { "PEN_WEB_COMPACT_HOST" } else { "PEN_WEB_HOST" };
+    var path: u8[>..] = [];
+    let custom = env(key,path);
+    if !custom {
+        var exe: u8[>..] = [];
+        arg(0,exe);
+        path_join(path_dir(exe),"browser",path);
+    }
+    player.append(module);
+    if resolve_path(path,directory) && file_exists(str(directory,"/index.html")) {
+        if file_exists(str(directory,"/",module)) { return true; }
+        if custom && module != "player.wasm" && file_exists(str(directory,"/player.wasm")) {
+            player.clear();
+            player.append("player.wasm");
+            return true;
+        }
+    }
+    if custom {
+        let fallback = if module == "player.wasm" { "" } else { " or player.wasm" };
+        write_stderr(str(key,"=",path,": expected a Goose browser host with index.html and ",module,fallback,"\n"));
+    } else { write_stderr("build the browser player with just pen-goose --web first\n"); }
+    return false;
 }

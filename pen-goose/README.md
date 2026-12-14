@@ -537,6 +537,8 @@ The web build produces three precompiled players. Each site ships only its selec
 | 2D WebGPU | `--web --web-features web-2d` | 4,981,884 | 1,207,633 |
 | Full WebGPU | `--web --gpu` or `--web --web-features web-3d` | 6,900,185 | 1,678,938 |
 
+`PEN_WEB_HOST=DIR` selects a built Goose browser host for `pen web` and ordinary web exports. Use `PEN_WEB_COMPACT_HOST=DIR` for compact exports and feature lists. Supply a copy of `out/browser` or install just the selected player as `player.wasm` with its matching `index.html` and JavaScript files. The development server needs the full player. A missing entry page or module stops the export before replacing the previous site.
+
 Use `--web --gpu --web-compact` for automatic selection. It chooses the 2D WebGPU player when the catalog has no meshes, there is no scene file, and all 60 prefetch frames can draw without a 3D scene pass. Otherwise it keeps the full renderer. Later levels can have different needs. If a level requires a scene pass, the 2D player reports the missing capability and stops. A game with later 3D levels should select `web-3d` explicitly.
 
 The 2D player includes custom sprite shaders, tilemaps, layered shapes and screen-space lines. The full player adds meshes, scene filters, post-processing and 3D passes. Use a comma-separated feature list such as `--web-features render-2d,gamepad` to select a compatible player. An empty list selects the compact software build unless `--gpu` is set. Shared services remain in the binary. This selects among prebuilt players and does not compile custom Cargo features.
@@ -917,6 +919,14 @@ The stream includes player input, typed text, game state and scene edits. Only b
 `run` queues completed service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
 
 A live game validates its startup frame before recording the initial state, including the first scene for games with an editor. The first recorded input carries preferences and asset changes. The standalone host reports the catalog and its shader and texture dependencies together. A streaming platform can deliver them over multiple frames.
+
+On Linux a game can define first-run graphics preferences in `src/presets.json`, shipped as `game/presets.json`. This example selects two settings and leaves the other preferences at the game's defaults.
+
+```json
+{"lanes":{"samples":0,"shadows":4},"presets":{"low":{"samples":1,"shadows":512},"high":{"samples":4,"shadows":2048}}}
+```
+
+The windowed player selects a preset from the active adapter. Headless runs keep game defaults unless `PEN_GRAPHICS_TIER` is set to `auto`, `software`, `handheld`, `low`, `medium` or `high`. Missing handheld and high presets try medium before low. Software and medium fall back to low. The host sends sparse preference events in lane order and leaves the file untouched. Saved settings take precedence and replays use their recorded input.
 
 Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, `bindings.json` and reports are kept. The Linux default is the game directory under `$XDG_DATA_HOME` or `~/.local/share`. Loading a recording leaves settings untouched. Action remaps follow names when a game reorders them. The host reads `PEN_TEXT_SCALE`, `PEN_REDUCED_MOTION` and `PEN_COLOR_FILTER`. For example, `PEN_COLOR_FILTER=deuteranopia:0.5` applies a half-strength correction to software captures and `PEN_COLOR_FILTER=simulate-deuteranopia` previews the deficiency.
 

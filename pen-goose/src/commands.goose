@@ -2,6 +2,7 @@
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
 import frame_profile;
+import graphics_presets;
 import browser_access;
 import developer_tuning;
 import asset_data;
@@ -832,6 +833,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if svcs.steam { svcs.workshop_scene.append(edited); }
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
+    const if !WEB_GUEST {
+        if !driven && !replay_mode && svcs.game_preferences.len == 0 {
+            first_graphics_preset(svcs,assets_dir,opts.headless,opts.gpu);
+        }
+    }
     var kh = KernelHost {};
     var k_vm = WasmVm {};
     var k_code = WasmModule {};

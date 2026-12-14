@@ -1,5 +1,6 @@
 """Run a real plugin watcher, local development server and browser."""
 import json
+import os
 from pathlib import Path
 import re
 import select
@@ -100,7 +101,14 @@ def check_web_dev(pen, tmp, gpu=False):
     tunables.write_text(original)
     log = b""
     options = ["--gpu"] if gpu else []
-    server = subprocess.Popen([pen, "web", "--project", src, "--port", "0", *options], stderr=subprocess.PIPE)
+    host = tmp / ("development GPU host" if gpu else "development host")
+    shutil.copytree(Path(pen).parent / "browser", host)
+    with (host / "index.html").open("a") as page:
+        page.write("<!-- development override -->")
+    server = subprocess.Popen(
+        [pen, "web", "--project", src, "--port", "0", *options], stderr=subprocess.PIPE,
+        env={**os.environ, "PEN_WEB_HOST": str(host)},
+    )
     try:
         deadline = time.monotonic() + 60
         while not (address := re.search(rb"http://127\.0\.0\.1:\d+/", log)):
@@ -121,7 +129,8 @@ def check_web_dev(pen, tmp, gpu=False):
         assert read("assets/a%20b.png") == b"fixture"
         assert json.loads(read("assets/saved.json")) == {"format": "opaque"}
         assert b"game/src/assets/a b.png" in read("files.json")
-        assert b"loadGoose" in read("")
+        page = read("")
+        assert b"loadGoose" in page and b"development override" in page
         def bake(values, status):
             request = Request(url+"__pen/bake", json.dumps(values).encode(),
                               {"Content-Type": "application/json", "Origin": url[:-1]})

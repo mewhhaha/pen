@@ -885,14 +885,19 @@ fn gpu_trial(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, size: u32) -> boo
     return ok;
 }
 
-fn gpu_adapter(d: GpuDevice&, output: u8[>..]&) {
+fn gpu_adapter(d: GpuDevice&, output: u8[>..]&, hardware: bool) {
     output.clear();
     var info = WGPUAdapterInfo {};
     if wgpuAdapterGetInfo(d.adapter,info) == WGPUStatus_Success {
+        if hardware {
+            binary::write_u32le(output,info.adapterType);
+            binary::write_u32le(output,info.vendorID);
+        }
         if info.device.data != 0 && info.device.length > 0 && info.device.length <= 4096 {
-            output.resize(info.device.length as i64,0);
-            let _ = copy_pixels(output[0],info.device.data,info.device.length);
-            output.append(" (Vulkan)");
+            let at = output.len;
+            output.resize(at+info.device.length as i64,0);
+            let _ = copy_pixels(output[at],info.device.data,info.device.length);
+            if !hardware { output.append(" (Vulkan)"); }
         }
         wgpuAdapterInfoFreeMembers(info);
     }
@@ -920,7 +925,10 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(if valid { 1 } else { 0 });
         return true;
     }
-    if size == G_QUERY_ADAPTER { gpu_adapter(d,output); return true; }
+    if size == G_QUERY_ADAPTER || size == G_QUERY_HARDWARE {
+        gpu_adapter(d,output,size == G_QUERY_HARDWARE);
+        return true;
+    }
     if size == G_QUERY_FAMILIES { send_word(d.texture_families); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });

@@ -202,10 +202,17 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
     var built = package_files(out,dir,checkout);
     if built && web {
         out.index.push(']');
-        var exe: u8[>..] = [];
-        arg(0,exe);
+        var host: u8[>..] = [];
+        var player: u8[>..] = [];
+        if !browser_host(out.browser.compact,web_player(out.browser),host,player) {
+            return staging_finish(stage,false);
+        }
+        if within_root(host,stage.target) {
+            let _ = staging_finish(stage,false);
+            return package_error("browser host and export must be separate");
+        }
         if !zip_open(zip,root,stage.target,archive) { return staging_finish(stage,false); }
-        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,web_player(out.browser)) &&
+        built = export_site(host,stage.work,out.index,player) &&
                 prepare_site(stage.work,out.written,zip);
         if !built { write_stderr("build: could not finish web export\n"); }
     }
@@ -402,9 +409,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
 fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player: const u8[:]) -> bool {
     write_stderr(str("build: browser host ",player,"\n"));
     var files: u8[>..] = [];
-    if !file_exists(str(host,"/",player)) || !list_dir(host,files) {
-        return package_error("build the browser player with just pen-goose --web first");
-    }
+    if !list_dir(host,files) { return package_error(str("cannot list browser host ",host)); }
     if !write_file_atomic(str(dest,"/files.json"),index) { return package_error("cannot write game index"); }
     var start: i64 = 0;
     for i in files.len+1 {

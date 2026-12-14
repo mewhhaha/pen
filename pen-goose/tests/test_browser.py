@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -207,6 +208,30 @@ def check_web_profiles(tmp):
         assert result.returncode and b"web" in result.stderr
         assert (site / "player.wasm").read_bytes() == original
     print("[PASS] browser profile detection, project features, CLI precedence and invalid settings")
+
+    # A full installation and a separately installed compact player.
+    # A missing host must leave the published site intact.
+    manifest.pop("web")
+    config.write_text(json.dumps(manifest))
+    custom = tmp / "custom browser"
+    small = tmp / "compact browser"
+    shutil.copytree(host, custom)
+    shutil.copytree(host, small, ignore=shutil.ignore_patterns("*.wasm"))
+    shutil.copyfile(host / "player_compact.wasm", small / "player.wasm")
+    env = {**os.environ, "PEN_WEB_HOST": str(custom), "PEN_WEB_COMPACT_HOST": str(small)}
+    for directory, flags in ((custom, []), (small, ["--web-compact"])):
+        mark = f"<!-- {directory.name} -->"
+        with (directory / "index.html").open("a") as page:
+            page.write(mark)
+        subprocess.run([*cmd, *flags], check=True, env=env)
+        assert mark in (site / "index.html").read_text()
+        assert (site / "player.wasm").read_bytes() == (directory / "player.wasm").read_bytes()
+    worker = (site / "service-worker.js").read_bytes()
+    (custom / "index.html").unlink()
+    invalid = subprocess.run(cmd, env=env, capture_output=True)
+    assert invalid.returncode and b"PEN_WEB_HOST" in invalid.stderr
+    assert (site / "service-worker.js").read_bytes() == worker
+    print("[PASS] web host overrides and retained export on incomplete host")
 
 
 def check_browser_trap(tmp):

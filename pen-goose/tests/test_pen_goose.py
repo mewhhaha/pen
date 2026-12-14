@@ -224,6 +224,11 @@ def check_player(tmp, bundle):
     }))
     (project / "src/main.sq").write_text("private source")
     (project / "src/text.json").write_text('{"title":"Start"}')
+    presets = {
+        "lanes": {"effects": 12, "scale": 2, "samples": 0},
+        "presets": {"medium": {"effects": 1, "samples": 4}, "low": {"scale": 0.75}},
+    }
+    (project / "src/presets.json").write_text(json.dumps(presets))
     locales = project / "src/locales"
     locales.mkdir()
     for tag in ["sv", "pt-BR", "index"]:
@@ -235,6 +240,7 @@ def check_player(tmp, bundle):
     run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)])
     with tarfile.open(archive) as package:
         expected = {"pen", "game/game.json", "game/game.wasm", "game/text.json", "game/assets/scenes.json",
+                    "game/presets.json",
                     "game/locales/sv.json", "game/locales/pt-BR.json", "game/locales/index.json"}
         assert json.load(package.extractfile("game/locales/index.json")) == ["pt-BR", "sv"]
         expected.update("game/assets/" + f.relative_to(assets).as_posix()
@@ -279,6 +285,37 @@ def check_player(tmp, bundle):
     assert "frames=4" in live.stdout and "frames=4" in replay.stdout
     assert (dest / "live.png").read_bytes() == (dest / "replay.png").read_bytes()
     print("[PASS] standalone Linux player, archive contents, recording and replay")
+    # The shipped player reads sparse lanes from the packaged presets.
+    # An omitted headless tier keeps defaults. A new profile must never
+    # create a preferences file or override settings the player saved.
+    def preferences(file):
+        return [(int(e[1]), e[2]) for e in next(recorded_events(dest / file)) if e[0] == 10 and e[1] < 64]
+
+    def first_run(tier):
+        return subprocess.run(
+            ["./pen", "--allow-files", ".", "--allow-env", "PEN_GRAPHICS_TIER", "--", "--data", "data",
+             "--frames", "1", "--size", "320x240", "--record-input", "first.penrec"],
+            cwd=dest, capture_output=True, text=True, check=True, env={**os.environ, "PEN_GRAPHICS_TIER": tier},
+        )
+
+    assert preferences("live.penrec") == []
+    for tier in ("high", "handheld", "medium"):
+        assert "the medium preset" in first_run(tier).stderr
+        assert preferences("first.penrec") == [(0, 4), (12, 1)]
+    for tier in ("low", "software", "auto"):
+        assert "the low preset" in first_run(tier).stderr
+        assert preferences("first.penrec") == [(2, 0.75)]
+    stored = dest / "data/preferences.json"
+    assert not stored.exists()
+    stored.parent.mkdir(exist_ok=True)
+    stored.write_text("[2, 1]")
+    assert "graphics:" not in first_run("high").stderr
+    assert preferences("first.penrec") == [(0, 2), (1, 1)]
+    stored.unlink()
+    presets["presets"]["low"]["missing"] = 2
+    (dest / "game/presets.json").write_text(json.dumps(presets))
+    assert "no preset" in first_run("medium").stderr and preferences("first.penrec") == []
+    print("[PASS] packaged sparse graphics preferences, tier fallback, saved settings and invalid presets")
     # The profiler stops after one warm-up and three measured frames.
     # A shorter smoke setting must not override an explicit frame count.
     settings = dict(PEN_PROFILE_FRAMES="3", PEN_PROFILE_WARMUP="1", PEN_FRAME_TIMES="1",

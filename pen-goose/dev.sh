@@ -27,8 +27,8 @@ while (($#)); do
       *) args+=("$1"); shift ;;
     esac
 done
-if [[ $player == web && ( ! -x $dir/pen-socket || ! -f $dir/browser/player.wasm ) ]]; then
-    echo "Build the host with just pen-goose --http and the browser player with just pen-goose --web" >&2
+if [[ $player == web && ! -x $dir/pen-socket ]]; then
+    echo "Build the development server with just pen-goose --http" >&2
     exit 1
 fi
 work="$(mktemp -d /var/tmp/pen-dev-XXXXXXXX)"

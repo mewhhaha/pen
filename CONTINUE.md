@@ -1480,3 +1480,10 @@ and the same recording as Rust, SHA-256
 833d0e1c53a4cfd18a7184a19dad3c22c18b67239f3a6be8a0942d912f4c3025.
 The native device times encoder finish and submission directly. Shadow
 passes use direct draws so there is no bundle reuse yet.
+
+Graphics presets and web host selection. CLI d551f083ef90d166ac68da0f2ebee4316ed4ec7ed4e36ec5e4de3a655ce2d36e
+and player eb2fd2f0db3839fb545074358127760d0ba7bffe7ed99eb775baac1949a3e825
+passed 136 native checks. With Gdev presets b2aca21b68202999a68743a235c5ab4da9c18ac6357ee682e1e05de01e15f4c5
+three frames at 320×240 matched Rust recordings for low, handheld and
+auto (high on the RTX 4080 SUPER). Web host overrides select a complete
+Goose browser directory or its installed single player.

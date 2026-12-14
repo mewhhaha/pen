@@ -13,6 +13,7 @@ const G_MORE: u32 = 0x40000000;
 // its color attachment to the console. Only set on the first chunk.
 const G_PREVIEW: u32 = 0x20000000;
 // Reserved control exchange before preparing the first GPU frame.
+const G_QUERY_HARDWARE: u32 = 0x3ffffffc;
 const G_QUERY_ADAPTER: u32 = 0x3ffffffd;
 const G_CHECK_SHADER: u32 = 0x3ffffffe;
 const G_QUERY_FAMILIES: u32 = 0x3fffffff;

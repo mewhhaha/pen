@@ -96,6 +96,7 @@ root struct HostServices {
     pref_reduced_motion: bool = false,
     replay_preferences: bool = true,
     game_preferences: f32[>..] = [],
+    graphics_preset: EventRecord[>..] = [],
     engine_dirty: bool = false,
     simulate: i64 = -1,
     actions_dirty: bool = false,
@@ -281,6 +282,7 @@ fn services_forget(svcs: HostServices&) {
 
 fn services_take_answers(svcs: HostServices&, out: EventRecord[>..]&) {
     if svcs.replay_preferences {
+        if svcs.game_preferences.len == 0 { out.append(svcs.graphics_preset); }
         for value, i in svcs.game_preferences {
             out.push(ev_make(EV_PREFERENCE, i as f32, value, 0.0, 0.0));
         }

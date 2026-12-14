@@ -13,6 +13,7 @@ import text_util;
 import reload;
 import http;
 import tunables;
+import web_features;
 
 fn web_mime(path: const u8[:]) -> const u8[:] {
     if ends_with(path,".js") { return "text/javascript; charset=utf-8"; }
@@ -134,10 +135,9 @@ fn web_route(req: const LocalRequest&, root: const u8[:], host: const u8[:], wor
 fn web_host() -> i64 {
     var root: u8[>..] = [];
     var work: u8[>..] = [];
-    var exe: u8[>..] = [];
+    var player: u8[>..] = [];
     var gpu = false;
     var port: u32 = FREE_PORT;
-    arg(0,exe);
     arg(2,root);
     arg(3,work);
     var i: i64 = 4;
@@ -155,9 +155,7 @@ fn web_host() -> i64 {
     }
     var host: u8[>..] = [];
     if root.len == 0 || work.len == 0 || !file_exists(str(work,"/build")) { return 2; }
-    if !resolve_path(str(path_dir(exe),"/browser"),host) || !file_exists(str(host,"/player.wasm")) {
-        write_stderr("build the browser player with just pen-goose --web\n"); return 1;
-    }
+    if !browser_host(false,"player.wasm",host,player) { return 1; }
     finish_compilation();
     let bound = local_open(port,"pen web");
     if bound == 0 { return 1; }

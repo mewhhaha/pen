@@ -33,6 +33,7 @@ struct LiveGame {
 struct Development {
     build: i64 = 0,
     assets: i64 = 0,
+    tools: i64 = 0,
     poll_at: i64 = 0,
     next_frame: i64 = 0,
     stopped: bool = false,
@@ -51,6 +52,7 @@ fn dev_poll(dev: Development&, dir: const u8[:]) -> bool, bool {
     dev.poll_at = now+100000000;
     dev.stopped = file_exists(str(dir,"/stop"));
     let build = dev_revision(dir,"build");
+    dev.tools = dev_revision(dir,"tools");
     let assets = dev_revision(dir,"assets");
     let program = build > dev.build;
     let art = assets > dev.assets;

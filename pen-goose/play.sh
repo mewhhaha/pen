@@ -112,7 +112,7 @@ if ((aot || link || net)); then
         if ((aot)); then aot_start; fi
         if ((link || net)); then link_start; fi
         device_status=0
-        "$device" 5>&- 6>&- 7>&- 8>&- || device_status=$?
+        "$device" 5>&- 6>&- 9>&- 7>&- 8>&- || device_status=$?
         if ((aot)); then aot_stop; fi
         if ((link || net)); then link_stop; fi
         exit "$device_status"
@@ -122,9 +122,19 @@ else
 fi
 pid=$DEVICE_PID
 exec 3<&"${DEVICE[0]}" 4>&"${DEVICE[1]}"
-"${player[@]}" "$@" <&3 >&4 || status=$?
+# When window initialization fails, the device may have closed its guest
+# pipes before the player opens them. Reap both sides even in that case.
+"${player[@]}" "$@" <&3 >&4 &
+session=$!
 writer=${DEVICE[1]:-}
 if [[ -n $writer ]]; then exec {writer}>&-; fi
 exec 3<&- 4>&-
-wait "$pid" || status=1
+ended=""
+wait -n -p ended "$pid" "$session" || status=$?
+if [[ ${ended:-} == "$pid" ]]; then
+    if ((status != 0)); then kill -TERM "$session" 2>/dev/null || true; fi
+    wait "$session" || status=$?
+else
+    wait "$pid" || status=1
+fi
 exit "$status"

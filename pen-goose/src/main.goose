@@ -13,6 +13,7 @@ import binary;
 import gltf;
 import codegen;
 import commands;
+import tools_guest;
 import worker_package;
 import diverge;
 import bench;
@@ -106,6 +107,7 @@ fn print_usage() {
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("    --watch                     Rebuild on changes to plugin-reported paths");
+    print("    --devtools                  Build the optional developer tools entry");
     print("  codegen --project DIR         Generate or check bindings with the checkout's Wasm plugin");
     print("  codegen [OPTIONS]             Generate or --check Goose protocol from protocol/schema.json");
     print("");
@@ -126,6 +128,9 @@ fn print_usage() {
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
     print("  --data DIR                    Directory for preferences, bindings and reports");
+    print("  --overlay                     Open the checkout's developer console (also PEN_OVERLAY=1)");
+    print("  --overlay-shot FILE.png       Capture the last frame with developer tools");
+    print("                                Use overlay=/COMMAND[,ARGS] and overlay-shot=NAME in scripts");
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --shot FILE.png               Capture final frame PNG to FILE.png");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
@@ -297,6 +302,7 @@ fn cli_main() -> i64 {
         }
         if cmd[..] == "build" && cur[..] == "--web-compact" { compact = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
+        if cmd[..] == "compile" && cur[..] == "--devtools" { compiler.tools_only = true; i += 1; continue; }
         if cmd[..] == "compile" && cur[..] == "--watch" { compiler.watch = true; i += 1; continue; }
         if cmd[..] == "check" && cur[..] == "--assets-only" { assets_only = true; i += 1; continue; }
         if str_eq(cur, "--check") {
@@ -481,7 +487,11 @@ fn cli_main() -> i64 {
             let p0 = pos_args[0];
             opts.game_dir.append(pos_pool[p0.start..p0.start + p0.len]);
         }
+        compiler.check_devtools = opts.overlay || opts.overlay_file.len > 0 || opts.script_file.len > 0 ||
+            tool_script(opts.script_text) || tool_environment();
         if !prepare_game(opts) { return 1; }
+        opts.game_ms = compiler.game_ms;
+        opts.tools_ms = compiler.tools_ms;
         return cmd_run(opts);
     }
     if cmd[..] == "fuzz" {

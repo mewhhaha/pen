@@ -67,7 +67,7 @@ fn read_outcomes(a: const StateAdapter&, answer: const f32[:], results: SectionR
     return true;
 }
 
-fn describe_restore(outcomes: const SectionResult[:], before: const SectionResult[:], migrated: const i64[:]) {
+fn describe_restore(note: u8[>..]&, outcomes: const SectionResult[:], before: const SectionResult[:], migrated: const i64[:]) {
     var changes: u8[>..] = [];
     var read: i64 = 0;
     var kept: i64 = 0;
@@ -92,15 +92,18 @@ fn describe_restore(outcomes: const SectionResult[:], before: const SectionResul
         else if fate == 4 { format(changes,"dropped section ",key," (no longer saved)"); }
         else { format(changes,"section ",key,": unknown fate ",fate); }
     }
-    if changes.len > 0 { write_stderr(str("kept ",kept," of ",read," saved sections",changes,"\n")); }
+    if changes.len > 0 {
+        format(note,"; kept ",kept," of ",read," saved sections",changes);
+        write_stderr(str(note,"\n"));
+    }
 }
 
-fn describe_scene(a: const StateAdapter&, answer: const f32[:]) {
+fn describe_scene(note: u8[>..]&,a: const StateAdapter&, answer: const f32[:]) {
     var results: SectionResult[>..] = [];
     if read_outcomes(a,answer,results) {
         var before: SectionResult[>..] = [];
         var migrated: i64[>..] = [];
-        describe_restore(results,before,migrated);
+        describe_restore(note,results,before,migrated);
     }
 }
 

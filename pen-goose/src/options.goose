@@ -27,6 +27,13 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         if opts.net_spec.len == 0 { write_stderr("empty netplay argument\n"); return -1; }
         return 2;
     }
+    if cur == "--overlay" { opts.overlay = true; return 1; }
+    if cur == "--overlay-shot" {
+        if i+1 >= argc || opts.overlay_file.len != 0 { write_stderr("expected --overlay-shot FILE\n"); return -1; }
+        arg(i+1,opts.overlay_file);
+        if opts.overlay_file.len == 0 { return -1; }
+        return 2;
+    }
     if cur == "--devtools-listen" {
         if i+1 >= argc || opts.listen.len != 0 { write_stderr("expected --devtools-listen ADDRESS\n"); return -1; }
         arg(i+1,opts.listen);

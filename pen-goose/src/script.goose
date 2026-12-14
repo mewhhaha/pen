@@ -41,6 +41,7 @@ const STEP_TOUCH: i64 = 27;
 const STEP_LIFT: i64 = 28;
 const STEP_REPORT: i64 = 29;
 const STEP_ADVANCE: i64 = 30;
+const STEP_OVERLAY: i64 = 31;
 const DRAG_FRAMES: i64 = 8;
 
 struct ScriptStep {
@@ -74,6 +75,8 @@ root struct ScriptRunner {
     // Per-frame side actions produced by script_tick
     shot_name: u8[>..] = [],
     has_shot: bool = false,
+    overlay_shot: bool = false,
+    overlay_line: u8[>..] = [],
     save_path: u8[>..] = [],
     has_report: bool = false,
     report_path: u8[>..] = [],
@@ -261,9 +264,16 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
             a: id as f64, b: value, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
+    if key == "overlay" {
+        if val.len == 0 || val[0] != '/' { err_out.append("overlay takes /COMMAND[,ARGUMENT...]"); return false; }
+        let sp = sc_push_str(sc,val);
+        sc.steps.push(ScriptStep { kind: STEP_OVERLAY, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        return true;
+    }
     if str_eq(key, "shot") || str_eq(key, "overlay-shot") {
+        if val.len == 0 { err_out.append("missing shot name"); return false; }
         let sp = sc_push_str(sc, val);
-        sc.steps.push(ScriptStep { kind: STEP_SHOT, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        sc.steps.push(ScriptStep { kind: STEP_SHOT, text_span: sp, a: if key == "overlay-shot" { 1.0 } else { 0.0 }, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
     if str_eq(key, "save") {
@@ -464,6 +474,8 @@ fn script_done(sc: const ScriptRunner&) -> bool {
 // Advances the script by one frame, appending generated GameEvents into `events`.
 fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.has_shot = false;
+    sc.overlay_shot = false;
+    sc.overlay_line.clear();
     sc.shot_name.clear();
     sc.advancing = false;
     sc.has_report = false;
@@ -620,8 +632,14 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         sc.pos += 1;
         return;
     }
+    if step.kind == STEP_OVERLAY {
+        for c in sc_str(sc,step.text_span) { sc.overlay_line.push(if c == ',' { ' ' } else { c }); }
+        sc.pos += 1;
+        return;
+    }
     if step.kind == STEP_SHOT {
         sc.has_shot = true;
+        sc.overlay_shot = step.a != 0.0;
         sc.shot_name.append(sc_str(sc, step.text_span));
         sc.pos += 1;
         return;

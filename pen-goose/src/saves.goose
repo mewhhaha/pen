@@ -106,16 +106,17 @@ fn restore_fresh(adapter: const StateAdapter&, sess: PenSession&, m: const WasmM
     var answer: f32[>..] = [];
     if !session_request(sess,m,vm,OP_RESTORE,state,answer) { return false; }
     session_accept(sess);
+    sess.restore_note.clear(); sess.restore_note.append("loaded the saved state");
     var before: SectionResult[>..] = [];
     if !read_outcomes(adapter,answer,before) { return true; }
     var converted: f32[>..] = [];
     var keys: i64[>..] = [];
     if !migrate_resets(adapter,state,before,converted,keys,sess.err) { return false; }
     var after: SectionResult[>..] = [];
-    if keys.len == 0 { describe_restore(before,after,keys); return true; }
+    if keys.len == 0 { describe_restore(sess.restore_note,before,after,keys); return true; }
     if !restart_program(sess,m,vm) || !session_request(sess,m,vm,OP_RESTORE,converted,answer) { return false; }
     session_accept(sess);
-    if read_outcomes(adapter,answer,after) { describe_restore(after,before,keys); }
+    if read_outcomes(adapter,answer,after) { describe_restore(sess.restore_note,after,before,keys); }
     return true;
 }
 
@@ -130,6 +131,7 @@ fn load_scene_state(adapter: const StateAdapter&, sess: PenSession&, m: const Wa
     var answer: f32[>..] = [];
     if !session_request(sess,m,vm,OP_LOAD_SCENE,state,answer) { return false; }
     session_accept(sess);
-    describe_scene(adapter,answer);
+    sess.restore_note.clear(); sess.restore_note.append("loaded the saved scene");
+    describe_scene(sess.restore_note,adapter,answer);
     return true;
 }

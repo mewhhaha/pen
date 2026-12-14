@@ -20,7 +20,7 @@ while (($#)); do
       --game|--dev-session|--replay)
         echo "dev uses a live checkout, use --project DIR" >&2; exit 2 ;;
       --help|-h|-V|--version) exec "$dir/pen" "$1" ;;
-      --data|--mod|--frames|--size|--script|--script-file|--shot|--shots|--record-input)
+      --data|--mod|--frames|--size|--script|--script-file|--shot|--shots|--overlay-shot|--record-input)
         if (($# < 2)); then echo "missing value for $1" >&2; exit 2; fi
         args+=("$1" "$2")
         shift 2 ;;
@@ -33,10 +33,15 @@ if [[ $player == web && ( ! -x $dir/pen-socket || ! -f $dir/browser/player.wasm 
 fi
 work="$(mktemp -d /var/tmp/pen-dev-XXXXXXXX)"
 watcher=""
+tools=""
 recipes=""
 playing=""
 stop_dev() {
     touch "$work/stop"
+    if [[ -n $tools ]]; then
+        kill -TERM "$tools" 2>/dev/null || true
+        wait "$tools" || true
+    fi
     if [[ -n $recipes ]]; then
         kill -TERM "$recipes" 2>/dev/null || true
         wait "$recipes" || true
@@ -54,6 +59,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 PEN_DEV_WORK="$work" "$dir/pen" compile --watch --project "$game" &
 watcher=$!
+if [[ $player != web ]]; then
+    PEN_DEV_WORK="$work" "$dir/pen" compile --watch --devtools --project "$game" &
+    tools=$!
+fi
 # A previous build may be present even if the checkout no longer builds.
 # Wait until this session has compiled and published the current source.
 while :; do
@@ -64,7 +73,11 @@ while :; do
             recipes=$!
         fi
     fi
-    if [[ -s $work/project && -s $work/build ]]; then break; fi
+    if [[ -n $tools ]] && ! kill -0 "$tools" 2>/dev/null; then
+        wait "$tools" || echo "developer tools compiler stopped" >&2
+        tools=""
+    fi
+    if [[ -s $work/project && -s $work/build && ( -z $tools || -s $work/tools ) ]]; then break; fi
     if ! kill -0 "$watcher" 2>/dev/null; then
         wait "$watcher" || true
         watcher=""

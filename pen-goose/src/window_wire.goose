@@ -6,6 +6,8 @@ import packets;
 
 const WINDOW_POLL: u32 = 1;
 const WINDOW_SHOW: u32 = 2;
+// Host-only display request. The device sees a normal picture with silence.
+const WINDOW_PAUSED: u32 = 9;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;

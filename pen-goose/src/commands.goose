@@ -19,6 +19,7 @@ import recording;
 import spectate;
 import broadcast;
 import remote_host;
+import tools_guest;
 import debug_packets;
 import pending_frames;
 import net_link;
@@ -76,6 +77,10 @@ root struct RunOpts {
     script_text: u8[>..] = [],
     script_file: u8[>..] = [],
     shots_dir: u8[>..] = [],
+    game_ms: i64 = -1,
+    tools_ms: i64 = -1,
+    overlay: bool = false,
+    overlay_file: u8[>..] = [],
     shot_file: u8[>..] = [],
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
@@ -187,6 +192,29 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
         return false;
     }
     display_filter(fb,services);
+    return true;
+}
+
+fn draw_tools(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,
+              dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,gpu: bool) -> bool {
+    dst.width = clean.width;
+    dst.height = clean.height;
+    if gpu && tools.layout.sprites_count > 0 {
+        if !g_console(g,dir,assets,tools.packet,tools.layout,dst.rgba) {
+            write_stderr("error: could not draw developer tools\n");
+            return false;
+        }
+        display_filter(dst,svcs);
+    } else {
+        dst.rgba.clear();
+        dst.rgba.append(clean.rgba);
+        let decode = srgb_decode_table();
+        for i in tools.layout.sprites_count {
+            let at = tools.layout.sprites_start+i*SPRITE_FLOATS;
+            prepare_sprite(dir,assets,tools.packet[at+LANE_SPRITE_MATERIAL] as! i64);
+            draw_sprite_2d(dst,tools.packet,at,assets,decode);
+        }
+    }
     return true;
 }
 
@@ -363,17 +391,47 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var decl = Declarations {};
     if !read_script(opts,sc,decl) { return 1; }
     let has_script = sc.steps.len > 0;
-    let debugging = opts.listen.len != 0;
-    if debugging && (has_script || replay_mode || networking || streaming || driven) {
+    let listening = opts.listen.len != 0;
+    if listening && (has_script || replay_mode || networking || streaming || driven) {
         write_stderr("error: --devtools-listen needs a live local session without scripted controls\n"); return 2;
     }
+    let open_tools = opts.overlay || tool_environment();
+    var asked = open_tools || opts.overlay_file.len != 0;
+    for step in sc.steps {
+        if step.kind == STEP_OVERLAY || (step.kind == STEP_SHOT && step.a != 0.0) { asked = true; }
+    }
+    var tools = ToolsGuest {layout:empty_layout()};
+    var tools_code = WasmModule {};
+    var tools_vm = WasmVm {};
+    var tools_session = PenSession {};
+    if opts.aot { tools_session.aot_slot = 3; }
+    var tools_bytes: u8[>..] = [];
+    var tools_catalog = Catalog {};
+    var tools_scene = RetainedScene {};
+    var tools_adapter = StateAdapter {};
+    var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
+    var composite = Framebuffer {};
+    let local = !networking && !watching && !replay_mode && !streaming;
+    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven && !opts.browser &&
+        (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
+    if available && !local {
+        write_stderr("error: the developer console needs a local live session\n"); return 2;
+    }
+    var running = available;
+    if running && !tools_start(tools,program,active.cat,target_dir,opts.width,opts.height,open_tools) {
+        write_stderr(str("devtools: startup failed ",tools.err,tools_session.err,"\n"));
+        let _ = session_stop(program.sess,program.code,program.vm);
+        if asked && !developing { return 1; }
+        running = false;
+    }
+    let debugging = listening || running || (developing && local && file_exists(str(opts.dev_dir,"/tools")));
     let max_frames: i64 = if watching {
         if opts.frames > 0 { opts.frames } else { 2147483647 }
     } else if replay_mode {
         history.frames.len
     } else if opts.frames >= 0 {
         opts.frames
-    } else if !opts.headless || developing || debugging {
+    } else if !opts.headless || developing || listening {
         2147483647
     } else if has_script {
         1000000
@@ -391,7 +449,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
     var fb = Framebuffer {};
     var graphics = GpuFrame {};
-    var need_render = !opts.headless || driven || opts.shots_dir.len > 0 || opts.shot_file.len > 0;
+    var need_render = !opts.headless || driven || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -536,8 +594,14 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var debug = RemoteHost {};
     var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
-    if debugging && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
+    if debugging && !listening { remote_setup(debug,opts.width,opts.height,recording_active); }
+    if listening && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
+    }
+    if debugging {
+        if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
+        if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
+        if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
     for turn in max_frames {
         if watching {
@@ -575,9 +639,24 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         var refreshed = false;
         if developing {
             if opts.headless { dev_pace(dev); }
-            let program,art = dev_poll(dev,opts.dev_dir);
+            let last_tools = dev.tools;
+            let changed,art = dev_poll(dev,opts.dev_dir);
             if dev.stopped { break; }
-            if program {
+            if debugging && local && dev.tools > last_tools {
+                if running {
+                    running = tools_reload(tools,program,active.cat,target_dir,opts.width,opts.height);
+                } else {
+                    running = tools_start(tools,program,active.cat,target_dir,opts.width,opts.height,open_tools);
+                }
+                if running && tools.err.len == 0 {
+                    write_stderr("devtools: reloaded\n");
+                    log_line(debug,2.0,"devtools: reloaded",false);
+                } else {
+                    let why = str("devtools: reload rejected ",tools.err,tools_session.err);
+                    write_stderr(str(why,"\n")); log_line(debug,2.0,why,true);
+                }
+            }
+            if changed {
                 var layout = empty_layout();
                 if replace_program<Display>(active,spare,target_dir,opts.width,opts.height,render_pkt,layout,history,tl,edits,opts.gpu) {
                     let old: LiveGame& = active;
@@ -644,12 +723,19 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
         var past = false;
         if debugging {
-            if opts.headless && !developing { dev_pace(dev); }
+            if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
-            if !remote_poll(debug,packet_trace,fragments,sc,active,history,tl) { return 1; }
+            if running && !tools_tick(tools,program,active,opts.width,opts.height,if turn == 0 { 0.0 } else { 1.0/opts.fps },
+                                     events,debug,packet_trace,sc,history,tl) {
+                write_stderr(str("devtools: stopped ",tools.err,tools_session.err,"\n"));
+                let _ = session_stop(program.sess,program.code,program.vm);
+                if asked && !developing { return 1; }
+                running = false;
+            }
+            if listening && !remote_poll(debug,packet_trace,fragments,sc,active,history,tl) { return 1; }
             if debug.seek < 0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
-                if sc.paused && !sc.advancing {
+                if sc.paused && !sc.advancing && !running && !has_script {
                     if !opts.headless { sleep_ms(8); }
                     continue;
                 }
@@ -690,7 +776,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
         } else {
             if has_script {
+                let stepping = debugging && sc.advancing;
                 script_tick(sc, opts.width, events);
+                if stepping { sc.advancing = true; }
+                if running && sc.overlay_line.len > 0 { tools_command(tools,sc.overlay_line); }
             }
 
             if networking && (sc.rewind_frames > 0 || sc.has_load || sc.paused) {
@@ -767,7 +856,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     }
                 }
                 reset_time = true;
-                if debugging {
+                if debug.seek >= 0 {
                     debug.cursor = if target < history.frames.len { target } else { -1 };
                     remote_log(debug,str("at frame ",debug.base+target," (",history.frames.len-target," recorded frames ahead)"),false);
                 } else {
@@ -980,7 +1069,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     session_accept(active.sess);
                     if streaming && (replay_mode || !has_script) { timeline_truncate(tl,0); }
                     timeline_push_moment(tl,edits,checkpoint_at,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
-                    if debugging { remote_trim(debug,tl,history); }
+                    if debugging && !has_script { remote_trim(debug,tl,history); }
                 }
             }
         }
@@ -1007,13 +1096,20 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             tl.moments[0].frame_idx = 0;
             rec_truncate(history,0);
         }
-        let presenting = !opts.headless && active.sess.published && (sought || !sc.paused || sc.advancing);
+        let presenting = !opts.headless && active.sess.published && (running || sought || !sc.paused || sc.advancing);
+        let overlay = running && (presenting || sc.overlay_shot);
         if last_lay.valid && (presenting || sc.has_shot) {
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             pictured = true;
-            if presenting && !Display(WINDOW_SHOW,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
-                         graphics,gpu_scene,asset_store,active.scene) { break; }
+            if overlay && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if presenting {
+                var image: Framebuffer& = fb;
+                if overlay { image .= composite; }
+                let kind = if running && sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
+                if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                            graphics,gpu_scene,asset_store,active.scene) { break; }
+            }
         }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
@@ -1030,7 +1126,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 spath.append(sc.shot_name);
                 if !ends_with(spath, ".png") { spath.append(".png"); }
             }
-            if save_fb_png(fb, spath) {
+            let saved = if overlay && sc.overlay_shot { save_fb_png(composite,spath) } else { save_fb_png(fb,spath) };
+            if saved {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
             } else {
@@ -1047,7 +1144,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
     }
 
-    if debugging && !remote_stop(debug) { return 1; }
+    if running { tools_stop(program,target_dir,!opts.headless); }
+    if listening && !remote_stop(debug) { return 1; }
     if networking {
         let until = clock_ns()+10000000000;
         if !net_poll(net,link,false) { return 1; }
@@ -1072,12 +1170,19 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },true) {
         write_stderr("error: failed to finish stream\n"); return 1;
     }
-    if opts.shot_file.len > 0 && last_lay.valid {
+    if (opts.shot_file.len > 0 || opts.overlay_file.len > 0) && last_lay.valid {
         if !pictured {
             if !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
         }
-        if save_fb_png(fb, opts.shot_file) {
+        if opts.shot_file.len > 0 {
+            if !save_fb_png(fb,opts.shot_file) { write_stderr(str("cannot write ",opts.shot_file,"\n")); return 1; }
+            shots_written += 1;
+        }
+        if opts.overlay_file.len > 0 {
+            if running && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            let saved = if running { save_fb_png(composite,opts.overlay_file) } else { save_fb_png(fb,opts.overlay_file) };
+            if !saved { write_stderr(str("cannot write ",opts.overlay_file,"\n")); return 1; }
             shots_written += 1;
         }
     }

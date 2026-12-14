@@ -15,6 +15,7 @@ root struct PenSession {
     schema: i64 = 0,
     has_scenes: bool = false,
     published: bool = true,
+    restore_note: u8[>..] = [],
     err: u8[>..] = [],
     req_buf: f32[>..] = [],
     raw_resp: f32[>..] = [],

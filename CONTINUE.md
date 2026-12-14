@@ -1076,3 +1076,10 @@ all eight eligible cases, with six matching native grid captures.
 Automatic LODs matched Rust errors and index streams on the same 15
 meshes and all six native RGB captures at three camera scales. CLI
 sessions passed with the candidate in pen-goose/QUALIFICATION.md.
+
+Developer overlay tested with pinned goosew and wtime-aot binaries in
+pen-goose/QUALIFICATION.md. Gdev game 708c08760e503ae4a4f9de20cb53921c3bd72e72730e4cb45dcef0891055b49f
+and tools 1e30de7e63f015e9052c9339f2e36227f4e38fdae6281f49d86be34d41c59ebc
+matched Rust clean, console and timeline RGB and the nine-frame recording.
+Help transcripts include host-specific build timings. VM and AOT restored
+after incompatible tool edits. F8 inspection and more service calls remain.

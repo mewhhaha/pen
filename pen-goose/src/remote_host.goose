@@ -46,11 +46,15 @@ root struct RemoteHost {
 }
 
 fn remote_log(h: RemoteHost&,msg: const u8[:],error: bool) {
+    log_line(h,0.0,msg,error);
+}
+
+fn log_line(h: RemoteHost&,source: f32,msg: const u8[:],error: bool) {
     var codes: f32[>..] = [];
     utf8_to_codepoints(msg,codes);
     let count = min(MAX_SERVICE_DATA-3,codes.len);
     if h.log.len+count+3 > MAX_SERVICE_DATA { h.log.clear(); }
-    h.log.push(0.0);
+    h.log.push(source);
     h.log.push(if error { 1.0 } else { 0.0 });
     h.log.push(count as f32);
     h.log.append(codes[..count]);
@@ -69,8 +73,14 @@ fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
     let line = str("devtools: remote dev tools listen on ",address[..end],port);
     write_stderr(str(line,"\n"));
     remote_log(h,line,false);
-    h.peers.resize(STREAM_CLIENTS,RemotePeer {});
     pending.slots.resize(STREAM_CLIENTS,PendingFrame {});
+    remote_setup(h,width,height,recording);
+    return true;
+}
+
+// The checkout program has a separate peer slot, independent of TCP clients.
+fn remote_setup(h: RemoteHost&,width: i64,height: i64,recording: bool) {
+    h.peers.resize(STREAM_CLIENTS+1,RemotePeer {});
     h.recording = recording;
     h.numbers.resize(DEVTOOLS_FRAME_COUNT,0.0);
     for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_PACKET+1 { h.numbers[i] = -1.0; }
@@ -79,7 +89,6 @@ fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
     h.numbers[DEVTOOLS_FRAME_WIDTH] = width as f32;
     h.numbers[DEVTOOLS_FRAME_HEIGHT] = height as f32;
     h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = 1.0;
-    return true;
 }
 
 fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f32[:],
@@ -280,7 +289,7 @@ fn remote_poll(h: RemoteHost&,trace: PacketTrace&,pending: PendingFrames&,sc: Sc
         let id = binary::u32le(h.events,cursor) as i64;
         let size = binary::u32le(h.events,cursor+4);
         cursor += 8;
-        if id >= h.peers.len { return false; }
+        if id >= STREAM_CLIENTS { return false; }
         if size == STREAM_OPEN || size == 0 {
             pending_drop(pending,id);
             h.peers[id] = RemotePeer {};

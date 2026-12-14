@@ -499,6 +499,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.color = 0;
     s.multisample = 0;
     g.target = 0;
+    g.console_target = 0;
     g.previous = 0;
     g.mip_layout = 0;
     g.mip_color = 0;

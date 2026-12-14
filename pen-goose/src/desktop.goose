@@ -19,8 +19,11 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
         var running = true;
         if kind == WINDOW_GPU {
             running = gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
-        } else if kind == WINDOW_SHOW {
-            mix_frame(mix,assets,catalog,packet,layout,bytes);
+        } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
+            if kind == WINDOW_PAUSED {
+                bytes.clear();
+                bytes.resize(WINDOW_SAMPLES*8,0);
+            } else { mix_frame(mix,assets,catalog,packet,layout,bytes); }
             send_word(WINDOW_SHOW);
             write_stdout(rgba);
             write_stdout(bytes);

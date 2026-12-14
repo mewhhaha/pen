@@ -572,6 +572,23 @@ Goose and Rust exchange version 1 manifests and request only files whose content
 
 ## Live developer tools
 
+### The checkout’s console
+
+```sh
+pen-goose/out/pen dev --project DIR --overlay
+pen-goose/out/pen run --project DIR --gpu --overlay \
+  --script 'wait=2 overlay-shot=console' --shots pictures --shot game.png
+pen-goose/out/pen compile --devtools --project DIR
+```
+
+Set `compiler.devtools` in `pen.json` to an entry the selected Wasm plugin understands. When omitted, Pen checks `devtools/main.sq` and then `src/devtools/main.sq`. The plugin builds `.pen/runtime/devtools.wasm` with the checkout’s normal settings. Native `dev` watches this entry separately. It validates a new build with the console’s own checkpoint and restores the previous build if necessary. Windowed sessions save that checkpoint in `.pen/devtools.state`.
+
+Use the backquote key in a window, `--overlay` or `PEN_OVERLAY=1` to open the console. In scripts, `overlay=/COMMAND,ARGUMENT` types a command into the checkout’s console. Allow one turn for opening and another for typing. The command set belongs to that guest. `overlay-shot=NAME` and `--overlay-shot FILE.png` include its sprites. Normal shots and game saves exclude them. A checkout without a tools program produces the game picture alone.
+
+The console gets window events and the answers to its own developer service requests. Focused UI nodes take keyboard input, and dialogs take pointer input except during a game drag. Console frames continue during a pause. The console uses an independent VM or, with `--aot`, its own worker. This path supports live local play. Replay and network sessions do not run the console. The separate F8 inspection overlay and some developer service operations remain open.
+
+### Remote control
+
 Build the socket device with `just pen-goose --http`. Run the game in one terminal and the client in another. The listener accepts unauthenticated control messages, so use loopback or a trusted network.
 
 ```sh

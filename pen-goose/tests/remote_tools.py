@@ -129,3 +129,43 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         proc.stdout.close()
         proc.stderr.close()
     print("[PASS] remote frame controls, partial messages, watches, snapshots and retained input")
+
+
+def check_overlay(pen, scratch, mode=()):
+    """A second guest can pause the game while its own sprites keep changing."""
+    from mesh import make_frames
+    from images import shot_pixels
+
+    game = Path(scratch) / "tools-checkout"
+    counter_guest(game)
+    assets = game / "assets"
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":["flat.json"],"sounds":[]}')
+    (assets / "flat.json").write_text('{"color":[1,1,1,1],"lighting":"unlit"}')
+    tools = game / ".pen/runtime"
+    tools.mkdir(parents=True)
+
+    def picture(rgb, operation):
+        header = [4670534, 1] + [0] * 264
+        header[8] = 1
+        header[161:163] = [1, 8]
+        sprite = [0, 0, 8, 8, 0, 0, 1, 1, *rgb, 1, 0, 0, 0, 0, 0]
+        return header + sprite + [9, 5, operation, 0, 0, 0, 0, 0]
+
+    make_frames(tools, picture([1, 0, 0], 1), picture([0, 1, 0], 4), picture([0, 0, 1], 5))
+    (tools / "game.wasm").rename(tools / "devtools.wasm")
+    cmd = [pen, "run", "--game", game, *mode, "--size", "64x64"]
+    plain = game / "plain.penrec"
+    tracked = game / "tracked.penrec"
+    subprocess.run([*cmd, "--frames", "2", "--record-input", plain], check=True, capture_output=True)
+    run = subprocess.run([*cmd, "--overlay", "--shots", game, "--record-input", tracked,
+                          "--script", "overlay=/help overlay-shot=paused shot=clean",
+                          "--shot", game / "final.png", "--overlay-shot", game / "tools.png"],
+                         capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0 and "frames=2 " in run.stdout, (run.stdout, run.stderr)
+    assert tracked.read_bytes() == plain.read_bytes()
+    assert shot_pixels(game / "paused.png")[:4] == bytes([0, 255, 0, 255])
+    assert shot_pixels(game / "tools.png")[:4] == bytes([0, 0, 255, 255])
+    assert shot_pixels(game / "clean.png") == shot_pixels(game / "final.png")
+    assert shot_pixels(game / "clean.png")[:4] != bytes([0, 0, 255, 255])
+    assert not (game / ".pen/devtools.state").exists()
+    print("[PASS] isolated console, paused overlay capture, clean screenshot and unaffected game recording", *mode)

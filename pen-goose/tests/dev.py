@@ -62,6 +62,9 @@ def check_dev(pen, tmp, window=False, gpu=False):
     manifest = project / "pen.json"
     config = json.loads(manifest.read_text())
     config["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    config["compiler"]["devtools"] = "src/tools.bin"
+    tools = project / "src/tools.bin"
+    tools.write_bytes(counter(tmp, version=7))
     manifest.write_text(json.dumps(config))
     source = project / "src/input.bin"
     authored = project / "authored.bin"
@@ -79,7 +82,7 @@ def check_dev(pen, tmp, window=False, gpu=False):
         modes.append(["--aot"])
     for mode in modes:
         source.write_bytes(counter(tmp))
-        args = [pen, "dev", "--project", project / "src", "--size", "128x96", "--record-input", rec, *mode]
+        args = [pen, "dev", "--overlay", "--project", project / "src", "--size", "128x96", "--record-input", rec, *mode]
         live_recipe = not window and not mode
         if not window:
             args.append("--headless")
@@ -100,7 +103,7 @@ def check_dev(pen, tmp, window=False, gpu=False):
             env = dict(os.environ, PEN_ASSET_CACHE=str(project / ".pen/cache"))
             session = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=stream, start_new_session=True, env=env)
             try:
-                wait_for("watching for changes")
+                wait_for("watching for changes", 2)
                 if live_recipe:
                     wait_for("pipeline: watching 1 recipes")
                 source.write_bytes(b"?")
@@ -117,6 +120,12 @@ def check_dev(pen, tmp, window=False, gpu=False):
                     assert "assets: derive: built" in log.read_text()
                 else:
                     assert "pipeline: watching" not in log.read_text()
+                # A rejected console never exchanges the game slots or resets
+                # their recording. A compatible edit can immediately follow it.
+                tools.write_bytes(counter(tmp, version=8, schema=2))
+                wait_for("devtools: reload rejected")
+                tools.write_bytes(counter(tmp, version=9))
+                wait_for("devtools: reloaded")
                 source.write_bytes(counter(tmp, version=3, finish=True))
                 stdout, _ = session.communicate(timeout=15)
                 assert session.returncode == 0, log.read_text()

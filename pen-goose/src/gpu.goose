@@ -49,6 +49,7 @@ root struct GpuFrame {
     resize_ids: u32[>..] = [],
     unused_ids: u32[>..] = [],
     target: u32 = 0,
+    console_target: u32 = 0,
     white: u32 = 0,
     previous: u32 = 0,
     linear: u32 = 0,
@@ -376,4 +377,30 @@ fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     if g.trial || g.history_only { return binary::u32le(header,0) == 1; }
     if binary::u32le(header,0) as i64 != count { return false; }
     return read_exact(pixels,count);
+}
+
+// Compose over the completed game image. Keep the clean color target intact
+// for ordinary shots and for new developer frames while the game is paused.
+fn g_console(g: GpuFrame&,dir: const u8[:],assets: const AssetStore&,p: const f32[:],
+             lay: const PacketLayout&,pixels: u8[>..]&) -> bool {
+    if g.target == 0 { return false; }
+    g.bytes.clear();
+    if g.console_target == 0 {
+        g.console_target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD);
+    }
+    let clean = g.target;
+    g.target = g.console_target;
+    g_words(g,[G_COPY,clean,g.target,g.width,g.height,0,0]);
+    let ready = g_prepare_sprites(g,dir,assets,p,lay) { chunk => g_chunk(chunk,true); };
+    if ready {
+        g_sprite_range(g,assets,p,lay,0,lay.sprites_count);
+        g_words(g,[G_READ,g.target,g.width,g.height]);
+    }
+    g.target = clean;
+    if !ready {
+        g.bytes.clear();
+        if g.streaming { let _ = g_finish(g,g.width,g.height,pixels); }
+        return false;
+    }
+    return g_finish(g,g.width,g.height,pixels);
 }

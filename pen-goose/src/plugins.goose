@@ -299,17 +299,38 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let entry,has_entry = json::as_string(entry_node);
         if entry_node && !has_entry { return plugin_error("invalid compiler.entry"); }
         let settings = raw_field(raw_field(manifest,"compiler"),"settings");
+        let grants = raw_field(raw_field(manifest,"plugins"),name);
+        var tools_entry: u8[>..] = [];
+        if compiler.check_devtools || compiler.tools_only {
+            let tools = json::member(choice,"devtools");
+            if tools {
+                let path,ok = json::as_string(tools);
+                if !ok || !safe_relative(path) { return plugin_error("invalid compiler.devtools"); }
+                tools_entry.append(path);
+            } else if file_exists(str(dir,"/devtools/main.sq")) {
+                tools_entry.append("devtools/main.sq");
+            } else { tools_entry.append("src/devtools/main.sq"); }
+            if !file_exists(str(dir,"/",tools_entry)) { tools_entry.clear(); }
+        }
+        let target = str(dir,"/.pen/runtime/devtools.wasm");
+        if compiler.tools_only {
+            if tools_entry.len == 0 { return true; }
+            return compile_project(vm,m,dir,tools_entry,settings,grants,
+                if output.len == 0 { target } else { output },timeout);
+        }
+        let started = clock_ns();
         if !compile_project(vm,m,dir,if has_entry { entry } else { "src/main.sq" },
-            settings,raw_field(raw_field(manifest,"plugins"),name),output,timeout) { return false; }
+            settings,grants,output,timeout) { return false; }
+        compiler.game_ms = (clock_ns()-started)/1000000;
         if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
             return plan_reference_checks(json::member(root,"tests"));
         }
-        let tools = json::member(choice,"devtools");
-        if compiler.check_devtools && tools {
-            let path,ok = json::as_string(tools);
-            if !ok || !safe_relative(path) { return plugin_error("invalid compiler.devtools"); }
-            path_join(compiler.root_dir,path,compiler.entry);
-            return compile_once(vm,m,settings,str(dir,"/.pen/runtime/devtools.wasm"));
+        if tools_entry.len > 0 {
+            path_join(compiler.root_dir,tools_entry,compiler.entry);
+            vm.deadline_ns = clock_ns()+timeout*1000000000;
+            let then = clock_ns();
+            if !compile_once(vm,m,settings,target) { return false; }
+            compiler.tools_ms = (clock_ns()-then)/1000000;
         }
         return true;
     }
@@ -334,6 +355,9 @@ root struct Compiler {
     enabled: bool = false,
     watch: bool = false,
     check_devtools: bool = false,
+    tools_only: bool = false,
+    game_ms: i64 = -1,
+    tools_ms: i64 = -1,
     children: bool[>..] = [],
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
@@ -689,7 +713,7 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
     var art_changed = false;
     var art_revision: i64 = 0;
     var build_revision: i64 = 0;
-    if live && (!write_file_atomic(str(dev,"/project"),compiler.root_dir) ||
+    if live && !compiler.tools_only && (!write_file_atomic(str(dev,"/project"),compiler.root_dir) ||
                 !watch_path(art,str(compiler.root_dir,"/src/assets")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/locales")) ||
                 !watch_path(art,str(compiler.root_dir,"/src/main.scene")) ||
@@ -714,7 +738,11 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
             write_stderr("build rejected, keeping previous game\n");
         } else if live {
             build_revision += 1;
-            if !write_file_atomic(str(dev,"/build"),str(build_revision)) { return plugin_error("cannot notify player"); }
+            let marker_path = if compiler.tools_only { "/tools" } else { "/build" };
+            if !write_file_atomic(str(dev,marker_path),str(build_revision)) { return plugin_error("cannot notify player"); }
+        }
+        if compiler.tools_only && live && build_revision == 0 && !write_file_atomic(str(dev,"/tools"),"0") {
+            return plugin_error("cannot notify player of developer build failure");
         }
         if !watch_snapshot(watch,path,current) { return false; }
         if current[0] == '!' { return true; }
@@ -729,7 +757,7 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
             sleep_ms(200);
             if !watch_snapshot(watch,path,current) { return false; }
             if current[0] == '!' { return true; }
-            if live {
+            if live && !compiler.tools_only {
                 if !watch_snapshot(art,path,art_current) { return false; }
                 if art_current[0] == '!' { return true; }
                 if art_previous[..] != art_current[..] {

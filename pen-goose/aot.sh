@@ -25,6 +25,9 @@ aot_prepare() {
     guest_compiler=""
   else
     guest_compiler="$(readlink -f "$guest_compiler")"
+    # The checkout's independent console never occupies either game slot.
+    mkdir "$PEN_GUEST_AOT/3"
+    mkfifo "$PEN_GUEST_AOT/3/requests"
   fi
 }
 
@@ -69,10 +72,16 @@ aot_start() {
   aot_serve 2 5>&- <"$PEN_GUEST_AOT/2/requests" &
   guest_two=$!
   exec 6>"$PEN_GUEST_AOT/2/requests"
+  if [[ -p $PEN_GUEST_AOT/3/requests ]]; then
+    aot_serve 3 5>&- 6>&- <"$PEN_GUEST_AOT/3/requests" &
+    guest_tools=$!
+    exec 9>"$PEN_GUEST_AOT/3/requests"
+  fi
 }
 
 aot_stop() {
-  exec 5>&- 6>&-
+  exec 5>&- 6>&- 9>&-
+  if [[ -n ${guest_tools:-} ]]; then wait "$guest_tools" || true; fi
   if [[ -n ${guest_one:-} ]]; then wait "$guest_one" || true; fi
   if [[ -n ${guest_two:-} ]]; then wait "$guest_two" || true; fi
 }

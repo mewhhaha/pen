@@ -358,6 +358,10 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 
 Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, WebGL 2 and Web Audio. The page loads the entire game archive into memory. Player data uses local storage scoped to the site path and subject to browser quotas. Use a distinct path for each game.
 
+Static sites use Pen’s service worker on HTTPS or localhost. Play once online to cache the game, then reload to play offline. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
+
+Add `--zip dist/game.zip` to package the site for upload. Keep the ZIP outside the site directory. The exporter streams large game bundles in 1 MiB chunks and warns about itch.io upload limits. The archive uses ZIP32.
+
 For a software-rendered game, add `--web-compact` to leave the WebGPU code and shaders out of the player. The pinned compiler produced a 3,075,007-byte compact player and a 4,984,855-byte full player (757,330 and 1,233,809 bytes with gzip level 6). Only the selected player ships as `player.wasm`. Per-game GPU feature selection remains open.
 
 Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser reads the final frame back for color filters and WebGL presentation. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.

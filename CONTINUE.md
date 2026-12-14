@@ -1047,3 +1047,7 @@ six times exercised capture buffer rotation. See pen-goose/QUALIFICATION.md.
 The compact software web player is 3,075,007 bytes. Chromium checked
 keyboard input and WebGPU undo after routing scene replacement through
 the active display. Both players are identified in pen-goose/QUALIFICATION.md.
+
+Static export now reuses the Pen service worker. Chromium offline play
+matched the live keyboard frame. The Gdev site ZIP passed both Python and
+unzip checks, including streamed game.tar (32,218,112 bytes).

@@ -6,6 +6,8 @@ import json;
 import assets;
 import game_identity;
 import staging;
+import web_export;
+import web_zip;
 import launcher;
 import asset_graph;
 import ink_saved;
@@ -136,7 +138,7 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
-fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, desktop: bool, gpu: bool, aot: bool,
+fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, archive: const u8[:], desktop: bool, gpu: bool, aot: bool,
                 checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool) -> bool {
     var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
     if !web && !loose && ends_with(output,".tar") {
@@ -170,14 +172,23 @@ fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool,
             }
         }
     }
+    var zip = WebZip {};
     var built = package_files(out,dir,web,desktop,gpu,aot,checkout);
     if built && web {
         out.index.push(']');
         var exe: u8[>..] = [];
         arg(0,exe);
-        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,compact);
+        if !zip_open(zip,root,stage.target,archive) { return staging_finish(stage,false); }
+        built = export_site(str(path_dir(exe),"/browser"),stage.work,out.index,compact) &&
+                prepare_site(stage.work,out.written,zip);
+        if !built { write_stderr("build: could not finish web export\n"); }
     }
-    return staging_finish(stage,built);
+    let published = staging_finish(stage,built);
+    if zip.partial.len > 0 && (!published || !rename_file(zip.partial,zip.target)) {
+        let _ = delete_file(zip.partial);
+        return package_error("could not publish site ZIP");
+    }
+    return published;
 }
 
 fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool {
@@ -315,7 +326,14 @@ fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], compact
         if name.len == 0 || !(name == "index.html" || name == "LICENSE" || name == player || ends_with(name,".js")) { continue; }
         var bytes: u8[>..] = [];
         let target = if name == player { "player.wasm" } else { name };
-        if !read_file(str(host,"/",name),bytes) || !write_file_atomic(str(dest,"/",target),bytes) {
+        if !read_file(str(host,"/",name),bytes) { return package_error(str("cannot read ",name)); }
+        if name == "index.html" {
+            var page: u8[>..] = [];
+            format_replaced(page,bytes,"<html lang=\"en\">","<html lang=\"en\" data-export>");
+            bytes.clear();
+            bytes.append(page);
+        }
+        if !write_file_atomic(str(dest,"/",target),bytes) {
             return package_error(str("cannot export ",name));
         }
     }

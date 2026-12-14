@@ -1,4 +1,5 @@
 """WebGL presentation, live keyboard input and Web Audio in exported games."""
+import hashlib
 import json
 import math
 import os
@@ -9,6 +10,7 @@ import sys
 import tarfile
 import tempfile
 import wave
+import zipfile
 
 from edits import editor
 from audio import audio_blocks, bus_frames, check_opus_streams
@@ -18,13 +20,35 @@ from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
+def check_export(site, archive):
+    names = sorted(f.name for f in site.iterdir())
+    template = Path(__file__).parents[2] / "crates/pen-web/service-worker.js"
+    worker = (site / "service-worker.js").read_text()
+    manifest = json.loads(worker.split("const EXPORT = ")[1].split(";")[0])
+    digest = hashlib.sha256(template.read_bytes())
+    with zipfile.ZipFile(archive) as z:
+        assert sorted(z.namelist()) == names
+        for name in names:
+            data = (site / name).read_bytes()
+            assert z.read(name) == data
+            if name != "service-worker.js":
+                digest.update(name.encode() + b"\0" + struct.pack("<Q", len(data)) + data)
+        assert z.getinfo("player.wasm").compress_type == zipfile.ZIP_DEFLATED
+    assert manifest["version"] == digest.hexdigest()[:16]
+    assert sorted(manifest["files"]) == sorted(set(names) - {"service-worker.js"})
+
+
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
     gpu = ["--gpu"] if mode in ("undo", "webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
-    subprocess.run([PEN_GOOSE, "build", "--web", *profile, "--game", game, "--out", site], check=True)
+    archive = tmp / "game.zip"
+    package = ["--zip", archive] if mode == "keyboard" else []
+    subprocess.run([PEN_GOOSE, "build", "--web", *profile, "--game", game, "--out", site, *package], check=True)
+    if package:
+        check_export(site, archive)
     assert not (site / "player_compact.wasm").exists()
     if compact:
         full = Path(PEN_GOOSE).parent / "browser/player.wasm"

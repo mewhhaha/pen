@@ -102,7 +102,7 @@ fn print_usage() {
     print("    --network                   Include the Linux socket device for netplay and streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
-    print("  build --web [--gpu|--web-compact] --game DIR --out SITE  Export a static browser player");
+    print("  build --web [--gpu|--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("    --watch                     Rebuild on changes to plugin-reported paths");
@@ -177,6 +177,7 @@ fn cli_main() -> i64 {
     var entry_arg: u8[>..] = [];
     var web = false;
     var compact = false;
+    var archive: u8[>..] = [];
     var desktop = false;
     var deadlines = false;
     var network = false;
@@ -282,6 +283,13 @@ fn cli_main() -> i64 {
         if cmd[..] == "build" && cur[..] == "--worker-deadlines" { deadlines = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
+        if cmd[..] == "build" && cur[..] == "--zip" {
+            if i+1 >= argc || archive.len > 0 { write_stderr("expected one --zip FILE\n"); return 2; }
+            arg(i+1,archive);
+            if archive.len == 0 { write_stderr("missing --zip FILE\n"); return 2; }
+            i += 2;
+            continue;
+        }
         if cmd[..] == "build" && cur[..] == "--web-compact" { compact = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--web" { web = true; i += 1; continue; }
         if cmd[..] == "compile" && cur[..] == "--watch" { compiler.watch = true; i += 1; continue; }
@@ -615,12 +623,13 @@ fn cli_main() -> i64 {
         if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
         if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 2; }
         if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
+        if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 2; }
         if compact && !web { write_stderr("--web-compact goes with --web\n"); return 2; }
         if compact && opts.gpu { write_stderr("--web-compact uses software rendering and cannot include --gpu\n"); return 2; }
         if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,compact,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network);
+        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

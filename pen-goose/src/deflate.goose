@@ -55,7 +55,13 @@ fn match_key(raw: const u8[:], at: i64) -> i64 {
 
 fn deflate_fixed(raw: const u8[:], out: u8[>..]&) {
     var bits = DeflateBits {};
-    emit_bits(out,bits,3,3);
+    deflate_block(raw,out,bits,true);
+}
+
+// Keep the trailing bits between chunks. Each block starts a fresh
+// match history, so a large archive needs only one input chunk.
+fn deflate_block(raw: const u8[:], out: u8[>..]&, bits: DeflateBits&, final: bool) {
+    emit_bits(out,bits,if final { 3 } else { 2 },3);
     var head: i32[>..] = [];
     var previous: i32[>..] = [];
     head.resize(65536,-1);
@@ -100,7 +106,7 @@ fn deflate_fixed(raw: const u8[:], out: u8[>..]&) {
         at += 1;
     }
     fixed_code(out,bits,256);
-    if bits.used > 0 { out.push(bits.word as! u8); }
+    if final && bits.used > 0 { out.push(bits.word as! u8); }
 }
 
 fn deflate_stored(raw: const u8[:], out: u8[>..]&) {

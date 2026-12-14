@@ -162,7 +162,7 @@ run_cli() {
         if LC_ALL=C find "$value" -type f -printf '%P\0%s\0%m\0' >"$work/data"; then send_bytes
         else reply "$timed_out"; fi ;;
       package-block)
-        [[ $1 == push || $1 == serve ]] || exit 1
+        [[ $1 == push || $1 == serve || $1 == build ]] || exit 1
         field value && field n && [[ $value == /* && $n =~ ^[0-9]+$ ]] || exit 1
         if [[ -f $value && ! -L $value ]] &&
            dd if="$value" of="$work/data" bs=1048576 skip="$n" count=1 status=none; then send_bytes

@@ -16,11 +16,28 @@
   [hidden] { display: none; }
 </style>
 <canvas tabindex="0" width="960" height="640" aria-label="Game"></canvas>
-<button><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M1 0L16 9 1 18Z"/></svg>Play</button>
+<button disabled><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M1 0L16 9 1 18Z"/></svg>Play</button>
 <output></output>
 <script type="module">
-import { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } from './index.js';
-import { webGPU } from './webgpu.js';
+// Only an exported site owns a worker. Load the adapter after activation
+// so its imports and the initial navigation are available offline too.
+async function enableOffline() {
+  if (!document.documentElement.hasAttribute('data-export') || !navigator.serviceWorker) return;
+  const workers = navigator.serviceWorker;
+  const controlled = !!workers.controller;
+  await workers.register('./service-worker.js');
+  if (controlled) return;
+  if (!workers.controller) {
+    await new Promise(resolve => workers.addEventListener('controllerchange', resolve, { once: true }));
+  }
+  await (await fetch('./index.html')).arrayBuffer();
+}
+await Promise.race([
+  enableOffline().catch(error => console.warn('Offline play unavailable', error)),
+  new Promise(resolve => setTimeout(resolve, 3000)),
+]);
+const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
+const { webGPU } = await import('./webgpu.js');
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
 const message = document.querySelector('output');
@@ -30,6 +47,7 @@ async function asset(url) {
   if (!response.ok) throw new Error(`Could not load ${url} (HTTP ${response.status})`);
   return response;
 }
+button.disabled = false;
 button.addEventListener('click', async () => {
   button.hidden = true;
   canvas.focus();

@@ -76,6 +76,21 @@ try {
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
+  if (mode === 'keyboard') {
+    const live = await page.evaluate(() => window.frame);
+    await page.waitForFunction(async () => {
+      const resources = ['index.html', 'index.js', 'files.json', 'game.tar', 'player.wasm'];
+      return navigator.serviceWorker.controller &&
+        (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
+    });
+    await page.context().setOffline(true);
+    await page.reload();
+    await page.click('button');
+    await page.waitForFunction(() => window.frame);
+    assert.ok(await page.evaluate(() => crossOriginIsolated));
+    assert.equal(await page.evaluate(live => window.frame === live, live), true);
+    console.log('[PASS] static export plays the same frame offline');
+  }
   if (mode === 'undo') {
     assert.match(errors.shift() || '', /undid an edit/);
   }

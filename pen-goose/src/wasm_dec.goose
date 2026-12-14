@@ -1448,6 +1448,12 @@ fn check_lifecycle(m: WasmModule&) -> bool {
 }
 
 fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
+    return decode_with_code(src,m,[],[]);
+}
+
+// Only reuse function bodies from this exact module. Reparse metadata and
+// segment descriptions on every call so none of the VM's state is shared.
+fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], code: const u32[:]) -> bool {
     clear_module(m);
     if src.len < 8 || src[0] != 0x00 || src[1] != 0x61 || src[2] != 0x73 || src[3] != 0x6d {
         mod_fail(m, "not a Wasm module (bad magic)");
@@ -1696,6 +1702,14 @@ fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
         } else if sid == 10 {
             // Code section
             let cnt = r_uleb(src, r) as! i64;
+            if code.len > 0 {
+                if r.bad || func_code_idx != 0 || cnt != funcs.len || cnt != m.funcs.len { return false; }
+                m.funcs.clear();
+                m.funcs.append(funcs);
+                m.code.append(code);
+                func_code_idx = cnt;
+                continue;
+            }
             for _ in cnt {
                 let bsz = r_uleb(src, r) as! i64;
                 if r.bad || bsz < 0 || r.pos + bsz > r.end {

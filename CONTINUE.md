@@ -1190,4 +1190,8 @@ over ten frames with optimization enabled and disabled. Verified the pinned
 build with 117 headless and 78 browser, GPU and desktop checks.
 Packaged Gdev and Wchair matched six frames and screenshots at 320×240.
 Verified Linux Steam scripts and itch.io channels with isolated local clients.
-No store upload or Steam login. Next measure repeated Stage-0 calls.
+No store upload or Steam login. Both hosts passed the WGSL/CSV generator
+test with squidc-goose 7d90a68cf44fb2fe7d79fbf6bbe24d28480dbfa5bf2bbbb09a432c1f4fa9000b
+and Squid plugin 3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720.
+The 64-call generator fixture fell from 190 to 20 ms median (six measured
+processes, one warm-up, 31,655-byte module). Next test x64 CPU presets.

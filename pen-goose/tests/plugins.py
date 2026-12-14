@@ -88,15 +88,29 @@ def check_plugins(pen, tmp):
             (func $run (param i32 i32 i32 i32 i32 i32 i32)))
           (data (i32.const 256) "generate")
           (data (i32.const 512) "''' + encoded + '")')
-        call = f'''i32.const 288 i32.const 0xffc00123 i32.store
+        request = f'''i32.const 288 i32.const 0xffc00123 i32.store
             i32.const 512 i32.const {len(data)} i32.const 256 i32.const 8
             i32.const 288 i32.const 1 i32.const 320 call $run'''
+        call = request
         if error is None:
             call += '''
               i32.const 320 i32.load8_u if unreachable end
               i32.const 328 i32.load i32.const 1 i32.ne if unreachable end
               i32.const 324 i32.load i32.load i32.const 0xffc00123 i32.ne if unreachable end'''
-            call = call + "\n" + call
+            # Reuse the same plugin buffer for an equal-length second guest
+            # returning a null array, then restore the first. Neither the hot
+            # module nor an older cached body may reuse instance globals.
+            assert module.read_bytes().endswith(b"\x20\0\x0b")
+            opcode = 512 + len(module.read_bytes()) - 3
+            bad = request + """
+              i32.const 320 i32.load8_u i32.eqz if unreachable end
+              i32.const 324 i32.load8_u if unreachable end"""
+            call = f"""{call}
+              {call}
+              i32.const {opcode} i32.const 0x41 i32.store8
+              {bad}
+              i32.const {opcode} i32.const 0x20 i32.store8
+              {call}"""
         else:
             call += f'''
               i32.const 320 i32.load8_u i32.eqz if unreachable end

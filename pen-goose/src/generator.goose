@@ -1,5 +1,5 @@
-// The compiler plugin supplies a zero-import guest and a U32 packet. Only
-// copied bytes and diagnostic text survive this invocation.
+// A compiler plugin supplies a zero-import guest and a U32 packet.
+// Each invocation has a fresh instance, including memory and globals.
 import std;
 import json;
 import os;
@@ -8,6 +8,67 @@ import wasm_dec;
 import protocol;
 
 const GENERATOR_WORD_LIMIT: i64 = 33554432;
+
+// Cache up to 64 generators in this CLI process. Keep owned source bytes
+// for exact identity even when a plugin overwrites the same input buffer.
+// Function descriptors and bytecode use module-relative offsets. Restoring
+// their slices into a new module needs no relocation or borrowed guest view.
+struct GeneratorCode {
+    source: StrSpan,
+    functions: StrSpan,
+    code: StrSpan,
+}
+
+root struct GeneratorCache {
+    active: i64 = -1,
+    entries: GeneratorCode[>..] = [],
+    source: u8[>..] = [],
+    functions: WasmFunc[>..] = [],
+    code: u32[>..] = [],
+}
+
+var generator_cache = GeneratorCache {};
+var generator_module = WasmModule {};
+
+fn generator_decode(src: const u8[:], m: WasmModule&, cache: GeneratorCache&) -> bool {
+    for entry,i in cache.entries {
+        let s = entry.source;
+        if s.len == src.len && cache.source[s.start..s.start+s.len] == src {
+            if cache.active == i { return true; }
+            let f = entry.functions;
+            let c = entry.code;
+            cache.active = -1;
+            if !decode_with_code(src,m,cache.functions[f.start..f.start+f.len],cache.code[c.start..c.start+c.len]) { return false; }
+            cache.active = i;
+            return true;
+        }
+    }
+    cache.active = -1;
+    if !decode_wasm_module(src,m) { return false; }
+    if m.abi_kind != ABI_SQUID || m.abi_version != 8 || m.imports.len > 0 || m.code.len == 0 { return true; }
+    // A large generator remains usable without evicting the smaller set.
+    let budget: i64 = 64*1024*1024;
+    // Estimate retained storage using ten 64-bit slots per function.
+    let per_function: i64 = 80;
+    let size = src.len+m.code.len*4+m.funcs.len*per_function;
+    if size > budget { return true; }
+    if cache.entries.len >= 64 || cache.source.len+cache.code.len*4+cache.functions.len*per_function+size > budget {
+        cache.entries.clear();
+        cache.source.clear();
+        cache.functions.clear();
+        cache.code.clear();
+    }
+    cache.active = cache.entries.len;
+    cache.entries.push(GeneratorCode {
+        source: StrSpan {cache.source.len,src.len},
+        functions: StrSpan {cache.functions.len,m.funcs.len},
+        code: StrSpan {cache.code.len,m.code.len},
+    });
+    cache.source.append(src);
+    cache.functions.append(m.funcs);
+    cache.code.append(m.code);
+    return true;
+}
 
 root struct GeneratorResult {
     // -1 is success. Nonnegative values are the WIT call-error cases.
@@ -54,8 +115,13 @@ fn generator_trap(vm: const WasmVm&, m: const WasmModule&, out: GeneratorResult&
 fn generator_call(wasm: const u8[:], name: const u8[:], input: const u8[:],
                   deadline: i64, out: GeneratorResult&) {
     if input.len/4 > GENERATOR_WORD_LIMIT { out.data.append("Stage-0 input exceeds packet limit"); return; }
-    var m = WasmModule {};
-    if !decode_wasm_module(wasm,m) { out.data.append(m.err); return; }
+    if clock_ns() >= deadline { out.error_kind = 2; return; }
+    if !generator_decode(wasm,generator_module,generator_cache) { out.data.append(generator_module.err); return; }
+    generator_invoke(generator_module,name,input,deadline,out);
+}
+
+fn generator_invoke(m: WasmModule&, name: const u8[:], input: const u8[:],
+                    deadline: i64, out: GeneratorResult&) {
     if m.abi_kind != ABI_SQUID || m.abi_version != 8 {
         out.data.append("Stage-0 guest does not use Squid ABI 8"); return;
     }
@@ -85,7 +151,8 @@ fn generator_call(wasm: const u8[:], name: const u8[:], input: const u8[:],
     if clock_ns() >= deadline { out.error_kind = 2; return; }
     var vm = WasmVm {};
     vm.deadline_ns = deadline;
-    if !vm_instantiate(vm,m) { generator_trap(vm,m,out); return; }
+    // A short generator starts with 32 KiB and grows on demand.
+    if !vm_instantiate(vm,m,4096) { generator_trap(vm,m,out); return; }
     if vm.mem.len >= TRAP_SITE_OFFSET+4 { mem_w32(vm.mem,TRAP_SITE_OFFSET,0); }
     let args: u64[1] = [(input.len+4) as u64];
     var result: u64[>..] = [];

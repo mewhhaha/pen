@@ -88,9 +88,7 @@ fn vm_ensure_stack(vm: WasmVm&, need: i64) {
         var cap = vm.stack.len;
         if cap < 4096 { cap = 4096; }
         while cap < need { cap *= 2; }
-        while vm.stack.len < cap {
-            vm.stack.push(0);
-        }
+        vm.stack.resize(cap,0);
     }
 }
 
@@ -998,7 +996,7 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
 }
 
 // Instantiates a decoded WasmModule into WasmVm and runs its start function if present.
-fn vm_instantiate(vm: WasmVm&, m: const WasmModule&) -> bool {
+fn vm_instantiate(vm: WasmVm&, m: const WasmModule&, initial_slots: i64 = 65536) -> bool {
     vm.status = VM_OK;
     vm.trap_msg.clear();
     vm.stack.clear();
@@ -1021,7 +1019,7 @@ fn vm_instantiate(vm: WasmVm&, m: const WasmModule&) -> bool {
     vm.steps = 0;
     vm.next_poll = if vm.deadline_ns > 0 { 1 } else { 0 };
 
-    vm_ensure_stack(vm, 65536);
+    vm_ensure_stack(vm, initial_slots);
 
     // Initialize linear memory
     if m.has_mem {

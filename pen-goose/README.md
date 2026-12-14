@@ -39,7 +39,22 @@ A project can ship a prebuilt `game.wasm` without any compiler. `pen new DIR` cr
 pen-goose/out/pen new demo --plugin sample --entry src/main.demo
 ```
 
-Supply the source file, the Wasm plugin and any settings it needs. Both `codegen [--check]` and `compile` look for `pen.json` in the current directory and then its parents. Use `--project DIR` to start the search elsewhere. Binding generation uses the schema embedded in the CLI unless you pass `--schema FILE`. `check` builds the configured game and optional `compiler.devtools` entries before linting. Use `--assets-only` for a check without compilation. `run`, `bench`, `packets`, `test`, `diverge`, `build` and `export` also discover the checkout when you omit the game path.
+Supply the source file, the Wasm plugin and any settings it needs.
+
+For Pen’s Squid starter, use a Squid Wasm plugin built for the same compiler as the checkout. This creates a cube game, tests, assets and generated bindings in an empty directory.
+
+```sh
+pen-goose/out/pen new demo --squid ../squid-lang
+pen-goose/out/pen check --project demo
+pen-goose/out/pen test-squid --project demo
+pen-goose/out/pen run demo --headless --frames 15 --shot cube.png
+```
+
+With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then looks for `squid-lang` beside the project or its ancestors. It prefers `compiler-goose/build/squidc-goose` and enables runtime index checks for that compiler. If only `generated/compiler/squidc.gz` is available it configures the packed compiler. For any language, the launcher can run a granted gzip-compressed compiler. Goose checks the gzip member and reuses the decompressed bytes in a private directory for that invocation.
+
+The current Goose-based Squid compiler requires a plugin that generates `@panic`. The plugin at Pen revision `a4c2cb5` generates `panic` and requires an older compiler. Select a matching plugin through `PEN_PLUGINS`.
+
+Both `codegen [--check]` and `compile` look for `pen.json` in the current directory and then its parents. Use `--project DIR` to start the search elsewhere. Binding generation uses the schema embedded in the CLI unless you pass `--schema FILE`. `check` builds the configured game and optional `compiler.devtools` entries before linting. Use `--assets-only` for a check without compilation. `run`, `bench`, `packets`, `test`, `diverge`, `build` and `export` also discover the checkout when you omit the game path.
 
 Set `plugins.NAME.wasm` to an absolute or project-relative path to pin a specific module. Otherwise the CLI searches in order for
 

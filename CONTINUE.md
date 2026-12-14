@@ -1208,4 +1208,10 @@ and the same component with its shim first. Reordered Squid matched
 eight files. Rust and Goose passed seven WASI calls in the same wit-bindgen
 fixture (c9609c184bbd0fee310b04bc294464c5770e194db07c093f0c738beddbc19ab4),
 including byte-identical logs. Timed poll and the one-second plugin
-deadline passed independently.
+deadline passed independently. The matching 7d90a68c compiler and
+3e7dc1f0 plugin built the Squid starter and passed its three tests.
+The 15-frame replay matched with the same compiler gzipped. All pixels
+matched frame 15 in the development GPU player, AOT package and Rust
+replay at 320×240. The older
+a4c2cb5 plugin emits panic instead of @panic, so its generated bindings
+fail in lanes.sq with this compiler. No sibling files changed.

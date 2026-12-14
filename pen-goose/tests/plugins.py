@@ -1,8 +1,10 @@
 """Exercise the language plugin boundary independently of the bundled plugin."""
+import gzip
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import struct
 import subprocess
@@ -227,6 +229,42 @@ def check_plugins(pen, tmp):
         manifest.write_text(json.dumps(project))
         invoke("--check")
         print("[PASS] repository Squid component with application and adapter in either order")
+        check_starter(pen, Path(tmp), component)
+
+
+def check_starter(pen, tmp, component):
+    installed = tmp / "starter plugins"
+    installed.mkdir()
+    shutil.copyfile(component, installed / "squid.wasm")
+    env = {**os.environ, "PEN_PLUGINS": str(installed)}
+    env.pop("PEN_SQUID", None)
+    root = tmp / "starter"
+    checkout = root / "squid-lang"
+    (checkout / "std").mkdir(parents=True)
+    (checkout / "std/prelude.sq").touch()
+    compiler = checkout / "compiler-goose/build/squidc-goose"
+    compiler.parent.mkdir(parents=True)
+    compiler.touch()
+    game = root / "games" / "Cube Game"
+    subprocess.run([pen, "new", game, "--plugin", "squid"], env=env, check=True, timeout=30)
+    config = json.loads((game / "pen.json").read_text())
+    assert config["compiler"]["settings"]["std"] == "../../squid-lang/std"
+    assert (game / config["plugins"]["squid"]["run"]["squidc"]).resolve() == compiler
+    assert (game / "README.md").read_text().startswith("# Cube Game\n")
+    assert (game / "tests/game.sq").is_file() and (game / "pen/program.sq").is_file()
+    subprocess.run([pen, "codegen", "--check", "--project", game], env=env, check=True, timeout=30)
+    (game / "src/game.sq").write_text("preserve")
+    result = subprocess.run([pen, "new", game, "--squid", checkout], env=env, capture_output=True)
+    assert result.returncode and (game / "src/game.sq").read_text() == "preserve"
+    packed = checkout / "generated/compiler/squidc.gz"
+    packed.parent.mkdir(parents=True)
+    packed.touch()
+    compiler.unlink()
+    target = root / "other"
+    subprocess.run([pen, "new", target, "--squid", checkout], env=env, check=True, timeout=30)
+    config = json.loads((target / "pen.json").read_text())
+    assert (target / config["plugins"]["squid"]["run"]["squidc"]).resolve() == packed
+    print("[PASS] Squid starter, relative compiler grants, binding freshness and existing files")
 
 
 def check_compiler(pen, tmp, game):
@@ -353,6 +391,18 @@ def check_compiler(pen, tmp, game):
     manifest.write_text(json.dumps(config))
     invoke()
     assert output.read_bytes() == expected
+    packed = project / "packed echo.gz"
+    packed.write_bytes(gzip.compress(Path("/bin/cat").read_bytes()))
+    config["plugins"]["sample"]["run"]["echo"] = packed.name
+    manifest.write_text(json.dumps(config))
+    invoke()
+    assert output.read_bytes() == expected
+    damaged = bytearray(packed.read_bytes())
+    damaged[-8] ^= 1
+    packed.write_bytes(damaged)
+    invoke(failure="cannot unpack granted program")
+    assert output.read_bytes() == expected
+    config["plugins"]["sample"]["run"]["echo"] = "/bin/cat"
     del config["compiler"]["settings"]
     manifest.write_text(json.dumps(config))
     print("[PASS] simultaneous plugin children, binary short reads and independent shutdown")

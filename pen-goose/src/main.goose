@@ -20,6 +20,7 @@ import diverge;
 import bench;
 import bugreport;
 import plugins;
+import new_project;
 import launcher;
 import relay;
 import remote_client;
@@ -76,6 +77,7 @@ fn print_usage() {
     print("  diverge RECORDING [OPTIONS]   Compare each packet and resulting state");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
+    print("    --squid DIR                 Create the Squid starter and generate its bindings");
     print("  check [--project DIR]         Build the game and dev tools and lint the assets");
     print("    --assets-only               Check assets without running a language plugin");
     print("  gltf FILE [--out DIR]         Import glTF or GLB assets. Defaults to src/assets");
@@ -199,6 +201,7 @@ fn cli_main() -> i64 {
     var store: u8[>..] = [];
     var name_arg: u8[>..] = [];
     var plugin_arg: u8[>..] = [];
+    var squid_arg: u8[>..] = [];
     var entry_arg: u8[>..] = [];
     var web = false;
     var compact = false;
@@ -475,6 +478,14 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if cmd[..] == "new" && cur[..] == "--squid" {
+            if i+1 >= argc { write_stderr("error: --squid needs a checkout directory\n"); return 2; }
+            squid_arg.clear();
+            arg(i+1,squid_arg);
+            if squid_arg.len == 0 { write_stderr("error: --squid needs a checkout directory\n"); return 2; }
+            i += 2;
+            continue;
+        }
         if cmd[..] == "new" && (cur[..] == "--plugin" || cur[..] == "--entry") {
             if i+1 >= argc { write_stderr("error: missing plugin or entry value\n"); return 2; }
             if cur[..] == "--plugin" { plugin_arg.clear(); arg(i+1,plugin_arg); }
@@ -682,7 +693,15 @@ fn cli_main() -> i64 {
     if str_eq(cmd, "new") {
         if pos_args.len == 0 { write_stderr("error: new requires DIR\n"); return 2; }
         let p0 = pos_args[0];
-        return cmd_new(pos_pool[p0.start..p0.start + p0.len], name_arg, plugin_arg, entry_arg);
+        let target = pos_pool[p0.start..p0.start+p0.len];
+        if squid_arg.len > 0 || (plugin_arg[..] == "squid" && entry_arg.len == 0) {
+            if (plugin_arg.len > 0 && plugin_arg[..] != "squid") || entry_arg.len > 0 {
+                write_stderr("error: --squid cannot select a different plugin or entry\n");
+                return 2;
+            }
+            return squid_starter(target,squid_arg,name_arg);
+        }
+        return cmd_new(target,name_arg,plugin_arg,entry_arg);
     }
     if str_eq(cmd, "check") {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] }

@@ -301,7 +301,11 @@ run_cli() {
           fi | sha256sum
         )
         printf '%s' "${digest:0:64}" >&4 ;;
-      spawn)
+      spawn|spawn-packed)
+        if [[ $op == spawn-packed ]]; then
+          field digest && [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
+          chmod 700 "$work/program-$digest"
+        fi
         field cwd && field count || exit 1
         [[ $cwd == /* && $count =~ ^[0-9]+$ ]] || exit 1
         argv=()

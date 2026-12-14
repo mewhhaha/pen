@@ -228,7 +228,22 @@ fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     if (cmf & 0x0f) != 8 || cmf > 120 || (flg & 0x20) != 0 || (((cmf as i64) * 256 + (flg as i64)) % 31) != 0 {
         return false;
     }
-    var br = BitReader { pos: 2, bits: 0, nbits: 0, bad: false };
+    if !inflate_raw(src[2..src.len-4],expected,out) { return false; }
+    var a: u32 = 1;
+    var b: u32 = 0;
+    for byte in out {
+        a += byte as u32;
+        if a >= 65521 { a -= 65521; }
+        b += a;
+        if b >= 65521 { b -= 65521; }
+    }
+    return png_read_be32(src, src.len-4) == ((b << 16) | a);
+}
+
+// Raw DEFLATE payload shared by PNG, zlib and gzipped plugin programs.
+fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    var br = BitReader { pos: 0, bits: 0, nbits: 0, bad: false };
 
     var lit_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
     var dist_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
@@ -241,7 +256,7 @@ fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
             br_align(br);
             let ln = br_read(src, br, 16) as i64;
             let nln = br_read(src, br, 16) as i64;
-            if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len - 4 { return false; }
+            if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len { return false; }
             out.append(src[br.pos..br.pos + ln]);
             br.pos += ln;
         } else if btype == 1 || btype == 2 {
@@ -318,16 +333,8 @@ fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
         }
         if bfinal != 0 { break; }
     }
-    if br.bad || br.pos != src.len - 4 { return false; }
-    var a: u32 = 1;
-    var b: u32 = 0;
-    for byte in out {
-        a += byte as u32;
-        if a >= 65521 { a -= 65521; }
-        b += a;
-        if b >= 65521 { b -= 65521; }
-    }
-    return png_read_be32(src, br.pos) == ((b << 16) | a);
+    if br.bad || br.pos != src.len { return false; }
+    return true;
 }
 
 fn paeth(a: i64, b: i64, c: i64) -> i64 {

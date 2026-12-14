@@ -13,6 +13,7 @@ import guest;
 import generator;
 import plugin_abi;
 import plugin_wasi;
+import packed_program;
 
 import launcher;
 
@@ -422,6 +423,10 @@ fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
     // env -i consumes assignments before the executable. Never let a
     // path containing '=' turn the first plugin argument into a command.
     if contains(exe,'=') { return plugin_error("unsupported executable path containing '='"); }
+    var digest: u8[>..] = [];
+    if ends_with(exe,".gz") && !unpack_program(exe,digest) {
+        return plugin_error(str("cannot unpack granted program ",program));
+    }
     let args = u32v(a[2]) as i64;
     let argc = u32v(a[3]) as i64;
     let vars = u32v(a[4]) as i64;
@@ -441,7 +446,8 @@ fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
         vector.append(s); vector.push(0);
     }
     compiler.children.push(true);
-    child_request("spawn",compiler.children.len,compiler.timeout*1000);
+    child_request(if digest.len == 0 { "spawn" } else { "spawn-packed" },compiler.children.len,compiler.timeout*1000);
+    if digest.len > 0 { pipe_field(digest); }
     pipe_field(compiler.root_dir);
     pipe_field(str(argc+count+1));
     write_stdout(vector); flush_stdout();

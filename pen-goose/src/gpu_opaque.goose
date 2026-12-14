@@ -85,6 +85,8 @@ fn sampled_variant(source: const u8[:], samples: u32, code: u8[>..]&, empty: con
             code.append("vec4f(0.000921600, 0.000035216, 0.000010366, 1.000000000)");
             code.append(");");
         }
+        else if key == "init_depth" { code.append("0.0"); }
+        else if key == "far_op" { code.append("max"); }
         else if key == "samples" { code.append(str(samples)); }
         else if key == "depth_sign" { code.append("1.0"); }
         else if key == "depth_clear" { code.append("1.0"); }

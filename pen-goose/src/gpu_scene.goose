@@ -36,6 +36,7 @@ import gpu_insets;
 import gpu_depth;
 import gpu_instances;
 import gpu_culling;
+import gpu_pyramid;
 import gpu_opaque;
 import gpu_outdoors;
 import gpu_decals;
@@ -83,6 +84,7 @@ struct MeshPipeline {
 root struct GpuScene {
     views: InstanceViews = InstanceViews {},
     cull: CullPass = CullPass {},
+    pyramid: DepthPyramid = DepthPyramid {},
     cull_params: u8[>..] = [],
     cull_batches: u8[>..] = [],
     cull_commands: u8[>..] = [],
@@ -270,6 +272,9 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
     s.post.meter.reset = reset;
     s.post.effects.frame = frame;
     s.opaque = OpaqueScene {};
+    s.pyramid = DepthPyramid {};
+    s.cull.depth_view = 0;
+    for &slot in s.clusters.slots { slot.depth = 0; }
     s.outline = OutlinePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
@@ -529,6 +534,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.scene_group = 0;
     s.temporal = TemporalView {};
     s.opaque = OpaqueScene {};
+    s.pyramid = DepthPyramid {};
     s.outline = OutlinePass {};
     s.outdoors = OutdoorScene {};
     s.area = AreaLights {};
@@ -1082,6 +1088,29 @@ fn mesh_filters(g: GpuFrame&, s: const GpuScene&, color: u32, resolve: u32) {
     }
 }
 
+// Geometry that was occluded in the previous view can be visible now.
+// Load the current color and depth, then draw only the recovered meshlets.
+fn draw_deferred_clusters(g: GpuFrame&,s: const GpuScene&,color: u32,resolve: u32) {
+    cluster_retry(g,s.clusters);
+    g_words(g,[G_BEGIN,1,color,resolve,1,0,0,0,0,s.depth,1,0x3f800000,1]);
+    let lights = if s.tracing.reservoirs.has_direct { s.tracing.reservoirs.area_group } else { s.lights_group };
+    var pipeline: u32 = 0;
+    var marks: u32 = 0;
+    for draw in s.draws[..s.main_count] {
+        if draw.indirect == 0 { continue; }
+        if draw.marks != marks { marks = draw.marks; g_words(g,[G_STENCIL_REFERENCE,marks]); }
+        if pipeline != draw.pipeline {
+            pipeline = draw.pipeline;
+            g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,s.scene_group,0,G_SET_GROUP,2,lights,0]);
+        }
+        g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
+        let mesh = s.meshes[draw.mesh];
+        g.stats.calls += mesh.clusters[draw.cluster_kind].count as i64;
+        cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
+    }
+    g_words(g,[G_END]);
+}
+
 fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&, decals: const DecalBatch[:], trails: const TrailDraw[:]) {
     var ranges: InstanceRange[>..] = [];
     let buffer = instance_ranges(g,s.views,s.draws[..s.main_count],s.uniforms,false,true,Frustum {},ranges);
@@ -1099,6 +1128,13 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         if pass == 1 {
             outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
+            if s.cull.entries > 0 || s.clusters.used > 0 {
+                pyramid_build(g,s.pyramid,s.depth,s.samples,p);
+                if s.clusters.two_phase {
+                    draw_deferred_clusters(g,s,color,resolve);
+                    pyramid_build(g,s.pyramid,s.depth,s.samples,p);
+                }
+            } else { s.pyramid.ready = false; }
             decal_pass(g,decals,color,resolve,s.depth);
             if s.swarm_at != 0 {
                 if s.swarm.pending {
@@ -1298,7 +1334,9 @@ fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: co
     }
     let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
     s.swarm_at = swarm_offset(p,lay);
-    return picture_passes(p,lay,retained.slots.len > 0,filters,world_lines,s.swarm_at != 0,g.timing.scale);
+    let passes = picture_passes(p,lay,retained.slots.len > 0,filters,world_lines,s.swarm_at != 0,g.timing.scale);
+    if !passes.scene || p[HDR_EXPOSURE_CUT] != 0.0 { s.pyramid.ready = false; }
+    return passes;
 }
 
 fn gpu_flat(g: GpuFrame&, p: const f32[:]) {
@@ -1397,12 +1435,12 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
                 s.draws[i].batch_depth = depth;
             }
         }
-        cluster_prepare<Prepare,Flush>(g,s.clusters,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
+        cluster_prepare<Prepare,Flush>(g,s.clusters,s.pyramid,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
         var records: LocalShadow[>..] = [];
         records.resize(lay.lights_count,LocalShadow {});
         var faces: LightFace[>..] = [];
         if lay.lights_count > 0 { local_lights(p,lay,MAX_LOCAL_FACES,records,faces); }
-        cull_dispatch(g,s.cull,assets,p,lay,faces,s.draws[..s.main_count],s.meshes,s.uniforms,
+        cull_dispatch(g,s.cull,s.pyramid,assets,p,lay,faces,s.draws[..s.main_count],s.meshes,s.uniforms,
                       s.cull_params,s.cull_batches,s.cull_commands,s.cull_input);
         g_stamp(g,G_CULL_MS);
         if trails.len > 0 || world_lines || outline > 0 {

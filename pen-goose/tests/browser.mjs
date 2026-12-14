@@ -150,7 +150,7 @@ async function exercise() {
         return begin.apply(this, args);
       };
     }
-    if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) {
+    if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) {
       const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
       GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
         window.dispatches++;
@@ -250,7 +250,7 @@ async function exercise() {
         if (color[0] > 128) window.frame = this.canvas.toDataURL();
         return;
       }
-      if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -359,7 +359,7 @@ async function exercise() {
   if (mode === 'temporal') assert.ok(await page.evaluate(() => window.layers >= 2), 'missing temporal history');
   if (mode === 'weighted') assert.ok(await page.evaluate(() => window.layers > 0), 'no weighted pass');
   if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');
-  if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
+  if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);

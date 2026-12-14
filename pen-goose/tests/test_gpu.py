@@ -2,6 +2,7 @@
 from pathlib import Path
 from packed import check_instances
 from instances import check_frame_batches
+from occlusion import check_occlusion
 from mesh_filters import check_mesh_filters
 from material_panel import check_materials
 from tool_pictures import check_tool_pictures
@@ -186,6 +187,7 @@ if __name__ == "__main__":
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)
         check_frame_batches(tmp, PEN_GOOSE)
+        check_occlusion(tmp, PEN_GOOSE)
         check_mesh_filters(tmp, draw_scene)
         check_tool_pictures(PEN_GOOSE, tmp, "--gpu")
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():

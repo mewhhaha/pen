@@ -10,6 +10,7 @@ import protocol;
 import asset_data;
 import retained_scene;
 import gpu;
+import gpu_pyramid;
 import gpu_draw;
 import gpu_velocity;
 import scene_lights;
@@ -19,10 +20,15 @@ import gpu_wire;
 struct ClusterSlot {
     params: u32 = 0, group: u32 = 0, draws: u32 = 0, stats: u32 = 0,
     selected: u32 = 0, capacity: u32 = 0, descriptors: u32 = 0,
+    deferred: u32 = 0, retry_params: u32 = 0, retry_group: u32 = 0,
+    depth: u32 = 0, count: u32 = 0, kind: i64 = 0,
 }
 
 struct ClusterPass {
     layout: u32[2] = [0;2], pipeline: u32[2] = [0;2],
+    retry: u32[2] = [0;2],
+    used: i64 = 0,
+    two_phase: bool = false,
     slots: ClusterSlot[>..] = [],
 }
 
@@ -45,13 +51,15 @@ fn cluster_init(g: GpuFrame&, pass: ClusterPass&, kind: i64) {
     let dag = kind == 1;
     let layout = g_id(g);
     pass.layout[kind] = layout;
-    g_words(g,[G_LAYOUT,layout,if dag { 6 } else { 5 },0,G_CS,G_BIND_UNIFORM,0,0,
+    g_words(g,[G_LAYOUT,layout,if dag { 7 } else { 6 },0,G_CS,G_BIND_UNIFORM,0,0,
                1,G_CS,G_BIND_STORAGE,0,0,2,G_CS,G_BIND_MUTABLE,0,0,
                3,G_CS,G_BIND_MUTABLE,0,0,4,G_CS,G_BIND_FLOAT,G_D2,0]);
-    if dag { g_words(g,[5,G_CS,G_BIND_MUTABLE,0,0]); }
+    g_words(g,[5,G_CS,G_BIND_MUTABLE,0,0]);
+    if dag { g_words(g,[6,G_CS,G_BIND_MUTABLE,0,0]); }
     let shader = if dag { g_shader(g,embed_file("../../crates/pen-render/src/shaders/meshlet_dag_cut.wgsl")) }
                  else { g_shader(g,embed_file("../../crates/pen-render/src/shaders/meshlet_cull.wgsl")) };
-    pass.pipeline[kind] = g_compute(g,shader,if dag { "cull_meshlet_dag" } else { "cull_meshlets" },[layout]);
+    pass.pipeline[kind] = g_compute(g,shader,if dag { "cull_meshlet_dag_phase1" } else { "cull_meshlets_phase1" },[layout]);
+    pass.retry[kind] = g_compute(g,shader,if dag { "cull_meshlet_dag_phase2" } else { "cull_meshlets_phase2" },[layout]);
 }
 
 fn cluster_upload(g: GpuFrame&, data: const u8[:], c: ClusterRange) -> ClusterBuffers {
@@ -63,24 +71,35 @@ fn cluster_upload(g: GpuFrame&, data: const u8[:], c: ClusterRange) -> ClusterBu
     return ClusterBuffers { descriptors: descriptors, indices: indices, bytes: c.size as u32, count: c.count as u32 };
 }
 
-fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: u32, dag: bool) {
+fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: u32, kind: i64, depth: u32) {
+    let dag = kind == 1;
     if slot.group == 0 {
         slot.group = g_id(g);
         slot.params = g_buffer(g,320,G_BUF_UNIFORM);
         slot.stats = g_buffer(g,16,G_BUF_STORAGE);
         slot.selected = g_id(g);
         slot.draws = g_id(g);
+        slot.deferred = g_id(g);
+        slot.retry_params = g_buffer(g,320,G_BUF_UNIFORM);
+        slot.retry_group = g_id(g);
     }
     if slot.capacity < mesh.count {
         slot.capacity = mesh.count;
         g_words(g,[G_BUFFER,slot.draws,slot.capacity*20,G_BUF_STORAGE|G_BUF_INDIRECT,
-                   G_BUFFER,slot.selected,slot.capacity*4,G_BUF_STORAGE]);
+                   G_BUFFER,slot.selected,slot.capacity*4,G_BUF_STORAGE,
+                   G_BUFFER,slot.deferred,slot.capacity*4,G_BUF_STORAGE]);
     }
-    if slot.descriptors != mesh.descriptors {
+    if slot.descriptors != mesh.descriptors || slot.depth != depth || slot.kind != kind {
         slot.descriptors = mesh.descriptors;
-        let ids = [slot.params,mesh.descriptors,slot.draws,slot.stats,g.white,slot.selected];
-        g_bind(g,slot.group,layout,ids[..if dag { 6 } else { 5 }]);
+        slot.depth = depth;
+        slot.kind = kind;
+        var ids = [slot.params,mesh.descriptors,slot.draws,slot.stats,depth,if dag { slot.selected } else { slot.deferred },slot.deferred];
+        let count = if dag { 7 } else { 6 };
+        g_bind(g,slot.group,layout,ids[..count]);
+        ids[0] = slot.retry_params;
+        g_bind(g,slot.retry_group,layout,ids[..count]);
     }
+    slot.count = mesh.count;
     // A compacted cut may shrink from one view to the next. Clear the
     // unused draw slots, as WebGPU has no draw-indirect-count command.
     g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16]);
@@ -109,9 +128,11 @@ fn cluster_planes(values: f32[:], offset: i64, frustum: const Frustum&) {
     }
 }
 
-fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, assets: AssetStore&, p: const f32[:],
+fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const DepthPyramid&, assets: AssetStore&, p: const f32[:],
                            lay: const PacketLayout&, retained: const RetainedScene&, targets: const u32[:],
                            draws: MeshDraw[:], meshes: MeshBuffers[:], uniforms: const f32[:]) {
+    pass.used = 0;
+    pass.two_phase = false;
     let mode,error = cluster_settings(p,lay);
     if mode == 0 { return; }
     let view = mat4_from_f32(p,HDR_VIEW);
@@ -125,7 +146,6 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, assets: Asse
        abs_f64(proj.m[5]) > 1.0e-5 && abs_f64(proj.m[10]) > 1.0e-6 {
         near = proj.m[14]/proj.m[10];
     }
-    var cursor: i64 = 0;
     for &draw in draws {
         // A transform batch owns its instance ranges and culling. Only
         // standalone mesh draws can use a separate cluster index stream.
@@ -149,11 +169,11 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, assets: Asse
             mesh = cluster_upload(g,assets.clusters,c);
             meshes[draw.mesh].clusters[kind] = mesh;
         }
-        if cursor == pass.slots.len { pass.slots.push(ClusterSlot {}); }
-        var slot = pass.slots[cursor];
-        cluster_bind(g,slot,mesh,pass.layout[kind],dag);
-        pass.slots[cursor] = slot;
-        cursor += 1;
+        if pass.used == pass.slots.len { pass.slots.push(ClusterSlot {}); }
+        var slot = pass.slots[pass.used];
+        cluster_bind(g,slot,mesh,pass.layout[kind],kind,if z.ready { z.image } else { g.white });
+        pass.slots[pass.used] = slot;
+        pass.used += 1;
 
         var values: f32[80] = [0.0;80];
         let model = mat4_from_f32(uniforms,(draw.offset as i64)/4);
@@ -178,11 +198,33 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, assets: Asse
             write_matrix(values,16,inv);
             cluster_planes(values,48,planes);
         }
+        if z.ready {
+            // Queue writes precede both passes. Keep the two projections
+            // separate so the first dispatch sees the previous camera.
+            pass.two_phase = true;
+            values[flags+1] = binary::f32_of_bits(1);
+            values[flags+2] = binary::f32_of_bits(z.levels as u32);
+            let matrix = if dag { 16 } else { 32 };
+            write_matrix(values,matrix,vp);
+            g_upload(g,slot.retry_params,0,bytes_of(values[..]));
+            copy_lanes(values,matrix,z.matrix);
+        }
         g_upload(g,slot.params,0,bytes_of(values[..]));
         g_words(g,[G_DISPATCH,pass.pipeline[kind],1,slot.group,(mesh.count+63)/64,1,1]);
         draw.indirect = slot.draws;
         draw.cluster_kind = kind;
         if g.bytes.len >= G_CHUNK { Flush(g); }
+    }
+}
+
+// Reuse the indirect tables only after the first opaque pass has read
+// them. The second dispatch retests just the previously occluded subset.
+fn cluster_retry(g: GpuFrame&,pass: const ClusterPass&) {
+    for slot in pass.slots[..pass.used] {
+        if slot.kind == 1 {
+            g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16,G_CLEAR_BUFFER,slot.draws,0,slot.count*20]);
+        }
+        g_words(g,[G_DISPATCH,pass.retry[slot.kind],1,slot.retry_group,(slot.count+63)/64,1,1]);
     }
 }
 

@@ -6,6 +6,7 @@ import binary;
 import packets;
 import asset_data;
 import gpu;
+import gpu_pyramid;
 import gpu_wire;
 import gpu_draw;
 import gpu_clusters;
@@ -22,7 +23,7 @@ struct CullPass {
     params: u32 = 0, batches: u32 = 0, input: u32 = 0, output: u32 = 0, commands: u32 = 0,
     batch_capacity: i64 = 0, input_capacity: i64 = 0,
     output_capacity: i64 = 0, command_capacity: i64 = 0,
-    fallback: u32 = 0,
+    depth_view: u32 = 0,
     cascades: i64 = 0,
     entries: i64 = 0,
     bytes: i64 = 0, uploaded: i64 = 0, transforms: i64 = 0,
@@ -71,7 +72,7 @@ fn resident_upload(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:],
     return end-first;
 }
 
-fn cull_dispatch(g: GpuFrame&, pass: CullPass&, assets: const AssetStore&, p: const f32[:],
+fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
                  lay: const PacketLayout&, local: const LightFace[:], draws: MeshDraw[:],
                  meshes: const MeshBuffers[:], uniforms: const f32[:],
                  view_cache: u8[>..]&, batch_cache: u8[>..]&, command_cache: u8[>..]&, input_cache: u8[>..]&) {
@@ -149,7 +150,8 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, assets: const AssetStore&, p: co
     let grow_batches = batches.len*4 > pass.batch_capacity;
     let grow_input = instances.len*4 > pass.input_capacity;
     let grow_commands = commands.len*4 > pass.command_capacity;
-    let rebind = pass.fallback != g.white || batches.len*4 > pass.batch_capacity ||
+    let depth = if z.ready { z.image } else { g.white };
+    let rebind = pass.depth_view != depth || batches.len*4 > pass.batch_capacity ||
                  instances.len*4 > pass.input_capacity || capacity*80 > pass.output_capacity ||
                  commands.len*4 > pass.command_capacity;
     g_grow_buffer(g,pass.batches,pass.batch_capacity,batches.len*4,G_BUF_STORAGE);
@@ -157,8 +159,8 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, assets: const AssetStore&, p: co
     g_grow_buffer(g,pass.output,pass.output_capacity,capacity*80,G_BUF_STORAGE|G_BUF_VERTEX);
     g_grow_buffer(g,pass.commands,pass.command_capacity,commands.len*4,G_BUF_STORAGE|G_BUF_INDIRECT);
     if rebind {
-        pass.fallback = g.white;
-        g_bind(g,pass.group,pass.layout,[pass.params,pass.batches,pass.input,pass.output,pass.commands,pass.fallback]);
+        pass.depth_view = depth;
+        g_bind(g,pass.group,pass.layout,[pass.params,pass.batches,pass.input,pass.output,pass.commands,depth]);
     }
     var values: f32[608] = [0.0;608];
     let view = mat4_from_f32(p,HDR_VIEW);
@@ -166,6 +168,14 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, assets: const AssetStore&, p: co
     let vp = mat4_mul(proj,view);
     values[0] = binary::f32_of_bits(views as u32);
     values[1] = (abs_f64(proj.m[5])*(g.scene_h as f64)*0.5) as! f32;
+    if z.ready {
+        values[2] = binary::f32_of_bits(1);
+        values[3] = binary::f32_of_bits(z.levels as u32);
+        let width = g.scene_w as f32;
+        let height = g.scene_h as f32;
+        copy_lanes(values,12,[width,height,1.0/width,1.0/height]);
+        copy_lanes(values,16,z.matrix);
+    }
     values[4] = binary::f32_of_bits((batches.len/16) as u32);
     values[5] = binary::f32_of_bits(pass.entries as u32);
     values[6] = binary::f32_of_bits((((pass.entries+63)/64)*64) as u32);

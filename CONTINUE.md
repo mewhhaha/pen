@@ -1411,3 +1411,11 @@ Guest traps. A custom-section fixture reported the same panic on the
 Goose interpreter, compiled Linux guest and Chromium page. Invalid UTF-8,
 bad lengths, unknown kinds and duplicate tables fail at decode time.
 A stale site in initialized memory did not decorate a new failure.
+
+GPU visibility. CLI c8dfaaebbb80480a43bc0936e64645e161da03920a463e65d01dad0796a034ba
+matched all RGB pixels on 21 Vulkan captures against Rust cb01e4dc.
+At 321×241, moving a wall over an instance batch previously gave mean
+errors of 7.35 and 7.34 RGB levels at 1× and 4×. Both are now zero.
+Disabling the second meshlet pass delayed the reveal by one frame in all
+four flat and hierarchical cases. Chromium matched both native reveals.
+These comparisons used forward depth. See tests/occlusion.py.

@@ -37,6 +37,8 @@ struct Development {
     poll_at: i64 = 0,
     next_frame: i64 = 0,
     stopped: bool = false,
+    rejected: bool = false,
+    resume_after_reload: bool = false,
 }
 
 fn dev_revision(dir: const u8[:], file: const u8[:]) -> i64 {

@@ -8,10 +8,10 @@ import struct
 import subprocess
 import time
 
-from services import frame_header, packet
+from services import frame_header, packet, recorded_events
 
 
-def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None):
+def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None, reject_at=None):
     """The state counts all frame calls, including accepted validation frames."""
     header = frame_header(schema)
     header[19] = int(finish)
@@ -22,6 +22,12 @@ def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=Fals
         header.extend([0, 0, 960, 640, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
     if picture:
         header = picture
+    reject = ""
+    if reject_at is not None:
+        # Count calls in this instance independently of restored live state.
+        reject = f"""(local.set $calls (i32.add (local.get $calls) (i32.const 1)))
+            (if (i32.ge_u (local.get $calls) (i32.const {reject_at}))
+              (then (f32.store (i32.const {128 + 8 + 4*52}) (f32.const nan))))"""
     frame = [2, *header, 5260632, 1, 123, 2, version, 0]
     source = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
@@ -34,6 +40,7 @@ def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=Fals
       (data (i32.const 128) "{packet(frame)}")
       (func (export "pen:main")
         (local $reply i32) (local $op f32) (local $count f32) (local $request i32)
+        (local $calls i32)
         (local.set $reply (i32.const 4))
         (loop $next
           (local.set $request (call $exchange (local.get $reply)))
@@ -41,6 +48,7 @@ def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=Fals
           (if (f32.eq (local.get $op) (f32.const 0)) (then return))
           (local.set $reply (i32.const 32))
           (if (f32.eq (local.get $op) (f32.const 2)) (then
+            {reject}
             (local.set $count (f32.add (local.get $count) (f32.const 1)))
             (f32.store (i32.const {128 + 4*len(frame)}) (local.get $count))
             (local.set $reply (i32.const 128))))
@@ -158,6 +166,57 @@ def check_dev(pen, tmp, window=False, gpu=False):
         summary = report if window else stdout.decode()
         assert replay.stdout.split("fnv1a=")[1].split()[0] in summary, (summary, replay)
         print("[PASS] live reload, failed builds and restores, two replacements and replay", *mode)
+
+
+def check_recovery(pen, tmp):
+    """Update the same build markers as the checkout compiler."""
+    project = Path(tmp) / "recovery"
+    assets = project / "src/assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    (project / "pen.json").write_text('{"name":"test","title":"Test"}')
+    wasm = project / ".pen/runtime/game.wasm"
+    wasm.parent.mkdir(parents=True)
+    work = project / "work"
+    work.mkdir()
+    (work / "tools").write_text("0")
+    log, trace, rec = (project / name for name in ("log", "trace", "game.penrec"))
+
+    def publish(revision, **options):
+        wasm.write_bytes(counter(tmp, version=revision, **options))
+        marker = work / "revision"
+        marker.write_text(str(revision))
+        marker.replace(work / "build")
+
+    for mode in ([[], ["--aot"]] if Path(pen).with_name("pen-guest").exists() else [[]]):
+        publish(1, reject_at=3)
+        args = [pen, "run", "--game", project, "--dev-session", work, "--headless", "--trace", trace,
+                "--record-input", rec, *mode]
+        with log.open("wb") as stream, subprocess.Popen(args, stdout=stream, stderr=stream) as session:
+            def wait_for(needle):
+                deadline = time.monotonic() + 15
+                while needle not in log.read_text():
+                    assert session.poll() is None and time.monotonic() < deadline, log.read_text()
+                    time.sleep(.03)
+
+            try:
+                wait_for("game paused")
+                publish(2, reject_at=1)
+                wait_for("reload rejected")
+                publish(3, finish=True)
+                assert session.wait(timeout=15) == 0, log.read_text()
+            finally:
+                if session.poll() is None:
+                    session.terminate()
+        report = log.read_text()
+        assert "header.clear.r at frame lane 52" in report and report.count("game paused") == 1, report
+        assert "game reloaded at frame 1" in report and "frames=2 " in report and "rejected=1" in report, report
+        assert len(trace.read_text().splitlines()) == 2, report
+        # Startup, accepted tick, rejected tick, validation of the fixed build.
+        assert struct.unpack_from("<If", rec.read_bytes(), 16) == (1, 4), report
+        frames = list(recorded_events(rec))
+        assert len(frames) == 1 and any(e[0] == 7 for e in frames[0]), frames
+        print("[PASS] rejected live frame pauses until successful replacement, state and trace preserved", *mode)
 
 
 def check_dev_shaders(pen, tmp, bundle):

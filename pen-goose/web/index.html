@@ -317,6 +317,7 @@ button.addEventListener('click', async () => {
     }, {signal});
     const held = new Set(), shortcuts = [];
     const codes = new Map([['KeyP', 80], ['Period', 46], ['Comma', 44], ['KeyR', 82]]);
+    let rejection = '';
     function transport(frame, paused, replaying) {
       if (!qualify) canvas.dataset.frame = String(frame);
       canvas.dataset.paused = String(Boolean(paused));
@@ -442,6 +443,7 @@ button.addEventListener('click', async () => {
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_note: (p, n) => console.info(readText(p, n)),
+        pen_rejection: (p, n) => { message.textContent = rejection = readText(p, n); },
         pen_qualify: () => qualify, pen_drawn: drawn,
         pen_events: (p, n) => { canvas.dataset.events = readText(p, n); },
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
@@ -463,7 +465,7 @@ button.addEventListener('click', async () => {
         diagnostic = '';
         gpu.repaint();
         if (development) bundle = development();
-        message.textContent = '';
+        message.textContent = rejection;
       },
     });
     const result = await player.runAsync();

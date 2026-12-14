@@ -72,6 +72,11 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
         out.write(bytes([0, len(manifest)]) + manifest)
 
 
+def development_steps(game, count):
+    # Every explicit step retries even after a rejected frame paused play.
+    return [game / "game.wasm", "--dev-session", game, "--frames", str(count), "--script", f"step={count}"]
+
+
 def recorded_events(path):
     data = path.read_bytes()
     assert data[:8] == b"PENREC\0\0"
@@ -219,8 +224,16 @@ def check_services(pen, tmp):
 
     check_locale(pen, game)
 
-    run, frames = simulate(pen, game, [requests[0], (2, 16, 0, zeros, [])])
-    assert "rejected=2" in run.stdout and not frames[1], (run.stdout, frames)
+    # Retry with an empty packet. No answer to the otherwise valid
+    # request in the rejected packet should appear in that input.
+    make_guest(game, [requests[0], (2, 16, 0, zeros, [])],
+               second_frame="(local.set $reply (i32.const 16384))")
+    rec = game / "invalid.penrec"
+    run = subprocess.run([pen, "run", *development_steps(game, 2), "--record-input", rec],
+                         text=True, capture_output=True, check=True)
+    frames = list(recorded_events(rec))
+    assert "rejected=1" in run.stdout and len(frames) == 1, (run.stdout, frames)
+    assert not any(e[0] in (13, 14) for e in frames[0]), frames
     print("[PASS] invalid service section rejected before dispatch")
 
     # A worker whose cleanup traps must never publish an otherwise valid

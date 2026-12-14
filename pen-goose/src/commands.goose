@@ -1017,6 +1017,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             if changed {
                 var layout = empty_layout();
+                let previous_position = debug.base+remote_cursor(debug,history);
                 if replace_program<Display>(active,spare,target_dir,replacement.width,replacement.height,render_pkt,layout,history,tl,edits,opts.gpu) {
                     let old: LiveGame& = active;
                     active .= spare;
@@ -1038,6 +1039,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     clear_module(k_code);
                     kernel_init(kh,active.code);
                     kernel_devices(kh,active.bytes);
+                    if dev.rejected {
+                        if dev.resume_after_reload { sc.paused = false; }
+                        dev.rejected = false;
+                        dev.resume_after_reload = false;
+                        debug.base = previous_position;
+                        debug.cursor = -1;
+                        const if WEB_GUEST { page_rejection(""); }
+                    }
                     reloaded = true;
                     write_stderr(str("game reloaded at frame ",frames_run,", state preserved\n"));
                 }
@@ -1528,6 +1537,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         metrics.started = if measure_frames && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
         var picture_due = false;
         var thumbnail: i64 = -1;
+        var lay = empty_layout();
+        var verr: u8[>..] = [];
+        var rejected_now = false;
         if !sc.paused || sc.advancing {
             if profile.active || debug.measuring {
                 timing.sent = clock_ns();
@@ -1538,13 +1550,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 write_stderr("error: frame "); write_stderr(active.sess.err); write_stderr("\n");
                 return 1;
             }
-            var verr: u8[>..] = [];
             if timing.sent != 0 { timing.decoded = clock_ns(); }
             if deferred {
                 load_assets(assets_dir,active.cat,asset_store);
                 deferred = false;
             }
-            let lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
+            lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
             if timing.sent != 0 && lay.valid { timing.checked = clock_ns(); }
             else if debugging {
                 // A later query must not return timings from a previous tick.
@@ -1552,6 +1563,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             if lay.valid {
                 session_accept(active.sess);
+                if dev.rejected {
+                    dev.rejected = false;
+                    dev.resume_after_reload = false;
+                    const if WEB_GUEST { page_rejection(""); }
+                }
                 if opts.gpu {
                     mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
                     pending_history = need_render && advance_picture(gpu_scene,render_pkt);
@@ -1581,11 +1597,33 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 last_lay = lay;
                 pictured = false;
             } else {
-                // Session Protocol v2: renderer rejection sends published=0 on next request; no rollback.
+                // The guest already ran. Keep its live mutation but publish
+                // neither its candidate nor the input as a timeline frame.
+                kernel_fence(kh);
+                if !developing {
+                    write_stderr(str("error: rejected frame: ",verr,"\n"));
+                    return 1;
+                }
                 rejected_frames += 1;
-                write_stderr("warning: rejected frame: "); write_stderr(verr); write_stderr("\n");
+                dev.rejected = true;
+                dev.resume_after_reload = !sc.paused;
+                rejected_now = true;
+                sc.paused = true;
+                sc.advancing = false;
+                debug.step = 0;
+                debug.replaying = false;
+                debug.queued.clear();
+                debug.queued.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
+                reset_time = true;
+                metrics.started = 0;
+                let message = str("dev: frame ",debug.base+remote_cursor(debug,history)+1,
+                                  " rejected: ",verr,"\ngame paused; fix the source to reload, or use Play to retry");
+                write_stderr(str(message,"\n"));
+                log_line(debug,0.0,message,true);
+                const if WEB_GUEST { page_rejection(message); }
             }
-
+        }
+        if !sc.paused || sc.advancing {
             // Law #6: strip live-only unrecorded CAP events before timeline/recording!
             if cap_strip > 0 {
                 strip_trailing_input_events(input_pkt, cap_strip);
@@ -1750,7 +1788,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             tl.moments[0].frame_idx = 0;
             rec_truncate(history,0);
         }
-        let presenting = !opts.headless && active.sess.published && (running || sought || !sc.paused || sc.advancing);
+        let presenting = !opts.headless && (active.sess.published || dev.rejected) &&
+            (running || sought || !sc.paused || sc.advancing || rejected_now);
         let tool_shot = debug.shots.len > 0;
         let overlay = running && (presenting || sc.overlay_shot || tool_shot);
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
@@ -1822,7 +1861,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if presenting {
                 var image: Framebuffer& = fb;
                 if overlay { image .= composite; }
-                let kind = if running && sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
+                let kind = if sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
                 const if WEB_GUEST {
                     page_access(access,svcs,last_pkt,last_lay,tools.packet,tools.layout,overlay,tools.over);
                 } else {

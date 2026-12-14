@@ -4,6 +4,7 @@ import std;
 import packets;
 import protocol;
 
+extern fn page_rejection(message: const u8[:]) = "pen_rejection";
 extern fn page_note(message: const u8[:]) = "pen_note";
 extern fn page_qualify() -> bool = "pen_qualify";
 extern fn page_events(data: const u8[:]) = "pen_events";

@@ -107,6 +107,8 @@ def check_web_dev(pen, tmp, gpu=False):
                       (f32.store (i32.const {op}) (f32.const 0))
                       (f32.store (i32.const {op + 32}) (f32.const 0))))""")
     (src / "input.bin").write_bytes(program)
+    (tmp / "passive.wasm").write_bytes(tools)
+    (tmp / "fault.wasm").write_bytes(counter(tmp, version=4, sprite=True, reject_at=3))
     (tmp / "next.wasm").write_bytes(counter(tmp, version=2, sprite=True))
     (tmp / "refuse.wasm").write_bytes(counter(tmp, version=3, refuse=True, sprite=True))
     (src / "assets/a b.png").write_bytes(b"fixture")

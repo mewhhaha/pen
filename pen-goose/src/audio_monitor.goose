@@ -51,7 +51,9 @@ fn meter_bus(m: BusMeter&, output: const f32[:]) {
 fn audio_answer(m: AudioMonitor&, reply: f32[>..]&) {
     let base = reply.len;
     reply.resize(base+DEVTOOLS_AUDIO_COUNT+MAX_BUSES*DEVTOOLS_BUS_COUNT,0.0);
-    m.epoch += 1;
+    // A console may poll more often than the mixer reports. Reset the
+    // worker's integration interval only after consuming actual samples.
+    if m.meters[0].samples > 0 { m.epoch = (m.epoch+1)%16777216; }
     reply[base+DEVTOOLS_AUDIO_LATENCY] = m.latency;
     reply[base+DEVTOOLS_AUDIO_RATE] = MIX_RATE as f32;
     reply[base+DEVTOOLS_AUDIO_BUFFER] = m.buffer as f32;

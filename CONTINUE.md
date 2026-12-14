@@ -1623,3 +1623,11 @@ The controls passed 67 desktop/device checks and 53 Chromium checks.
 After ordering the fog error before a degenerate solid, CLI
 e5f4718aeb77a55133cefc929f0cb41d047adfff8edf82ceed5437209ffa0b9c passed
 the original 24 cases, retained scene hashes and the settings tests.
+
+Rejected frames. CLI 95812a0c588eee45ac2a2d3cc83c0fc8ecff23b76769bdd7728328cd38bdc7d1
+passed 146 native checks. Both guest modes preserved the live counter
+through a rejection and a bad replacement. Matching Rust, production
+stopped on the truncated, oversized, nonfinite and startup fixtures.
+Headless Chromium passed WebGL and WebGPU recovery, including meter
+reports delayed by two polls. Recheck manual pause and rewind across
+builds. See pen-goose/QUALIFICATION.md for device and web identities.

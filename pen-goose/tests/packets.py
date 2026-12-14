@@ -6,7 +6,7 @@ import subprocess
 
 from mesh import make_frames
 from retained import scene
-from services import fnv
+from services import development_steps, fnv
 
 
 def check_packets_and_bench(pen, bundle, tmp):
@@ -99,11 +99,18 @@ def check_packet_errors(pen, tmp):
 
     def run(first, second, n):
         make_frames(game, first, second)
-        result = subprocess.run([pen, "run", game, "--headless", "--frames", "2"],
+        result = subprocess.run([pen, "run", *development_steps(game, 2), "--headless"],
                                 check=True, text=True, capture_output=True, timeout=30)
-        assert f"rejected={n}" in result.stdout, result
+        assert f"frames={2-n} " in result.stdout and f"rejected={n}" in result.stdout, result
         return result.stderr
 
+    # A production player must stop on the first failure. A second
+    # diagnostic would prove that the game advanced after that error.
+    make_frames(game, broken, [0])
+    result = subprocess.run([pen, "run", game, "--headless", "--frames", "2"],
+                            text=True, capture_output=True, timeout=30)
+    assert result.returncode == 1 and "header.clear.r at frame lane 52" in result.stderr, result
+    assert "header.magic" not in result.stderr and "game paused" not in result.stderr, result
     origin = extension(label)
     message = run([*broken, 5260632, 1, *origin], broken, 2)
     assert message.count("header.clear.r at frame lane 52: expected a finite float32, got NaN") == 2, message

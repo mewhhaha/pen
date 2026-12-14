@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 
+from services import development_steps
 from mesh import IDENTITY, frame, make_frames, prepare_mesh
 
 
@@ -94,11 +95,11 @@ def check_retained(pen, tmp):
     ]
     for bad, why in cases:
         make_frames(game, good, bad, finish)
-        run = subprocess.run([pen, "run", game, "--frames", "3"], text=True, capture_output=True, check=True)
-        assert "rejected=1" in run.stdout and why in run.stderr, run
+        run = subprocess.run([pen, "run", *development_steps(game, 3)], text=True, capture_output=True, check=True)
+        assert "frames=2 " in run.stdout and "rejected=1" in run.stdout and why in run.stderr, run
     make_frames(game, scene([high]), good, finish)
-    run = subprocess.run([pen, "run", game, "--frames", "3"], text=True, capture_output=True, check=True)
-    assert "rejected=1" in run.stdout and "requires a reset" in run.stderr, run
+    run = subprocess.run([pen, "run", *development_steps(game, 3)], text=True, capture_output=True, check=True)
+    assert "frames=2 " in run.stdout and "rejected=1" in run.stdout and "requires a reset" in run.stderr, run
     print("[PASS] retained reset, duplicate and unknown IDs, draw validation and atomic rejection")
 
     # Reference hashes from pen-protocol::decode_frame and pen-runtime's

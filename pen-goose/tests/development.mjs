@@ -20,11 +20,23 @@ try {
     // Inspect the actual service events copied into the test console.
     // Its pen:allocate always returns the same address.
     const guests = [];
+    // Hold each mixer report for two player polls. The console requests
+    // audio every tick, including while a previous report is in flight.
+    const delayedMeters = [];
+    let player;
     const instantiate = WebAssembly.instantiate;
     WebAssembly.instantiate = async function (...args) {
       const env = args[1]?.env;
       if (env?.pen_input) {
         const { gs_os_clock_ns: clock, pen_input: input } = env;
+        const meters = env.pen_audio_meters;
+        env.pen_audio_meters = (ptr, length) => {
+          meters(ptr, length);
+          const data = new Float64Array(player.exports.memory.buffer, Number(ptr), Number(length));
+          delayedMeters.push(data.slice());
+          if (delayedMeters.length > 2) data.set(delayedMeters.shift());
+          else data.fill(0);
+        };
         env.gs_os_clock_ns = () => window.heldTime ?? clock();
         env.pen_input = (...params) => {
           if (window.heldTime != null) window.replayPolls++;
@@ -32,6 +44,7 @@ try {
         };
       }
       const instance = await instantiate.apply(this, args);
+      if (env?.pen_input) player = instance;
       if (args[1]?.['pen:guest/1']) guests.push(instance.exports.memory);
       return instance;
     };
@@ -187,8 +200,25 @@ try {
   assert.deepEqual(await color(48, 48), [0, 255, 255]);
   await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n, paused);
   assert.ok(!messages.some(message => message.includes('state preserved')), 'tools replaced the game');
-  await update('input.bin', 'reload rejected', file => fs.copyFile(path.join(tmp, 'refuse.wasm'), file));
-  await update('input.bin', 'state preserved', file => fs.copyFile(path.join(tmp, 'next.wasm'), file));
+  // The console keeps painting but must stop sending Play while the
+  // development host waits for a corrected game.
+  await update('tools.bin', 'devtools: reloaded', upload('passive.wasm'));
+  const previousColor = await color();
+  assert.deepEqual(previousColor, process.argv.includes('--gpu') ? [255, 0, 0] : [255, 255, 255]);
+  await update('input.bin', 'game paused', upload('fault.wasm'));
+  const failed = await frame();
+  const status = page.locator('#status');
+  assert.match(await status.textContent(), /header\.clear\.r at frame lane 52: expected a finite float32, got NaN/);
+  assert.match(await status.textContent(), /game paused/);
+  assert.deepEqual(await color(), previousColor);
+  await update('input.bin', 'reload rejected', upload('refuse.wasm'));
+  assert.deepEqual(await color(), previousColor);
+  assert.equal(await frame(), failed, 'rejected replacement advanced the paused game');
+  assert.match(await status.textContent(), /game paused/);
+  await update('input.bin', 'state preserved', upload('next.wasm'));
+  await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n, failed);
+  assert.equal(await status.textContent(), '');
+  console.log('[PASS] browser pauses a rejected frame, preserves the picture and resumes after a valid build');
   await update('assets/a b.png', 'assets reloaded', file => fs.writeFile(file, 'changed'));
   if (process.argv.includes('--gpu')) {
     assert.ok(await page.evaluate(() => window.gpuPasses > 0));

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from images import VERTEX, png, shot_pixels
-from services import frame_header, packet
+from services import development_steps, frame_header, packet
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -206,7 +206,7 @@ def check_mesh(tmp, run):
     bad = frame(True)
     bad[266 + 24 + 34 + 3] = 2
     make_frames(game, frame(False), bad)
-    result = run(game, "--frames", "2", "--shot", str(game / "rejected.png"))
+    result = run(*development_steps(game, 2), "--shot", str(game / "rejected.png"))
     assert "rejected=1" in result.stdout, result
     assert shot_pixels(game / "rejected.png") == shot_pixels(game / "a.png")
     print("[PASS] mesh, skinning, uniforms, compute atlas, field history and stacked scene filters")
@@ -413,7 +413,7 @@ def check_post(tmp, run):
     assert live == shot_pixels(game / "playback.png")
     second[187] = 0.91
     make_frames(game, first, second)
-    result = run(game, "--frames", "2")
+    result = run(*development_steps(game, 2))
     assert "rejected=1" in result.stdout, result
     print("[PASS] metered exposure, trimmed luminance, dark adaptation and camera cuts")
 
@@ -625,7 +625,7 @@ def check_area_lights(tmp, run):
     assert r > 20 and abs(r-t) <= 3 and g == 0, (r, g, t)
     red[-6] = -1
     make_frames(game, shapes, red)
-    assert "rejected=1" in run(game, "--frames", "2").stdout
+    assert "rejected=1" in run(*development_steps(game, 2)).stdout
     print("[PASS] rectangular, disk and tube lights, changing projected textures and invalid intensity")
 
 
@@ -693,7 +693,7 @@ def check_decals(tmp, run):
     first[-26+16] = 0
     second[266+24+17] = 1.5
     make_frames(game, first, second)
-    assert "rejected=2" in run(game, "--frames", "2").stdout
+    assert "rejected=2" in run(*development_steps(game, 2)).stdout
     print("[PASS] stencil-masked decal receivers, multiplicative and paint batches, mirrored PBR boxes at 1× and 4× MSAA")
 
 
@@ -827,7 +827,7 @@ def check_motion(tmp, run):
     assert a != b and c == skipped == replay
     second[238] = 0.251
     make_frames(game, first, second)
-    result = run(game, "--frames", "2")
+    result = run(*development_steps(game, 2))
     assert "rejected=1" in result.stdout, result
     print("[PASS] jittered camera, skipped readbacks and replay preserve temporal history")
 
@@ -1133,7 +1133,7 @@ def check_solids(tmp, run):
     broken = second.copy()
     broken[267] = 1e-8
     make_frames(game, first, broken)
-    result = run(game, "--frames", "2", "--shot", game / "rejected.png")
+    result = run(*development_steps(game, 2), "--shot", game / "rejected.png")
     assert "rejected=1" in result.stdout, result
     assert shot_pixels(game / "rejected.png") == a
     print("[PASS] convex brush geometry, UV projection, replacement and rejected planes")
@@ -1203,7 +1203,7 @@ def check_particles(tmp, run):
     bad_width = second.copy()
     bad_width[266+4*47+6] = -1
     make_frames(game, invalid, bad_width, last)
-    assert "rejected=2" in run(game, "--frames", "3").stdout
+    assert "rejected=2" in run(*development_steps(game, 3)).stdout
     print("[PASS] seeded spray, flipbooks, additive particles, ribbon strips and invalid packets")
 
 

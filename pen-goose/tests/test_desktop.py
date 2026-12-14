@@ -145,13 +145,12 @@ def check_clock(tmp):
 
 
 def check_overlap(tmp):
-    # A rejected second picture must still consume exactly one tick. Closing
+    # A rejected second picture stops production. For a valid game, closing
     # during the third picture must finish that picture without a fourth tick.
     game = tmp / "overlap"
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     valid = frame_header()
-    make_frames(game, valid, [0], valid)
     command = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
                "--data", game / "data", "--size", "8x8", "--frames", "5", "--fps", "60"]
     polls = [struct.pack("<I5f", 1, 5, 0, x, 6, 0) for x in (2, 4, 7)]
@@ -169,8 +168,15 @@ def check_overlap(tmp):
             # texture family query. No per-picture reply or pixels.
             responses.insert(2, bytes(4))
             responses.insert(0, bytes(4))
+        make_frames(game, valid, [0], valid)
         result = subprocess.run(args, input=b"".join(responses), capture_output=True, timeout=15)
-        assert result.returncode == 0 and b"frames=3" in result.stderr and b"rejected=1" in result.stderr, result.stderr
+        assert result.returncode == 1 and b"header.magic at frame lane 0" in result.stderr, result.stderr
+        if mode != "gpu":
+            # Two polls and only the first accepted picture, then shutdown.
+            assert len(result.stdout) == 8 + 2*4 + (4+8*8*4) + 4
+        make_frames(game, valid, valid, valid)
+        result = subprocess.run(args, input=b"".join(responses), capture_output=True, timeout=15)
+        assert result.returncode == 0 and b"frames=3" in result.stderr and b"rejected=0" in result.stderr, result.stderr
         frames = list(recorded_events(rec))
         assert len(frames) == 3 and [e[2] for f in frames for e in f if e[0] == 5] == [2, 4, 7], frames
         if reference is None:
@@ -178,11 +184,11 @@ def check_overlap(tmp):
         assert rec.read_bytes() == reference
         if mode != "gpu":
             # The overlapped player has already polled tick two when it
-            # sends the first picture. Both versions send two pictures.
+            # sends the first picture. Both versions send three pictures.
             wire = result.stdout[8:]
             poll = 1 | (800 << 16)
             assert struct.unpack_from("<II", wire) == (poll, 2 if mode == "serial" else poll)
-            assert len(wire) == 4*4 + 2*(4+8*8*4) + 4
+            assert len(wire) == 4*4 + 3*(4+8*8*4) + 4
     print("[PASS] early input, rejected picture, close during presentation and unchanged recording")
 
 

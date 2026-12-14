@@ -300,6 +300,11 @@ def check_browser_trap(tmp):
     site = tmp / "trap"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "trap"], check=True)
+    # First publish a valid frame, then invalidate one header lane.
+    make_guest(game, [], second_frame="(f32.store (i32.const 280) (f32.const nan))")
+    site = tmp / "rejection"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "rejection"], check=True)
 
 
 def check_browser_access(tmp):

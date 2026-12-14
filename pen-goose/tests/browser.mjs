@@ -555,6 +555,17 @@ async function exercise() {
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     !['', 'Loading…'].includes(document.querySelector('output').textContent), mode, {timeout: 90000});
+  if (mode === 'rejection') {
+    await page.waitForFunction(() => document.querySelector('#status').textContent.includes('header.clear.r'));
+    const diagnostic = /header\.clear\.r at frame lane 52: expected a finite float32, got NaN/;
+    const message = await page.locator('#status').textContent();
+    assert.match(message, diagnostic);
+    assert.doesNotMatch(message, /game paused/);
+    assert.match(errors.join('\n'), diagnostic);
+    assert.equal(await page.evaluate(() => window.draws), 1);
+    console.log('[PASS] browser stops production on the first invalid frame and shows the failing lane');
+    return;
+  }
   if (mode === 'trap') {
     assert.equal(await page.evaluate(() => window.games.length), 1);
     assert.match(errors.join('\n'), /panic: "Bench seat"/);

@@ -139,6 +139,8 @@ pen-goose/out/pen dev --project "$CHECKOUT" --gpu --aot
 
 A replacement starts in a separate guest instance. Pen checks the state schema, restores a snapshot and validates a zero-time frame before swapping instances. GPU builds check the new picture with temporary WebGPU resources. A compiler error, incompatible schema, refused restore, invalid frame or failed picture keeps the previous game running. Asset changes refresh the catalog, renderer, sound clips and translations independently. The player runs the guest on its own thread of execution while the language plugin compiles. Loading and validating a candidate can pause display briefly.
 
+When the running guest sends an invalid picture, development pauses on the last good picture. Pen keeps the mutation that the guest already made. The rejected input stays out of the timeline, recording and trace. The next live tick receives a focus-loss event. Use Play to retry, or let a valid replacement resume play. A production run stops at the error and reports the failing field.
+
 A successful build switch starts a new recording and rewind history at the restored state so that every recorded frame belongs to the same executable. Use `run --replay` for playback. Stop development with Ctrl+C.
 
 ### Browser development
@@ -779,7 +781,7 @@ When a game sends extension sections, `packets` also writes `extensions.jsonl`. 
 
 `packets DIR` writes the exact input and output packets. Each line in `hashes.txt` contains the frame index, input SHA-256, output SHA-256 and the simulation's FNV-1a hash. For an ordinary frame the last value hashes the packet with kernel requests removed and exposure cuts cleared. For a retained frame it hashes the resolved scene in schema order. A reset and a delta with the same result can have different packet bytes and identical simulation hashes. Inspecting a single `.f32` file can only give the packet hash, since the earlier updates are unavailable.
 
-The first retained frame of a new instance requires a reset. The host checks the entire edit before changing the published scene. It inserts the retained draws in order at `retained_after`, breaking ties by the full 32-bit identity. An invalid edit leaves the previous picture and identities available. The next guest request reports that the frame was rejected.
+The first retained frame of a new instance requires a reset. The host checks the entire edit before changing the published scene. It inserts the retained draws in order at `retained_after`, breaking ties by the full 32-bit identity. An invalid edit leaves the previous picture and identities available. The next request in a development session reports that the frame was rejected.
 
 ## Saves and scenes
 

@@ -21,6 +21,11 @@ def audio_blocks(game, frames=3, rejected=False, sizes=None):
     assert len(sizes) == frames
     replies = b"".join(struct.pack("<HH", 0, n) for n in sizes)
     run = subprocess.run(cmd, input=replies, capture_output=True, timeout=30)
+    if rejected:
+        assert run.returncode == 1 and b"rejected frame" in run.stderr, run.stderr
+        # Dimensions, one poll and shutdown, with no picture or PCM.
+        assert run.stdout == struct.pack("<IIII", 8, 8, 1, 0), run.stdout[:16]
+        return
     assert run.returncode == 0, run.stderr
     data = run.stdout
     assert data[:8] == struct.pack("<II", 8, 8)
@@ -28,8 +33,6 @@ def audio_blocks(game, frames=3, rejected=False, sizes=None):
     for n in sizes:
         assert data[pos:pos+4] == struct.pack("<I", 1)
         pos += 4
-        if rejected:
-            continue
         assert data[pos:pos+4] == struct.pack("<HH", 2, n)
         pos += 4 + 8 * 8 * 4
         yield struct.unpack_from(f"<{2*n}f", data, pos)

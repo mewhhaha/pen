@@ -4,6 +4,10 @@
 import std;
 import packets;
 
+// App, window, captions and the console graft reserve the first four keys.
+const ACCESS_GAME: i64 = 4;
+const ACCESS_TOOLS: i64 = ACCESS_GAME+MAX_UI_ID+1;
+
 struct InterfaceNode {
     id: i64, role: i64, parent: i64, start: i64, name: i64,
     spoken: bool, included: bool, interactive: bool, focusable: bool, focused: bool, modal: bool,

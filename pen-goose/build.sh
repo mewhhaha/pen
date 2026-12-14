@@ -220,7 +220,8 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
 fi
 
 if [[ "$entry" == main ]]; then
-  for device in socket audio; do
+  for device in socket audio access; do
+    if [[ "$device" == access && "$desktop" == 0 ]]; then continue; fi
     if [[ "$device" == socket && "$http" == 0 || "$device" == audio && "$audio" == 0 ]]; then continue; fi
     if [[ "$check_only" == 1 ]]; then
       "$GOOSEW" --check "$here/src/${device}_device.goose"
@@ -339,7 +340,7 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose access.sh filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
   if [[ $entry == player && $backend == aarch64 ]]; then
     printf 'pen-goose-fs-v1:%s' "${stamp%% *}" >>"$bin/pen-fs.new"
     mv -f "$bin/pen-fs.new" "$bin/pen-fs"
@@ -371,6 +372,7 @@ install -m 644 "$here/test-module.sh" "$bin/test-module.sh"
 install -m 644 "$here/link.sh" "$bin/link.sh"
 install -m 644 "$here/movie.sh" "$bin/movie.sh"
 install -m 644 "$here/mods.sh" "$bin/mods.sh"
+install -m 644 "$here/access.sh" "$bin/access.sh"
 install -m 644 "$here/kernel.sh" "$bin/kernel.sh"
 install -m 644 "$here/aot.sh" "$bin/aot.sh"
 install -m 755 "$here/launch.sh" "$bin/pen.new"

@@ -1,6 +1,7 @@
-// Text view of the native accessibility tree. There is no dependency
-// on a window or a running accessibility bus.
+// Both native accessibility outputs use the visible game and console
+// packets. A text dump works without a window or a running bus.
 import std;
+import binary;
 import os;
 import json;
 import assets;
@@ -13,17 +14,26 @@ import math_ext;
 import tunables;
 
 root struct TreeDump {
+    dir: u8[>..] = [],
+    generation: u32 = 0,
+    snapshot: u8[>..] = [],
+    consumed: i64 = 0,
+    next: i64 = 0,
     file: u8[>..] = [],
     title: u8[>..] = [],
     last: u8[>..] = [],
 }
 
 fn tree_dump_open(d: TreeDump&,dir: const u8[:],checkout: bool) -> bool {
-    if !env("PEN_A11Y_DUMP",d.file) || d.file.len == 0 { return true; }
-    var empty: u8[>..] = [];
-    if !ensure_directory(path_dir(d.file)) || !write_file(d.file,empty) {
-        write_stderr(str("cannot write PEN_A11Y_DUMP ",d.file,"\n"));
-        return false;
+    let _ = env("PEN_ACCESS_DIR",d.dir);
+    let _ = env("PEN_A11Y_DUMP",d.file);
+    if d.file.len == 0 && d.dir.len == 0 { return true; }
+    if d.file.len > 0 {
+        var empty: u8[>..] = [];
+        if !ensure_directory(path_dir(d.file)) || !write_file(d.file,empty) {
+            write_stderr(str("cannot write PEN_A11Y_DUMP ",d.file,"\n"));
+            return false;
+        }
     }
     var name: u8[>..] = [];
     var metadata: u8[>..] = [];
@@ -194,4 +204,63 @@ fn tree_dump(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],layout:
     }
     d.last.clear();
     d.last.append(text);
+}
+
+// Publish a single immutable picture. Atomic replacement prevents the
+// accessibility process from observing mixed game and console frames.
+fn access_publish(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],layout: const PacketLayout&,
+                  tools: const f32[:],overlay: const PacketLayout&,running: bool,w: i64,h: i64) {
+    var captions: u8[>..] = [];
+    if packet[HDR_SHOW_CAPTIONS] != 0.0 { let _ = active_captions(svcs,captions); }
+    let ui = packet[layout.ui_start..layout.services_start];
+    let length = if running && overlay.ui_count > 0 { overlay.services_start-overlay.ui_start } else { 0 };
+    var bytes: u8[>..] = [];
+    binary::write_u32le(bytes,d.generation+1);
+    binary::write_u32le(bytes,w as u32);
+    binary::write_u32le(bytes,h as u32);
+    binary::write_u32le(bytes,d.title.len as u32);
+    binary::write_u32le(bytes,captions.len as u32);
+    binary::write_u32le(bytes,ui.len as u32);
+    binary::write_u32le(bytes,length as u32);
+    bytes.append(d.title);
+    bytes.append(captions);
+    for v in ui { binary::write_f32le(bytes,v); }
+    if length > 0 {
+        for v in tools[overlay.ui_start..overlay.services_start] { binary::write_f32le(bytes,v); }
+    }
+    if bytes[4..] == d.snapshot[..] { return; }
+    if !write_file_atomic(str(d.dir,"/tree"),bytes) {
+        write_stderr("pen: cannot publish the accessibility tree\n");
+        d.dir.clear();
+        return;
+    }
+    d.snapshot.clear();
+    d.snapshot.append(bytes[4..]);
+    d.generation += 1;
+}
+
+// No guest borrows or guest memory addresses cross the device boundary.
+fn access_input(d: TreeDump&,events: EventRecord[>..]&,console: EventRecord[>..]&,running: bool,headless: bool,replay: bool) {
+    if headless {
+        let now = clock_ns();
+        if d.next > now { sleep_ms((d.next-now)/1000000); }
+        d.next = max(now,d.next)+16666667;
+    }
+    for _ in 128 {
+        let path = str(d.dir,"/action-",d.consumed);
+        var data: u8[>..] = [];
+        if !read_file(path,data) { return; }
+        let _ = delete_file(path);
+        d.consumed += 1;
+        if data.len != 12 { continue; }
+        let key = binary::u32le(data,0) as i64;
+        let action = binary::u32le(data,4) as i64;
+        let value = binary::f32_of_bits(binary::u32le(data,8));
+        if key < ACCESS_GAME || key > ACCESS_TOOLS+MAX_UI_ID || action >= UI_ACTION_COUNT || !is_finite_f32(value) { continue; }
+        let id = key-(if key >= ACCESS_TOOLS { ACCESS_TOOLS } else { ACCESS_GAME });
+        let event = ev_make(EV_UI_ACTION,action as f32,id as f32,value,0.0);
+        if key >= ACCESS_TOOLS {
+            if running { console.push(event); }
+        } else if !replay { events.push(event); }
+    }
 }

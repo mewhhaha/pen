@@ -792,6 +792,18 @@ the focused control, ranges, actions and active captions. The file starts
 fresh on each run and includes a frame number only when the tree changes.
 It works headlessly without an accessibility service.
 
+The Linux `--desktop` build and desktop packages also include a Goose
+AT-SPI device. Set `PEN_A11Y_ATSPI=1` for the CLI or `./play` to publish
+the game and console on the session's accessibility bus. A headless run
+then paces frames at 60 Hz so an assistive client can interact. The
+device uses `libdbus-1.so.3`. It reads a copied interface when it changes
+and returns requested actions through a private directory. The guest
+sets the next value and focus. Replays use recorded actions.
+
+Run `/usr/bin/python3 pen-goose/tests/test_atspi.py` with AT-SPI 2,
+PyGObject, `gdbus`, `dbus-run-session` and WABT installed. The test starts
+a private bus and operates a packaged game without opening a window.
+
 ```sh
 PEN_A11Y_AUDIT=out/accessibility.txt pen-goose/out/pen run --project DIR --gpu --frames 60 --screenshot out/game.png
 ```

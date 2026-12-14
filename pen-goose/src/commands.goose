@@ -1014,6 +1014,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
+        const if !WEB_GUEST {
+            if interface.dir.len > 0 {
+                access_input(interface,events,tools.events,running,opts.headless,replay_mode);
+            }
+        }
         var timing = FrameClock {};
         if debug.measuring { timing.start = clock_ns(); }
         var past = false;
@@ -1668,6 +1673,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
 
         const if !WEB_GUEST {
+            if interface.dir.len > 0 && last_lay.valid {
+                access_publish(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,opts.width,opts.height);
+            }
             if interface.file.len > 0 && last_lay.valid {
                 tree_dump(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,max(0,(if keep_inputs { debug.base+final_end } else { frames_run })-1));
             }

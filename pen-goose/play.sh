@@ -6,6 +6,12 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ -x $dir/pen-fs && -z ${PEN_FS_DIR:-} ]]; then
     exec bash "$dir/filesystem.sh" "$dir/pen-fs" "$0" "$@"
 fi
+if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
+    if [[ -x "$dir/pen-access" ]]; then
+        exec bash "$dir/access.sh" "$dir/pen-access" "$0" "$@"
+    fi
+    echo "pen: PEN_A11Y_ATSPI needs the --desktop build" >&2
+fi
 files=()
 if [[ -n ${PEN_FS_DIR:-} && -x $dir/pen-fs ]]; then
     files=(--allow-files "$PEN_FS_DIR" --allow-env PEN_FS_DIR)
@@ -86,6 +92,9 @@ else
     fi
     player+=(--allow-env PEN_KERNELS --allow-env PEN_KERNEL_WORKERS --allow-env SteamAppId)
     player+=("${files[@]}")
+    if [[ -n ${PEN_ACCESS_DIR:-} ]]; then
+        player+=(--allow-files "$PEN_ACCESS_DIR" --allow-env PEN_ACCESS_DIR)
+    fi
     if [[ -n ${PEN_KERNEL_DIR:-} ]]; then
         player+=(--allow-files "$PEN_KERNEL_DIR" --allow-env PEN_KERNEL_DIR)
     fi

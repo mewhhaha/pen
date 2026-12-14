@@ -225,7 +225,7 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
     if !package_file(out,str(host,"/kernel.sh"),"kernel.sh",false) { return false; }
     if !package_file(out,str(host,"/movie.sh"),"movie.sh",false) { return false; }
     if out.folder.len == 0 { return true; }
-    let reserved: const u8[:][19] = ["pen-fs","filesystem.sh","kernel.sh","movie.sh","pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
+    let reserved: const u8[:][21] = ["access.sh","pen-access","pen-fs","filesystem.sh","kernel.sh","movie.sh","pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
         "module.sha256","guest.so","aot.sh","libpen-aot-callback.so","libpen-gpu-callbacks.so",
         "libwgpu_native.so","LICENSE.WGPU"];
     for item in reserved { if name == item { return true; } }
@@ -302,6 +302,8 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
         if !package_member(out,"pen",player,493) { return false; }
     }
     if desktop {
+        if !package_file(out,str(path_dir(exe),"/pen-access"),"pen-access",true) ||
+           !package_file(out,str(path_dir(exe),"/access.sh"),"access.sh",false) { return false; }
         if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
         if gpu {
             if !package_file(out,str(path_dir(exe),"/pen-window-gpu"),"pen-window-gpu",true) ||

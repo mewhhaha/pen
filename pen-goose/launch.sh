@@ -12,6 +12,12 @@ if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
 case "${1:-}" in
   run|-*)
+    if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
+        if [[ -x "$dir/pen-access" ]]; then
+            exec bash "$dir/access.sh" "$dir/pen-access" "$0" "$@"
+        fi
+        echo "pen: PEN_A11Y_ATSPI needs the --desktop build" >&2
+    fi
     if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
         for ((pos=1; pos<$#; pos++)); do
             if [[ ${!pos} == --record ]]; then

@@ -1394,3 +1394,11 @@ startup and three caption timings with the pinned Rust host. Every tree
 matched. The reference clears the Squid trap word at byte 772 even for
 pen:guest/1. Keep test packets outside that word for comparisons. Goose
 leaves ordinary Wasm guests' memory at that address alone.
+
+Linux AT-SPI. Build --desktop, set PEN_A11Y_ATSPI=1 and run the game
+or desktop package. tests/test_atspi.py uses an isolated bus. The
+pinned Gdev guest 04ccbc1d received Settings focus, activation, Fog
+focus and a value of 1.5. The 628-frame recording f0e7b69ddcb6f4114c8e4fbdff0ea336a07e4a615495109c9ab3a2f058b1973f
+replayed on both hosts with identical trees and trace SHA-256
+02984ec2a54a9402eeee06852afd4f2d55ad351eb44b65ddc0d8d328db815305.
+The shipping test exercises a separate control fixture and live events.

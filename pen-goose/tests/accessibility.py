@@ -9,7 +9,7 @@ from mesh import make_frames
 from services import make_guest
 
 
-def controls(game):
+def controls(game, *, writable=False):
     assets = game / "assets"
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["bell.wav"]}')
@@ -54,15 +54,31 @@ def controls(game):
         node(9, 8, 1, "Child"),
         node(8, 2, 3, "Duplicate"),
     ]
-    # Only an Increment event for node 10 changes the copied slider value.
+    # Changes are made by guest code only after it receives a matching UI action.
     number = 64 + 4 * (2 + 266 + 7 + sum(map(len, ui)) + 16)
-    ui.append(node(10, 2, 6, "Volume", "Music", "Medium", focus=1, number=50, high=100, actions=24))
+    ui.append(
+        node(
+            10, 2, 6, "Volume", "Music", "Medium", focus=1, number=50, high=100, actions=56 if writable else 24
+        )
+    )
     change = f"""
       (if (i32.and (f32.eq (f32.load (i32.const 32792)) (f32.const 1))
             (i32.and (f32.eq (f32.load (i32.const 32800)) (f32.const 12))
               (i32.and (f32.eq (f32.load (i32.const 32804)) (f32.const 3))
                        (f32.eq (f32.load (i32.const 32808)) (f32.const 10)))))
         (then (f32.store (i32.const {number}) (f32.const 60))))"""
+    if writable:
+        old_focus = 64 + 4 * (2 + 266 + 7 + len(ui[0]) + len(ui[1]) + 8)
+        change += f"""
+          (if (i32.and (f32.eq (f32.load (i32.const 32792)) (f32.const 1))
+                 (i32.and (f32.eq (f32.load (i32.const 32800)) (f32.const 12))
+                          (f32.eq (f32.load (i32.const 32808)) (f32.const 10))))
+            (then
+              (if (f32.eq (f32.load (i32.const 32804)) (f32.const 0))
+                (then (f32.store (i32.const {old_focus}) (f32.const 0))
+                      (f32.store (i32.const {number - 32}) (f32.const 1))))
+              (if (f32.eq (f32.load (i32.const 32804)) (f32.const 5))
+                (then (f32.store (i32.const {number}) (f32.load (i32.const 32812)))))))"""
     make_guest(game, [], flags=[156, 175], sounds=[(0, 0, 0.5, 0, 1, 24000, 0)], ui=ui, live_tick=change)
 
     return ui

@@ -68,7 +68,13 @@ def check_packed(tmp, run, pen):
     assert reference.is_file() and len(set(plain)) > 2
     raw = packed_mesh(quad, False)
     packed = packed_mesh(quad, True)
-    for i, data in enumerate((raw, packed)):
+    # A sync flush places a stored block between Huffman-coded blocks.
+    # Decoding a short end marker must leave the following bytes intact.
+    body = zlib.decompress(packed[16:])
+    encoder = zlib.compressobj(strategy=zlib.Z_FIXED)
+    split = encoder.compress(body[:139]) + encoder.flush(zlib.Z_SYNC_FLUSH)
+    split += encoder.compress(body[139:]) + encoder.flush()
+    for i, data in enumerate((raw, packed, packed[:16] + split)):
         path.write_bytes(data)
         run([pen, "check", str(game)])
         assert capture(str(i)) == plain
@@ -130,6 +136,13 @@ def check_instances(tmp, draw):
         if expected is not None:
             assert pixels == expected
         expected = pixels
+    # Put the second visible record in the final, partial batch. Only
+    # offscreen instances occupy the intervening records.
+    recipe["instances"]["recipe"]["inputs"][3:3] = [2, 0, 0] * 63
+    recipe["instances"]["max"][0] = 2
+    path.write_bytes(pack_recipe(recipe))
+    draw(game, "--frames", "1", "--shot", str(game / "frame.png"))
+    assert shot_pixels(game / "frame.png") == expected
     print("[PASS] persistent WGSL draws from fixed point, PMSH, JSON graph and compressed PMRP")
 
 

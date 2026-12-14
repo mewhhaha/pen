@@ -2,6 +2,8 @@
 // Expand the recipe once on asset load; the shader receives 20 floats
 // per record regardless of how the mesh was authored.
 import std;
+import engine;
+import asset_yield;
 import binary;
 import json;
 import math;
@@ -159,50 +161,76 @@ fn recipe_nearest(x: f64) -> f64 {
     return n+1.0;
 }
 
-fn recipe_row(steps: const RecipeStep[:], row: const f64[:], random: const f64[:],
-              offsets: const i64[:], tables: const f64[:], v: f64[:]) -> bool {
+// Evaluate a small group of records together. Each step reads the
+// preceding columns in the same order as scalar evaluation. The operand
+// checks in recipe_step guarantee all references point backwards.
+fn recipe_batch(steps: const RecipeStep[:], rows: const f64[:], stride: i64,
+                random: const f64[:], offsets: const i64[:], tables: const f64[:],
+                v: f64[:]) -> bool {
+    let n = rows.len/stride;
     for s,i in steps {
-        var value: f64 = 0.0;
+        let dst = v[i*n..(i+1)*n];
+        let a = s.a*n;
+        let b = s.b*n;
         match s.op {
-            Literal => { value = s.scalar; },
-            Input => { value = row[s.a]; },
+            Literal => { for j in n { dst[j] = s.scalar; } },
+            Input => { for j in n { dst[j] = rows[j*stride+s.a]; } },
             Random => {
-                let x = v[s.a];
-                if x < 0.0 || x >= (random.len as f64) || floor(x) != x { return false; }
-                value = random[x as! i64];
+                for j in n {
+                    let x = v[a+j];
+                    if x < 0.0 || x >= (random.len as f64) || floor(x) != x { return false; }
+                    dst[j] = random[x as! i64];
+                }
             },
             Lookup => {
-                let x = v[s.a];
                 let base = offsets[s.b];
-                if x < 0.0 || x >= ((offsets[s.b+1]-base) as f64) || floor(x) != x { return false; }
-                value = tables[base+(x as! i64)];
+                let end = (offsets[s.b+1]-base) as f64;
+                for j in n {
+                    let x = v[a+j];
+                    if x < 0.0 || x >= end || floor(x) != x { return false; }
+                    dst[j] = tables[base+(x as! i64)];
+                }
             },
-            Add => { value = v[s.a]+v[s.b]; },
-            Subtract => { value = v[s.a]-v[s.b]; },
-            Multiply => { value = v[s.a]*v[s.b]; },
-            Divide => { if v[s.b] == 0.0 { return false; } value = v[s.a]/v[s.b]; },
-            Minimum => { value = min_f64(v[s.a],v[s.b]); },
-            Maximum => { value = max_f64(v[s.a],v[s.b]); },
-            Less => { value = if v[s.a] < v[s.b] { 1.0 } else { 0.0 }; },
-            Sin => { value = sin_pure(v[s.a]); },
-            Cos => { value = cos_pure(v[s.a]); },
+            Add => { for j in n { dst[j] = v[a+j]+v[b+j]; } },
+            Subtract => { for j in n { dst[j] = v[a+j]-v[b+j]; } },
+            Multiply => { for j in n { dst[j] = v[a+j]*v[b+j]; } },
+            Divide => {
+                for j in n {
+                    if v[b+j] == 0.0 { return false; }
+                    dst[j] = v[a+j]/v[b+j];
+                }
+            },
+            Minimum => { for j in n { dst[j] = min_f64(v[a+j],v[b+j]); } },
+            Maximum => { for j in n { dst[j] = max_f64(v[a+j],v[b+j]); } },
+            Less => { for j in n { dst[j] = if v[a+j] < v[b+j] { 1.0 } else { 0.0 }; } },
+            Sin => { for j in n { dst[j] = sin_pure(v[a+j]); } },
+            Cos => { for j in n { dst[j] = cos_pure(v[a+j]); } },
             Exp => {
-                if v[s.a] > 709.782712893384 { return false; }
-                value = if v[s.a] > 709.0 { exp_pure(v[s.a]-LN2)*2.0 } else { exp_pure(v[s.a]) };
+                for j in n {
+                    let x = v[a+j];
+                    if x > 709.782712893384 { return false; }
+                    dst[j] = if x > 709.0 { exp_pure(x-LN2)*2.0 } else { exp_pure(x) };
+                }
             },
-            Sqrt => { if v[s.a] < 0.0 { return false; } value = sqrt(v[s.a]); },
-            Floor => { value = floor(v[s.a]); },
-            Round => { value = recipe_nearest(v[s.a]*s.scalar)/s.scalar; },
-            Select => { value = if v[s.a] != 0.0 { v[s.b] } else { v[s.c] }; },
+            Sqrt => {
+                for j in n {
+                    if v[a+j] < 0.0 { return false; }
+                    dst[j] = sqrt(v[a+j]);
+                }
+            },
+            Floor => { for j in n { dst[j] = floor(v[a+j]); } },
+            Round => { for j in n { dst[j] = recipe_nearest(v[a+j]*s.scalar)/s.scalar; } },
+            Select => { for j in n { dst[j] = if v[a+j] != 0.0 { v[b+j] } else { v[s.c*n+j] }; } },
             MixBits => {
-                let x = v[s.a];
-                let u = (x-floor(x/4294967296.0)*4294967296.0) as! u32;
-                let mixed = (u^(u>>(s.b as! u32)))*s.multiplier;
-                value = (mixed^(mixed>>(s.c as! u32))) as f64;
+                for j in n {
+                    let x = v[a+j];
+                    let u = (x-floor(x/4294967296.0)*4294967296.0) as! u32;
+                    let mixed = (u^(u>>(s.b as! u32)))*s.multiplier;
+                    dst[j] = (mixed^(mixed>>(s.c as! u32))) as f64;
+                }
             },
         }
-        if !is_finite_f64(value) { return false; }
-        v[i] = value;
+        for x in dst { if !is_finite_f64(x) { return false; } }
     }
     return true;
 }
@@ -262,16 +290,30 @@ fn generate_instances(raw: const u8[:], data: f32[>..]&) -> bool {
     var rng = RecipeRandom {};
     recipe_seed(rng,seed as! u32);
     var random: f64[>..] = [];
-    for _ in draws {
+    for i in draws {
         let a = recipe_random(rng)>>5;
         let b = recipe_random(rng)>>6;
         random.push(((a as f64)*67108864.0+(b as f64))/9007199254740992.0);
+        const if WEB_GUEST { if (i&32767) == 32767 { asset_checkpoint(); } }
     }
     var v: f64[>..] = [];
-    v.resize(steps.len,0.0);
-    for i in count {
-        if !recipe_row(steps,inputs[i*stride..i*stride+stride],random,offsets,tables,v) { return false; }
-        for k in output { data.push(v[k] as! f32); }
+    let batch = min(count,64);
+    v.resize(steps.len*batch,0.0);
+    var work: i64 = 0;
+    var first: i64 = 0;
+    while first < count {
+        let n = min(count-first,batch);
+        if !recipe_batch(steps,inputs[first*stride..(first+n)*stride],stride,random,offsets,tables,v) {
+            return false;
+        }
+        for j in n {
+            for k in output { data.push(v[k*n+j] as! f32); }
+        }
+        first += n;
+        const if WEB_GUEST {
+            work += n*max(steps.len,output.len);
+            if work >= 65536 { asset_checkpoint(); work = 0; }
+        }
     }
     return true;
 }

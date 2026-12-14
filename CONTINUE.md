@@ -1704,3 +1704,13 @@ and stream probe 0c02452e60886bcbce5fda48ba0abceef9b21599f48dc58844b91a66c287ee9
 No preopened directories. The checked-in WAT covers the same calls and
 two failures. The documented stock compiler pairing passed all 14 plugin
 checks including separate discovery and compiler reactors.
+
+Asset loading. Gdev browser game.tar
+463e6b6c9752f3ead78412432f533d24e7c3aa51321fa4011e7be3f562c08f07,
+960x640 Chromium, software path with JSPI. From 23fb206 to this candidate,
+longest task 4,523/4,767 to 270/275 ms, first frame 5,506/5,732 to
+3,745/3,457 ms. Replay at 320x240 matched native packet f14e51ad4e80876f
+and prior browser screenshot pixels. New native decoder matched all
+1,000 zlib streams. The six Gdev instance recipes (89,217 records) took
+225/231 ms vs 801/804 ms, output SHA-256 unchanged
+1d686be944390c930e9538ed9874440449a73fb0a918c95308900fc3aa48757c.

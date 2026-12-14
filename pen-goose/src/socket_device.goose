@@ -1,3 +1,4 @@
+import engine from "../platform/native";
 // Linux byte transport for the AOT host. The host chooses the
 // port and interprets requests. This process has no paths or HTTP routes.
 import std;

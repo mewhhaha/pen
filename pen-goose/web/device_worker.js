@@ -27,6 +27,8 @@ self.onmessage = async ({data: {module, control, args, env}}) => {
         devices[name] = (...args) => call(name, args);
       }
     }
+    // A worker already leaves the page free to repaint during asset loading.
+    devices.pen_asset_yield = () => {};
     Object.assign(devices, workerEngine(() => player.exports.memory));
     player = await loadGoose(module, {
       memory64: true, captureOutput: false, args, env, imports: {env: devices},

@@ -2,6 +2,9 @@
 // PNG decoder (supports stored & dynamic/fixed DEFLATE + all 5 scanline filters)
 // plus pixel-diff comparator for golden visual tests.
 import std;
+import engine;
+import asset_yield;
+import binary;
 import math_ext;
 
 fn png_put_be32(out: u8[>..]&, v: u32) {
@@ -164,6 +167,7 @@ fn br_align(br: BitReader&) {
 struct HuffTable {
     counts: i64[16],
     syms: u16[320],
+    fast: u16[512] = [0;512],
 }
 
 fn huff_build(lens: const u8[:], n: i64, ht: HuffTable&) -> bool {
@@ -190,10 +194,41 @@ fn huff_build(lens: const u8[:], n: i64, ht: HuffTable&) -> bool {
             offs[l] += 1;
         }
     }
+    // Replicate each short code across all possible trailing bits.
+    // Deflate sends each canonical code most significant bit first,
+    // while the reader stores the next bit at the low end.
+    for i in ht.fast.len { ht.fast[i] = 0; }
+    var code: i64 = 0;
+    var index: i64 = 0;
+    for width in 1..10 {
+        for _ in ht.counts[width] {
+            var key: i64 = 0;
+            var bits = code;
+            for _ in width { key = (key<<1)|(bits&1); bits >>= 1; }
+            let entry = (ht.syms[index]<<4)|(width as! u16);
+            while key < ht.fast.len {
+                ht.fast[key] = entry;
+                key += 1 << (width as! u64);
+            }
+            index += 1;
+            code += 1;
+        }
+        code <<= 1;
+    }
     return true;
 }
 
 fn huff_decode(src: const u8[:], br: BitReader&, ht: const HuffTable&) -> i64 {
+    // Peek without consuming bytes from a following stored block.
+    // The final byte and codes longer than nine bits use the bit reader.
+    if br.pos+2 <= src.len {
+        let next = br.bits | ((binary::u16le(src,br.pos) as u64) << (br.nbits as! u64));
+        let entry = ht.fast[(next&511) as i64];
+        if entry != 0 {
+            let _ = br_read(src,br,(entry&15) as i64);
+            return (entry>>4) as i64;
+        }
+    }
     var code: i64 = 0;
     var first: i64 = 0;
     var idx: i64 = 0;
@@ -245,6 +280,7 @@ fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     out.clear();
     var br = BitReader { pos: 0, bits: 0, nbits: 0, bad: false };
 
+    var checkpoint: i64 = 32768;
     var lit_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
     var dist_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
 
@@ -259,6 +295,7 @@ fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
             if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len { return false; }
             out.append(src[br.pos..br.pos + ln]);
             br.pos += ln;
+            const if WEB_GUEST { asset_checkpoint(); }
         } else if btype == 1 || btype == 2 {
             var llens: u8[320] = [0; 320];
             var dlens: u8[32] = [0; 32];
@@ -307,6 +344,9 @@ fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
                 if !huff_build(llens, hlit, lit_ht) || !huff_build(dlens, hdist, dist_ht) { return false; }
             }
             loop {
+                const if WEB_GUEST {
+                    if out.len >= checkpoint { asset_checkpoint(); checkpoint = out.len+32768; }
+                }
                 let sym = huff_decode(src, br, lit_ht);
                 if sym < 0 { return false; }
                 if sym < 256 {

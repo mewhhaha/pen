@@ -15,6 +15,8 @@ const WINDOW_AUDIO: u32 = 11;
 const WINDOW_RUMBLE: u32 = 12;
 // Focus flag followed by the logical text rectangle as four f32 lanes.
 const WINDOW_TEXT_FIELD: u32 = 13;
+// Visibility of the system pointer after applying console capture.
+const WINDOW_CURSOR: u32 = 22;
 // A live GPU picture stays on the SDL device. Neither command replies:
 // a guest worker may already be writing the next result on the same pipe.
 const WINDOW_GPU_LOCAL: u32 = 14;

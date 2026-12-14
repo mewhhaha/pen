@@ -493,7 +493,7 @@ Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth,
 
 A visible, focused text box in the UI packet positions the input method. Both players send composition length and caret in Unicode characters. Ending input or dropping focus clears the composition. Committed text arrives as one event per printable character.
 
-Hold the right mouse button to request pointer lock. While locked, the game receives raw motion followed by the updated position in game pixels. Wheel deltas are positive down, with 100 pixels per line.
+Desktop and browser players hide the system pointer when the frame requests it, except while the developer console needs it. Hold the right mouse button to request pointer lock. While locked, the game receives raw motion followed by the updated position in game pixels. Wheel deltas are positive down, with 100 pixels per line.
 
 Desktop and browser players track up to 32 simultaneous contacts. One finger drives the pointer until a second finger joins. The game then receives pan and pinch gestures. Losing focus cancels the active contacts.
 

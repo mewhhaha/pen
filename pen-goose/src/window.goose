@@ -38,6 +38,7 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyRenderer(renderer: u64);
     fn SDL_DestroyWindow(window: u64);
     fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
+    fn SDL_ShowCursor(visible: i32) -> i32;
     fn SDL_StartTextInput();
     fn SDL_SetTextInputRect(rect: const i32&);
     fn SDL_RenderLogicalToWindow(renderer: u64, x: f32, y: f32, wx: i32&, wy: i32&);
@@ -296,6 +297,9 @@ fn window_loop<Render>() {
             if now > target+16666667 { target = now; }
             target += 16666667;
             if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_CURSOR {
+            if !read_exact(bytes,4) { break; }
+            let _ = SDL_ShowCursor(if binary::u32le(bytes,0) != 0 { 1 } else { 0 });
         } else if kind == WINDOW_TEXT_FIELD {
             if !read_exact(bytes,20) { break; }
             ime.field = TextField { active: binary::u32le(bytes,0) != 0,

@@ -607,6 +607,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     var tools = ToolsGuest {layout:empty_layout()};
     var access = PageAccess {};
+    var cursor_hidden = false;
     var tools_code = WasmModule {};
     var tools_vm = WasmVm {};
     var tools_session = PenSession {};
@@ -1629,6 +1630,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 let kind = if running && sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
                 const if WEB_GUEST {
                     page_access(access,svcs,last_pkt,last_lay,tools.packet,tools.layout,overlay,tools.over);
+                } else {
+                    if !driven && last_lay.valid {
+                        let hide = last_pkt[HDR_HIDE_CURSOR] != 0.0 && !(overlay && tools.over);
+                        if hide != cursor_hidden {
+                            cursor_hidden = hide;
+                            send_word(WINDOW_CURSOR);
+                            send_word(if hide { 0 } else { 1 });
+                        }
+                    }
                 }
                 if timing.draw != 0 { timing.show = clock_ns(); }
                 if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,

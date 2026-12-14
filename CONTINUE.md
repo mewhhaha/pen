@@ -1402,3 +1402,7 @@ focus and a value of 1.5. The 628-frame recording f0e7b69ddcb6f4114c8e4fbdff0ea3
 replayed on both hosts with identical trees and trace SHA-256
 02984ec2a54a9402eeee06852afd4f2d55ad351eb44b65ddc0d8d328db815305.
 The shipping test exercises a separate control fixture and live events.
+
+SDL visibility. A 115-frame guest toggling hide_cursor left the XFixes
+image visible throughout before the fix. On both desktop renderers the
+image now goes visible, hidden, visible with unchanged FNV 641a755796aa8ff0.

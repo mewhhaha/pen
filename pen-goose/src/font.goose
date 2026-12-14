@@ -6,6 +6,8 @@ import math;
 import json;
 import math_ext;
 import truetype;
+import cff;
+import charstring;
 import font_tables;
 import font_variation;
 import msdf_geometry;
@@ -101,9 +103,13 @@ fn font_bake(data: const u8[:],name: const u8[:],opts: FontOptions,chars: const 
     let os2 = tt_table(data,"OS/2");
     let units = tt_u(head,18) as f32;
     let map = tt_charmap(data);
+    let compact = tt_table(data,"loca").len == 0;
+    let cff2 = tt_table(data,"CFF2");
+    let program = if cff2.len > 0 { cff2 } else { tt_table(data,"CFF ") };
+    var face = CffFace {};
     if head.len < 54 || units <= 0.0 || hhea.len < 36 || tt_u(hhea,34) == 0 ||
-       tt_table(data,"loca").len == 0 || tt_table(data,"hmtx").len == 0 || map.len == 0 {
-        return font_error("expected a TrueType font with Unicode outlines and metrics");
+       (compact && !cff_face(program,face)) || tt_table(data,"hmtx").len == 0 || map.len == 0 {
+        return font_error("expected an OpenType font with Unicode outlines and metrics");
     }
     var loc = TtLocation {};
     if opts.weighted {
@@ -137,22 +143,27 @@ fn font_bake(data: const u8[:],name: const u8[:],opts: FontOptions,chars: const 
         if seen { continue; }
         let id = tt_lookup(map,code);
         if id == 0 { continue; }
-        var outline = TtOutline {};
-        if !tt_read(data,id,0,loc,outline) { return font_error(str("invalid glyph ",code)); }
         let start = edges.len; let first = ends.len;
-        var from: i64 = 0;
-        for end in outline.ends {
-            let at = edges.len;
-            tt_contour(outline.points[from..end],scale,outline.origin,edges);
-            if edges.len != at { ends.push(edges.len-start); }
-            from = end;
+        let base,_ = tt_advance(data,id);
+        var advance = base;
+        if compact {
+            if !cff_outline(program,face,id,scale,tt_u(head,18),loc,edges,ends) {
+                return font_error(str("invalid CFF glyph ",code));
+            }
+        } else {
+            var outline = TtOutline {};
+            if !tt_read(data,id,0,loc,outline) { return font_error(str("invalid glyph ",code)); }
+            var from: i64 = 0;
+            for end in outline.ends {
+                let at = edges.len;
+                tt_contour(outline.points[from..end],scale,outline.origin,edges);
+                if edges.len != at { ends.push(edges.len-start); }
+                from = end;
+            }
+            advance = outline.advance;
         }
         // HVAR replaces gvar phantom-point advances, without moving the ink.
-        var advance = outline.advance;
-        if hvar.len >= 20 {
-            let base,_ = tt_advance(data,id);
-            advance = base+tt_hvar(hvar,id,loc);
-        }
+        if hvar.len >= 20 { advance = base+tt_hvar(hvar,id,loc); }
         var cell = FontCell {code:code,advance:(advance as! f32)/units,
                              start:start,end:edges.len,first:first,limit:ends.len};
         if edges.len > start {

@@ -1,12 +1,67 @@
-"""An original, tiny TrueType fixture. No system fonts or Python font library."""
+"""Original OpenType fixtures. No system fonts or Python font library."""
 import hashlib
 import json
-from pathlib import Path
 import struct
 import zlib
+from pathlib import Path
 
 
-def fixture_font(mapping=None):
+def compact_outlines(v2):
+    """Cubic contours with hints, both subroutine types and a CFF2 blend."""
+    def index(*items):
+        count = struct.pack(">I" if v2 else ">H", len(items))
+        if not items:
+            return count
+        offsets = [1]
+        for item in items:
+            offsets.append(offsets[-1] + len(item))
+        return count + b"\x01" + bytes(offsets) + b"".join(items)
+
+    def number(n):
+        return b"\x1d" + struct.pack(">I", n)
+
+    def operands(*args):
+        return b"".join(bytes([n + 139]) if -107 <= n <= 107 else b"\x1c" + struct.pack(">h", n) for n in args)
+
+    # A global curve draws the shoulder and a local subroutine closes the right side.
+    ret = b"" if v2 else b"\x0b"
+    end = b"" if v2 else b"\x0e"
+    globals_ = index(operands(100, 200, 320, 200, 170, -200) + b"\x08" + ret)
+    local = index(operands(60, -700, -650, 200) + b"\x05" + ret)
+    private = number(6) + b"\x13"
+    hint = operands(0, 100) + b"\x01\x13\x80"
+    start = operands(40, 0) + b"\x15"
+    height = operands(500, 140, 1) + b"\x10" if v2 else operands(500)
+    shoulder = hint + start + height + b"\x07" + operands(-107) + b"\x1d" + operands(-107) + b"\x0a"
+    # Two alternating horizontal/vertical cubics with a final extra coordinate.
+    loop = start + operands(120, 110, 110, 100, 210, 230, 0, 100, 10) + b"\x1f"
+    chars = index(end, end, shoulder + end, loop + end)
+    if v2:
+        # A one-axis store and a single font dictionary for every glyph.
+        header = b"\x02\x00\x05\x00\x13"
+        store = struct.pack(">HIHI9H", 1, 12, 1, 22, 1, 1, 0, 16384, 16384, 0, 0, 1, 0)
+        variation = struct.pack(">H", len(store)) + store
+        at = len(header) + 19 + len(globals_)
+        fd = at + len(chars) + len(variation)
+        fonts = index(number(6) + number(fd + 18) + b"\x12")
+        top = number(at) + b"\x11" + number(at + len(chars)) + b"\x18" + number(fd) + b"\x0c\x24"
+        return header + top + globals_ + chars + variation + fonts + private + local
+
+    # StandardEncoding A and acute map to glyphs 2 and 4 via the charset.
+    # The matrix uses decimal 0.001 and exponential 2e-4 to shear the ink.
+    composite = operands(60, 780, 65, 194) + end
+    chars = index(end, end, shoulder + end, composite, loop + end)
+    charset = struct.pack(">BHHHH", 0, 1, 34, 35, 125)
+    one = b"\x1e\xa0\x01\xff"
+    matrix = one + operands(0) + b"\x1e\x2c\x4f" + one + operands(0, 0) + b"\x0c\x07"
+    header = b"\x01\x00\x04\x04" + index(b"Test")
+    at = len(header) + 28 + len(matrix) + len(index()) + len(globals_)
+    top = index(matrix + number(at) + b"\x0f" + number(at + len(charset)) + b"\x11"
+                + number(6) + number(at + len(charset) + len(chars)) + b"\x12")
+    return header + top + index() + globals_ + charset + chars + private + local
+
+
+def fixture_font(mapping=None, compact=0):
     def u(*values):
         return struct.pack(">" + "H"*len(values), *values)
 
@@ -53,7 +108,14 @@ def fixture_font(mapping=None):
         store = u(1) + long(16) + u(2) + long(start, start + len(rows)) + regions + rows + wide
         tables[b"HVAR"] = u(1, 0) + long(20, 20 + len(store) if mapping else 0, 0, 0) + store + mapping
         tables[b"MVAR"] = u(1, 0, 0, 8, 2, 28) + b"hasc" + u(1, 0) + b"hdsc" + u(1, 1) + store
-    directory = long(65536) + u(len(tables), 128, 3, 16)
+    if compact:
+        for tag in (b"loca", b"glyf", b"gvar"):
+            del tables[tag]
+        tables[b"maxp"] = long(0x5000) + u(5 if compact == 1 else 4)
+        if compact == 1:
+            tables[b"hmtx"] += u(0)
+        tables[b"CFF2" if compact == 2 else b"CFF "] = compact_outlines(compact == 2)
+    directory = (b"OTTO" if compact else long(65536)) + u(len(tables), 128, 3, 16)
     payload = b""
     for tag, data in sorted(tables.items()):
         directory += tag + long(0, 12+16*len(tables)+len(payload), len(data))
@@ -111,3 +173,25 @@ def check_font(tmp, pen, run):
     assert run([pen, "font", str(font)], check=False).returncode == 1
     assert out.read_bytes() == data
     print("[PASS] TrueType curves, composite and variable glyphs, MTSDF pixels and placement")
+
+    # Cover the static accent and the variable shoulder at two weights.
+    # Hashes are uncompressed RGBA from Rust Pen.
+    font = folder / "test.otf"
+    static = "4d53876c938124ee7f761d64a77860f70fadaed331a00433f582a7064623cd41"
+    default = "59014a435869ef59314060dbc89a42278f11178745ee123a8b106ff5c6e99481"
+    varied = "01b5e30732c0e3d88ba601dd63af9623342b3fd7895f46194db2526a15d53c00"
+    for version, weight, digest in [(1, 300, static), (2, 300, default), (2, 600, varied)]:
+        font.write_bytes(fixture_font(compact=version))
+        run([pen, "font", str(font), "--em", "32", "--width", "128", "--weight",
+             str(weight), "--chars", "A 🍀"])
+        data = out.read_bytes()
+        off, size = struct.unpack_from("<QQ", data, 80)
+        assert hashlib.sha256(zlib.decompress(data[off:off+size])).hexdigest() == digest
+    # A missing local subroutine must leave the last atlas untouched.
+    original = font.read_bytes()
+    broken = original.replace(b"\x20\x0a", b"\x21\x0a", 1)
+    assert broken != original
+    font.write_bytes(broken)
+    assert run([pen, "font", str(font), "--chars", "A"], check=False).returncode == 1
+    assert out.read_bytes() == data
+    print("[PASS] CFF and CFF2 subroutines, blends, cubic curves and rejected outline")

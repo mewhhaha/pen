@@ -1750,3 +1750,10 @@ match all 315 advances and uncompressed RGBA pixels. A wider run
 matched another 42 atlases of 72 glyphs at 21 weights, Adwaita Sans
 regular 8381c33b9a44f066f2b99dba3d416a2342891e28c956a35dfd8d16ee2987e6d4
 and italic a3dc55af75f746756596dca37f3ff7c0f0b015f2fd2e87f2cf0ef4a69d4f3015.
+
+CFF and CFF2. At db3364c all 45 installed-font cases failed at
+the TrueType outline check. The new reader matched Rust metadata
+and RGBA in those cases and a wider 7,721-glyph run. Seven Noto
+CJK collections matched on 441 more glyphs. Synthetic font hashes
+for tests/fonts.py are 50c605c3f751638e90ee0e14bcbdb32ee899c355cdb77033dc5f5e11520071d1
+and 6449e6edb98a05fc34cb9fb8b989e40abba1dd53d800bb56042f512de47e89de.

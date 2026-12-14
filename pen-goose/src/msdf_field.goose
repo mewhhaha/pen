@@ -17,10 +17,10 @@ struct MsPixel { v: f64[4] = [0.0;4] }
 
 fn ms_area(edges: const MsEdge[:]) -> f64 {
     let last = edges[edges.len-1];
-    var prev = if last.quad { ms_eval(last,0.875) } else { last.a };
+    var prev = if last.curved { ms_eval(last,0.875) } else { last.a };
     var area = 0.0;
     for &e in edges {
-        let n: i64 = if e.quad { 8 } else { 1 };
+        let n: i64 = if e.curved { 8 } else { 1 };
         for i in n {
             let p = if i == 0 { e.a } else { ms_eval(e,i/8.0) };
             area += (p.x-prev.x)*(prev.y+p.y);
@@ -93,6 +93,7 @@ fn ms_prepare(edges: MsEdge[:],ends: const i64[:],offset: MsPoint,dst: MsShape&)
     for end in ends {
         for &e in edges[start..end] {
             e.a = mp_sub(e.a,offset); e.b = mp_sub(e.b,offset); e.c = mp_sub(e.c,offset);
+            if e.cubic { e.second = mp_sub(e.second,offset); }
         }
         area += ms_area(edges[start..end]);
         start = end;
@@ -107,7 +108,8 @@ fn ms_prepare(edges: MsEdge[:],ends: const i64[:],offset: MsPoint,dst: MsShape&)
             }
             for &e in edges[start..end] {
                 let tmp = e.a; e.a = e.c; e.c = tmp;
-                if !e.quad { e.b = e.c; }
+                if !e.curved { e.b = e.c; }
+                if e.cubic { let ctrl = e.b; e.b = e.second; e.second = ctrl; }
             }
         }
         if end == start+1 {
@@ -120,6 +122,10 @@ fn ms_prepare(edges: MsEdge[:],ends: const i64[:],offset: MsPoint,dst: MsShape&)
     for &e in dst.edges {
         e.low = mp(min(e.a.x,min(e.b.x,e.c.x)),min(e.a.y,min(e.b.y,e.c.y)));
         e.high = mp(max(e.a.x,max(e.b.x,e.c.x)),max(e.a.y,max(e.b.y,e.c.y)));
+        if e.cubic {
+            e.low = mp(min(e.low.x,e.second.x),min(e.low.y,e.second.y));
+            e.high = mp(max(e.high.x,e.second.x),max(e.high.y,e.second.y));
+        }
     }
 }
 
@@ -238,16 +244,19 @@ fn ms_crossings(edges: const MsEdge[:],y: f64,out: MsCrossing[>..]&) {
     out.clear();
     for &e in edges {
         if y < e.low.y || y >= e.high.y { continue; }
-        if !e.quad {
+        if !e.curved {
             let x = e.a.x+(e.c.x-e.a.x)*((y-e.a.y)/(e.c.y-e.a.y));
             out.push(MsCrossing {x:x,wind:if e.c.y > e.a.y { 1 } else { -1 }});
             continue;
         }
-        let t = ms_turn(e.a.y,e.b.y,e.c.y);
-        let ts: f64[3] = [0.0,t,1.0];
-        let ys: f64[3] = [e.a.y,ms_eval(e,t).y,e.c.y];
-        for i in 2 {
-            let a = ys[i]; let b = ys[i+1];
+        var ts: f64[4] = [0.0;4];
+        let count = ms_turns(e,true,ts[1..3]);
+        ts[count+1] = 1.0;
+        var last = e.a.y;
+        for i in count+1 {
+            let a = last;
+            let b = if i == count { e.c.y } else { ms_eval(e,ts[i+1]).y };
+            last = b;
             if y < min(a,b) || y >= max(a,b) { continue; }
             var lo = ts[i]; var hi = ts[i+1];
             for _ in 48 {

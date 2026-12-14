@@ -163,6 +163,32 @@ def large_mesh_textures(game):
         "0.5 * (textureLoad(layers,vec2i(64,64),0).g + textureLoad(layers,vec2i(64,124),0).g)"))
 
 
+def check_sparse_mesh(pen, tmp):
+    # Reindex a quad so two corners in each triangle have identical low
+    # 16 bits. The triangles must survive eviction within a single draw.
+    game = tmp / "sparse-quad"
+    prepare_mesh(game)
+    header = [4670534, 1] + [0] * 264
+    header[3] = 1
+    header[20:52] = 2 * IDENTITY
+    image = [*header, 0, 0, *IDENTITY, 0, 0, 0, 0, 0, 0]
+    make_frames(game, image, image)
+    path = game / "assets/quad.mesh.json"
+    quad = json.loads(path.read_text())
+    for name, ids in [("dense", [0, 1, 2, 3]), ("sparse", [0, 1, 65536, 65537])]:
+        data = {"indices": [ids[i] for i in quad["indices"]]}
+        for key, stride in [("positions", 3), ("normals", 3), ("uvs", 2)]:
+            padding = quad[key][:stride] * (ids[2]-2)
+            data[key] = quad[key][:2*stride] + padding + quad[key][2*stride:]
+        path.write_text(json.dumps(data))
+        subprocess.run([pen, "run", game, "--headless", "--frames", "1", "--size", "320x240",
+                        "--shot", game / f"{name}.png"], check=True)
+    pixels = shot_pixels(game / "dense.png")
+    assert all(pixels[::4]), "expected the quad to cover the viewport"
+    assert shot_pixels(game / "sparse.png") == pixels
+    print("[PASS] software rendering of sparse and densely indexed quads")
+
+
 def check_mesh(tmp, run):
     game = tmp / "mesh"
     prepare_mesh(game)

@@ -30,6 +30,7 @@ from semantic import check_semantic
 from system_trace import check_systems, check_system_pages
 from remote_tools import check_capture, check_overlay, check_remote
 from accessibility import check_tree
+from mesh import check_sparse_mesh
 from ui_audit import check_audit
 from gltf import check_scene_import
 from loudness import check_loudness
@@ -516,6 +517,7 @@ def main():
         check_tool_pictures(PEN_GOOSE, tmp)
         check_audit(PEN_GOOSE, tmp)
         check_tree(PEN_GOOSE, Path(tmp))
+        check_sparse_mesh(PEN_GOOSE, Path(tmp))
         check_systems(PEN_GOOSE, tmp)
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_relay(PEN_GOOSE)

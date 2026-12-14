@@ -322,24 +322,24 @@ button.addEventListener('click', async () => {
       canvas.dataset.paused = String(Boolean(paused));
       canvas.dataset.replaying = String(Boolean(replaying));
     }
-    for (const target of [canvas, field]) {
-      for (const name of ['keydown', 'keyup']) {
-        target.addEventListener(name, event => {
-          if (event.isComposing || event.key === 'Process') return;
-          if (name === 'keyup' && held.delete(event.code)) return;
-          if (name === 'keydown' && event.ctrlKey && event.shiftKey &&
-              !event.altKey && !event.metaKey && codes.has(event.code)) {
-            event.preventDefault();
-            held.add(event.code);
-            if (shortcuts.length < 64) shortcuts.push(codes.get(event.code));
-            return;
-          }
-          if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '`'].includes(event.key) ||
-              (!typing && event.key === ' ')) event.preventDefault();
-          enqueueText(name === 'keydown' ? 6 : 7, event.key, +event.repeat,
-            +(!typing && !event.ctrlKey && !event.metaKey));
-        }, {signal});
-      }
+    // A modal can focus the accessibility tree. Consume keys after
+    // controls have had the chance to handle their own arrow actions.
+    for (const name of ['keydown', 'keyup']) {
+      window.addEventListener(name, event => {
+        if (event.isComposing || event.key === 'Process') return;
+        if (name === 'keyup' && held.delete(event.code)) return;
+        if (name === 'keydown' && event.ctrlKey && event.shiftKey &&
+            !event.altKey && !event.metaKey && codes.has(event.code)) {
+          event.preventDefault();
+          held.add(event.code);
+          if (shortcuts.length < 64) shortcuts.push(codes.get(event.code));
+          return;
+        }
+        if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '`'].includes(event.key) ||
+            (!typing && event.key === ' ')) event.preventDefault();
+        enqueueText(name === 'keydown' ? 6 : 7, event.key, +event.repeat,
+          +(!typing && !event.ctrlKey && !event.metaKey));
+      }, {signal});
     }
     window.addEventListener('blur', () => { held.clear(); enqueue(10); }, {signal});
     function readInput(ptr, len, bytes, size) {

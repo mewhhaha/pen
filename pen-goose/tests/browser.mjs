@@ -418,17 +418,17 @@ async function exercise() {
             field.value = '😀漢';
             field.setSelectionRange(2, 2);
             field.dispatchEvent(new InputEvent('input', {inputType: 'insertCompositionText'}));
-            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Process', isComposing: true}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key: 'Process', isComposing: true}));
             field.dispatchEvent(new CompositionEvent('compositionend', {data: '😁字'}));
             break;
           }
           case 10: {
             const field = document.activeElement;
-            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'é', code: 'KeyE'}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key: 'é', code: 'KeyE'}));
             field.dispatchEvent(new InputEvent('input', {inputType: 'insertText', data: 'é\n'}));
-            field.dispatchEvent(new KeyboardEvent('keydown', {key: 'é', code: 'KeyE', repeat: true}));
+            field.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key: 'é', code: 'KeyE', repeat: true}));
             field.dispatchEvent(new InputEvent('input', {inputType: 'insertText', data: 'é'}));
-            field.dispatchEvent(new KeyboardEvent('keyup', {key: 'é', code: 'KeyE'}));
+            field.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: 'é', code: 'KeyE'}));
             break;
           }
           case 8: {
@@ -460,11 +460,11 @@ async function exercise() {
         }
       }
       if (window.draws === 1 && mode === 'keyboard') {
-        this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
+        this.canvas.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, code: 'ArrowRight', key: 'ArrowRight'}));
       }
       if (mode === 'undo' && window.draws <= 3) {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
-          {code: 'ArrowRight', key: 'ArrowRight'}));
+          {bubbles: true, code: 'ArrowRight', key: 'ArrowRight'}));
       }
       if (mode === 'kernels') {
         const color = new Uint8Array(4);
@@ -475,8 +475,8 @@ async function exercise() {
       if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest', 'reverse'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
-  await page.goto('http://127.0.0.1:' + server.address().port + '/');
-  await page.click('button');
+  await page.goto('http://127.0.0.1:' + server.address().port + (mode === 'access' ? '/?qualify' : '/'));
+  if (mode !== 'access') await page.click('button');
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     !['', 'Loading…'].includes(document.querySelector('output').textContent), mode, {timeout: 90000});
@@ -516,6 +516,16 @@ async function exercise() {
     await page.waitForSelector('#pen-ui-10[aria-valuenow="60"]', {state:'attached', timeout:5000});
     assert.equal(await focused(), 'pen-ui-3');
     assert.equal(await page.evaluate(() => window.old.isConnected), false);
+    // Unhandled keys still belong to the game when a modal holds focus.
+    // The slider arrow above was consumed and produced only a UI action.
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => {
+      const events = JSON.parse(document.querySelector('canvas').dataset.events);
+      return events.some(([tag, key]) => tag === 2 && key === 32);
+    }, null, {timeout: 5000});
+    const events = await page.evaluate(() => JSON.parse(document.querySelector('canvas').dataset.events));
+    assert.deepEqual(events.filter(([tag]) => tag === 1), [[1, 32, 0, 0, 0]]);
+    assert.equal(events.filter(([tag, action, id]) => tag === 12 && action === 3 && id === 10).length, 1);
   }
   if (mode === 'keyboard') {
     assert.ok(requests.has('player.wasm.br') && !requests.has('player.wasm'));

@@ -52,6 +52,8 @@ fn raster_triangle(
     if min_x > max_x || min_y > max_y { return; }
 
     let w = fb.width;
+    var rgba = fb.rgba[..];
+    var depth = fb.depth[..];
     for py in min_y..(max_y + 1) {
         let cy = (py as f64) + 0.5;
         let row_off = py * w;
@@ -64,21 +66,31 @@ fn raster_triangle(
                 let z = (w0 * z0 + w1 * z1 + w2 * z2) as! f32;
                 if z >= 0.0 && z <= 1.0 {
                     let idx = row_off + px;
-                    if z < fb.depth[idx] {
-                        fb.depth[idx] = z;
+                    if z < depth[idx] {
+                        depth[idx] = z;
                         let cr = w0 * r0 + w1 * r1 + w2 * r2;
                         let cg = w0 * g0 + w1 * g1 + w2 * g2;
                         let cb = w0 * b0 + w1 * b1 + w2 * b2;
                         let o = idx * 4;
-                        fb.rgba[o] = linear_to_srgb_u8(cr);
-                        fb.rgba[o + 1] = linear_to_srgb_u8(cg);
-                        fb.rgba[o + 2] = linear_to_srgb_u8(cb);
-                        fb.rgba[o + 3] = 255;
+                        rgba[o] = linear_to_srgb_u8(cr);
+                        rgba[o + 1] = linear_to_srgb_u8(cg);
+                        rgba[o + 2] = linear_to_srgb_u8(cb);
+                        rgba[o + 3] = 255;
                     }
                 }
             }
         }
     }
+}
+
+// Power of two for direct indexing. Each draw uses at most 3.6 MiB.
+const SCREEN_CACHE_SIZE: i64 = 65536;
+
+struct ScreenVertex {
+    key: i64 = -1,
+    valid: bool = false,
+    x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0,
+    r: f64 = 0.0, g: f64 = 0.0, b: f64 = 0.0,
 }
 
 fn draw_mesh_3d(
@@ -105,64 +117,51 @@ fn draw_mesh_3d(
     let mvp = mat4_mul(vp, model);
     let ldir = v3_norm(v3(-light_dir.x, -light_dir.y, -light_dir.z));
 
-    let tris = mesh.idx_count / 3;
-    for t in tris {
-        let i0 = assets.indices[mesh.idx_start + t * 3] as i64;
-        let i1 = assets.indices[mesh.idx_start + t * 3 + 1] as i64;
-        let i2 = assets.indices[mesh.idx_start + t * 3 + 2] as i64;
-        if i0 >= mesh.vert_count || i1 >= mesh.vert_count || i2 >= mesh.vert_count { continue; }
+    let indices = assets.indices[mesh.idx_start..mesh.idx_start+mesh.idx_count];
+    let positions = assets.positions[mesh.pos_start..mesh.pos_start+mesh.vert_count*3];
+    let normals = assets.normals[mesh.norm_start..mesh.norm_start+mesh.vert_count*3];
 
-        let p0 = v3(assets.positions[mesh.pos_start + i0 * 3], assets.positions[mesh.pos_start + i0 * 3 + 1], assets.positions[mesh.pos_start + i0 * 3 + 2]);
-        let p1 = v3(assets.positions[mesh.pos_start + i1 * 3], assets.positions[mesh.pos_start + i1 * 3 + 1], assets.positions[mesh.pos_start + i1 * 3 + 2]);
-        let p2 = v3(assets.positions[mesh.pos_start + i2 * 3], assets.positions[mesh.pos_start + i2 * 3 + 1], assets.positions[mesh.pos_start + i2 * 3 + 2]);
-
-        let c0 = mat4_mul_v4(mvp, p0.x, p0.y, p0.z, 1.0);
-        let c1 = mat4_mul_v4(mvp, p1.x, p1.y, p1.z, 1.0);
-        let c2 = mat4_mul_v4(mvp, p2.x, p2.y, p2.z, 1.0);
-        // Simple near-plane cull
-        if c0.w <= 0.01 || c1.w <= 0.01 || c2.w <= 0.01 { continue; }
-
-        let sx0 = vp_x + ((c0.x / c0.w) * 0.5 + 0.5) * vp_w;
-        let sy0 = vp_y + (0.5 - (c0.y / c0.w) * 0.5) * vp_h;
-        let sz0 = c0.z / c0.w;
-
-        let sx1 = vp_x + ((c1.x / c1.w) * 0.5 + 0.5) * vp_w;
-        let sy1 = vp_y + (0.5 - (c1.y / c1.w) * 0.5) * vp_h;
-        let sz1 = c1.z / c1.w;
-
-        let sx2 = vp_x + ((c2.x / c2.w) * 0.5 + 0.5) * vp_w;
-        let sy2 = vp_y + (0.5 - (c2.y / c2.w) * 0.5) * vp_h;
-        let sz2 = c2.z / c2.w;
-
-        // Compute world normals & vertex lighting
-        let n0 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i0 * 3], assets.normals[mesh.norm_start + i0 * 3 + 1], assets.normals[mesh.norm_start + i0 * 3 + 2])));
-        let n1 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i1 * 3], assets.normals[mesh.norm_start + i1 * 3 + 1], assets.normals[mesh.norm_start + i1 * 3 + 2])));
-        let n2 = v3_norm(mat4_mul_dir(model, v3(assets.normals[mesh.norm_start + i2 * 3], assets.normals[mesh.norm_start + i2 * 3 + 1], assets.normals[mesh.norm_start + i2 * 3 + 2])));
-
-        var r0 = mat.r; var g0 = mat.g; var b0 = mat.b;
-        var r1 = mat.r; var g1 = mat.g; var b1 = mat.b;
-        var r2 = mat.r; var g2 = mat.g; var b2 = mat.b;
-        if mat.lit {
-            let d0 = max_f64(0.0, v3_dot(n0, ldir));
-            let d1 = max_f64(0.0, v3_dot(n1, ldir));
-            let d2 = max_f64(0.0, v3_dot(n2, ldir));
-            r0 = mat.r * (ambient.x + light_col.x * d0);
-            g0 = mat.g * (ambient.y + light_col.y * d0);
-            b0 = mat.b * (ambient.z + light_col.z * d0);
-            r1 = mat.r * (ambient.x + light_col.x * d1);
-            g1 = mat.g * (ambient.y + light_col.y * d1);
-            b1 = mat.b * (ambient.z + light_col.z * d1);
-            r2 = mat.r * (ambient.x + light_col.x * d2);
-            g2 = mat.g * (ambient.y + light_col.y * d2);
-            b2 = mat.b * (ambient.z + light_col.z * d2);
+    // Keep transformed vertices local to this draw. Direct mapping bounds
+    // scratch space for large meshes and skips vertices the draw never uses.
+    var cache: ScreenVertex[>..] = [];
+    cache.resize(min(mesh.vert_count,SCREEN_CACHE_SIZE),ScreenVertex {});
+    var tri: ScreenVertex[3] = [ScreenVertex {};3];
+    for t in (indices.len/3) {
+        var visible = true;
+        for corner in 3 {
+            let i = indices[t*3+corner] as i64;
+            if i >= mesh.vert_count { visible = false; break; }
+            let slot = i & (SCREEN_CACHE_SIZE-1);
+            if cache[slot].key != i {
+                let v = i*3;
+                let c = mat4_mul_v4(mvp,positions[v],positions[v+1],positions[v+2],1.0);
+                var out = ScreenVertex { key: i };
+                if c.w > 0.01 {
+                    out.x = vp_x + ((c.x / c.w) * 0.5 + 0.5) * vp_w;
+                    out.y = vp_y + (0.5 - (c.y / c.w) * 0.5) * vp_h;
+                    out.z = c.z / c.w;
+                    out.r = mat.r; out.g = mat.g; out.b = mat.b;
+                    if mat.lit {
+                        let n = v3(normals[v],normals[v+1],normals[v+2]);
+                        let light = max_f64(0.0,v3_dot(v3_norm(mat4_mul_dir(model,n)),ldir));
+                        out.r *= ambient.x + light_col.x * light;
+                        out.g *= ambient.y + light_col.y * light;
+                        out.b *= ambient.z + light_col.z * light;
+                    }
+                    out.valid = true;
+                }
+                cache[slot] = out;
+            }
+            if !cache[slot].valid { visible = false; break; }
+            // A later corner may map to the same slot.
+            tri[corner] = cache[slot];
         }
-
-        raster_triangle(
-            fb, vp_x0, vp_y0, vp_x1, vp_y1,
-            sx0, sy0, sz0, r0, g0, b0,
-            sx1, sy1, sz1, r1, g1, b1,
-            sx2, sy2, sz2, r2, g2, b2,
-        );
+        if !visible { continue; }
+        let a = tri[0]; let b = tri[1]; let c = tri[2];
+        raster_triangle(fb,vp_x0,vp_y0,vp_x1,vp_y1,
+                        a.x,a.y,a.z,a.r,a.g,a.b,
+                        b.x,b.y,b.z,b.r,b.g,b.b,
+                        c.x,c.y,c.z,c.r,c.g,c.b);
     }
 }
 
@@ -243,6 +242,7 @@ fn sprite_pixels(fb: Framebuffer&,packet: const f32[:],base: i64,m: const Materi
     let x1 = ceil(clamp_f64(sx+sw-0.5,0.0,fb.width as f64)) as! i64;
     let y1 = ceil(clamp_f64(sy+sh-0.5,0.0,fb.height as f64)) as! i64;
 
+    var rgba = fb.rgba[..];
     for py in y0..y1 {
         let local_y = (py as f64)+0.5-sy;
         let v = v0 + local_y*dv;
@@ -281,14 +281,14 @@ fn sprite_pixels(fb: Framebuffer&,packet: const f32[:],base: i64,m: const Materi
             let o = (row+px)*4;
             if a < 1.0 {
                 let inv = (1.0-a)/255.0;
-                r = clamp_f64(r,0.0,1.0)*a + (fb.rgba[o] as f64)*inv;
-                g = clamp_f64(g,0.0,1.0)*a + (fb.rgba[o+1] as f64)*inv;
-                b = clamp_f64(b,0.0,1.0)*a + (fb.rgba[o+2] as f64)*inv;
+                r = clamp_f64(r,0.0,1.0)*a + (rgba[o] as f64)*inv;
+                g = clamp_f64(g,0.0,1.0)*a + (rgba[o+1] as f64)*inv;
+                b = clamp_f64(b,0.0,1.0)*a + (rgba[o+2] as f64)*inv;
             }
-            fb.rgba[o] = display_u8(r);
-            fb.rgba[o+1] = display_u8(g);
-            fb.rgba[o+2] = display_u8(b);
-            fb.rgba[o+3] = 255;
+            rgba[o] = display_u8(r);
+            rgba[o+1] = display_u8(g);
+            rgba[o+2] = display_u8(b);
+            rgba[o+3] = 255;
         }
     }
 }
@@ -349,6 +349,8 @@ fn render_packet(
     let clear_g = display_u8(cg);
     let clear_b = display_u8(cb);
 
+    var rgba = fb.rgba[..];
+    var depth = fb.depth[..];
     for py in h {
         let t = (py as f64) / (h as f64);
         var rr = clear_r; var gg = clear_g; var bb = clear_b;
@@ -360,12 +362,12 @@ fn render_packet(
         let row = py * w;
         for px in w {
             let idx = row + px;
-            fb.depth[idx] = 1.0;
+            depth[idx] = 1.0;
             let o = idx * 4;
-            fb.rgba[o] = rr;
-            fb.rgba[o + 1] = gg;
-            fb.rgba[o + 2] = bb;
-            fb.rgba[o + 3] = 255;
+            rgba[o] = rr;
+            rgba[o + 1] = gg;
+            rgba[o + 2] = bb;
+            rgba[o + 3] = 255;
         }
     }
 

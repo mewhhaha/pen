@@ -1562,3 +1562,12 @@ GPU diagnostics. Device 8a1d0fbe4fe0fe642eaee881d7bc1b58a811087f71cac991b483fcf5
 and callbacks 2e46b9117c23c26d7d6c87c8b02b20b77f0b4293f217669b68a7a1136d5661df
 passed shader rejection and recovery with and without PEN_GPU_BACKTRACE.
 The stack includes the failing WebGPU call in the device process.
+
+Software rasterization. CLI 3d1768116f6253d7f09009e6a851387ffd8ab31f10653c835c193b8e3ed1c3d4
+replayed Gdev recording 657c4cf317eb965c2be0f7459e10161b69d2498b8638d6366d655432ee64d31c
+at 960×640. Median render time on frames 2–9 fell from 230 to 105 ms
+against 12e7b75. All nine live PNGs matched. The original pen-web input
+test now passes on Gdev with browser player
+820f69f38d2bc9420cb831bd5a0e6a99254ca80af37bb7b3f4b5c5e3c9665681.
+It saw 38 live events and the last 14 again on replay. Unhandled keys
+now reach the game even when its modal has browser focus.

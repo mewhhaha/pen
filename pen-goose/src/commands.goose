@@ -19,6 +19,7 @@ import recording;
 import spectate;
 import broadcast;
 import remote_host;
+import debug_packets;
 import pending_frames;
 import net_link;
 import net_inputs;
@@ -533,6 +534,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     let t_start = clock_ns();
 
     var debug = RemoteHost {};
+    var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
     if debugging && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
@@ -644,7 +646,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         if debugging {
             if opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
-            if !remote_poll(debug,fragments,sc,active,history,tl) { return 1; }
+            if !remote_poll(debug,packet_trace,fragments,sc,active,history,tl) { return 1; }
             if debug.seek < 0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
                 if sc.paused && !sc.advancing {
@@ -912,7 +914,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             if debugging {
                 if lay.valid {
-                    remote_frame(debug,debug.base+remote_cursor(debug,history),input_pkt,last_pkt,lay,started,answered,validated);
+                    remote_frame(debug,debug.base+remote_cursor(debug,history),input_pkt,last_pkt,lay,
+                                 active.scene,packet_trace,started,answered,validated);
                 } else { remote_log(debug,verr,true); }
             }
             if networking {
@@ -982,7 +985,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
         }
 
-        if debug.seek >= 0 {
+        let sought = debug.seek >= 0;
+        if sought {
             debug.seek = -1;
             if debug.replaying { sc.paused = false; }
             if debug.cursor < 0 { debug.replaying = false; }
@@ -1003,7 +1007,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             tl.moments[0].frame_idx = 0;
             rec_truncate(history,0);
         }
-        let presenting = !opts.headless && active.sess.published && (!sc.paused || sc.advancing);
+        let presenting = !opts.headless && active.sess.published && (sought || !sc.paused || sc.advancing);
         if last_lay.valid && (presenting || sc.has_shot) {
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }

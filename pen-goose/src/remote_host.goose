@@ -12,6 +12,8 @@ import reload;
 import edits;
 import ink_restore;
 import debug_state;
+import debug_packets;
+import retained_scene;
 import socket_stream;
 import pending_frames;
 import math_ext;
@@ -81,7 +83,7 @@ fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
 }
 
 fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f32[:],
-                lay: const PacketLayout&,started: i64,answered: i64,checked: i64) {
+                lay: const PacketLayout&,scene: const RetainedScene&,trace: PacketTrace&,started: i64,answered: i64,checked: i64) {
     h.numbers[DEVTOOLS_FRAME_GUEST] = ((answered-started)/1000000.0) as f32;
     h.numbers[DEVTOOLS_FRAME_VALIDATE] = ((checked-answered)/1000000.0) as f32;
     h.numbers[DEVTOOLS_FRAME_PACKET] = (packet.len*4) as f32;
@@ -90,11 +92,13 @@ fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f
     let width = DEVTOOLS_PACKET_COUNT;
     var at = h.summaries.len;
     while at > 0 && h.summaries[at-width] >= position as f32 { at -= width; }
-    if at == width*120 {
+    let shift = at == width*120;
+    if shift {
         at -= width;
         for i in at { h.summaries[i] = h.summaries[i+width]; }
     }
     h.summaries.resize(at,0.0);
+    trace_frame(trace,at/width,shift,input,packet,lay,scene);
     var requests: i64 = 0;
     if lay.save_requested { requests |= 1; }
     if lay.load_requested { requests |= 2; }
@@ -104,9 +108,10 @@ fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f
     if lay.undo_requested { requests |= 32; }
     if lay.redo_requested { requests |= 64; }
     if lay.exit_requested { requests |= 128; }
+    let retained = if lay.retained_enabled { scene.order.len } else { 0 };
     let summary: f32[DEVTOOLS_PACKET_COUNT] = [
         position as f32,input[3],input.len as f32,packet.len as f32,1.0,
-        lay.draws_count as f32,lay.solids_count as f32,lay.decals_count as f32,
+        (lay.draws_count+retained) as f32,lay.solids_count as f32,lay.decals_count as f32,
         lay.sounds_count as f32,lay.sprites_count as f32,lay.insets_count as f32,
         lay.fields_count as f32,lay.ui_count as f32,lay.services_count as f32,
         lay.buses_count as f32,lay.voices_count as f32,requests as f32,
@@ -150,7 +155,7 @@ fn remote_state(game: LiveGame&,state: const f32[:],key: i64,offset: i64,reply: 
     return false;
 }
 
-fn remote_answer(h: RemoteHost&,id: i64,sc: ScriptRunner&,game: LiveGame&,
+fn remote_answer(h: RemoteHost&,trace: PacketTrace&,id: i64,sc: ScriptRunner&,game: LiveGame&,
                  history: const RecordingData&,tl: const Timeline&,request: const f32[:],reply: f32[>..]&) -> bool {
     if request.len < 8 || request[7] != (request.len-8) as f32 { return false; }
     let _,valid = whole_nonneg(request[0]);
@@ -216,9 +221,18 @@ fn remote_answer(h: RemoteHost&,id: i64,sc: ScriptRunner&,game: LiveGame&,
         }
     } else if op == DEVTOOLS_OP_PACKETS {
         h.capture = a == 1.0;
-        if !h.capture { h.summaries.clear(); }
+        if !h.capture {
+            h.summaries.clear();
+            trace.frames.clear(); trace.lanes.clear(); trace.next = 0;
+        }
         reply[2] = (h.summaries.len/DEVTOOLS_PACKET_COUNT) as f32;
         reply.append(h.summaries);
+    } else if op == DEVTOOLS_OP_PACKET_DIFF {
+        let other,valid_index = whole_nonneg(b);
+        if !whole || !valid_index { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        else if !trace_diff(trace,h.summaries,index,other,reply) {
+            reply[1] = SERVICE_STATUS_UNAVAILABLE as f32;
+        }
     } else if op == DEVTOOLS_OP_WATCH {
         watch_request(h.peers[id].watch,game,position,request,reply);
     } else if op == DEVTOOLS_OP_TUNED {
@@ -253,7 +267,7 @@ fn remote_answer(h: RemoteHost&,id: i64,sc: ScriptRunner&,game: LiveGame&,
     return true;
 }
 
-fn remote_poll(h: RemoteHost&,pending: PendingFrames&,sc: ScriptRunner&,game: LiveGame&,
+fn remote_poll(h: RemoteHost&,trace: PacketTrace&,pending: PendingFrames&,sc: ScriptRunner&,game: LiveGame&,
                history: const RecordingData&,tl: const Timeline&) -> bool {
     h.peak = max(h.peak,game.vm.mem.len);
     if !stream_tick(h.pipe,h.wire,h.events,false) { return false; }
@@ -285,7 +299,7 @@ fn remote_poll(h: RemoteHost&,pending: PendingFrames&,sc: ScriptRunner&,game: Li
             if pos+4+4*count > data.len { break; }
             request.clear();
             let _,read = rec_read_lanes(data,pos,MAX_SERVICE_DATA+8,request);
-            if !read || !remote_answer(h,id,sc,game,history,tl,request,reply) { valid = false; break; }
+            if !read || !remote_answer(h,trace,id,sc,game,history,tl,request,reply) { valid = false; break; }
             stream_control(id,STREAM_OPEN,h.wire);
             stream_control(id,(4+reply.len*4) as u32,h.wire);
             rec_put_lanes(h.wire,reply);

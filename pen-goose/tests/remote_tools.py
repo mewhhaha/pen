@@ -104,6 +104,10 @@ def check_remote(pen, scratch, *, client=None, mode=()):
                     break
             assert (current, paused) == (value+4, start+4), (current, paused)
         assert run("packets", "1").startswith("ok 4:")
+        diff = run("packet_diff", str(start+1), str(start+3))
+        triples = list(map(int, diff.split(": ")[1].split()))
+        assert len(triples) == 48 and triples[9:12] == [1, 1, 1], diff
+        assert sum(triples[2::3]) == 1, diff
         assert run("state_diff", "0").split(": ")[1].startswith("20 1 1 1 0 ")
         assert run("rewind", "0.04") == "ok 0"
         assert run("state", "20") == f"ok 1: {value+1}"

@@ -1844,3 +1844,18 @@ mix, and streaming Opus with 0 page-thread file/Opus hops and continuous
 Opus streaming across a 300 ms page stall) plus an explicit non-WebCodecs
 fallback run (`segmentHops=4, fileHops=0`, matching all 4,800 desktop
 samples).
+
+Browser `?spectate=` live WebSocket viewing. CLI
+360301147761378d690d7c9bc1db1fc4f887c756e9d96c54af9cf8e6aaa8a0bf,
+browser player
+788147bbf07307f7a019ac7c68ee28a003ce6f193dfb96c2c09ec921826774e7 and
+`browser/index.html`
+57c91dd8e37bb2a692246a71102451aae6b799a3a7ab4a02102a746840bb1363 add
+`?spectate=ws://...` support sharing `watch_apply` (`PSTR` v1 Start,
+Frames, End) with native `--spectate`, auto-resizing the browser canvas,
+handling host rewinds, preserving browser saves, and pausing cleanly on
+stream end. Verified across all 8 suites (`test_desktop.py --gpu`,
+`test_desktop.py`, `test_gpu.py`, `test_pen_goose.py --sessions`,
+`test_aarch64.py --gpu --aot`, full `test_browser.py` including JSPI and
+no-JSPI `?spectate=` rewind + live native `pen desktop --broadcast`,
+`codegen --check`, and `cargo fmt`).

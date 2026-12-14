@@ -1004,7 +1004,7 @@ pen-goose/out/pen desktop --game DIR --spectate ws://127.0.0.1:7814
 
 For headless playback use `pen run --game DIR` with these flags. Add `--network` to `pen build` to include the device in a Linux package. A viewer can use `--record-input` to keep a replay from its joining checkpoint. A host rewind replaces the viewer's timeline. For an uninterrupted live broadcast without recording or scripted input the host retains the latest checkpoint and the input since then.
 
-The stream includes player input, typed text, game state and scene edits. Only broadcast where you want these shared. Use numeric IP addresses or localhost. This implementation limits a single stream message to 32 MiB. The browser player cannot join as a viewer yet.
+The stream includes player input, typed text, game state and scene edits. Only broadcast where you want these shared. Use numeric IP addresses or localhost. This implementation limits a single stream message to 32 MiB. A browser export can also join as a viewer with `?spectate=ws://127.0.0.1:7814` (or `wss://...`): it opens a binary WebSocket, validates and restores the broadcaster's checkpoint, resizes its canvas to the streamed viewport, follows host rewinds, leaves browser saves untouched, and pauses cleanly when the stream ends.
 
 ## Standalone live services
 

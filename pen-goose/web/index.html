@@ -86,7 +86,7 @@ button.addEventListener('click', async () => {
   button.hidden = true;
   canvas.focus();
   message.textContent = 'Loading…';
-  let player, audioContext, gpu, kernels, sound;
+  let player, audioContext, gpu, kernels, sound, spectateSocket;
   const listeners = new AbortController();
   try {
     audioContext = openSound();
@@ -129,6 +129,45 @@ button.addEventListener('click', async () => {
     if (!linked?.length || linked.length > 256 * 1024 * 1024) {
       if (linked) console.warn('Replay is empty or exceeds 256 MiB');
       linked = null;
+    }
+    const spectateSource = new URLSearchParams(location.search).get('spectate');
+    let spectateState = 0; // 0=inactive, 1=open/connecting, 2=closed/error
+    const spectateQueue = [];
+    if (!linked && spectateSource) {
+      const trimmed = spectateSource.trim();
+      if (!trimmed || /[\x00-\x20\x7f]/.test(trimmed)) {
+        console.warn('Invalid spectate address');
+        spectateState = 2;
+      } else {
+        const url = /^wss?:\/\//i.test(trimmed) ? trimmed : 'ws://' + trimmed;
+        try {
+          const ws = new WebSocket(url);
+          ws.binaryType = 'arraybuffer';
+          spectateSocket = ws;
+          spectateState = 1;
+          ws.addEventListener('message', event => {
+            if (!(event.data instanceof ArrayBuffer)) { spectateState = 2; ws.close(); return; }
+            const bytes = new Uint8Array(event.data);
+            if (bytes.length > 32 * 1024 * 1024) { spectateState = 2; ws.close(); return; }
+            spectateQueue.push(bytes);
+          }, {signal: listeners.signal});
+          ws.addEventListener('close', () => { spectateState = 2; }, {signal: listeners.signal});
+          ws.addEventListener('error', () => { spectateState = 2; }, {signal: listeners.signal});
+        } catch (error) {
+          console.warn('Spectate unavailable', error);
+          spectateState = 2;
+        }
+      }
+    }
+    function spectatePoll(ptr, capacity) {
+      if (!spectateQueue.length) return spectateState === 2 ? -1 : 0;
+      const msg = spectateQueue[0];
+      const n = msg.length;
+      if (Number(capacity) === n) {
+        new Uint8Array(player.instance.exports.memory.buffer, Number(ptr), n).set(msg);
+        spectateQueue.shift();
+      }
+      return n;
     }
     const pending = [];
     let reading = false, arrived, fileName = '';
@@ -466,6 +505,7 @@ button.addEventListener('click', async () => {
         pen_file_name: (p, n) => writeText(fileName,
           new Uint8Array(player.instance.exports.memory.buffer, Number(p), Number(n))),
         pen_read_file: readFile, pen_choose: () => picker.click(),
+        pen_spectate_active: () => spectateState ? 1 : 0, pen_spectate_poll: spectatePoll,
         pen_download: (image, ...args) => offer(image ? 'shot' : 'save', ...args),
         pen_open: openAddress, pen_clipboard: (...args) => { void clipboard(...args); }, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
@@ -490,6 +530,7 @@ button.addEventListener('click', async () => {
     console.error(error);
   } finally {
     listeners.abort();
+    try { spectateSocket?.close(); } catch {}
     kernels?.stop();
     await sound?.stop();
     gpu?.dispose();

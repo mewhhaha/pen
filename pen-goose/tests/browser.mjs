@@ -59,7 +59,7 @@ async function checkPacing(page) {
 const engine = process.env.PEN_WEB_BROWSER || 'chromium';
 if (!['chromium', 'firefox', 'webkit'].includes(engine)) throw Error('Unknown PEN_WEB_BROWSER: ' + engine);
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const [site, expected, mode, nativePacket] = process.argv.slice(2);
+const [site, expected, mode, nativePacket, ...extra] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
 const requests = new Set();
 const noJspi = process.env.PEN_WEB_WITHOUT === 'jspi';
@@ -200,6 +200,55 @@ async function replay(page, url, errors) {
   assert.ok(errors.some(e => e.includes('could not restore recording')));
   assert.equal(await page.locator('canvas').getAttribute('data-replaying'), 'false');
   console.log('[PASS] browser link, fragment and dropped replay, save persistence and refused loads');
+}
+
+async function spectate(page, url, errors) {
+  const wsUrl = nativePacket;
+  const [targetFrame, expectedPacket] = extra;
+  await page.addInitScript(() => {
+    window.picture = function () { window.lastPicture = this.canvas.toDataURL(); };
+  });
+  await page.goto(url + '?qualify&spectate=' + encodeURIComponent(wsUrl));
+  await page.waitForFunction(want => {
+    const data = document.querySelector('canvas').dataset;
+    return data.frame === want && data.paused === 'true' && Boolean(window.lastPicture);
+  }, targetFrame, {timeout: 30000, polling: 20});
+  if (noJspi) {
+    assert.ok(await page.evaluate(() => crossOriginIsolated && !WebAssembly.Suspending));
+    assert.ok(page.workers().some(worker => worker.url().endsWith('/device_worker.js')));
+  }
+  const info = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas');
+    return {w: canvas.width, h: canvas.height, ...canvas.dataset};
+  });
+  assert.deepEqual([info.w, info.h], [320, 240]);
+  assert.equal(info.frame, targetFrame);
+  assert.equal(info.paused, 'true');
+  assert.equal(info.replaying, 'false');
+  if (expectedPacket) assert.equal(info.packet, expectedPacket);
+  assert.deepEqual(errors, []);
+  // Wait briefly if a live broadcaster is still writing its final --shot PNG.
+  let refBytes;
+  for (let i = 0; i < 100; i++) {
+    try { refBytes = await fs.readFile(expected); if (refBytes.length > 8) break; } catch {}
+    await new Promise(r => setTimeout(r, 50));
+  }
+  assert.ok(refBytes?.length > 8, 'missing broadcaster reference PNG');
+  const target = 'data:image/png;base64,' + refBytes.toString('base64');
+  const same = await page.evaluate(async reference => {
+    async function pixels(src) {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      return ctx.getImageData(0, 0, image.width, image.height).data;
+    }
+    const a = await pixels(window.lastPicture), b = await pixels(reference);
+    return a.length === b.length && a.every((v, i) => i % 4 === 3 || v === b[i]);
+  }, target);
+  assert.ok(same, 'spectate final frame differs from broadcaster');
+  console.log('[PASS] browser spectate matched broadcaster viewport, frame, hash and pixels');
 }
 
 async function pageSaves(page, url, errors) {
@@ -399,6 +448,7 @@ async function exercise() {
   if (mode === 'saves' || mode === 'restore') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   await page.addInitScript(observeCanvas);
   if (mode === 'replay') return replay(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
+  if (mode === 'spectate') return spectate(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'webgpu') await page.addInitScript(observePacing);
   await page.addInitScript(mode => {
     // Observe real child instances, independent of how the player is loaded.

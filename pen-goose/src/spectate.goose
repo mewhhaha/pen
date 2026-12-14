@@ -182,20 +182,25 @@ fn watch_frames(data: const u8[:],rec: RecordingData&) -> bool {
     return pos == data.len;
 }
 
-fn watch_receive(w: Watch&,rec: RecordingData&,schema: i64) -> bool {
-    if !watch_message(w) || w.body.len < 6 || w.body[..4] != "PSTR" || w.body[4] != 1 { return false; }
-    let kind = w.body[5];
-    if kind == 3 && w.started && w.body.len == 6 { w.ended = true; return true; }
-    if w.body.len < 14 { return false; }
-    let position = binary::u64le(w.body,6);
+fn watch_apply(w: Watch&,body: const u8[:],rec: RecordingData&,schema: i64) -> bool {
+    if body.len < 6 || body[..4] != "PSTR" || body[4] != 1 { return false; }
+    let kind = body[5];
+    if kind == 3 && w.started && body.len == 6 { w.ended = true; return true; }
+    if body.len < 14 { return false; }
+    let position = binary::u64le(body,6);
     if kind == 1 {
-        if !watch_start(w.body[14..],rec,schema) { return false; }
+        if !watch_start(body[14..],rec,schema) { return false; }
         w.started = true; w.played = false; w.cursor = 0; w.next = position;
         return true;
     }
     if kind != 2 || !w.started || position != w.next { return false; }
     let before = rec.frames.len;
-    if !watch_frames(w.body[14..],rec) { return false; }
+    if !watch_frames(body[14..],rec) { return false; }
     w.next += (rec.frames.len-before) as u64;
     return true;
+}
+
+fn watch_receive(w: Watch&,rec: RecordingData&,schema: i64) -> bool {
+    if !watch_message(w) { return false; }
+    return watch_apply(w,w.body,rec,schema);
 }

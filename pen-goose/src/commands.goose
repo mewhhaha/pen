@@ -783,7 +783,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     // opening display history in an independent invocation when drawing.
     let start_display = !replay_mode || (opts.gpu && need_render);
     var resumed = false;
-    const if WEB_GUEST { resumed = read_page_save("pen.autosave",active.sess.schema,initial); }
+    const if WEB_GUEST { resumed = page_spectate_active() == 0 && read_page_save("pen.autosave",active.sess.schema,initial); }
     else { resumed = !replay_mode && read_saved(quicksave, active.sess.schema, initial); }
     if start_display {
         let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
@@ -1012,6 +1012,16 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var clock = GameClock {};
     var prefetched = false;
     var closed = false;
+    var web_watching = false;
+    var web_stream_closed = false;
+    const if WEB_GUEST {
+        if page_spectate_active() != 0 {
+            web_watching = true;
+            debug.live_local = false;
+            debug.replaying = true;
+            set_paused(sc,false);
+        }
+    }
     for turn in max_frames {
         if watching {
             while watch.cursor == history.frames.len && !watch.ended {
@@ -1180,7 +1190,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             const if WEB_GUEST {
                 page_actions(events,tools.events,running);
                 let now = clock_ns();
-                if now-saves.previous >= 5000000000 {
+                if !web_watching && now-saves.previous >= 5000000000 {
                     saves.previous = now;
                     autosave_page(saves.game,"pen.autosave",active);
                     if running {
@@ -1189,6 +1199,106 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     }
                 }
                 page_shortcuts(debug,sc,history,tl);
+                while web_watching && !web_stream_closed {
+                    var raw: u8[>..] = [];
+                    let size = page_spectate_poll(raw) as i64;
+                    if size == 0 { break; }
+                    if size < 0 {
+                        web_stream_closed = true;
+                        if !watch.started && !watch.ended {
+                            write_stderr("error: could not connect to stream\n");
+                            return 1;
+                        }
+                        break;
+                    }
+                    if size > STREAM_MESSAGE {
+                        write_stderr("error: stream message too large\n");
+                        return 1;
+                    }
+                    raw.resize(size,0);
+                    if page_spectate_poll(raw) != size {
+                        write_stderr("error: could not read stream message\n");
+                        return 1;
+                    }
+                    if !watch_apply(watch,raw,history,active.sess.schema) {
+                        write_stderr(str("error: stream interrupted or invalid at frame ",watch.next,"\n"));
+                        return 1;
+                    }
+                    if raw[5] == 1 {
+                        replacement.checkpoint = true;
+                        let accepted = read_edits(edits,history.scene_header) &&
+                            replace_state<Display>(active,spare,history.start_state,false,empty_f32,replacement);
+                        replacement.checkpoint = false;
+                        if !accepted {
+                            write_stderr("error: could not restore stream checkpoint\n");
+                            return 1;
+                        }
+                        retained_clear(active.scene);
+                        sem_reset(observations,SEM_REBUILT);
+                        restored_next = false;
+                        timeline_truncate(tl,0);
+                        timeline_push_moment(tl,edits,0,history.start_state,1,0.0);
+                        last_pkt.clear();
+                        last_pkt.append(replacement.packet);
+                        last_lay = replacement.layout;
+                        pictured = false;
+                        pending_history = false;
+                        if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,false); }
+                        services_forget(svcs);
+                        svcs.replay_preferences = false;
+                        kernel_fence(kh);
+                        mesh_forget(gpu_scene);
+                        mesh_cut(gpu_scene);
+                        clock = GameClock {};
+                        debug.queued.clear();
+                        debug.base = watch.next as i64;
+                        debug.cursor = 0;
+                        debug.step = 0;
+                        debug.seek = -1;
+                        debug.replaying = true;
+                        debug.live_local = false;
+                        set_paused(sc,false);
+                        pending_save = false;
+                        file_playback = false;
+                        replacement.changed = false;
+                        page_note(str("watching stream from frame ",watch.next));
+                    } else if raw[5] == 2 && debug.cursor < 0 {
+                        debug.cursor = watch.cursor;
+                    }
+                }
+                if web_watching {
+                    if !watch.started || watch.cursor >= history.frames.len {
+                        if watch.ended || web_stream_closed {
+                            web_watching = false;
+                            debug.cursor = -1;
+                            debug.replaying = false;
+                            debug.live_local = true;
+                            set_paused(sc,true);
+                            browser_transport(debug.base+watch.cursor,true,false);
+                            page_note(str(if watch.ended { "the stream ended at frame " }
+                                          else { "the stream closed at frame " },
+                                          debug.base+watch.cursor,", paused"));
+                        } else {
+                            browser_transport(debug.base+watch.cursor,false,true);
+                        }
+                        continue;
+                    }
+                    let at = history.frames[watch.cursor].input_start;
+                    let sw,swok = whole_nonneg(history.inputs_pool[at+1]);
+                    let sh,shok = whole_nonneg(history.inputs_pool[at+2]);
+                    if swok && shok && sw >= 1 && sh >= 1 && sw <= 8192 && sh <= 8192 &&
+                       (sw != replacement.width || sh != replacement.height) {
+                        replacement.width = sw;
+                        replacement.height = sh;
+                        var view = GpuFrame {width: sw as u32, height: sh as u32};
+                        if !Display(WINDOW_RESIZE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                                    view,gpu_scene,asset_store,active.scene) { return 1; }
+                        if debug.numbers.len > 0 {
+                            debug.numbers[DEVTOOLS_FRAME_WIDTH] = sw as f32;
+                            debug.numbers[DEVTOOLS_FRAME_HEIGHT] = sh as f32;
+                        }
+                    }
+                }
                 let width,height = page_arrival(candidate,active.sess.schema,imported,pending_save,imported_name);
                 if width > 0 {
                     // Only commit to the new timeline and display size after
@@ -1242,6 +1352,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         }
                         set_paused(sc,false);
                         pending_save = false;
+                        web_watching = false;
                         file_playback = true;
                         replacement.changed = false;
                     } else {
@@ -1362,12 +1473,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 past = true;
                 fidx = debug.cursor;
                 const if WEB_GUEST {
-                    if debug.replaying && !sc.paused {
+                    if !web_watching && debug.replaying && !sc.paused {
                         let at = history.frames[fidx].input_start;
                         if !replay_ready(clock,history.inputs_pool[at]) { continue; }
                     }
                 }
-            } else if !sc.paused || sc.has_load {
+            } else if !web_watching && (!sc.paused || sc.has_load) {
                 restored_next = history.frames[debug.cursor].restored;
                 sem_branch(observations,debug.base+debug.cursor);
                 rec_truncate(history,debug.cursor);
@@ -1387,11 +1498,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
 
         if replay_mode || past {
             let rf = history.frames[fidx];
-            if (fidx > 0 || (watching && watch.played)) && !replay_prepare(active,rf,replacement.width,replacement.height) {
+            if (fidx > 0 || ((watching || web_watching) && watch.played)) && !replay_prepare(active,rf,replacement.width,replacement.height) {
                 write_stderr("error: failed to restore recording checkpoint\n");
                 return 1;
             }
-            if watching { watch.played = true; }
+            if watching || web_watching { watch.played = true; }
             if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
             input_pkt.clear();
             for i in rf.input_len {
@@ -1754,7 +1865,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if net.next%128 == 0 { net_forget(net); }
             }
             frames_run += 1;
-            const if WEB_GUEST { saves.game.dirty = true; }
+            const if WEB_GUEST { if !web_watching { saves.game.dirty = true; } }
             exit_requested = lay.valid && lay.exit_requested;
             if debug.save_exports.len > 0 { remote_exports(debug,active); }
             if debug.save_imports.len > 0 && (past || replay_mode) {
@@ -1834,27 +1945,35 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if networking {
                 if lay.valid && net.next%NET_INTERVAL == 0 && !net_checkpoint(active,tl,history,edits) { return 1; }
             } else if past {
-                debug.cursor += 1;
-                if tl.build > 0 && debug.cursor%MOMENT_INTERVAL == 0 &&
-                   tl.moments[tl.moments.len-1].frame_idx < debug.cursor &&
-                   !keep_moment(active,tl,edits,debug.cursor,gpu_scene) { return 1; }
-                if debug.cursor == history.frames.len {
-                    debug.cursor = -1;
-                    if file_playback {
-                        // Present this final tick and wait for an explicit resume.
-                        set_paused(sc,true);
-                        sc.advancing = true;
-                        file_playback = false;
-                        debug.live_local = true;
-                    }
-                    const if WEB_GUEST {
-                        if debug.replaying {
-                            page_note(str("the replay ended at frame ",debug.base+history.frames.len,
-                                      if sc.paused { ", paused" } else { ", playing live" }));
+                if web_watching {
+                    watch.cursor += 1;
+                    debug.cursor = watch.cursor;
+                    if tl.build > 0 && watch.cursor%MOMENT_INTERVAL == 0 &&
+                       tl.moments[tl.moments.len-1].frame_idx < watch.cursor &&
+                       !keep_moment(active,tl,edits,watch.cursor,gpu_scene) { return 1; }
+                } else {
+                    debug.cursor += 1;
+                    if tl.build > 0 && debug.cursor%MOMENT_INTERVAL == 0 &&
+                       tl.moments[tl.moments.len-1].frame_idx < debug.cursor &&
+                       !keep_moment(active,tl,edits,debug.cursor,gpu_scene) { return 1; }
+                    if debug.cursor == history.frames.len {
+                        debug.cursor = -1;
+                        if file_playback {
+                            // Present this final tick and wait for an explicit resume.
+                            set_paused(sc,true);
+                            sc.advancing = true;
+                            file_playback = false;
+                            debug.live_local = true;
                         }
+                        const if WEB_GUEST {
+                            if debug.replaying {
+                                page_note(str("the replay ended at frame ",debug.base+history.frames.len,
+                                          if sc.paused { ", paused" } else { ", playing live" }));
+                            }
+                        }
+                        debug.replaying = false;
+                        clock = GameClock {};
                     }
-                    debug.replaying = false;
-                    clock = GameClock {};
                 }
             } else if !replay_mode || streaming {
                 let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
@@ -2079,7 +2198,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
 
     if !trace_flush(trace,opts.trace_file) { return 1; }
     const if WEB_GUEST {
-        if active.sess.published {
+        if !web_watching && active.sess.published {
             var state: f32[>..] = [];
             if !session_state_lanes(active,OP_SNAPSHOT,state) ||
                !write_page_save("pen.autosave",active.sess.schema,state) {

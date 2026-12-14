@@ -18,6 +18,8 @@ extern fn page_file_kind() -> i32 = "pen_file_kind";
 extern fn page_read_file(data: u8[:]) -> i32 = "pen_read_file";
 extern fn page_viewport(width: i32,height: i32) = "pen_viewport";
 extern fn page_recording(path: const u8[:], bytes: const u8[:], fragment: const u8[:]) = "pen_recording";
+extern fn page_spectate_active() -> i32 = "pen_spectate_active";
+extern fn page_spectate_poll(data: u8[:]) -> i32 = "pen_spectate_poll";
 
 fn unpack_fragment(text: const u8[:], raw: u8[>..]&) -> bool {
     var values: i64[256] = [-1;256];

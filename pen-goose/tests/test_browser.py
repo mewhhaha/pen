@@ -5,13 +5,16 @@ import json
 import math
 import os
 import re
+import select
 import shutil
+import socket
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import wave
 import zipfile
 
@@ -32,7 +35,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def exercise_site(site, expected, mode, *args):
     command = ["node", Path(__file__).with_name("browser.mjs"), site, expected, mode, *args]
     subprocess.run(command, check=True)
-    if mode in ("replay", "kernels", "mix", "stream", "webgpu", "saves", "trap", "restore", "access"):
+    if mode in ("replay", "spectate", "kernels", "mix", "stream", "webgpu", "saves", "trap", "restore", "access"):
         subprocess.run(command, check=True, env=dict(os.environ, PEN_WEB_WITHOUT="jspi"))
 
 
@@ -82,6 +85,106 @@ def check_page_saves(tmp, pen):
     subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=module, text=True, check=True)
     subprocess.run([pen, "build", "--web", "--game", game, "--out", site], check=True)
     exercise_site(site, "-", "saves")
+
+
+def check_browser_spectate(tmp, game):
+    from base64 import b64encode
+    from hashlib import sha1
+
+    site = tmp / "spectate-site"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--web-compact", "--game", game, "--out", site], check=True)
+    rec = tmp / "spectate.penrec"
+    shot = tmp / "spectate.png"
+    live = subprocess.run([PEN_GOOSE, "run", game, "--headless", "--size", "320x240", "--fps", "60",
+                           "--script", "wait=2 down=ArrowRight wait=4", "--record-input", rec, "--shot", shot],
+                          text=True, capture_output=True, check=True)
+    expected_hash = re.search(r"fnv1a=([0-9a-f]+)", live.stdout).group(1)
+    recorded = rec.read_bytes()
+    at = 20 + 4 * struct.unpack_from("<I", recorded, 16)[0]
+    assert recorded[at:at+8] == bytes(8)
+    at += 8
+    moment = b"PNET\x01\x03" + recorded[12:at]
+    frames = []
+    while at < len(recorded):
+        end = at + 4 + 4 * struct.unpack_from("<I", recorded, at)[0]
+        assert recorded[end:end+8] == bytes(8)
+        frames.append(recorded[at:end] + bytes(5))
+        at = end + 8
+    assert at == len(recorded) and len(frames) >= 6
+    start = b"PSTR\x01\x01" + struct.pack("<Q", 30) + moment
+    first_half = b"PSTR\x01\x02" + struct.pack("<QI", 30, 3) + b"".join(frames[:3])
+    full_batch = b"PSTR\x01\x02" + struct.pack("<QI", 30, len(frames)) + b"".join(frames)
+    end_msg = b"PSTR\x01\x03"
+    # Send initial Start + 3 frames, then rewind Start(30) + all frames + End.
+    packets = [start, first_half, start, full_batch, end_msg]
+    target_frame = str(30 + len(frames))
+
+    def send_ws(peer, payload):
+        n = len(payload)
+        if n < 126:
+            head = bytes([0x82, n])
+        elif n < 65536:
+            head = bytes([0x82, 126]) + struct.pack(">H", n)
+        else:
+            head = bytes([0x82, 127]) + struct.pack(">Q", n)
+        peer.sendall(head + payload)
+
+    def serve_two(sock):
+        for _ in range(2):
+            peer, _ = sock.accept()
+            with peer:
+                peer.settimeout(10)
+                hdr = bytearray()
+                while not hdr.endswith(b"\r\n\r\n"):
+                    chunk = peer.recv(4096)
+                    assert chunk and len(hdr) < 16384
+                    hdr.extend(chunk)
+                key = re.search(rb"Sec-WebSocket-Key:\s*([^\r\n]+)", hdr, re.I).group(1)
+                accept = b64encode(sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+                peer.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n"
+                             b"Upgrade: websocket\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n")
+                for pkt in packets:
+                    send_ws(peer, pkt)
+                # Keep socket open briefly so Chromium reads all frames before close.
+                try:
+                    peer.recv(64)
+                except OSError:
+                    pass
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(4)
+        sock.settimeout(30)
+        url = f"ws://127.0.0.1:{sock.getsockname()[1]}/stream"
+        t = threading.Thread(target=serve_two, args=(sock,), daemon=True)
+        t.start()
+        exercise_site(site, shot, "spectate", url, target_frame, expected_hash)
+        t.join(timeout=10)
+
+    # Also verify a live browser viewer connecting directly to native `pen desktop --broadcast`.
+    if Path(PEN_GOOSE).with_name("pen-socket").exists() and Path(PEN_GOOSE).with_name("pen-window").exists():
+        live_shot = tmp / "live-broadcast.png"
+        env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", SDL_RENDER_DRIVER="software")
+        with subprocess.Popen(
+            [PEN_GOOSE, "desktop", game, "--size", "320x240", "--fps", "30", "--frames", "90",
+             "--mute", "--broadcast", "127.0.0.1:0", "--shot", live_shot],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        ) as host:
+            try:
+                assert select.select([host.stderr], [], [], 15)[0]
+                line = host.stderr.readline().strip()
+                assert "streaming to viewers on ws://" in line, line
+                ws_url = "ws://" + line.split("ws://", 1)[1]
+                # Run browser.mjs (JSPI) directly while host streams live for ~3 s.
+                viewer = subprocess.Popen(
+                    ["node", Path(__file__).with_name("browser.mjs"), site, live_shot, "spectate", ws_url, "90"],
+                )
+                assert host.wait(timeout=20) == 0, host.stderr.read()
+                assert viewer.wait(timeout=20) == 0
+                print("[PASS] browser spectate joined live native --broadcast and matched final frame")
+            finally:
+                if host.poll() is None:
+                    host.terminate()
 
 
 def check_linked_replay(tmp, game):
@@ -385,6 +488,7 @@ if __name__ == "__main__":
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         check_linked_replay(tmp, example)
+        check_browser_spectate(tmp, example)
         check_page_saves(tmp, PEN_GOOSE)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
         check_browser_services(tmp)

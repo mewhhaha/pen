@@ -325,7 +325,7 @@ fn packet_preflight(d: FrameIssue&, p: const f32[:], offsets: const i64[:]) {
     }
 }
 
-fn explain_rejection(p: const f32[:], schema: i64, cat: const Catalog&, err: u8[>..]&) {
+fn explain_rejection(p: const f32[:], schema: i64, cat: const Catalog&, err: u8[>..]&) -> bool {
     var d = FrameIssue {};
     var offsets: i64[>..] = [];
     if packet_ranges(d,p,schema,offsets) {
@@ -334,11 +334,12 @@ fn explain_rejection(p: const f32[:], schema: i64, cat: const Catalog&, err: u8[
         } else {
             var ignored: u8[>..] = [];
             // Semantic render errors keep their specific renderer diagnostic.
-            if packet_extensions(d,p,d.extras,-1,ignored) { return; }
+            if packet_extensions(d,p,d.extras,-1,ignored) { return false; }
             if !all_f32_finite(p) { d.cause.clear(); d.cause.append(BAD_FRAME); }
         }
     }
-    if d.lane < 0 { return; }
+    if d.lane < 0 { return false; }
     err.clear();
     format(err,d.message,": ",if p.len < PACKET_HEADER_FLOATS { BAD_HEADER } else { d.cause[..] });
+    return true;
 }

@@ -305,6 +305,16 @@ def check_browser_trap(tmp):
     site = tmp / "rejection"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "rejection"], check=True)
+    # The original game asks for Continue once. Only the restored
+    # instance starts with a non-startup packet on its first call.
+    make_guest(game, [], flags=[13], live_tick="""
+        (if (i32.and (i32.eq (local.get $frames) (i32.const 1))
+                     (i32.eq (local.get $reply) (i32.const 64))) (then
+            (f32.store (i32.const 280) (f32.const nan))))
+    """, second_frame="(f32.store (i32.const 124) (f32.const 0))")
+    site = tmp / "restore"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "restore"], check=True)
 
 
 def check_browser_access(tmp):

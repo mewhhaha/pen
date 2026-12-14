@@ -233,6 +233,7 @@ fn read_catalog_file(path: const u8[:], cat: Catalog&, err_out: u8[>..]&) -> boo
 
 // Section offsets & counts validated from a render packet.
 struct PacketLayout {
+    has_diagnostic: bool = false,
     valid: bool,
     schema: i64,
     state_start: i64,
@@ -593,8 +594,8 @@ fn valid_field_section(p: const f32[:], start: i64, end: i64, count: i64, cat: c
 
 // Validates a render packet against schema and catalog, matching pen_protocol::boundary::decode_raw.
 fn validate_render_packet(packet: const f32[:], schema: i64, cat: const Catalog&, err: u8[>..]&) -> PacketLayout {
-    let layout = decode_render_packet(packet,schema,cat,err);
-    if !layout.valid { explain_rejection(packet,schema,cat,err); }
+    var layout = decode_render_packet(packet,schema,cat,err);
+    if !layout.valid { layout.has_diagnostic = explain_rejection(packet,schema,cat,err); }
     return layout;
 }
 

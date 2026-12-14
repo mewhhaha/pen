@@ -1644,3 +1644,9 @@ tick now pauses after five seconds. The interpreter and AOT worker recovered
 the last accepted state and stepped after a six-second manual pause.
 The same stall in production returned status 1 at 60.01 s and 60.02 s,
 respectively. Browser JSPI remains synchronous inside each guest call.
+
+Browser restore. CLI e6d6aa1fb5e81122fec60af6ad851343ce9e83bef31f70f49646d3c7c7858aa3
+passed 150 native checks and the QEMU package test. Chromium now shows
+the malformed field after a quicksave load fails, including with Rust's
+restore.wasm fixture. The prior session advanced two more frames.
+All 38,220 packet mutations and 1,862 header cases still matched Rust.

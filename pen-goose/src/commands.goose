@@ -1083,8 +1083,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     if dev.rejected {
                         if sc.resume_after_reload { set_paused(sc,false); }
                         dev.rejected = false;
-                        const if WEB_GUEST { page_rejection(""); }
                     }
+                    const if WEB_GUEST { page_rejection(""); }
                     reloaded = true;
                     write_stderr(str("game reloaded at frame ",frames_run,", state preserved\n"));
                 }
@@ -1748,7 +1748,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 const if WEB_GUEST {
                     if pending_save {
                         pending_save = false;
-                        if apply_load<Display>(active,spare,edits,replacement,false,imported) {
+                        if load_on_page<Display>(active,spare,edits,replacement,false,imported,imported_name) {
                             rec_push_load(history,imported,0);
                             remote_log(debug,str("loaded ",imported_name),false);
                             if !write_page_save("pen.quicksave",active.sess.schema,imported) {

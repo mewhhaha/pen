@@ -4,6 +4,7 @@
 import std;
 import engine;
 import browser_saves;
+import browser_hooks;
 import os;
 import protocol;
 import packets;
@@ -25,6 +26,7 @@ root struct Replacement {
     assets: u8[>..] = [],
     changed: bool = false,
     checkpoint: bool = false,
+    diagnostic: u8[>..] = [],
     packet: f32[>..] = [],
     layout: PacketLayout,
 }
@@ -56,7 +58,14 @@ fn prepare_replacement<Display>(candidate: LiveGame&, state: const f32[:], with_
     if !encode_input_frame(0.0,result.width,result.height,events,empty,input) ||
        !session_request(candidate.sess,candidate.code,candidate.vm,OP_FRAME,input,packet) { return false; }
     let layout = validate_scene(candidate.scene,packet,candidate.sess.schema,candidate.cat,candidate.sess.err);
-    if !layout.valid { return false; }
+    if !layout.valid {
+        // Stopping the spare guest reuses its error buffer.
+        const if WEB_GUEST {
+            result.diagnostic.clear();
+            if layout.has_diagnostic { result.diagnostic.append(candidate.sess.err); }
+        }
+        return false;
+    }
     if result.gpu && !trial_picture<Display>(result.assets,candidate.cat,candidate.scene,packet,layout,
                                     result.width,result.height,true,candidate.sess.err) { return false; }
     if result.checkpoint {
@@ -149,6 +158,21 @@ fn apply_load<Display>(game: LiveGame&, spare: LiveGame?, edits: EditHistory&, r
     return checkpoint_scene(game,edits);
 }
 
+// A failed Continue leaves the existing menu running. Its accepted
+// frames must not erase the reason that the save could not be loaded.
+fn load_on_page<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHistory&, result: Replacement&,
+                         scene: bool, state: const f32[:], name: const u8[:]) -> bool {
+    result.diagnostic.clear();
+    if apply_load<Display>(game,spare,edits,result,scene,state) {
+        page_rejection("");
+        return true;
+    }
+    if result.diagnostic.len > 0 {
+        page_rejection(str("could not load ",name,": ",result.diagnostic));
+    }
+    return false;
+}
+
 fn replay_loads<Display>(game: LiveGame&, spare: LiveGame?, edits: EditHistory&, result: Replacement&,
                 rec: const RecordingData&, idx: i64) -> bool {
     let frame = rec.frames[idx];
@@ -205,7 +229,7 @@ fn player_requests<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHistor
         if load {
             const if WEB_GUEST {
                 var state: f32[>..] = [];
-                if read_page_save(name,game.sess.schema,state) && apply_load<Display>(game,spare,edits,result,scene,state) {
+                if read_page_save(name,game.sess.schema,state) && load_on_page<Display>(game,spare,edits,result,scene,state,name) {
                     rec_push_load(history,state,if scene { 1 } else { 0 });
                 }
                 continue;

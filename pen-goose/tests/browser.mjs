@@ -211,6 +211,21 @@ async function pageSaves(page, url, errors) {
   seed.write('GDEVSAVE');
   for (const i of [8, 12, 16]) seed.writeUInt32LE(1, i);
   seed.writeFloatLE(100, 20);
+  if (mode === 'restore') {
+    await page.evaluate(bytes => snapshot('/:pen.quicksave', bytes), Array.from(seed));
+    await page.click('button');
+    const frame = () => Number(document.querySelector('canvas').dataset.frame);
+    await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) >= 3);
+    const before = await page.evaluate(frame);
+    const diagnostic = /could not load pen\.quicksave: .*header\.clear\.r at frame lane 52: expected a finite float32, got NaN/;
+    const message = await page.locator('#status').textContent();
+    assert.match(message, diagnostic, JSON.stringify([message, errors.slice(-3)]));
+    await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n + 2, before);
+    assert.equal(await page.locator('#status').textContent(), message);
+    assert.deepEqual(await page.evaluate(() => snapshot('/:pen.quicksave')), [24, 100, 100]);
+    console.log('[PASS] browser keeps the restore diagnostic visible while the previous game runs');
+    return;
+  }
   await page.evaluate(bytes => snapshot('/:pen.autosave', bytes), Array.from(seed));
   await page.click('button');
   await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) >= 3, null, {timeout: 30000});
@@ -343,7 +358,7 @@ async function exercise() {
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   if (mode === 'console') return staticConsole(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
-  if (mode === 'saves') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
+  if (mode === 'saves' || mode === 'restore') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   await page.addInitScript(observeCanvas);
   if (mode === 'replay') return replay(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'webgpu') await page.addInitScript(observePacing);

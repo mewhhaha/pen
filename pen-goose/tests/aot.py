@@ -7,7 +7,79 @@ import struct
 import subprocess
 import tarfile
 
-from services import make_guest
+from services import make_guest, packet, recorded_events
+from remote_tools import counter_module
+
+
+def check_plain_abi(pen, tmp):
+    """Match the Rust host's hook precedence for language-neutral guests and mods."""
+    root = Path(tmp) / "plain ABI"
+    (root / "assets").mkdir(parents=True)
+    (root / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    game = root / "game.wasm"
+
+    def compile_wat(wat, path=game):
+        subprocess.run(["wat2wasm", "-", "-o", path], input=wat, text=True, check=True)
+
+    def invoke(*args, ok=True):
+        r = subprocess.run([pen, *args], cwd=root, text=True, capture_output=True, timeout=30)
+        assert (r.returncode == 0) == ok, (args, r.stderr)
+        return r
+
+    base = counter_module()
+    compile_wat(base)
+    invoke("packets", "baseline", "--game", ".", "--frames", "3")
+    modes = [()]
+    if Path(pen).with_name("pen-guest").exists():
+        modes.append(("--aot",))
+    # The second import actually makes the exchange. A private engine
+    # allocator alias must never call the unrelated, trapping export.
+    duplicate = '(import "pen:guest/1" "exchange" (func (param i32) (result i32)))'
+    repeated = base.replace("(module", "(module " + duplicate)
+    alias = repeated.replace('"pen:allocate"', '"squid:allocate"').replace('"memory"', '"squid:memory"')
+    trap = '(func (export "wtime:allocate") (param i32) (result i32) unreachable)'
+    reset = '(func (export "squid:reset") (param i32) (result i32) i32.const 0)'
+    both = base[:-1] + trap.replace("wtime:allocate", "squid:allocate") + ")"
+    for idx, wat in enumerate([alias[:-1] + trap + reset + ")", both]):
+        compile_wat(wat)
+        original = game.read_bytes()
+        for mode in modes:
+            dest = root / f"trace-{idx}-{len(mode)}"
+            invoke("packets", dest, "--game", ".", "--frames", "3", *mode)
+            for path in (root / "baseline").rglob("*"):
+                if path.is_file():
+                    assert path.read_bytes() == (dest / path.relative_to(root / "baseline")).read_bytes(), path
+            assert game.read_bytes() == original
+    for wat in [
+        base[:-1] + '(func (export "pen:reset")))',
+        base.replace('(export "pen:main")', '(export "pen:main") (param i32)'),
+        repeated.replace('"exchange"', '"other"', 1),
+    ]:
+        compile_wat(wat)
+        for mode in modes:
+            assert "invalid_abi" in invoke("run", ".", "--frames", "1", *mode, ok=False).stderr
+
+    compile_wat(base)
+    mod = f"""(module
+        (memory (export "squid:memory") 1)
+        (data (i32.const 16) "{packet([1, 1, 9, 111, 0, 0, 0])}")
+        (global $ready (mut i32) (i32.const 0))
+        (func (export "squid:reset") (param i32) (result i32)
+          i32.const 1 global.set $ready i32.const 0)
+        (func (export "pen:allocate") (param i32) (result i32)
+          global.get $ready i32.eqz if unreachable end
+          i32.const 0 global.set $ready i32.const 1024)
+        (func (export "frame") (param i32) (result i32) i32.const 16))"""
+    compile_wat(mod, root / "mod.wasm")
+    run_mod = ("run", ".", "--frames", "2", "--mod", "mod.wasm")
+    invoke(*run_mod, "--record-input", "mod.rec")
+    frames = list(recorded_events(root / "mod.rec"))
+    assert len(frames) == 2 and all(events[-1][:2] == (9, 111) for events in frames), frames
+    for wat in [mod.replace("pen:allocate", "squid:allocate"),
+                mod.replace('"squid:reset") (param i32)', '"squid:reset")')]:
+        compile_wat(wat, root / "mod.wasm")
+        assert "cannot load mod" in invoke(*run_mod, ok=False).stderr
+    print("[PASS] plain guest exchange aliases, hook signatures and mod reset")
 
 
 def check_game_aot(pen, bundle, tmp):

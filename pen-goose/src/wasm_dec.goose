@@ -1408,6 +1408,46 @@ fn compile_func_body(
 }
 
 // Lifecycle exports take zero or one i32 and return zero or one i32.
+fn game_exchange_import(m: const WasmModule&) -> bool {
+    if m.imports.len == 0 || m.num_import_funcs != m.imports.len { return false; }
+    // Linkers may emit several imports of the same exchange function.
+    if m.abi_kind == ABI_SQUID && m.imports.len != 1 { return false; }
+    for entry in m.imports { if !exchange_signature(m,entry) { return false; } }
+    return true;
+}
+
+fn exchange_signature(m: const WasmModule&, entry: const WasmImport&) -> bool {
+    if entry.kind != 0 || entry.type_idx < 0 || entry.type_idx >= m.types.len { return false; }
+    let module_name = mod_str(m,entry.mod_span);
+    let name = mod_str(m,entry.name_span);
+    let sig = m.types[entry.type_idx];
+    if sig.res_len != 1 || m.type_pool[sig.res_start] != VT_I32 { return false; }
+    if m.abi_kind == ABI_PEN_GUEST_1 {
+        return module_name == "pen:guest/1" && name == "exchange" && sig.param_len == 1 &&
+               m.type_pool[sig.param_start] == VT_I32;
+    }
+    return m.abi_kind == ABI_SQUID && module_name == "squid:host/1" && name == "call_array_f32_array_f32" &&
+           sig.param_len == 2 && m.type_pool[sig.param_start] == VT_EXTERNREF && m.type_pool[sig.param_start+1] == VT_I32;
+}
+
+// The plain ABI gives pen:* precedence over equivalent Squid arena
+// names. A plain mod must explicitly export pen:allocate.
+fn arena_allocator(m: const WasmModule&) -> i64 {
+    if m.abi_kind != ABI_SQUID {
+        let f = mod_find_export(m,"pen:allocate",0);
+        if f >= 0 || m.abi_kind == ABI_MOD { return f; }
+    }
+    return mod_find_export(m,"squid:allocate",0);
+}
+
+fn arena_reset(m: const WasmModule&) -> i64 {
+    if m.abi_kind != ABI_SQUID {
+        let f = mod_find_export(m,"pen:reset",0);
+        if f >= 0 { return f; }
+    }
+    return mod_find_export(m,"squid:reset",0);
+}
+
 fn hook_signature(m: const WasmModule&, idx: i64, param: bool, result: bool) -> bool {
     if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
     let ty = m.types[m.funcs[idx].type_idx];
@@ -1823,7 +1863,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         if has_pen_main && has_pen_alloc && has_mem_exp && has_exchange_imp {
             m.abi_kind = ABI_PEN_GUEST_1;
             m.abi_version = 1;
-        } else if has_frame_exp && has_pen_alloc && has_mem_exp && m.imports.len == 0 {
+        } else if has_frame_exp && mod_find_export(m,"pen:allocate",0) >= 0 && has_mem_exp && m.imports.len == 0 {
             m.abi_kind = ABI_MOD;
             m.abi_version = 1;
         }

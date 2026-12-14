@@ -70,8 +70,8 @@ fn play(handle: u64, flags: i64, state: AotExchange&) -> bool {
 }
 
 fn main() {
-    if arg_count() != 2 || wtime_aot_abi_version() != 1 || wtime_aot_import_count() != 1 {
-        write_stderr("expected wtime library API 1 and one game exchange import\n"); exit(2);
+    if arg_count() != 2 || wtime_aot_abi_version() != 1 || wtime_aot_import_count() == 0 {
+        write_stderr("expected wtime library API 1 and game exchange imports\n"); exit(2);
     }
     let argv = args();
     let flags,valid = parse_int(argv[1]);
@@ -81,7 +81,7 @@ fn main() {
     if lib == 0 { exit(2); }
     let callback = dlsym(lib,"pen_guest_exchange\0"[0]);
     if callback == 0 { exit(2); }
-    var state = AotExchange { capability: 0, seconds: (flags >> 8) as u32 };
+    var state = AotExchange { capability: 0, imports: wtime_aot_import_count(), seconds: (flags >> 8) as u32 };
     let _ = alarm(state.seconds);
     if (flags & AOT_SQUID) != 0 { state.capability = 1; }
     var trap: u8 = 0;

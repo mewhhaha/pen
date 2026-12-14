@@ -139,18 +139,25 @@ fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: con
 fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
     sess.abi_kind = m.abi_kind;
     sess.leave_func = -1;
+    sess.alloc_func = arena_allocator(m);
+    sess.reset_func = arena_reset(m);
     if sess.abi_kind == ABI_PEN_GUEST_1 {
         sess.main_func = mod_find_export(m, "pen:main", 0);
-        sess.alloc_func = mod_find_export(m, "pen:allocate", 0);
-        sess.reset_func = mod_find_export(m, "pen:reset", 0);
-        if sess.alloc_func < 0 { sess.alloc_func = mod_find_export(m, "squid:allocate", 0); }
-        if sess.reset_func < 0 { sess.reset_func = mod_find_export(m, "squid:reset", 0); }
+        if !game_exchange_import(m) {
+            sess.err.append("invalid_abi: expected pen:guest/1::exchange (i32) -> i32 imports");
+            return false;
+        }
+        if !hook_signature(m,sess.main_func,false,false) {
+            sess.err.append("invalid_abi: pen:main must have signature () -> ()");
+            return false;
+        }
+        if sess.reset_func >= 0 && !hook_signature(m,sess.reset_func,true,true) {
+            sess.err.append("invalid_abi: invalid reset export");
+            return false;
+        }
         sess.finish_func = -1;
     } else if sess.abi_kind == ABI_SQUID {
         sess.main_func = mod_find_export(m, "main", 0);
-        sess.alloc_func = mod_find_export(m, "squid:allocate", 0);
-        if sess.alloc_func < 0 { sess.alloc_func = mod_find_export(m, "pen:allocate", 0); }
-        sess.reset_func = mod_find_export(m, "squid:reset", 0);
         sess.finish_func = mod_find_export(m, "squid:finish_invocation", 0);
         if !hook_signature(m, sess.reset_func, true, true) {
             sess.err.append("invalid_abi: missing or invalid squid:reset");

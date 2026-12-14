@@ -20,8 +20,13 @@ def counter_guest(game, *, declarations='', on_frame='', frame=None):
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     (assets / "saved.json").write_text('{"format":"ink-persist-v1"}')
+    wasm = counter_module(declarations, on_frame, frame)
+    subprocess.run(["wat2wasm", "--debug-names", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
+
+
+def counter_module(declarations="", on_frame="", frame=None):
     snapshot = [3, 5678, 1, 2, 20, 1, 0, 1, 0, 11, 1, 2, 6, 9137654, 1, 11175412, 7, 9137654, 3]
-    wasm = f"""(module
+    return f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
       (memory (export "memory") 2)
       {declarations}
@@ -53,7 +58,6 @@ def counter_guest(game, *, declarations='', on_frame='', frame=None):
             (f32.store (i32.const 4132) (f32.load offset=40 (local.get $request)))
             (local.set $reply (i32.const 64))))
           br $next)))"""
-    subprocess.run(["wat2wasm", "--debug-names", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
 
 
 @contextmanager

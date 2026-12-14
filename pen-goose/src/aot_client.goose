@@ -17,16 +17,9 @@ import window_wire;
 // all unrelated sections, including guest ABI and debugging information.
 fn aot_module(wasm: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
     let name = "wtime:allocate";
-    let allocator = if m.abi_kind == ABI_SQUID { mod_find_export(m,"squid:allocate",0) }
-                    else { mod_find_export(m,"pen:allocate",0) };
+    let allocator = arena_allocator(m);
     if allocator < 0 { return false; }
-    for entry in m.exports {
-        if mod_str(m,entry.name_span) == name {
-            if entry.kind != 0 || entry.index != allocator { return false; }
-            out.append(wasm);
-            return true;
-        }
-    }
+    if mod_find_export(m,name,0) == allocator { out.append(wasm); return true; }
     var r = Rdr { pos: 8, end: wasm.len, bad: false };
     while r.pos < r.end {
         let start = r.pos;
@@ -37,40 +30,35 @@ fn aot_module(wasm: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
         if section == 7 {
             let count = r_uleb(wasm,r);
             if r.bad || r.pos > end || count != m.exports.len as! u64 { return false; }
-            var alias: u8[>..] = [];
-            format_uleb(alias,name.len);
-            alias.append(name);
-            alias.push(0);
-            format_uleb(alias,allocator);
+            // The engine alias is private. A guest may already use that
+            // name for an unrelated export. Leave all indices unchanged.
+            var entries: u8[>..] = [];
+            var total: i64 = 1;
+            for e in m.exports {
+                let key = mod_str(m,e.name_span);
+                if key == name { continue; }
+                format_uleb(entries,key.len);
+                entries.append(key);
+                entries.push(e.kind);
+                format_uleb(entries,e.index);
+                total += 1;
+            }
+            format_uleb(entries,name.len);
+            entries.append(name);
+            entries.push(0);
+            format_uleb(entries,allocator);
             var prefix: u8[>..] = [];
-            format_uleb(prefix,m.exports.len+1);
+            format_uleb(prefix,total);
             out.append(wasm[..start+1]);
-            format_uleb(out,prefix.len+end-r.pos+alias.len);
+            format_uleb(out,prefix.len+entries.len);
             out.append(prefix);
-            out.append(wasm[r.pos..end]);
-            out.append(alias);
+            out.append(entries);
             out.append(wasm[end..]);
             return true;
         }
         r.pos = end;
     }
     return false;
-}
-
-fn game_exchange_import(m: const WasmModule&) -> bool {
-    if m.imports.len != 1 || m.num_import_funcs != 1 { return false; }
-    let entry = m.imports[0];
-    if entry.kind != 0 || entry.type_idx < 0 || entry.type_idx >= m.types.len { return false; }
-    let module_name = mod_str(m,entry.mod_span);
-    let name = mod_str(m,entry.name_span);
-    let sig = m.types[entry.type_idx];
-    if sig.res_len != 1 || m.type_pool[sig.res_start] != VT_I32 { return false; }
-    if m.abi_kind == ABI_PEN_GUEST_1 {
-        return module_name == "pen:guest/1" && name == "exchange" && sig.param_len == 1 &&
-               m.type_pool[sig.param_start] == VT_I32;
-    }
-    return m.abi_kind == ABI_SQUID && module_name == "squid:host/1" && name == "call_array_f32_array_f32" &&
-           sig.param_len == 2 && m.type_pool[sig.param_start] == VT_EXTERNREF && m.type_pool[sig.param_start+1] == VT_I32;
 }
 
 // Ask the idle slot to hash the exact file its compiler or loader will
@@ -112,7 +100,7 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
         return false;
     }
     if !game_exchange_import(m) {
-        err.append("invalid_abi: expected one numeric game exchange import"); return false;
+        err.append("invalid_abi: expected numeric game exchange imports"); return false;
     }
     c.aot_pipe.clear();
     format(c.aot_pipe,dir,"/",c.aot_slot,"/requests");

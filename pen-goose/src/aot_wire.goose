@@ -17,6 +17,7 @@ const AOT_FAILED: u32 = 0xffffffff;
 
 struct AotExchange {
     capability: u64,
+    imports: u32,
     seconds: u32 = 0,
     busy: u32 = 0,
     stopped: u32 = 0,

@@ -1721,3 +1721,10 @@ missing grants, writes after close and a zero read limit. The checked-in
 fixture also tests stderr and argument separation. The stock plugin
 pairing passed 14 checks. Include both pen and pen-bin from
 pen-goose/QUALIFICATION.md when comparing process behavior.
+
+Plain guest ABI. Ten variants of examples/rust-guest, including a
+conflicting wtime:allocate export, repeated exchange imports and
+alternate arena names. Rust Pen, Goose VM and Goose AOT accepted
+the same seven variants. Inputs, outputs and snapshot matched for
+all three frames of each. Four mod variants also agreed. The WASM
+source stays unchanged when binding the private wtime allocator.

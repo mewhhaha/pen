@@ -84,7 +84,7 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
 }
 
 export fn pen_guest_exchange(state: AotExchange&, call: u64, index: u32, cap: u64, arg: u64, out: u64&) -> i32 {
-    if index != 0 || cap != state.capability || state.busy != 0 || state.stopped != 0 { return 1; }
+    if index >= state.imports || cap != state.capability || state.busy != 0 || state.stopped != 0 { return 1; }
     // Nothing in the host, including a paused console, consumes guest time.
     let _ = alarm(0);
     state.busy = 1;

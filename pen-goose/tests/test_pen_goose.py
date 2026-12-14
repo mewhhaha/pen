@@ -39,7 +39,7 @@ from packed import check_packed, check_baked_meshlets
 from packing import check_packing
 from pipeline import check_pipeline
 from patches import check_patches
-from aot import check_game_aot
+from aot import check_game_aot, check_plain_abi
 from traps import check_traps
 from dev import check_deadline, check_dev, check_recovery
 from retained import check_retained
@@ -737,6 +737,7 @@ def main():
         check_worker_slots(PEN_GOOSE, tmp)
         check_worker_package(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
+        check_plain_abi(PEN_GOOSE, tmp)
         check_game_aot(PEN_GOOSE, bundle_dir, tmp)
         check_checkout_tool(PEN_GOOSE, tmp)
         check_plugins(PEN_GOOSE, tmp)

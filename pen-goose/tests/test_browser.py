@@ -49,8 +49,10 @@ def check_page_saves(tmp, pen):
     frame = [2, *frame_header()]
     module = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
-      (memory (export "memory") 256)
-      (func (export "pen:allocate") (param i32) (result i32) i32.const 8388608)
+      ;; Exercise both plain ABI arena aliases and repeated imports during restore.
+      (import "pen:guest/1" "exchange" (func $resume (param i32) (result i32)))
+      (memory (export "squid:memory") 256)
+      (func (export "squid:allocate") (param i32) (result i32) i32.const 8388608)
       (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
       (data (i32.const 32) "{packet([1])}")
       (data (i32.const 64) "{packet([4])}")
@@ -62,7 +64,7 @@ def check_page_saves(tmp, pen):
         (f32.store (i32.const 6295556) (f32.const 23))
         (local.set $reply (i32.const 4))
         (loop $next
-          (local.set $request (call $exchange (local.get $reply)))
+          (local.set $request (call $resume (local.get $reply)))
           (local.set $op (f32.load offset=8 (local.get $request)))
           (if (f32.eq (local.get $op) (f32.const 0)) (then return))
           (local.set $reply (i32.const 32))

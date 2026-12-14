@@ -83,6 +83,8 @@ fn mod_load(f: ModExports&, m: WasmModule&, vm: WasmVm&, wasm: const u8[:], err:
     m.mem_max = min(m.mem_max,1024);
     f = ModExports {};
     f.frame = mod_find_export(m,"frame",0);
+    f.alloc = arena_allocator(m);
+    f.reset = arena_reset(m);
     if m.abi_kind == ABI_SQUID {
         var valid = false;
         for sig in m.signatures {
@@ -94,8 +96,6 @@ fn mod_load(f: ModExports&, m: WasmModule&, vm: WasmVm&, wasm: const u8[:], err:
             }
         }
         if !valid { err.append("a mod must export frame: Array F32 -> Array F32"); return false; }
-        f.alloc = mod_find_export(m,"squid:allocate",0);
-        f.reset = mod_find_export(m,"squid:reset",0);
         f.finish = mod_find_export(m,"squid:finish_invocation",0);
         if m.abi_version == 3 {
             f.enter = mod_find_export(m,"squid:ownership_enter",0);
@@ -105,9 +105,9 @@ fn mod_load(f: ModExports&, m: WasmModule&, vm: WasmVm&, wasm: const u8[:], err:
             err.append("missing mod memory or reset hook"); return false;
         }
     } else if m.abi_kind == ABI_MOD {
-        f.alloc = mod_find_export(m,"pen:allocate",0);
-        f.reset = mod_find_export(m,"pen:reset",0);
-        if f.reset >= 0 && !hook_signature(m,f.reset,true,true) { err.append("invalid pen:reset"); return false; }
+        if f.reset >= 0 && !hook_signature(m,f.reset,true,true) { err.append("invalid mod reset export"); return false; }
+    } else {
+        err.append("missing or invalid mod frame or allocator"); return false;
     }
     if !hook_signature(m,f.frame,true,true) || !hook_signature(m,f.alloc,true,true) {
         err.append("missing or invalid mod frame or allocator"); return false;

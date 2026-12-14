@@ -13,6 +13,7 @@ import guest;
 import generator;
 import plugin_abi;
 import plugin_lifts;
+import plugin_core;
 import plugin_wasi;
 import plugin_json;
 import packed_program;
@@ -34,8 +35,8 @@ fn plugin_version(name: const u8[:]) -> bool {
     return true;
 }
 
-// Accept one private reactor implementing the requested export. Fail
-// closed when several modules would need actual component linking.
+// Resolve the reactor implementing the requested interface and its
+// private core dependencies before instantiating any of them.
 fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
     if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
@@ -90,6 +91,7 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
         // Resolve imports against the public arguments before dispatch.
         if base != 0 {
             for i in m.imports.len {
+                if m.imports[i].provider >= 0 { continue; }
                 let name = mod_str(m,m.imports[i].mod_span);
                 if name == "[export]pen:plugin/compiler@0.4.0" { continue; }
                 let arg = forwarded_import(data,route,name);
@@ -121,14 +123,16 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
         for i in m.exports.len { m.exports[i].canonical.realloc = if outgoing >= 0 { outgoing } else { common }; }
     }
     for imp in m.imports {
-        if !plugin_version(mod_str(m, imp.mod_span)) { return false; }
+        if imp.provider < 0 && !plugin_version(mod_str(m, imp.mod_span)) { return false; }
         if imp.kind != 0 { return plugin_error("expected a reactor with private memory and tables"); }
     }
     return m.has_mem && mod_find_export(m, "memory", 2) == 0 && !m.has_start;
 }
 
 fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
-    let imp = m.imports[m.funcs[vm.yield_func_idx].import_idx];
+    let index = m.funcs[vm.yield_func_idx].import_idx;
+    let imp = m.imports[index];
+    if imp.provider >= 0 { return call_provider(vm,m,index); }
     let ns = mod_str(m, imp.mod_span);
     let name = mod_str(m, imp.name_span);
     let a = vm.yield_args;
@@ -347,7 +351,7 @@ fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
     compiler.has_session = false;
     reset_wasi();
     vm.deadline_ns = clock_ns()+timeout*1000000000;
-    if !vm_instantiate(vm,m) { return plugin_error("cannot instantiate plugin reactor"); }
+    if !start_providers(m,vm.deadline_ns) || !vm_instantiate(vm,m) { return plugin_error("cannot instantiate plugin reactor"); }
     return mod_find_export(m,"cm32p2_initialize",0) < 0 ||
            plugin_call(vm,m,"cm32p2_initialize",[],0) == 0;
 }

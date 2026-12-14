@@ -298,7 +298,7 @@ async function startMixer(program, output, events) {
   }
   mixer = await loadPlayer(program, {
     memory64: true, asyncFrame: true, fs: output.fs, imports: {env},
-    args: ['player', '--sound-device', ''],
+    args: ['player', '--sound-device', output.port ? 'worklet' : 'scheduled'],
   });
   const running = mixer.runAsync().then(result => {
     if (!stopped) throw new Error(result.abortReason || result.stderr || 'Mixer stopped');
@@ -388,7 +388,7 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
         return ask({segment, skip, lanes}, [segment.buffer]);
       };
       if (port) {
-        let lead = 0, starved = false;
+        let lead = 0, starved = false, primed = false;
         function submit(pcm) {
           lead += pcm.length / 2;
           port.postMessage(pcm, [pcm.buffer]);
@@ -401,9 +401,10 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
             else lead -= count;
           },
           play(samples, cushion) {
-            // Match the scheduled-buffer start time. Acknowledge the initial
-            // silence in blocks so new control packets take effect on time.
-            if (!lead) {
+            // Match the scheduled-buffer start time once. When the worklet
+            // runs dry it has already played silence. Resume with real PCM.
+            if (!primed) {
+              primed = true;
               for (let left = cushion * 2; left > 0; left -= samples.length) {
                 submit(new Float32Array(Math.min(left, samples.length)));
               }

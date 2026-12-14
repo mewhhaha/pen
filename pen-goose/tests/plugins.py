@@ -93,7 +93,7 @@ def method_group(owner, first_type, method, source, exposed):
     return section(6, aliases) + section(5, members)
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False):
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False):
     """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
@@ -126,7 +126,26 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
     # Lift core function 3 with memory 0, realloc 1, post-return 2 and type 6.
     lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 1, 5, 2, 6])
     api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
-    if forwarding is None:
+    if providers:
+        # Keep the component function indices and public interface intact.
+        # Each helper receives the preceding instance, with no host imports.
+        reactor = section(7, clock) + section(10, imports) + section(6, method)
+        for i, provider in enumerate(providers):
+            args = b"\0" if i == 0 else b"\x01" + string(module) + bytes([0x12, i - 1])
+            reactor += section(1, provider) + section(2, bytes([1, 0, i]) + args)
+        source = len(providers) - 1
+        if alias_query:
+            reactor += section(6, b"\x01" + alias(0, source, "next"))
+            reactor += section(2, bindings)
+            source += 1
+        else:
+            reactor += section(8, lower)
+        instance = bytes([1, 0, len(providers), 1]) + string(module) + bytes([0x12, source])
+        reactor += section(1, core) + section(2, instance)
+        aliases = b"\x04" + alias(2, source + 1, "arena")
+        aliases += b"".join(alias(0, source + 1, key) for key in ("reserve", "release", "build"))
+        reactor += section(6, aliases)
+    elif forwarding is None:
         reactor = (section(7, clock) + section(10, imports) + section(6, method)
                    + section(8, lower) + section(2, bindings) + section(1, core)
                    + section(2, b"\x02" + instance * 2) + section(6, aliases))
@@ -407,6 +426,36 @@ def check_plugins(pen, tmp):
     core = wasm.read_bytes()
     wasm.write_bytes(lifted_codegen(core))
     invoke("--check")
+    compile_wat(private.replace("call $query i64.const 1", """call $query i64.const 41 i64.ne if unreachable end
+        call $query i64.const 42"""))
+    consumer = wasm.read_bytes()
+    compile_wat("""(module
+      (memory 1)
+      (func $init i32.const 0 i32.const 40 i32.store)
+      (start $init)
+      (func $step (export "next") (export "query") (result i64)
+        i32.const 0 i32.const 0 i32.load i32.const 1 i32.add i32.store
+        i32.const 0 i64.load))""")
+    provider = wasm.read_bytes()
+    compile_wat("""(module (import "system" "query" (func $source (result i64)))
+      (func (export "query") (export "next") (result i64) call $source))""")
+    middle = wasm.read_bytes()
+    for chain in ((provider,), (provider, middle)):
+        for alias in (False, True):
+            wasm.write_bytes(lifted_codegen(consumer, providers=chain, alias_query=alias))
+            invoke("--check")
+    # A bad helper must fail before publication, including a start
+    # function that consumes the deadline before the first exported call.
+    for body, failure in (
+        ("(func (export \"query\") (result i32) i32.const 41)", "incompatible function type"),
+        ("(func (export \"query\") (result i64) unreachable)", "private core module"),
+        ("(func $spin (loop br 0)) (start $spin) (func (export \"query\") (result i64) i64.const 41)",
+         "execution interrupted"),
+    ):
+        compile_wat(f"(module {body})")
+        wasm.write_bytes(lifted_codegen(consumer, providers=(wasm.read_bytes(),)))
+        invoke(failure=failure)
+    print("[PASS] private core memory, start, direct and aliased calls, chaining, traps and deadline")
     projected = project_clock(lifted_codegen(core), "resolution", "clock-rate", "clock-rate")
     wasm.write_bytes(projected)
     invoke("--check")

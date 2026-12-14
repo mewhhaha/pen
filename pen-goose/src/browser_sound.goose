@@ -123,6 +123,9 @@ fn schedule_sound(m: Mixer&, cat: Catalog&, assets: const u8[:], msg: const f32[
 }
 
 fn sound_device() {
+    var output: u8[>..] = [];
+    arg(2,output);
+    let worklet = output[..] == "worklet";
     let assets = if file_exists("dev/build") { "game/src/assets" } else { "game/assets" };
     var m = Mixer { web: true };
     var cat = Catalog { revision: -1 };
@@ -131,20 +134,29 @@ fn sound_device() {
     var pcm: u8[>..] = [];
     var report: f64[METER_LANES] = [0.0;METER_LANES];
     var delay: i32 = -1;
+    var idle_blocks: i64 = 0;
     loop {
         if m.monitor.buffer > 0 { report_sound(m.monitor,report); }
         let count = page_wait(delay,message,report);
         if count < 0 { return; }
-        if count > 0 { schedule_sound(m,cat,assets,message[..count as i64]); }
+        if count > 0 {
+            idle_blocks = 0;
+            schedule_sound(m,cat,assets,message[..count as i64]);
+        }
         // Refill in a bounded batch after a late wakeup. A fast display
         // can update targets without driving the playhead ahead of audio.
-        let goal = 3*WINDOW_SAMPLES;
+        // After three blocks without a new game packet, give the worker
+        // two extra blocks to absorb scheduling and decoder delays. Let
+        // it drain on the next input without delaying the first sound.
+        let cushion = 3*WINDOW_SAMPLES;
+        let goal = if worklet && idle_blocks >= 3 { cushion+2*WINDOW_SAMPLES } else { cushion };
         for _ in 4 {
             let lead = page_lead() as i64;
             if lead > goal { break; }
             if lead < 0 { m.monitor.underruns += 1; }
             mix_samples(m,WINDOW_SAMPLES,pcm) { raw,start,dst => browser_opus(raw,start,dst) };
-            page_samples(pcm,goal as i32);
+            page_samples(pcm,cushion as i32);
+            idle_blocks = min(3,idle_blocks+1);
         }
         delay = max(1,((page_lead() as i64)-goal)/48) as! i32;
     }

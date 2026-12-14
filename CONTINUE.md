@@ -1896,3 +1896,26 @@ random seed and environment passed Rust codegen checks. Goose went
 from zero to six after resolving each host method through its original
 interface. Both hosts passed three starter tests and produced c580d222
 with the nested file wrapper a91ec791. General component linking is open.
+
+Current wtime pin for PR #5 is rewrite/goose
+8a51818a35b7161bd454916e64ea9d8a6e985da8. The earlier v0.10.0 bootstrap
+is gone. On a clean build goosew v2026.6-2 emits a temporary compiler
+through cc from that pin. It compiles the Goose wtime-aot Wasm. Local
+archive, clean fetch and self-rebuild produced b8e24036. See
+pen-goose/QUALIFICATION.md for full digests. Both x64 and AArch64
+CLIs and players and the x64 session worker matched the previous
+bootstrap byte for byte before the web edit changed source stamps.
+
+The CLI imports the same revision to link private core instances.
+Four validated Squid wrappers went from zero to four matches with
+Rust. QEMU ran the two-module aliased case. The nested files starter
+still produces c580d222 and passes three guest tests. The native
+suites passed 165 host/session and 75 device checks. On 14 frames at
+1280x720 with PEN_KERNELS=0 both game traces and recordings matched
+Rust cb01e4dc. Wchair still issues over 16k draws per frame.
+
+Browser mixer. Do not reapply startup silence after underruns. Allow
+two extra queued blocks after a gap in game updates on AudioWorklet.
+With two CPUs, a 94 ms worker stall and 300 ms page stall, the Opus
+test went from 58 to 88 active quanta out of 94 in Chromium without
+JSPI. The scheduled fallback retains the original queue duration.

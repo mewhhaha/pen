@@ -261,9 +261,22 @@ if [[ "$entry" == browser ]]; then
   exit 0
 fi
 
+# Only the CLI links private core modules for language plugins. Give goosew
+# the pinned runtime sources alongside its own unmodified standard library.
+modules=()
+if [[ $entry == main ]]; then
+  sources=$(bash "$here/wtime.sh" "$GOOSEW" --sources)
+  stdlib="$(dirname "$(realpath "$GOOSEW")")/stdlib"
+  if [[ ! -f $stdlib/std.goose ]]; then stdlib="$(dirname "$stdlib")/../stdlib"; fi
+  module_dir=$(mktemp -d "$here/out/.modules-XXXXXXXX")
+  trap 'rm -rf "$module_dir"' EXIT
+  ln -s "$stdlib"/* "$sources"/{types,validate,decode,runtime} "$module_dir/"
+  modules=(--stdlib "$module_dir")
+fi
+
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
-  "$GOOSEW" --check "$here/src/$entry.goose"
+  "$GOOSEW" "${modules[@]}" --check "$here/src/$entry.goose"
   if [[ $entry == main && $backend == aarch64 ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
@@ -274,7 +287,7 @@ if [[ $entry == main && $arm == 0 ]]; then
 fi
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
-"$GOOSEW" "$here/src/$entry.goose" \
+"$GOOSEW" "${modules[@]}" "$here/src/$entry.goose" \
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \

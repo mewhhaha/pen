@@ -6,6 +6,7 @@ import protocol;
 import wasm_dec;
 import wasm_vm;
 import plugin_abi;
+import plugin_core;
 
 struct LinkName {
     name: StrSpan,
@@ -579,10 +580,20 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModu
         let imp = m.imports[i];
         let group = core_field(src,t,t.core[owner],mod_str(m,imp.mod_span),false);
         if group < 0 { return false; }
-        if t.core[group].module_id >= 0 { return false; }
+        if t.core[group].module_id >= 0 {
+            m.imports[i].provider = group;
+            continue;
+        }
         let func = core_field(src,t,t.core[group],mod_str(m,imp.name_span),false);
         if func < 0 { return false; }
         let binding = t.functions[func];
+        if binding.lower < 0 && binding.intrinsic == 0 && binding.index >= 0 {
+            let key = binding.name;
+            let field = mod_push_str(m,src[key.start..key.start+key.len]);
+            m.imports[i].name_span = field;
+            m.imports[i].provider = binding.index;
+            continue;
+        }
         // Resource intrinsics have no canonical lower instruction.
         if binding.lower < 0 {
             if !bind_resource(src,t,binding,m,i) { return false; }
@@ -610,6 +621,51 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModu
         m.imports[i].mod_span = module_name;
         m.imports[i].name_span = member;
         m.imports[i].canonical = CanonicalOptions {lower.encoding,allocator};
+    }
+    return true;
+}
+
+// Walk dependencies backwards to mark only reachable core instances.
+// Component arguments always refer to earlier instances. Compile in
+// declaration order so a shared dependency has one identity per session.
+fn private_dependencies(src: const u8[:], modules: const ReactorModule[:], t: const LiftTable&,
+                        owner: i64, m: WasmModule&) -> bool {
+    var ids: i64[>..] = [];
+    ids.resize(owner,-1);
+    for imp in m.imports {
+        if imp.provider >= owner { return false; }
+        if imp.provider >= 0 { ids[imp.provider] = 0; }
+    }
+    for j in owner {
+        let i = owner-1-j;
+        if ids[i] < 0 { continue; }
+        let group = t.core[i];
+        if group.module_id < 0 { return false; }
+        for arg in t.fields[group.start..group.start+group.count] {
+            if arg.index >= i { return false; }
+            ids[arg.index] = 0;
+        }
+    }
+    let first = private_modules.providers.len;
+    for i in owner {
+        if ids[i] < 0 { continue; }
+        let group = t.core[i];
+        let start = private_modules.arguments.len;
+        for arg in t.fields[group.start..group.start+group.count] {
+            let name = arg.name;
+            let position = private_modules.names.len;
+            private_modules.names.append(src[name.start..name.start+name.len]);
+            private_modules.arguments.push(CoreArgument {StrSpan {position,name.len},ids[arg.index]});
+        }
+        let span = modules[group.module_id];
+        ids[i] = private_modules.providers.len;
+        if !compile_provider(src[span.first..span.end],start) { return false; }
+    }
+    m.provider_start = first;
+    m.provider_count = private_modules.providers.len-first;
+    for i in m.imports.len {
+        let id = m.imports[i].provider;
+        if id >= 0 { m.imports[i].provider = ids[id]; }
     }
     return true;
 }
@@ -676,6 +732,7 @@ fn decode_lifted(data: const u8[:], base: i64, end: i64, route: const ForwardMet
         }
     }
     if !resolve_tables(src,modules,t,owner,m) || !bind_lowerings(src,t,owner,m) { return false; }
+    if !private_dependencies(src,modules,t,owner,m) { return false; }
     if iface == "pen:plugin/compiler@0.4.0" && !bind_destructor(src,t,owner,m,exports) { return false; }
     if t.initializer >= 0 && !bind_method(m,exports,"cm32p2_initialize",t.initializer,0) { return false; }
     m.exports.clear();

@@ -121,6 +121,11 @@ struct KernelReplyMeta {
 root struct KernelHost {
     enabled: bool = false,
     worker_count: i64 = 1,
+    pool: u8[>..] = [],
+    pool_ready: bool = false,
+    module_id: u64 = 0,
+    next_job: u64 = 0,
+    pending: PendingKernel[>..] = [],
     transport_budget: i64 = 2097152,
     host_epoch: u64 = 1,
     pending_cap: bool = false,
@@ -148,6 +153,7 @@ fn kernel_init(kh: KernelHost&, m: const WasmModule&, checking: bool = false) {
     kh.enabled = false;
     kh.pending_cap = false;
     kh.worker_ready = false;
+    kh.pool_ready = false;
     kh.installed_kid = -1;
     kh.installed_rev = 0;
     if m.kernels.len == 0 { return; }
@@ -158,7 +164,8 @@ fn kernel_init(kh: KernelHost&, m: const WasmModule&, checking: bool = false) {
     kh.enabled = true;
     kh.worker_count = 1;
     kh.transport_budget = m.transport_budget as i64;
-    kh.host_epoch = 1;
+    kh.lru.clear();
+    kh.lru_words.clear();
     kh.pending_cap = true;
     kh.alloc_func = mod_find_export(m, "squid:allocate", 0);
     if kh.alloc_func < 0 { kh.alloc_func = mod_find_export(m, "pen:allocate", 0); }
@@ -168,6 +175,11 @@ fn kernel_init(kh: KernelHost&, m: const WasmModule&, checking: bool = false) {
 
 fn kernel_fence(kh: KernelHost&) {
     if !kh.enabled { return; }
+    // Queued workers that have not opened their snapshot can skip it.
+    // A worker already running can finish, but its epoch is retired.
+    for batch in kh.pending {
+        if batch.epoch == kh.host_epoch { let _ = delete_file(str(kh.pool,"/",batch.seq,".job")); }
+    }
     kh.host_epoch += 1;
     if kh.host_epoch == 0 { kh.host_epoch = 1; }
     kh.last_seq_kid.clear();
@@ -957,7 +969,11 @@ fn kernel_submit(
                 kh.lru_clock += 1;
                 kh.lru[lru_idx].last_used_tick = kh.lru_clock;
             }
-            kh_exec_batch(kh, m, kwm, r.request_id, km, bh, gh, cnt_i as! u32, lru_idx, items);
+            if kh.pool_ready && cnt_i > 0 {
+                kernel_dispatch(kh,r.request_id,km,bh,gh,cnt_i as! u32,lru_idx,items);
+            } else {
+                kh_exec_batch(kh,m,kwm,r.request_id,km,bh,gh,cnt_i as! u32,lru_idx,items);
+            }
         } else {
             kh_push_ctl(kh, r.request_id, SERVICE_STATUS_UNKNOWN, KERR_UNKNOWN_OP);
         }
@@ -982,6 +998,7 @@ fn kh_encode_reply_events(kh: const KernelHost&, rep: KernelReplyMeta, out: Even
 // Splices kernel replies + live-only CAP into encoded input packet AFTER mods.
 // Returns count of trailing CAP events (0 or 3) to strip before recording (Law #6).
 fn kernel_splice_live_events(kh: KernelHost&, input: f32[>..]&) -> i64 {
+    if kh.pending.len > 0 { kernel_collect(kh); }
     if !kh.enabled || input.len < FRAME_HEADER_FLOATS { return 0; }
     let base_cnt, ok = whole_nonneg(input[3]);
     if !ok {
@@ -1023,4 +1040,132 @@ fn kernel_splice_live_events(kh: KernelHost&, input: f32[>..]&) -> i64 {
         splice_input_events(input, extra);
     }
     return cap_res;
+}
+
+// An immutable job carries a complete context snapshot. Slots process
+// contiguous item ranges. They return only the encoded lanes for that
+// range, which the main host joins in item order before publishing.
+struct PendingKernel {
+    seq: u64,
+    epoch: u64,
+    request: u32,
+    kid: u32,
+    binding: u64,
+    geometry: u64,
+    count: u32,
+    lanes: i64,
+    failed: bool = false,
+}
+
+fn kernel_devices(kh: KernelHost&, module: const u8[:]) {
+    // Keep the directory until old completions are drained, even when
+    // a reload replaces the game with one that does not use kernels.
+    if kh.pool.len > 0 { let _ = delete_file(str(kh.pool,"/module-",kh.module_id)); }
+    if !kh.enabled { return; }
+    var setting: u8[>..] = [];
+    if !env("PEN_KERNEL_WORKERS",setting) { return; }
+    let count,valid = parse_int(setting);
+    if !valid || count < 0 { return; }
+    if count == 0 { kh.worker_count = 0; return; }
+    var root: u8[>..] = [];
+    if !env("PEN_KERNEL_DIR",root) || root.len == 0 { return; }
+    kh.module_id += 1;
+    if !write_file_atomic(str(root,"/module-",kh.module_id),module) {
+        write_stderr("kernel workers unavailable, using local execution\n");
+        return;
+    }
+    kh.pool.clear();
+    kh.pool.append(root);
+    kh.worker_count = min(count,16);
+    kh.pool_ready = true;
+}
+
+fn kernel_dispatch(kh: KernelHost&, request: u32, km: WasmKernelEntry, bh: u64, gh: u64, count: u32,
+                   index: i64, items: const u32[:]) {
+    // Limit both outstanding work and wakeups in each FIFO.
+    if kh.pending.len >= 64 || file_exists(str(kh.pool,"/failed")) {
+        kh_push_batch_err(kh,request,SERVICE_STATUS_UNAVAILABLE,KERR_UNAVAILABLE,km.id);
+        return;
+    }
+    kh.next_job += 1;
+    var batch = PendingKernel {seq:kh.next_job, epoch:kh.host_epoch, request:request, kid:km.id,
+                               binding:bh, geometry:gh, count:count, lanes:min(kh.worker_count,count as i64)};
+    var job: u8[>..] = [];
+    binary::write_u64le(job,kh.module_id);
+    binary::write_u64le(job,kh.batch_budget_ns as u64);
+    binary::write_u32le(job,km.id);
+    binary::write_u32le(job,count);
+    binary::write_u32le(job,batch.lanes as u32);
+    if index >= 0 {
+        let entry = kh.lru[index];
+        binary::write_u32le(job,entry.words_len as u32);
+        binary::write_u64le(job,entry.revision);
+        job.append(bytes_of(kh.lru_words[entry.words_start..entry.words_start+entry.words_len]));
+    } else {
+        binary::write_u32le(job,0);
+        binary::write_u64le(job,0);
+    }
+    job.append(bytes_of(items));
+    if !write_file_atomic(str(kh.pool,"/",batch.seq,".job"),job) {
+        kh_push_batch_err(kh,request,SERVICE_STATUS_UNAVAILABLE,KERR_UNAVAILABLE,km.id);
+        return;
+    }
+    var wake: u8[>..] = [];
+    binary::write_u64le(wake,batch.seq);
+    for lane in batch.lanes {
+        if !write_file(str(kh.pool,"/wake-",lane),wake) {
+            batch.failed = true;
+            batch.lanes = lane;
+            break;
+        }
+    }
+    kh.pending.push(batch);
+}
+
+// A seek or reload advances host_epoch. Retire results in submission
+// order even if faster workers have already completed the next batch.
+fn kernel_collect(kh: KernelHost&) {
+    let failed = file_exists(str(kh.pool,"/failed"));
+    var consumed: i64 = 0;
+    for batch in kh.pending {
+        let base = str(kh.pool,"/",batch.seq);
+        var complete = true;
+        for lane in batch.lanes {
+            if !file_exists(str(base,".",lane)) { complete = false; break; }
+        }
+        if !complete && !failed { break; }
+        consumed += 1;
+        let current = batch.epoch == kh.host_epoch;
+        var error: u32 = if batch.failed || !complete { KERR_UNAVAILABLE } else { KERR_NONE };
+        var values: f32[>..] = [];
+        for lane in batch.lanes {
+            let path = str(base,".",lane);
+            if current && error == KERR_NONE {
+                var response: u8[>..] = [];
+                if !read_file(path,response) || response.len < 4 || response.len%4 != 0 {
+                    error = KERR_EXECUTION_FAILED;
+                } else {
+                    error = binary::u32le(response,0);
+                    if response.len/4-1+values.len+13 > MAX_SERVICE_DATA { error = KERR_OUTPUT_TOO_LARGE; }
+                    if error == KERR_NONE {
+                        for i in 1..response.len/4 { values.push(binary::f32_of_bits(binary::u32le(response,i*4))); }
+                    }
+                }
+            }
+            let _ = delete_file(path);
+        }
+        let _ = delete_file(str(base,".job"));
+        if !current { continue; }
+        if error == KERR_NONE {
+            kh_push_batch_ok(kh,batch.request,batch.kid,batch.binding,batch.geometry,batch.count,values);
+        } else {
+            let status = if error == KERR_UNAVAILABLE { SERVICE_STATUS_UNAVAILABLE } else { SERVICE_STATUS_FAILED };
+            kh_push_batch_err(kh,batch.request,status,error,batch.kid);
+        }
+    }
+    if consumed > 0 {
+        let left = kh.pending.len-consumed;
+        for i in left { kh.pending[i] = kh.pending[i+consumed]; }
+        kh.pending.resize(left,kh.pending[0]);
+    }
 }

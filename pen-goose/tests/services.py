@@ -323,6 +323,68 @@ def check_services(pen, tmp):
     print("[PASS] embedded scene and quicksave loads replay without player data")
 
 
+ONCE = "(if (i32.gt_u (local.get $frames) (i32.const 2)) (then (local.set $reply (i32.const 16384))))"
+
+
+def worker_recording(pen, game, rec, extra=(), count=12, delay=.02):
+    # Act as a small window device, without launching SDL or relying on
+    # a particular number of interpreter ticks per second on the CI host.
+    import time
+    directory = Path(pen).parent
+    player = directory / "player-bin"
+    cmd = ["bash", directory / "kernel.sh", player, player, "--allow-files", "/", "--allow-env", "*", "--",
+           "--window", "--game", game, "--size", "8x8", "--frames", str(count),
+           "--data", game / "data", "--record-input", rec, *extra]
+    env = dict(os.environ, PEN_KERNEL_WORKERS="3", PEN_KERNELS="1")
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as proc:
+        assert proc.stdout.read(8) == struct.pack("<II", 8, 8)
+        while True:
+            tag = proc.stdout.read(4)
+            if tag == bytes(4):
+                break
+            if tag == struct.pack("<I", 1):
+                time.sleep(delay)
+                proc.stdin.write(bytes(4))
+                proc.stdin.flush()
+            elif tag == struct.pack("<I", 2):
+                size = 8*8*4 + 800*8
+                assert len(proc.stdout.read(size)) == size
+            else:
+                raise AssertionError(tag)
+        assert proc.wait(timeout=10) == 0
+    return list(recorded_events(rec))
+
+
+def check_worker_slots(pen, tmp):
+    game = Path(tmp) / "kernel-context"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    epoch = [1, 0, 0, 0]
+    binding = [17, 0, 0, 0]
+    geometry = list(struct.unpack("<4H", struct.pack("<Q", fnv(struct.pack("<2f", 4, 5)))))
+    upload = epoch + geometry + binding + [2, 0]
+    requests = [
+        (8, 15, 0, [0, 1, 2, 0], upload),
+        (9, 15, 1, [0, 1, 0, 0], epoch + [4]),
+        (10, 15, 1, [0, 1, 1, 0], epoch + [5]),
+        (11, 15, 2, [0, 1, 2, 0], upload),
+        (12, 15, 3, [0, 0, 3, 0], binding + geometry + [33, 42, 55]),
+    ]
+    # This fixture adds the context to the first item of each invocation.
+    # All three values change only when three separate slices execute.
+    make_guest(game, requests, live_tick=ONCE)
+    rec = game / "slots.penrec"
+    frames = worker_recording(pen, game, rec)
+    assert not any(e[0] == 13 for e in frames[0]), frames[0]
+    rows = [e for frame in frames for e in frame if e[0] in (13, 14)]
+    start = rows.index((13, 0, 0, 12, 16))
+    lanes = [v for row in rows[start+1:] for v in row[2:]]
+    assert lanes[:16] == [3, 0, 0, *binding, *geometry, 3, 0, 42, 51, 64], rows
+    subprocess.run([pen, "run", game, "--size", "8x8", "--replay", rec],
+                   env=dict(os.environ, PEN_KERNEL_WORKERS="3"), timeout=15, check=True)
+    print("[PASS] isolated kernel slots, shared context, ordered replies and recorded playback")
+
+
 def check_worker_package(pen, tmp):
     # The worker must stop a long batch without cancelling the session,
     # then answer the next batch from a clean instance.
@@ -331,7 +393,7 @@ def check_worker_package(pen, tmp):
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     (game / "game.json").write_text('{"name":"worker-check"}')
     req = [(i+1, 15, 3, [kid,0,1,0], [17,0,0,0,0,0,0,0,9]) for i,kid in enumerate([1,0])]
-    make_guest(game, req)
+    make_guest(game, req, live_tick=ONCE)
     module = (game / "services.wat").read_text().rstrip()[:-1] + """
       (func (export "double_fixed") (param $ptr i32) (result i32)
         (local $i i32) (local $at i32)
@@ -370,6 +432,15 @@ def check_worker_package(pen, tmp):
     assert events[failed+1] == (14,0,2,14,1), events
     succeeded = events.index((13,0,0,2,14))
     assert events[succeeded+5][3] == 18, events
+    # The first job loops forever. Later ticks must proceed while the
+    # isolated worker times out. Rewind retires both outstanding results.
+    turns = worker_recording(pen, package / "game", rec, count=55)
+    replies = [(i, e) for i, frame in enumerate(turns) for e in frame if e[0] in (13, 14)]
+    assert replies[0][0] > 1 and replies[1][1] == (14, 0, 2, 14, 1), replies
+    assert replies[2][1] == (13, 0, 0, 2, 14) and replies[-1][1][3] == 18, replies
+    turns = worker_recording(pen, package / "game", rec, ["--script", "wait=3 rewind=1 resume wait=40"], 44)
+    assert len(turns) == 42 and not any(e[0] == 13 for turn in turns for e in turn)
+    print("[PASS] nonblocking kernel timeout, recovery and pending replies retired on rewind")
     packed = package / "game/game.wasm"
     original = packed.read_bytes()
     # Truncate the manifest while preserving valid Wasm section framing.

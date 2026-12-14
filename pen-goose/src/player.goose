@@ -26,6 +26,7 @@ fn main() {
     if arg_count() == 3 {
         var command: u8[>..] = [];
         arg(1,command);
+        if command[..] == "--kernel-worker" { exit(kernel_worker()); }
         if command[..] == "check-workers" {
             var dir: u8[>..] = [];
             arg(2,dir);

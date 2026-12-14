@@ -11,6 +11,12 @@ if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
         fi
     done
 fi
+if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^[1-9][0-9]{0,8}$ &&
+      ${1:-} != apply && ${1:-} != check-workers ]]; then
+    worker="$dir/player-bin"
+    if [[ ! -x $worker ]]; then worker="$dir/pen"; fi
+    exec bash "$dir/kernel.sh" "$worker" "$0" "$@"
+fi
 export PEN_REPORT_SYSTEM="linux $HOSTTYPE"
 if [[ -r /proc/sys/kernel/osrelease ]]; then PEN_REPORT_SYSTEM+=", $(</proc/sys/kernel/osrelease)"; fi
 device="$dir/pen-window"
@@ -58,6 +64,10 @@ else
     player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)
     if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
+    fi
+    player+=(--allow-env PEN_KERNELS --allow-env PEN_KERNEL_WORKERS)
+    if [[ -n ${PEN_KERNEL_DIR:-} ]]; then
+        player+=(--allow-files "$PEN_KERNEL_DIR" --allow-env PEN_KERNEL_DIR)
     fi
     if [[ -f module.sha256 ]]; then aot=1; fi
     if [[ ! -x $device ]]; then window=0; fi

@@ -230,6 +230,7 @@ fn cli_main() -> i64 {
 
     // First non-flag token may be a known subcommand.
     arg(1, cur);
+    if cur[..] == "--kernel-worker" { return kernel_worker(); }
     if cur[..] == "--mod-worker" { return mod_worker(); }
     if str_eq(cur, "--help") || str_eq(cur, "-h") || str_eq(cur, "help") {
         print_usage();

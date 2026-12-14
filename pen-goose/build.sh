@@ -298,7 +298,7 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose play.sh aot.sh movie.sh link.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
   printf 'pen-goose-%s-v1:%s' "$role" "${stamp%% *}" >>"$here/out/${output}-bin.new"
 fi
 mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
@@ -325,6 +325,7 @@ install -m 644 "$here/test-module.sh" "$here/out/test-module.sh"
 install -m 644 "$here/link.sh" "$here/out/link.sh"
 install -m 644 "$here/movie.sh" "$here/out/movie.sh"
 install -m 644 "$here/mods.sh" "$here/out/mods.sh"
+install -m 644 "$here/kernel.sh" "$here/out/kernel.sh"
 install -m 644 "$here/aot.sh" "$here/out/aot.sh"
 install -m 755 "$here/launch.sh" "$here/out/pen.new"
 install -m 755 "$here/play.sh" "$here/out/play.new"

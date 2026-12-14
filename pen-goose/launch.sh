@@ -19,6 +19,10 @@ case "${1:-}" in
     fi
     ;;
 esac
+if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^[1-9][0-9]{0,8}$ &&
+      (${1:-} == run || ${1:-} == --game) ]]; then
+  exec bash "$dir/kernel.sh" "$dir/pen-bin" "$0" "$@"
+fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   local mods=0 net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}

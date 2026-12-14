@@ -343,7 +343,11 @@ With the optional worker installed, `pen build --aot --game "$GAME" --out game.t
 
 On x86-64, the shipping player and `build --aot` guest both default to x86-64-v2. Use `build --cpu x86-64-v3` or `build --cpu native` to compile the guest for a different CPU. This implies `--aot` and passes the preset to the x64 backend of `wtime-aot`. The chosen CPU must be supported by the machine that runs the package. Development sessions keep the compiler's native default.
 
-Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. Workers run sequentially in the Goose interpreter using the packaged `game.wasm`.
+Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. The default is one synchronous, isolated interpreter.
+
+On Linux, set `PEN_KERNEL_WORKERS=3` for `pen run`, `pen desktop` or `./play` to run kernel batches asynchronously on three workers. Positive counts are capped at 16. Zero selects synchronous execution and advertises zero workers. Playback uses the recorded answers. Browser builds use the isolated interpreter.
+
+Each worker runs the same AOT executable with file access limited to a private pool directory. A batch snapshots the input and its context before dispatch. Each worker processes a contiguous range in its own Wasm instance. The host collects replies in submission order, joins ranges in input order and reports a single result on a later tick. A failed range fails the batch. Rewind, restore and hot reload retire older replies. At most 64 batches can be outstanding, after which a new request gets an unavailable reply. Small batches can cost more to dispatch than to execute locally. Parallel mode requires Bash 5.1 or later and space under `/var/tmp` for a copy of the module and outstanding packets.
 
 Run `pen check-workers DIR` on a native package or its game directory, or run `./play check-workers` inside the extracted package. This checks worker initialization and runs the fixture's `double_fixed` probe if present. With deadlines enabled, it also checks `spin_forever` with a 40 ms timeout and repeats `double_fixed` to verify recovery.
 
@@ -638,7 +642,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `saves.goose` | Version 2 player saves, scene files, lineage and five rotating backups |
 | `settings.goose` | Game and engine preferences, persisted action mappings and environment overrides |
 | `noise.goose` | Seeded simplex noise for point samples and heightfields with fBm or ridged octaves |
-| `kernels.goose` | One isolated interpreter for synchronous Squid kernel batches, context upload, hash verification, caching and live capability events |
+| `kernels.goose` | Isolated kernel batches, optional parallel slots, context upload, hash verification, caching and live capabilities |
 | `packets.goose` and `protocol.goose` | Generated schema constants, integer bounds, key codes, input frame encoder and 266-lane render packet decoder |
 | `retained_scene.goose` and `canonical.goose` | Transactional retained updates, ordered draws, previous transforms and resolved frame hashes |
 | `render.goose` | Software sprites with display-space blending, bilinear filtering, distance-field text and rounded fills. Z-buffered meshes, retained instances, insets, sky, directional and ambient lighting |
@@ -837,7 +841,7 @@ The stream includes player input, typed text, game state and scene edits. Only b
 
 ## Standalone live services
 
-`run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
+`run` queues completed service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.
 
 A live game validates its startup frame before recording the initial state, including the first scene for games with an editor. The first recorded input carries preferences and asset changes. The standalone host reports the catalog and its shader and texture dependencies together. A streaming platform can deliver them over multiple frames.
 
@@ -849,7 +853,7 @@ Packaged Linux games can include a reports endpoint. The reporting service reads
 
 At the next launch of an exported Linux package, `./play` starts a Goose worker for consented reports. The worker takes a snapshot of the queue before play, checks consent again before each transfer and uses the system curl via the launcher. Each request carries the game name and report kind. It removes successfully posted files and stops at the first failure. Set `PEN_REPORTS=off` to disable delivery while keeping local reports. No delivery takes place on replay or when spectating.
 
-Steam requests return unavailable. Browser clipboard access follows page permissions. Copy and paste complete asynchronously. Denied requests return unavailable and the player discards stale replies after a session reset. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+Steam requests return unavailable. Browser clipboard access follows page permissions. Copy and paste complete asynchronously. Denied requests return unavailable and the player discards stale replies after a session reset. Process manifests can be inspected. Guest process execution remains open.
 
 ## Scope and limitations
 

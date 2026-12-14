@@ -40,7 +40,7 @@ from aot import check_game_aot
 from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
-from services import check_services, check_worker_package, fnv, recorded_events
+from services import check_services, check_worker_package, check_worker_slots, fnv, recorded_events
 from shipping import check_optimization
 from scenarios import check_scenarios
 from visual import check_visual
@@ -653,6 +653,7 @@ def main():
 
         check_reports(PEN_GOOSE, tmp)
         check_services(PEN_GOOSE, tmp)
+        check_worker_slots(PEN_GOOSE, tmp)
         check_worker_package(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
         check_game_aot(PEN_GOOSE, bundle_dir, tmp)

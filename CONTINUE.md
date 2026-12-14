@@ -1801,3 +1801,16 @@ The Linux ARM64 player
 3217b90dc66081e5a2e3a185600ef770662bc0e7b7413a58e1e3af0580480353
 matched c22fbec4 under QEMU on 15 Gdev and Wchair frames each,
 including recordings, traces and final software captures at 160×128.
+
+Shared visual suite presentation. CLI
+fb6b4f76f20b1d07b17f850ca96abadf9acb189380d0c879e015e0f5e80948ed
+and browser player
+6a1523fe9177ded20dd67ea1fcf0b903abe7085f6f5ae1115df83d0146e4d6b0
+load the compiled module and catalog once per visual suite and share
+renderer state across isolated scenario guests. Against three fresh
+Rust runs on Citadel and Showcase, average RGB error across the six
+failing checked-in goldens improved from 0.659 to 0.342 levels out
+of 255 (repeated Rust runs varied by 0.281 levels; repeated Goose
+runs were pixel-identical). Full native, GPU, desktop, AArch64 QEMU
+(231 passing checks), Chromium JSPI/no-JSPI replay, and codegen
+freshness checks passed.

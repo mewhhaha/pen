@@ -184,7 +184,7 @@ fn execute_scenario<Display>(s: Scenario&, opts: RunOpts&, code: const WasmModul
     path_join(s.out,"data",opts.data_dir);
     path_join(s.out,"input.penrec",opts.record_file);
     var monitor = AudioMonitor {};
-    let status = drive_session<Display>(opts,monitor,true) { game,events,packet,layout,fb,pictured,tick,ended =>
+    let status = drive_session<Display>(opts,monitor,null,true) { game,events,packet,layout,fb,pictured,tick,ended =>
         if ended { let _ = scenario_error(s,"the game exited before the scenario finished"); }
         scenario_poll(s,handle,code,vm,game,events,packet,layout,fb,pictured,tick)
     };

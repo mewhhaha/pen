@@ -1,6 +1,9 @@
 // Named visual scenarios use the same fixed-step game loop, script parser
 // and screenshot path as run. Only files produced in this invocation count.
 import std;
+import asset_data;
+import gpu;
+import gpu_scene;
 import os;
 import json;
 import math_ext;
@@ -201,7 +204,7 @@ fn review_picture(s: VisualOptions&, name: const u8[:], about: const u8[:], file
     return record_review(s,name,about,file,if d.rmse > s.threshold { "Failed" } else { "Passed" },summary);
 }
 
-fn visual_case(s: VisualOptions&, base: const RunOpts&, name: const u8[:], entry: json::Node&) -> bool {
+fn visual_case(s: VisualOptions&, view: Presentation&, base: const RunOpts&, name: const u8[:], entry: json::Node&) -> bool {
     let details = json::member(entry,"about");
     let about,ok = json::as_string(details);
     if details && !ok { return visual_error("about must be a string"); }
@@ -218,7 +221,7 @@ fn visual_case(s: VisualOptions&, base: const RunOpts&, name: const u8[:], entry
     if !ensure_directory(opts.data_dir) || !make_dir(opts.shots_dir) {
         return visual_error("cannot set up isolated scenario");
     }
-    if cmd_run(opts) != 0 { return false; }
+    if present_game(opts,view) != 0 { return false; }
     var files = PathSet {};
     var entries: u8[>..] = [];
     if !list_dir(opts.shots_dir,entries) { return visual_error("cannot list shots"); }
@@ -257,11 +260,20 @@ fn run_visual_suite(s: VisualOptions&, opts: const RunOpts&, path: const u8[:]) 
         item .= item.next;
     }
     if names.names.len == 0 { return visual_error("no visual scenario matches --only"); }
+    // As in the native reference, all cases draw the same checkout at
+    // the same size. Share the module, catalog and renderer.
+    // Each case creates a new VM, services, input and save directory.
+    var source = GameSource {};
+    var catalog = Catalog {};
+    var frame = GpuFrame {};
+    var scene = GpuScene {};
+    var assets = AssetStore {};
+    var view = Presentation {source,catalog,frame,scene,assets};
     sort_paths(names);
     for _,i in names.names {
         let name = file_key(names,i);
         let entry = json::member(scenarios,name);
-        if !entry || !visual_case(s,opts,name,entry) { return false; }
+        if !entry || !visual_case(s,view,opts,name,entry) { return false; }
     }
     s.results.append("]}");
     return true;

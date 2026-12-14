@@ -254,6 +254,8 @@ The same Goose CLI discovers and validates tests, then stages the modules in a p
 
 Run `pen test` from a checkout to compile once and read `tests/visual/scenarios.json`. To test a compiled game directly, pass both the scenario file and `--game DIR`. The plugin supplies the checkout's game and Pen reads its named events. Each scenario starts from the game's initial scene with its own temporary saves. A script can take several shots.
 
+The suite loads the compiled module and catalog once. Each case gets a fresh guest and input stream. GPU cases share resident assets and rendering history in scenario name order. For scenes with temporal effects, the first case draws the opening frame 36 times offscreen before live input. This models the native renderer’s 0.6-second fade at 60 Hz without advancing the simulation. Running one case with `--only` can change its initial lighting or antialiasing. Compare the same selection when reviewing those effects.
+
 ```json
 {
   "size": [480, 320],

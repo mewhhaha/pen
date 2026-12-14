@@ -443,10 +443,27 @@ fn trace_tick(trace: FrameTrace&, path: const u8[:], input: const f32[:], packet
     return trace.bytes.len < 8192 || trace_flush(trace,path);
 }
 
+// Own the game source and its renderer for one run or one visual suite.
+// A case always has its own guest VM, services, retained scene and saves.
+// The renderer keeps only copied data between cases.
+root struct GameSource {
+    wasm: u8[>..] = [],
+    assets: u8[>..] = [],
+    scene: u8[>..] = [],
+}
+
+struct Presentation {
+    source: GameSource&,
+    catalog: Catalog&,
+    frame: GpuFrame&,
+    scene: GpuScene&,
+    assets: AssetStore&,
+}
+
 // The window adapter supplies input before the tick and receives the
 // published picture after it. Both players share the session and services.
-fn run_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
-    return drive_session<Display>(opts,monitor,false) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+fn run_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&, view: Presentation?) -> i64 {
+    return drive_session<Display>(opts,monitor,view,false) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
 }
 
 // External drivers can inspect the published frame, request a picture
@@ -476,11 +493,22 @@ fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
 
 const PAGE_POLL: i64 = -1;
 
-fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
-    return drive_devices<Display,Advance>(opts,monitor,driven) { svcs,service,op,id,values => false };
+fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, view: Presentation?, driven: bool) -> i64 {
+    return drive_devices<Display,Advance>(opts,monitor,view,driven) { svcs,service,op,id,values => false };
 }
 
-fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
+fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, view: Presentation?, driven: bool) -> i64 {
+    if view { return drive_view<Display,Advance,Page>(opts,monitor,view,driven); }
+    var source = GameSource {};
+    var catalog = Catalog {};
+    var frame = GpuFrame {};
+    var scene = GpuScene {};
+    var assets = AssetStore {};
+    var local_view = Presentation {source,catalog,frame,scene,assets};
+    return drive_view<Display,Advance,Page>(opts,monitor,local_view,driven);
+}
+
+fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, view: Presentation&, driven: bool) -> i64 {
     var capture = SystemCapture {};
     if !systems_file(capture) { return 1; }
     var session_a = PenSession {};
@@ -493,7 +521,8 @@ fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonit
         else { settings_directory(opts.game_dir,path); }
         report_open(metrics,opts.game_dir,path,opts.shipping);
     }
-    let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics);
+    let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics,
+        view.frame,view.scene,view.assets,view.source,view.catalog);
     if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
     if metrics.crash_at > 0 && metrics.crash_at == metrics.count {
         let why = str("PEN_CRASH_TEST: a crash at frame ",metrics.count,", as asked");
@@ -509,7 +538,10 @@ fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonit
     return status;
 }
 
-fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&, metrics: ReportTimings&) -> i64 {
+fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool,
+                                      session_a: PenSession&, metrics: ReportTimings&,
+                                      graphics: GpuFrame&, gpu_scene: GpuScene&, asset_store: AssetStore&,
+                                      source: GameSource&, cat_a: Catalog&) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -540,31 +572,28 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         session_a.aot_cache = !opts.no_wasm_cache;
         session_b.aot_cache = !opts.no_wasm_cache;
     }
-    var bytes_a: u8[>..] = [];
     var bytes_b: u8[>..] = [];
-    var cat_a = Catalog {};
     var cat_b = Catalog {};
     var scene_a = RetainedScene {};
     var scene_b = RetainedScene {};
     var adapter_a = StateAdapter {};
     var adapter_b = StateAdapter {};
-    var slot_a = LiveGame { session_a,module_a,vm_a,bytes_a,cat_a,scene_a,adapter_a };
+    var slot_a = LiveGame { session_a,module_a,vm_a,source.wasm,cat_a,scene_a,adapter_a };
     var slot_b = LiveGame { session_b,module_b,vm_b,bytes_b,cat_b,scene_b,adapter_b };
     var active: LiveGame& = slot_a;
     var spare: LiveGame& = slot_b;
-    var assets_dir: u8[>..] = [];
-    var scene_path: u8[>..] = [];
+    var assets_dir: u8[>..]& = source.assets;
+    var scene_path: u8[>..]& = source.scene;
     var err: u8[>..] = [];
 
     let target_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
-    if !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts, false) {
+    if active.bytes.len == 0 && !load_game_and_catalog(target_dir, active.bytes, assets_dir, scene_path, active.cat, err, opts, false) {
         active.sess.err.append(err);
         write_stderr("error: "); write_stderr(err); write_stderr("\n");
         return 1;
     }
 
     if !read_adapter(active.adapter,assets_dir,false) { return 1; }
-    var asset_store = AssetStore {};
 
     if !session_start(active.sess, active.code, active.vm, active.bytes) {
         write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
@@ -730,13 +759,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var audit = UiAudit {};
     if !opts.browser && !audit_open(audit) { return 1; }
     var fb = Framebuffer {};
-    var graphics = GpuFrame {};
+    let cold = graphics.target == 0;
     let making_movie = opts.movie_dir.len > 0;
     let settle = !opts.no_settle && (opts.settle || opts.headless || making_movie);
     // A replay, external driver or editor can display a picture before
     // the first live input. Keep their catalog available immediately.
     var deferred = !settle && !driven && !replay_mode && !developing && !debugging && !networking;
-    if !deferred { load_assets(assets_dir,active.cat,asset_store); }
+    if cold && !deferred { load_assets(assets_dir,active.cat,asset_store); }
     if opts.gpu && !opts.browser {
         var value: u8[>..] = [];
         graphics.timing.log = env("PEN_GPU_TIMES",value);
@@ -746,7 +775,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     graphics.report_visibility = debugging;
     var need_render = (first_picture && opts.gpu) || profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
-    var gpu_scene = GpuScene {};
+
     if opts.gpu {
         gpu_scene.fields.resize(active.cat.materials.len,FieldImage {});
     }
@@ -797,11 +826,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         session_accept(active.sess);
         if first_picture { startup_mark(opts.startup,"game's first frame"); }
-        if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
+        if cold && opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         // A newly opened game starts with catalog geometry pending. The
         // engine's own sky, terrain and water already contribute light.
         // Preserve that meter reading even when adaptation dt stays zero.
-        if settle && opts.gpu && need_render && (output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output)) {
+        let meter_first = output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output);
+        if cold && settle && opts.gpu && need_render && meter_first {
             graphics.loading_assets = true;
             graphics.history_only = true;
             if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
@@ -809,17 +839,27 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             graphics.history_only = false;
             graphics.loading_assets = false;
         }
-        // Unlike the Rust host's asynchronous loader, Goose prepares
-        // geometry and compiles the shaders synchronously. Finish one
-        // complete offscreen picture without a guest tick, audio or input.
-        if settle && need_render && !driven && !opts.browser {
+        // Prepare the opening picture without a guest tick, input or audio.
+        if cold && settle && need_render && !driven && !opts.browser {
             let since = clock_ns();
             prepare_frame_assets(assets_dir,active.cat,asset_store,output,first,active.scene,opts.gpu);
             if opts.gpu {
                 let timed = graphics.timing.enabled;
                 graphics.timing.enabled = false;
-                if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
-                            graphics,gpu_scene,asset_store,active.scene) { return 1; }
+                // Rust's native visual tests keep drawing during the
+                // 0.6 s loading veil. Simulate that interval at 60 Hz
+                // for temporal passes, independent of GPU or loader speed.
+                let temporal = needs_history(output) || output[HDR_QUALITY_DDGI] > 0.0 ||
+                               output[HDR_QUALITY_RAY_TRACING] > 0.0 || output[HDR_QUALITY_VOLUMETRICS] > 0.0;
+                let warm = opts.visual && temporal;
+                let drawn: i64 = if meter_first { 1 } else { 0 };
+                let draws: i64 = if warm { 36-drawn } else { 1 };
+                for i in draws {
+                    graphics.history_only = i+1 < draws;
+                    if warm && i+drawn > 0 { gpu_scene.post.effects.frame += 1; }
+                    if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
+                                graphics,gpu_scene,asset_store,active.scene) { return 1; }
+                }
                 graphics.timing.enabled = timed;
                 if first_picture {
                     startup_mark(opts.startup,"first complete frame");

@@ -7,6 +7,7 @@ from mesh_filters import check_mesh_filters
 from material_panel import check_materials
 from tool_pictures import check_tool_pictures
 from viewport import check_viewport
+from visual import check_visual_history
 import json
 import os
 import re
@@ -253,6 +254,7 @@ if __name__ == "__main__":
         check_area_lights(tmp, draw_scene)
         check_oit(tmp, draw_scene)
         check_motion(tmp, draw_scene)
+        check_visual_history(PEN_GOOSE, tmp)
         check_render_scale(tmp, draw_scene)
         check_rays(tmp, draw_scene)
         check_indirect(tmp, draw_scene)

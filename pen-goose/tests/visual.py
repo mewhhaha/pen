@@ -11,6 +11,36 @@ import subprocess
 from images import png, shot_pixels
 
 
+def check_visual_history(pen, tmp):
+    # The same sequence of jittered pictures should reach the GPU whether
+    # a single scenario sends them or each comes from a new guest.
+    from mesh import make_frames, motion_fixture
+    from services import frame_header
+
+    game = tmp / "visual-temporal"
+    picture, _ = motion_fixture(game, "temporal", 1)
+
+    def capture(name, cases, second):
+        make_frames(game, picture, second, startup=picture)
+        data = {"size": [320, 240], "scenarios": {k: {"script": v} for k, v in cases.items()}}
+        manifest = game / "suite.json"
+        manifest.write_text(json.dumps(data))
+        out = game / name
+        subprocess.run(
+            [pen, "test", manifest, "--game", game, "--out", out, "--golden", game / "saved", "--update"],
+            check=True, capture_output=True, timeout=90,
+        )
+        shots = json.loads((out / "review.json").read_text())["shots"]
+        return [shot_pixels(out / s["scenario"] / s["file"]) for s in shots]
+
+    continuous = capture("continuous", {"all": "shot=a shot=b shot=c"}, picture)
+    # A guest accidentally reused across cases would send an empty frame.
+    separate = capture("separate", {key: f"shot={key}" for key in "abc"}, frame_header())
+    assert len(continuous) == 3 and continuous[0] != continuous[1]
+    assert separate == continuous
+    print("[PASS] visual scenarios retain temporal history across independent guests")
+
+
 def check_visual(pen, game, tmp):
     work = Path(tmp) / "visual"
     work.mkdir()

@@ -156,7 +156,7 @@ fn page_service(svcs: HostServices&, service: i64, op: i64, id: u32, values: con
 }
 
 fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
-    return drive_devices<Display,Advance>(opts,monitor,false) { svcs,service,op,id,values =>
+    return drive_devices<Display,Advance>(opts,monitor,null,false) { svcs,service,op,id,values =>
         page_service(svcs,service,op,id,values)
     };
 }

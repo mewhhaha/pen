@@ -104,7 +104,7 @@ fn main() {
     // inlining to fit the pinned AArch64 register allocator at -O1.
     if opts.headless && !opts.gpu && opts.movie_dir.len == 0 {
         var monitor = AudioMonitor {};
-        let result = run_game(opts,monitor) { kind,events,rgba,catalog,packet,layout,assets,graphics,renderer,store,retained =>
+        let result = run_game(opts,monitor,null) { kind,events,rgba,catalog,packet,layout,assets,graphics,renderer,store,retained =>
             true
         };
         exit(result);

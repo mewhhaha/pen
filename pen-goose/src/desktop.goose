@@ -127,6 +127,10 @@ fn native_display(io: WindowIO&, opts: const RunOpts&, mix: Mixer&, offline: Mix
 // Keep one native session loop for the CLI, shipping player and visual tests.
 // Only windowed play sends input polls and live presentation to SDL.
 fn cmd_run(opts: const RunOpts&) -> i64 {
+    return present_game(opts,null);
+}
+
+fn present_game(opts: const RunOpts&, view: Presentation?) -> i64 {
     if !opts.headless {
         let start = start_window(opts);
         if start != 0 { return start; }
@@ -142,7 +146,7 @@ fn cmd_run(opts: const RunOpts&) -> i64 {
         let hint: u32 = if span >= 32767.0 { 32767 } else { span as! u32 };
         io.poll |= hint<<16;
     }
-    let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = run_game(opts,mix.monitor,view) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         native_display(io,opts,mix,offline,capture,kind,events,rgba,catalog,packet,layout,assets,
                        graphics,renderer,store,retained)
     };

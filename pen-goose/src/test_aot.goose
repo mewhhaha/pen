@@ -5,6 +5,7 @@ import std;
 import os;
 import guest;
 import wasm_vm;
+import aot_sites;
 import wasm_dec;
 
 extern "./guest.so" {
@@ -13,7 +14,6 @@ extern "./guest.so" {
     fn wtime_aot_drop(handle: u64);
     fn wtime_aot_call_export(handle: u64, name: const u8&, len: i64, arg_bits: u64,
                              value: u64&, trap: u8&) -> i32;
-    fn wtime_aot_mem_data(handle: u64, addr: u64&, len: u64&);
 }
 
 extern "libc.so.6" {
@@ -45,12 +45,21 @@ fn run_case(handle: u64, name: const u8[:], kind: i64, tag: u8, flags: i64, deta
     var trap: u8 = 0;
     if (flags & 1) != 0 && invoke(handle,"squid:ownership_enter",value,trap) != 0 { return false; }
     if (flags & 2) != 0 && invoke(handle,"squid:reset",value,trap) != 0 { return false; }
+    if (flags&8) != 0 { let _ = aot_site(handle,true); }
     let status = invoke(handle,name,value,trap);
     if status != 0 {
         // Only a guest trap satisfies an expectation. wtime reports host
         // errors and missing exports separately. Trap 1 is unreachable.
         if status == 1 && (kind == 1 || (kind == 2 && trap == 1)) { return true; }
         format(detail,"wtime status ",status,", trap ",trap);
+        if status == 1 && (flags&8) != 0 {
+            let site = aot_site(handle,false);
+            var wasm: u8[>..] = [];
+            var code = WasmModule {};
+            if site != 0 && read_file("guest.wasm",wasm) && decode_with_code(wasm,code,[],[],true) {
+                describe_trap(detail,code,site);
+            }
+        }
         return false;
     }
     if kind > 0 { detail.append("expected trap, returned normally"); return false; }

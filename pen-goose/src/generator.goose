@@ -153,7 +153,6 @@ fn generator_invoke(m: WasmModule&, name: const u8[:], input: const u8[:],
     vm.deadline_ns = deadline;
     // A short generator starts with 32 KiB and grows on demand.
     if !vm_instantiate(vm,m,4096) { generator_trap(vm,m,out); return; }
-    if vm.mem.len >= TRAP_SITE_OFFSET+4 { mem_w32(vm.mem,TRAP_SITE_OFFSET,0); }
     let args: u64[1] = [(input.len+4) as u64];
     var result: u64[>..] = [];
     if !vm_hook(vm,m,reset,0) || vm_call_nested(vm,m,alloc,args,result) != VM_DONE {
@@ -165,7 +164,6 @@ fn generator_invoke(m: WasmModule&, name: const u8[:], input: const u8[:],
     }
     mem_w32(vm.mem,p,(input.len/4) as u32);
     copy_from(vm.mem[p+4..p+4+input.len],input);
-    if vm.mem.len >= TRAP_SITE_OFFSET+4 { mem_w32(vm.mem,TRAP_SITE_OFFSET,0); }
     let packet: u64[1] = [p as u64];
     if vm_call_nested(vm,m,entry,packet,result) != VM_DONE {
         generator_trap(vm,m,out); return;

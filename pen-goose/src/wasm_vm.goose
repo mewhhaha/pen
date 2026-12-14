@@ -2,6 +2,7 @@
 // Executes modules decoded by wasm_dec.goose, supporting pen:guest/1, Squid ABI 8,
 // mods, multi-value returns, externref tables, SIMD128, bulk memory, and squid:traps.
 import std;
+import json;
 import os;
 import math;
 import binary;
@@ -52,23 +53,42 @@ root struct WasmVm {
     profile: SampleCall[>..] = [],
 }
 
+// A trap site belongs to a single exported invocation. In particular,
+// do not clear a suspended main call on each host callback, or touch
+// ordinary pen:guest/1 memory at the same address.
+fn guest_trap_sites(m: const WasmModule&) -> bool {
+    return m.abi_kind == ABI_SQUID && m.traps.len > 0;
+}
+
+fn clear_trap_site(vm: WasmVm&,m: const WasmModule&) {
+    if guest_trap_sites(m) && vm.mem.len >= TRAP_SITE_OFFSET+4 {
+        mem_w32(vm.mem,TRAP_SITE_OFFSET,0);
+    }
+}
+
+fn describe_trap(out: u8[>..]&,m: const WasmModule&,site: u32) {
+    if site == 0 || site as i64 > m.traps.len || !guest_trap_sites(m) { return; }
+    let entry = m.traps[(site as i64)-1];
+    let message = mod_str(m,entry.msg_span);
+    out.append(" [squid trap: ");
+    if entry.kind == 1 {
+        out.append("panic");
+        if message.len != 0 { out.append(": "); json::format_string(out,message); }
+    } else if entry.kind == 2 {
+        out.append(if message.len == 0 { "index out of bounds" } else { message });
+    } else {
+        out.append("unreachable");
+        if message.len != 0 { out.append(": "); out.append(message); }
+    }
+    out.push(']');
+}
+
 fn vm_trap(vm: WasmVm&, m: const WasmModule&, msg: const u8[:]) -> i64 {
     vm.status = VM_TRAP;
     vm.trap_msg.clear();
     vm.trap_msg.append(msg);
-    // Check squid:traps site id at linear memory offset 772.
-    if m.traps.len > 0 && vm.mem.len >= TRAP_SITE_OFFSET + 4 {
-        let site = (vm.mem[TRAP_SITE_OFFSET] as u32) |
-                   ((vm.mem[TRAP_SITE_OFFSET + 1] as u32) << 8) |
-                   ((vm.mem[TRAP_SITE_OFFSET + 2] as u32) << 16) |
-                   ((vm.mem[TRAP_SITE_OFFSET + 3] as u32) << 24);
-        let sidx = site as i64;
-        if sidx >= 1 && sidx <= m.traps.len {
-            let t = m.traps[sidx - 1];
-            vm.trap_msg.append(" [squid trap: ");
-            vm.trap_msg.append(mod_str(m, t.msg_span));
-            vm.trap_msg.append("]");
-        }
+    if guest_trap_sites(m) && vm.mem.len >= TRAP_SITE_OFFSET+4 && msg != "execution deadline exceeded" {
+        describe_trap(vm.trap_msg,m,mem_r32(vm.mem,TRAP_SITE_OFFSET));
     }
     if vm.frames.len > 0 {
         let top = vm.frames[vm.frames.len - 1];
@@ -1925,6 +1945,7 @@ fn vm_call_nested(
     }
     let f = m.funcs[func_idx];
     let saved_depth = vm.frames.len;
+    if saved_depth == 0 { clear_trap_site(vm,m); }
     let new_fp = vm.sp;
     vm_ensure_stack(vm, new_fp + f.local_slots + 64);
     for i in args.len {

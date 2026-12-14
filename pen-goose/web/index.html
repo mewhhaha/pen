@@ -333,6 +333,9 @@ button.addEventListener('click', async () => {
       } catch { /* Optional, including when disabled by the embedding page. */ }
     }
     gpu = webGPU(() => player.instance.exports.memory, canvas);
+    // Standard output streams audio. Keep only the last diagnostics
+    // since the most recent frame for a failed startup or session.
+    let diagnostic = '';
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, ...accessibility(() => player.instance.exports.memory, canvas, enqueue, signal),
@@ -343,15 +346,20 @@ button.addEventListener('click', async () => {
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
-      env: { LANG: navigator.language, ...kernels.env }, onStderr: (_, text) => console.error(text),
+      env: { LANG: navigator.language, ...kernels.env },
+      onStderr: (_, text) => {
+        diagnostic = (diagnostic + text).slice(-4096);
+        console.error(text);
+      },
       onFrame: () => {
+        diagnostic = '';
         gpu.repaint();
         if (development) bundle = development();
         message.textContent = '';
       },
     });
     const result = await player.runAsync();
-    if (result.aborted || result.exitCode) throw new Error(result.abortReason || result.stderr || 'Game exited');
+    if (result.aborted || result.exitCode) throw new Error(result.abortReason || result.stderr || diagnostic.trim() || 'Game exited');
     button.hidden = false;
   } catch (error) {
     message.textContent = error.message;

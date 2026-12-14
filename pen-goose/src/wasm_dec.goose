@@ -210,6 +210,7 @@ root struct WasmModule {
     constants: StrSpan[>..] = [],
     signatures: GuestSignature[>..] = [],
     has_tests: bool = false,
+    has_traps: bool = false,
     tests: WasmTestEntry[>..] = [],
     traps: WasmTrapSite[>..] = [],
     kernels: WasmKernelEntry[>..] = [],
@@ -250,6 +251,7 @@ fn clear_module(m: WasmModule&) {
     m.constants.clear();
     m.signatures.clear();
     m.has_tests = false;
+    m.has_traps = false;
     m.tests.clear();
     m.traps.clear();
     m.kernels.clear();
@@ -615,19 +617,28 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
     }
     if str_eq(name, "squid:traps") {
         let ver = r_u8(src, r);
-        if r.bad || ver != 1 { return; }
-        let cnt = r_u32_le(src, r) as i64;
+        if m.has_traps { mod_fail(m,"invalid_abi: more than one squid:traps section"); return; }
+        m.has_traps = true;
+        if r.bad || ver != 1 { mod_fail(m,"invalid_abi: unsupported squid:traps version"); return; }
+        let cnt = r_u32_le(src,r) as i64;
+        if r.bad || cnt > (r.end-r.pos)/17 { mod_fail(m,"invalid_abi: truncated squid:traps entries"); return; }
         for _ in cnt {
             let kind = r_u8(src, r);
+            if kind < 1 || kind > 3 { mod_fail(m,"invalid_abi: unknown squid:traps kind"); return; }
             let unit = r_u32_le(src, r);
             let start = r_u32_le(src, r);
             let end = r_u32_le(src, r);
             let mlen = r_u32_le(src, r) as i64;
-            if r.bad || r.pos + mlen > r.end { return; }
-            let msp = mod_push_str(m, src[r.pos..r.pos + mlen]);
+            if r.bad || mlen > r.end-r.pos { mod_fail(m,"invalid_abi: truncated squid:traps message"); return; }
+            let message = src[r.pos..r.pos+mlen];
+            var encoded: u8[>..] = [];
+            each_utf8(message) { push_utf8(encoded,it); }
+            if encoded[..] != message { mod_fail(m,"invalid_abi: invalid UTF-8 in squid:traps message"); return; }
+            let msp = mod_push_str(m,message);
             r.pos += mlen;
             m.traps.push(WasmTrapSite { kind: kind, unit: unit, start: start, end: end, msg_span: msp });
         }
+        if r.pos != r.end { mod_fail(m,"invalid_abi: trailing squid:traps bytes"); }
         return;
     }
     if name == "squid:kernels" || name == "squid:processes" {

@@ -56,10 +56,19 @@ fn web_compile_game(s: PenSession&, wasm: const u8[:], m: const WasmModule&) -> 
     return false;
 }
 
-fn web_response(s: PenSession&, ptr: i64) -> bool {
+fn web_trap(s: PenSession&,m: const WasmModule&) {
+    if guest_trap_sites(m) && web_capacity(s.web_slot) >= TRAP_SITE_OFFSET+4 {
+        var word: u8[4] = [0;4];
+        web_load_bytes(s.web_slot,TRAP_SITE_OFFSET,word);
+        describe_trap(s.err,m,binary::u32le(word,0));
+    }
+}
+
+fn web_response(s: PenSession&, m: const WasmModule&, ptr: i64) -> bool {
     let capacity = web_capacity(s.web_slot);
     if ptr < 4 || ptr%4 != 0 || ptr+4 > capacity || capacity > MAX_MEM_PAGES*65536 {
         s.err.append("guest exited, trapped or returned an invalid packet pointer");
+        if ptr == -1 { web_trap(s,m); }
         return false;
     }
     var header: u8[4] = [0;4];
@@ -98,7 +107,11 @@ fn web_start_game(s: PenSession&, m: const WasmModule&) -> bool {
         if web_invoke(slot,"squid:ownership_enter",0) < 0 { s.err.append("guest ownership enter failed"); return false; }
     }
     if !web_hook(slot,m,s.reset_func,0) { s.err.append("guest arena reset failed"); return false; }
-    return web_response(s,web_main(slot,if cap { "main" } else { "pen:main" }));
+    if guest_trap_sites(m) && web_capacity(slot) >= TRAP_SITE_OFFSET+4 {
+        let zero: u8[4] = [0;4];
+        web_store_bytes(slot,TRAP_SITE_OFFSET,zero);
+    }
+    return web_response(s,m,web_main(slot,if cap { "main" } else { "pen:main" }));
 }
 
 fn web_exchange_game(s: PenSession&, m: const WasmModule&, stop: bool) -> bool {
@@ -115,7 +128,8 @@ fn web_exchange_game(s: PenSession&, m: const WasmModule&, stop: bool) -> bool {
     web_store_bytes(slot,ptr,s.aot_bytes);
     web_store_bytes(slot,ptr+4,bytes_of(s.req_buf));
     let result = web_resume(slot,ptr as u32);
-    if !stop { return web_response(s,result); }
+    if !stop { return web_response(s,m,result); }
+    if result == -1 { s.err.append("guest cleanup failed"); web_trap(s,m); return false; }
     if result != 0 || !web_hook(slot,m,s.leave_func,0) || !web_hook(slot,m,s.finish_func,0) ||
        !web_hook(slot,m,s.reset_func,0) || (s.leave_func >= 0 &&
        (!web_hook(slot,m,s.leave_func,2) || !web_hook(slot,m,s.reset_func,0))) {

@@ -74,7 +74,7 @@ const browser = await chromium.launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
   args: browserArgs,
 });
-try {
+async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
@@ -258,6 +258,13 @@ try {
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
     !['', 'Loading…'].includes(document.querySelector('output').textContent), mode, {timeout: 90000});
+  if (mode === 'trap') {
+    assert.equal(await page.evaluate(() => window.games.length), 1);
+    assert.match(errors.join('\n'), /panic: "Bench seat"/);
+    assert.match(await page.locator('output').textContent(), /panic: "Bench seat"/);
+    console.log('[PASS] compiled guest trap location on the page and in the console');
+    return;
+  }
   if (mode === 'access') {
     const tree = page.locator('[aria-label="Game interface"]');
     assert.equal(await tree.count(), 1);
@@ -410,6 +417,10 @@ try {
     assert.equal(difference, -1, 'first differing color byte ' + difference);
     console.log('[PASS] browser', mode || 'first frame', 'matched native Goose RGB', tolerance ? 'within 1 level' : 'exactly');
   }
+}
+
+try {
+  await exercise();
 } finally {
   await browser.close();
   server.close();

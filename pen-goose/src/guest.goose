@@ -189,7 +189,7 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         // A worker that reached the first exchange is waiting for a
         // command, even when the handshake itself is malformed.
         var stop: f32[2] = [0.0,0.0];
-        let _ = aot_exchange(sess,stop,sess.raw_resp,true,sess.err);
+        let _ = aot_exchange(sess,m,stop,sess.raw_resp,true,sess.err);
     }
     return false;
 }
@@ -234,6 +234,7 @@ fn open_interpreter(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> boo
         sess.err.append("guest arena reset failed");
         return false;
     }
+    clear_trap_site(vm,m);
     // Launch main() up to its initial handshake host call.
     let f = m.funcs[sess.main_func];
     vm_ensure_stack(vm, f.local_slots + 64);
@@ -356,7 +357,7 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
         }
     }
     if sess.aot_slot > 0 {
-        if !aot_exchange(sess,sess.req_buf,sess.raw_resp,op == OP_STOP,sess.err) {
+        if !aot_exchange(sess,m,sess.req_buf,sess.raw_resp,op == OP_STOP,sess.err) {
             sess.alive = false;
             return false;
         }
@@ -616,6 +617,7 @@ fn stage_test(plan: u8[>..]&, m: const WasmModule&, name: const u8[:], kind: i64
     if m.abi_version == 3 { flags += 1; }
     if mod_find_export(m,"squid:reset",0) >= 0 { flags += 2; }
     if m.has_invocation_finish { flags += 4; }
+    if guest_trap_sites(m) { flags += 8; }
     plan.append(name); plan.push(0);
     format(plan,kind," ",result as i64," ",flags," ",timeout,"\n");
     return true;

@@ -1,6 +1,8 @@
 // One game instance per process, with a private wtime-aot library. Link
 // callbacks separately so entering them never re-enters this Goose runtime.
 import std;
+import binary;
+import aot_sites;
 import os;
 import aot_wire;
 import wasm_vm;
@@ -25,11 +27,22 @@ extern "libpen-aot-callback.so" {
     fn exit_callback() = "goose_exit";
 }
 
-fn invoke(handle: u64, name: const u8[:], bits: u64) -> bool {
+fn invoke(handle: u64, name: const u8[:], bits: u64, sites: bool = false) -> bool {
+    if sites { let _ = aot_site(handle,true); }
     var value: u64 = 0;
     var trap: u8 = 0;
     let status = wtime_aot_call_export(handle,name[0],name.len,bits,value,trap);
     if status != 0 {
+        if sites && status == 1 {
+            let site = aot_site(handle,false);
+            if site != 0 {
+                var message: u8[>..] = [];
+                binary::write_u32le(message,AOT_TRAP_SITE);
+                binary::write_u32le(message,site);
+                write_stdout(message);
+                flush_stdout();
+            }
+        }
         write_stderr(str("guest ",name," failed, wtime status ",status,", trap ",trap,"\n"));
         return false;
     }
@@ -46,7 +59,7 @@ fn play(handle: u64, flags: i64, state: AotExchange&) -> bool {
     if owned && !invoke(handle,"squid:ownership_enter",0) { return false; }
     if !reset(handle,flags) { return false; }
     if (flags & AOT_SQUID) != 0 {
-        if !invoke(handle,"main",state.capability) { return false; }
+        if !invoke(handle,"main",state.capability,(flags&AOT_TRAPS) != 0) { return false; }
     } else if !invoke(handle,"pen:main",0) { return false; }
     if state.stopped == 0 || state.busy != 0 { return false; }
     if owned && !invoke(handle,"squid:ownership_leave",0) { return false; }

@@ -19,6 +19,7 @@ from instances import instance_fixture
 from mesh_filters import mesh_filter_fixture
 from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from accessibility import controls
+from traps import trap_game
 from services import ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -207,6 +208,14 @@ def check_web_profiles(tmp):
     print("[PASS] browser profile detection, project features, CLI precedence and invalid settings")
 
 
+def check_browser_trap(tmp):
+    game = tmp / "trap-game"
+    trap_game(game)
+    site = tmp / "trap"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "trap"], check=True)
+
+
 def check_browser_access(tmp):
     game = tmp / "interface"
     controls(game)
@@ -263,6 +272,7 @@ if __name__ == "__main__":
         check_browser_kernels(tmp)
         check_browser_gamepads(tmp)
         check_browser_access(tmp)
+        check_browser_trap(tmp)
         game = tmp / "sound"
         assets = game / "assets"
         assets.mkdir(parents=True)

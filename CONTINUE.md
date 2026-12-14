@@ -1406,3 +1406,8 @@ The shipping test exercises a separate control fixture and live events.
 SDL visibility. A 115-frame guest toggling hide_cursor left the XFixes
 image visible throughout before the fix. On both desktop renderers the
 image now goes visible, hidden, visible with unchanged FNV 641a755796aa8ff0.
+
+Guest traps. A custom-section fixture reported the same panic on the
+Goose interpreter, compiled Linux guest and Chromium page. Invalid UTF-8,
+bad lengths, unknown kinds and duplicate tables fail at decode time.
+A stale site in initialized memory did not decorate a new failure.

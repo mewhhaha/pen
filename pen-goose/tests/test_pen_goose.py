@@ -38,6 +38,7 @@ from packing import check_packing
 from pipeline import check_pipeline
 from patches import check_patches
 from aot import check_game_aot
+from traps import check_traps
 from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
@@ -524,6 +525,8 @@ def main():
         stale = run([PEN_GOOSE, "codegen", "--schema", schema_path, "--out", gen_path, "--check"], check=False)
         assert stale.returncode != 0
         print("[PASS] codegen & freshness check")
+
+        check_traps(PEN_GOOSE, tmp)
 
         # 11. Guest unit test runner (squid:tests)
         twasm = os.path.join(tmp, "tests.wasm")

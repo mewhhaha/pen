@@ -189,6 +189,13 @@ pen-goose/out/pen test-guest --project "$GAME" tests/example.sq --filter invento
 pen-goose/out/pen test-guest suite.wasm
 ```
 
+For Squid guests, Pen checks the version, kinds, lengths and UTF-8 of
+`squid:traps` when it decodes the module. A trap in the interpreter,
+Linux guest worker or browser can report the guest's panic or bounds
+message. The host clears a previous site ID before a fresh invocation
+of a guest with a trap table. Plain `pen:guest/1` programs retain their
+own memory layout.
+
 An explicit file is resolved first from the current directory and then from the checkout root. The plugin chooses the entry, export prefix and expected result for each module using `pen:plugin/tests@0.4.0`. The runner checks compiler rejections, expected traps, Unit and Bool results and numeric check reports. Each test starts with fresh guest state. The per-test deadline defaults to 600 seconds. A timeout fails even an expected trap. The launcher runs independent modules with up to `--jobs N` workers and prints results in discovery order. The default is half the available CPUs, rounded down and limited to 1–8. Tests within a module run sequentially. The plugin builds modules through one compiler session per entry.
 
 In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.

@@ -143,10 +143,27 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
     return true;
 }
 
-fn aot_reply(c: PenSession&, response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
+fn aot_ack(c: PenSession&) -> bool {
+    c.raw_resp.clear();
+    if !read_exact(c.aot_bytes,4) { c.err.append("guest worker disconnected"); return false; }
+    if binary::u32le(c.aot_bytes,0) != 0 { c.err.append("guest worker failed"); return false; }
+    return true;
+}
+
+fn aot_reply(c: PenSession&, m: const WasmModule&, response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
     response.clear();
     if !read_exact(c.aot_bytes,4) { err.append("guest worker disconnected"); return false; }
     let size = binary::u32le(c.aot_bytes,0);
+    if size == AOT_TRAP_SITE {
+        // Consume the entire failure, including the launcher status, so a
+        // rejected live replacement cannot poison the next device reply.
+        if !read_exact(c.aot_bytes,8) || binary::u32le(c.aot_bytes,4) != AOT_FAILED {
+            err.append("invalid guest worker trap reply"); return false;
+        }
+        err.append("guest worker failed");
+        describe_trap(err,m,binary::u32le(c.aot_bytes,0));
+        return false;
+    }
     if size == AOT_FAILED { err.append("guest worker failed"); return false; }
     let n = size as i64;
     if stop && n == 0 { return true; }
@@ -174,7 +191,7 @@ fn aot_copy_module(c: PenSession&) -> bool {
     if !env("PEN_GUEST_AOT",dir) || dir.len == 0 { return false; }
     c.aot_pipe.clear();
     format(c.aot_pipe,dir,"/",c.aot_slot,"/requests");
-    if !write_file(c.aot_pipe,"copy 0\n") || !aot_reply(c,c.raw_resp,true,c.err) { return false; }
+    if !write_file(c.aot_pipe,"copy 0\n") || !aot_ack(c) { return false; }
     c.aot_fresh = false;
     return true;
 }
@@ -192,7 +209,7 @@ fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, c
 
 fn aot_build(c: PenSession&, cpu: const u8[:]) -> bool {
     if !c.aot_fresh { return true; }
-    if !write_file(c.aot_pipe,str("build 0 ",cpu,"\n")) || !aot_reply(c,c.raw_resp,true,c.err) {
+    if !write_file(c.aot_pipe,str("build 0 ",cpu,"\n")) || !aot_ack(c) {
         c.err.append(" guest compilation failed"); return false;
     }
     c.aot_fresh = false;
@@ -203,6 +220,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
             digest: u8[>..]&, response: f32[>..]&, err: u8[>..]&) -> bool {
     var flags: i64 = 0;
     if m.abi_kind == ABI_SQUID { flags |= AOT_SQUID; }
+    if guest_trap_sites(m) { flags |= AOT_TRAPS; }
     if m.abi_version == 3 { flags |= AOT_OWNERSHIP; }
     if finish >= 0 { flags |= AOT_FINISH; }
     if reset >= 0 {
@@ -215,7 +233,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
     if !write_file(c.aot_pipe,str("reuse ",flags,"\n")) {
         err.append("cannot start guest worker"); return false;
     }
-    return aot_reply(c,response,false,err);
+    return aot_reply(c,m,response,false,err);
 }
 
 // Publish only after the guest's first exchange passed the protocol checks.
@@ -228,10 +246,10 @@ fn aot_publish(c: PenSession&, digest: const u8[:]) {
     }
 }
 
-fn aot_exchange(c: PenSession&, request: const f32[:], response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
+fn aot_exchange(c: PenSession&, m: const WasmModule&, request: const f32[:], response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
     c.aot_bytes.clear();
     binary::write_u32le(c.aot_bytes,request.len as! u32);
     c.aot_bytes.append(bytes_of(request));
     if !write_file(c.aot_pipe,c.aot_bytes) { err.append("guest worker write failed"); return false; }
-    return aot_reply(c,response,stop,err);
+    return aot_reply(c,m,response,stop,err);
 }

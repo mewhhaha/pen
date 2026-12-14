@@ -1,6 +1,7 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
+import developer_tuning;
 import asset_data;
 import std;
 import mods;
@@ -333,6 +334,9 @@ fn finish_device() -> bool {
     var ack: u8[>..] = [];
     return read_exact(ack,4) && binary::u32le(ack,0) == 0;
 }
+
+extern fn begin_web_timing() = "wgpu_begin_timing";
+extern fn end_web_timing(values: f64[:]) = "wgpu_end_timing";
 
 // Only a development page can send keyboard transport controls.
 extern fn browser_shortcut() -> i32 = "pen_shortcut";
@@ -1003,12 +1007,23 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
+        var timing = FrameClock {};
+        if debug.measuring { timing.start = clock_ns(); }
         var past = false;
         if debugging {
             if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
             const if WEB_GUEST {
                 if developing { page_shortcuts(debug,sc,history,tl); }
+                if debug.baking {
+                    var message: u8[>..] = [];
+                    message.resize(MAX_SERVICE_DATA,0);
+                    let size = browser_baked(message) as i64;
+                    if size != 0 {
+                        debug.baking = false;
+                        remote_log(debug,str("bake: ",message[..abs(size)]),size < 0);
+                    }
+                }
             }
             if !audit.captured && last_lay.valid {
                 let ui = last_pkt[last_lay.ui_start..last_lay.services_start];
@@ -1344,19 +1359,27 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         var picture_due = false;
         var thumbnail: i64 = -1;
         if !sc.paused || sc.advancing {
-            let started = if debugging { clock_ns() } else { 0 };
-            if !session_request(active.sess, active.code, active.vm, OP_FRAME, input_pkt, render_pkt) {
+            if debug.measuring {
+                timing.sent = clock_ns();
+                if timing.start == 0 { timing.start = timing.sent; }
+                timing.received = timing.sent;
+            }
+            if !session_request_at(active.sess,active.code,active.vm,OP_FRAME,input_pkt,render_pkt,timing.received) {
                 write_stderr("error: frame "); write_stderr(active.sess.err); write_stderr("\n");
                 return 1;
             }
             var verr: u8[>..] = [];
-            let answered = if debugging { clock_ns() } else { 0 };
+            if timing.sent != 0 { timing.decoded = clock_ns(); }
             if deferred {
                 load_assets(assets_dir,active.cat,asset_store);
                 deferred = false;
             }
             let lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
-            let validated = if debugging { clock_ns() } else { 0 };
+            if timing.sent != 0 && lay.valid { timing.checked = clock_ns(); }
+            else if debugging {
+                // A later query must not return timings from a previous tick.
+                for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_TOTAL+1 { debug.numbers[i] = -1.0; }
+            }
             if lay.valid {
                 session_accept(active.sess);
                 if opts.gpu {
@@ -1401,7 +1424,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if debugging {
                 if lay.valid {
                     remote_frame(debug,debug.base+remote_cursor(debug,history),input_pkt,last_pkt,lay,
-                                 active.scene,packet_trace,started,answered,validated);
+                                 active.scene,packet_trace);
                 } else { remote_log(debug,verr,true); }
             }
             if networking {
@@ -1530,6 +1553,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
         if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
+            if timing.checked != 0 {
+                timing.draw = clock_ns();
+                const if WEB_GUEST { if opts.gpu { begin_web_timing(); } }
+            }
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
             graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting &&
@@ -1587,8 +1614,20 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 var image: Framebuffer& = fb;
                 if overlay { image .= composite; }
                 let kind = if running && sc.paused && !sc.advancing { WINDOW_PAUSED } else { WINDOW_SHOW };
+                if timing.draw != 0 { timing.show = clock_ns(); }
                 if !Display(kind,events,image.rgba,active.cat,last_pkt,last_lay,assets_dir,
                             graphics,gpu_scene,asset_store,active.scene) { break; }
+            }
+            if timing.draw != 0 {
+                timing.end = clock_ns();
+                const if WEB_GUEST {
+                    if opts.gpu {
+                        var values: f64[2] = [0.0;2];
+                        end_web_timing(values);
+                        timing.acquire = values[0];
+                        timing.repaint = values[1];
+                    }
+                }
             }
             graphics.local_picture = false;
         }
@@ -1617,6 +1656,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
         }
 
+        if timing.checked != 0 { remote_completed(debug,timing,graphics.timing.poll_ns); }
         if metrics.started > 0 {
             report_frame(metrics,clock_ns()-metrics.started);
             metrics.started = 0;

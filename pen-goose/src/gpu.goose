@@ -33,6 +33,7 @@ struct GpuProgram {
 // belongs to the previous picture at the same scale. After resizing,
 // start a fresh average and allow targets to settle for 30 pictures.
 struct GpuTiming {
+    poll_ns: i64 = 0,
     enabled: bool = false,
     log: bool = false,
     active: bool = false,

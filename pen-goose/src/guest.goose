@@ -290,13 +290,22 @@ fn session_accept(sess: PenSession&) {
 
 // Sends one Session Protocol v2 operation and receives its response payload (without leading op lane).
 // Sets published=false until the caller explicitly calls session_accept().
-fn session_request(
+fn session_request(sess: PenSession&,m: const WasmModule&,vm: WasmVm&,op: i64,
+                   payload: const f32[:],out_lanes: f32[>..]&) -> bool {
+    var ignored: i64 = 0;
+    return session_request_at(sess,m,vm,op,payload,out_lanes,ignored);
+}
+
+// A nonzero start stamp requests the exchange boundary. The session
+// bridge includes guest execution and copying out of guest memory.
+fn session_request_at(
     sess: PenSession&,
     m: const WasmModule&,
     vm: WasmVm&,
     op: i64,
     payload: const f32[:],
     out_lanes: f32[>..]&,
+    received: i64&,
 ) -> bool {
     out_lanes.clear();
     sess.err.clear();
@@ -311,6 +320,7 @@ fn session_request(
     sess.published = false;
 
     let exchanged = session_exchange(sess,m,vm,op);
+    if received != 0 { received = clock_ns(); }
     // The guest runs a single entry call suspended across all frame exchanges.
     if !sess.alive {
         sess.calls += 1;

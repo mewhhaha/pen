@@ -58,5 +58,24 @@ export async function connect(index, asset) {
     return bundle;
   }
   while (!await load(index)) index = await manifest();
+  // The host allows one pending Bake. Keep only copied bytes across
+  // the fetch so neither the request nor its reply borrows Wasm memory.
+  let response;
+  frame.bake = (memory, ptr, len, signal) => {
+    const body = new Uint8Array(memory.buffer, Number(ptr), Number(len)).slice();
+    fetch('./__pen/bake', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body, signal, redirect: 'error' })
+      .then(async r => { response = { ok: r.ok, text: await r.text() || String(r.status) }; })
+      .catch(error => { response = { ok: false, text: String(error) }; });
+    return 1;
+  };
+  frame.baked = (memory, ptr, len) => {
+    if (!response) return 0;
+    const { ok, text } = response;
+    response = undefined;
+    const buffer = new Uint8Array(memory.buffer, Number(ptr), Number(len));
+    const { written } = new TextEncoder().encodeInto(text, buffer);
+    return ok ? written : -written;
+  };
   return frame;
 }

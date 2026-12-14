@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from dev import counter
+from remote_tools import counter_guest
 from images import VERTEX
 from tool_pictures import atlas_game
 
@@ -47,7 +48,7 @@ def check_web_dev(pen, tmp, gpu=False):
         picture[8] = 1
         picture[161:163] = [1, 8]
         picture.extend([0, 0, 96, 96, 0, 0, 1, 1, *rgb, 1, 1, 0, 0, 0, 0])
-        picture.extend([9, 5, operation, 0, 0, 0, 0, 0])
+        picture.extend([9, 5, operation, int(operation == 1), 0, 0, 0, 0])
         return counter(tmp, picture=picture)
 
     tools = overlay([0, 0, 1], 1)
@@ -62,6 +63,19 @@ def check_web_dev(pen, tmp, gpu=False):
     picture.extend([0, 0, 96, 96, 0, .25, .125, .375, 1, 1, 1, 1, 2, 0, 0, 0, 0])
     picture.extend([9, 5, 19, 0, 2, 0, 0, 0, 10, 5, 29, 0, 0, 3, 16, 0])
     (tmp / "preview.wasm").write_bytes(counter(tmp, picture=picture))
+    # Switch to an Ink guest with unsorted, repeated tunable overrides.
+    counter_guest(tmp / "tuned")
+    # Two Bake requests in one turn, then Log for all subsequent turns.
+    requests = [4670534, 1] + [0]*264
+    requests[161:163] = [2, 16]
+    op = 512 + 4*(2 + len(requests) + 2)  # length, response tag, header, request ID and service
+    requests.extend([11, 5, 13, 0, 0, 0, 0, 0, 12, 5, 13, 0, 0, 0, 0, 0])
+    counter_guest(tmp / "bake", frame=requests,
+                  declarations="(global $count (mut i32) (i32.const 0))",
+                  on_frame=f"""(global.set $count (i32.add (global.get $count) (i32.const 1)))
+                    (if (i32.gt_u (global.get $count) (i32.const 2)) (then
+                      (f32.store (i32.const {op}) (f32.const 0))
+                      (f32.store (i32.const {op + 32}) (f32.const 0))))""")
     (src / "input.bin").write_bytes(program)
     (tmp / "next.wasm").write_bytes(counter(tmp, version=2, sprite=True))
     (tmp / "refuse.wasm").write_bytes(counter(tmp, version=3, refuse=True, sprite=True))

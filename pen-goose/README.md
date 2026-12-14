@@ -155,6 +155,10 @@ If the compiler plugin declares a `devtools` entry, Pen runs the console as a se
 
 During development, hold Ctrl+Shift and press P to pause or play, period to step, comma to go back one frame or R to replay the last five seconds. These controls also work without a console guest.
 
+The developer console's `frame 1` request reports milliseconds for the previous completed game tick. Wait includes the synchronous guest exchange. Guest reports the same interval, so count it only once. The browser reports the wait for GPU completion and repaint under pacing. Canvas acquisition is separate from rendering. A paused game returns -1 for phase times until it ticks again.
+
+With the Ink state adapter, Bake sends the snapshot's current overrides to the checkout. The console log reports the result. A second request while the first is pending returns unavailable. Browser sessions leave local preset files alone.
+
 The development endpoint `POST /__pen/bake` accepts a JSON array of tunable ID and value pairs from the local page. Pen checks each range and replaces only the selected default numbers in `src/tunables.json`. Static exports run independently of the server.
 
 Use `pen clean` to remove Pen's ten platform cache categories under `$XDG_CACHE_HOME/pen` or `~/.cache/pen`. This leaves other directories, per-project package stores, custom asset stores outside those categories and game data in place.

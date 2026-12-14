@@ -17,9 +17,34 @@ try {
   page.on('console', msg => messages.push(msg.text()));
   await page.addInitScript(observeCanvas);
   await page.addInitScript(() => {
+    // Inspect the actual service events copied into the test console.
+    // Its pen:allocate always returns the same address.
+    const guests = [];
+    const instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = async function (...args) {
+      const instance = await instantiate.apply(this, args);
+      if (args[1]?.['pen:guest/1']) guests.push(instance.exports.memory);
+      return instance;
+    };
+    window.answers = [];
     window.framesDrawn = 0;
     window.gpuPasses = 0;
     if (window.GPUCommandEncoder) {
+      const done = GPUQueue.prototype.onSubmittedWorkDone;
+      window.held = [];
+      GPUQueue.prototype.onSubmittedWorkDone = function (...args) {
+        return done.apply(this, args).then(() =>
+          window.hold ? new Promise(resolve => window.held.push(resolve)) : undefined);
+      };
+      const acquire = GPUCanvasContext.prototype.getCurrentTexture;
+      GPUCanvasContext.prototype.getCurrentTexture = function (...args) {
+        if (window.delay) {
+          window.delay = false;
+          const until = performance.now() + 120;
+          while (performance.now() < until) {}
+        }
+        return acquire.apply(this, args);
+      };
       const begin = GPUCommandEncoder.prototype.beginRenderPass;
       GPUCommandEncoder.prototype.beginRenderPass = function (...args) {
         window.gpuPasses++;
@@ -28,6 +53,21 @@ try {
     }
     window.picture = function () {
       window.framesDrawn++;
+      for (const memory of guests) {
+        const input = new Float32Array(memory.buffer, 32768);
+        if (input[2] !== 2) continue;
+        for (let i = 0; i < input[6]; i++) {
+          const at = 8 + i * 5;
+          if (input[at] !== 13) continue;
+          const [, status, id, value, size] = input.subarray(at, at + 5);
+          const data = [];
+          for (let j = at + 5; j < input.length && data.length < size; j += 5) {
+            if (input[j] !== 14 || input[j+1] !== id) throw Error('missing service data');
+            data.push(...input.subarray(j+2, j+5));
+          }
+          window.answers.push({ id, status, value, data: data.slice(0, size) });
+        }
+      }
       if (window.readColor) {
         const probe = new OffscreenCanvas(1, 1).getContext('2d');
         probe.drawImage(this.canvas, ...window.readColor, 1, 1, 0, 0, 1, 1);
@@ -58,6 +98,28 @@ try {
   assert.deepEqual(await color(48, 48), [0, 0, 255]);
   const frame = () => page.evaluate(() => Number(document.querySelector('canvas').dataset.frame));
   const untilFrame = target => page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) === n, target);
+  if (process.argv.includes('--gpu')) {
+    await page.evaluate(() => { window.hold = true; });
+    await page.waitForFunction(() => window.held.length === 2);
+    await page.waitForTimeout(360);
+    await page.evaluate(() => {
+      window.hold = false;
+      for (const resolve of window.held.splice(0)) resolve();
+    });
+    await progress();
+    await page.evaluate(() => { window.delay = true; });
+    await progress();
+    const samples = await page.evaluate(() => window.answers.filter(a => a.id === 9 && a.data[1] >= 0)
+      .map(a => a.data.slice(0, 11)));
+    for (const [phase, minimum] of [[8, 300], [6, 110]]) {
+      const row = samples.find(s => s[phase] >= minimum);
+      assert.ok(row, 'missing phase ' + phase + ' in ' + JSON.stringify(samples.slice(-12)));
+      console.log('frame sample', JSON.stringify(row));
+      assert.ok(row[5] < row[phase]/2, 'stall counted as rendering ' + row);
+      const sum = row.slice(2, 10).reduce((a, b) => a+b, 0);
+      assert.ok(Math.abs(sum - row[10]) < .1, 'double-counted phase ' + row);
+    }
+  }
   await page.keyboard.press('Control+Shift+p');
   await page.waitForFunction(() => document.querySelector('canvas').dataset.paused === 'true');
   const held = await frame();
@@ -104,6 +166,26 @@ try {
     assert.deepEqual(await color(), [0, 255, 0], 'preview replaced the game texture');
     assert.equal(await page.evaluate(() => window.readbacks), 1);
   }
+  await update('assets/saved.json', 'assets reloaded', upload('tuned/assets/saved.json'));
+  await update('input.bin', 'state preserved', upload('tuned/game.wasm'));
+  const defaults = path.join(src, 'tunables.json');
+  const source = '{"tunables":[{"name":"alpha","min":0,"max":5,"default":1},\n' +
+    '{"name":"camera.zoom_speed","min":0,"max":10,"default":2}]}\n';
+  await fs.writeFile(defaults, source);
+  const posts = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/__pen/bake')) posts.push(request.postDataJSON());
+  });
+  await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/__pen/bake') && r.ok(), { timeout: 8000 }),
+    update('tools.bin', 'devtools: reloaded', upload('bake/game.wasm')),
+  ]);
+  assert.deepEqual(posts, [[[9137654, 3], [11175412, 7]]]);
+  assert.equal(await fs.readFile(defaults, 'utf8'), source.replace('default":1', 'default":3').replace('default":2', 'default":7'));
+  await page.waitForFunction(() => window.answers.some(a =>
+    a.id === 11 && String.fromCodePoint(...a.data).includes('bake: ')));
+  assert.deepEqual(await page.evaluate(() => window.answers.filter(a => a.id === 11 || a.id === 12)
+    .slice(0, 2).map(a => a.status)), [0, 1], 'second Bake should be busy');
   assert.deepEqual(errors, []);
   console.log('[PASS] browser keeps drawing across rejected restore, accepted code and asset edits');
 } catch (error) {

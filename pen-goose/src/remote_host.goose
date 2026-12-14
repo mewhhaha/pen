@@ -1,6 +1,7 @@
 // The session polls developer clients between turns. Only copied numeric
 // packets and explicit snapshots enter a response.
 import std;
+import engine;
 import os;
 import binary;
 import packets;
@@ -44,6 +45,7 @@ root struct RemoteHost {
     pipe: u8[>..] = [],
     adapter: u8[>..] = [],
     project: u8[>..] = [],
+    baking: bool = false,
     tools_interval: f64 = 0.0,
     measuring: bool = false,
     peers: RemotePeer[>..] = [],
@@ -123,10 +125,46 @@ fn remote_setup(h: RemoteHost&,width: i64,height: i64,recording: bool) {
     h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = 1.0;
 }
 
+// Wall clock intervals for one completed game tick. The browser waits
+// before polling input, so that wait precedes the measured turn.
+struct FrameClock {
+    start: i64 = 0,
+    sent: i64 = 0,
+    received: i64 = 0,
+    decoded: i64 = 0,
+    checked: i64 = 0,
+    draw: i64 = 0,
+    show: i64 = 0,
+    end: i64 = 0,
+    acquire: f64 = 0.0,
+    repaint: f64 = 0.0,
+}
+
+fn remote_completed(h: RemoteHost&, t: const FrameClock&, poll: i64) {
+    let total = (clock_ns()-t.start+poll)/1000000.0;
+    let wait = (t.received-t.sent)/1000000.0;
+    let decode = (t.decoded-t.received)/1000000.0;
+    let validate = (t.checked-t.decoded)/1000000.0;
+    let draw = (t.end-t.draw)/1000000.0;
+    let pace = poll/1000000.0+t.repaint;
+    let available = max(0.0,draw-t.acquire-t.repaint);
+    let present = if t.show == 0 { 0.0 } else { min(available,(t.end-t.show)/1000000.0) };
+    let other = max(0.0,total-wait-decode-validate-available-pace-t.acquire);
+    // Session exchange is synchronous even when the display overlaps.
+    h.numbers[DEVTOOLS_FRAME_GUEST] = wait as f32;
+    h.numbers[DEVTOOLS_FRAME_WAIT] = wait as f32;
+    h.numbers[DEVTOOLS_FRAME_DECODE] = decode as f32;
+    h.numbers[DEVTOOLS_FRAME_VALIDATE] = validate as f32;
+    h.numbers[DEVTOOLS_FRAME_RENDER] = (available-present) as f32;
+    h.numbers[DEVTOOLS_FRAME_ACQUIRE] = t.acquire as f32;
+    h.numbers[DEVTOOLS_FRAME_PRESENT] = present as f32;
+    h.numbers[DEVTOOLS_FRAME_PACE] = pace as f32;
+    h.numbers[DEVTOOLS_FRAME_HOUSEKEEPING] = other as f32;
+    h.numbers[DEVTOOLS_FRAME_TOTAL] = total as f32;
+}
+
 fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f32[:],
-                lay: const PacketLayout&,scene: const RetainedScene&,trace: PacketTrace&,started: i64,answered: i64,checked: i64) {
-    h.numbers[DEVTOOLS_FRAME_GUEST] = ((answered-started)/1000000.0) as f32;
-    h.numbers[DEVTOOLS_FRAME_VALIDATE] = ((checked-answered)/1000000.0) as f32;
+                lay: const PacketLayout&,scene: const RetainedScene&,trace: PacketTrace&) {
     h.numbers[DEVTOOLS_FRAME_PACKET] = (packet.len*4) as f32;
     h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = packet[HDR_QUALITY_SCALE];
     h.numbers[DEVTOOLS_FRAME_MESHES] = (lay.draws_count+scene.order.len) as f32;
@@ -429,7 +467,12 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     } else if op == DEVTOOLS_OP_PRESETS || op == DEVTOOLS_OP_PRESET_SAVE ||
               op == DEVTOOLS_OP_PRESET_LOAD || op == DEVTOOLS_OP_BAKE {
         var message: u8[>..] = [];
-        let status = developer_tuning(h.project,op,if whole { index } else { 0 },request[8..],game,h.queued,reply,message);
+        var status = SERVICE_STATUS_UNAVAILABLE;
+        const if WEB_GUEST {
+            if op == DEVTOOLS_OP_BAKE { status = request_bake(game,h.baking,message); }
+        } else {
+            status = developer_tuning(h.project,op,if whole { index } else { 0 },request[8..],game,h.queued,reply,message);
+        }
         if message.len > 0 { remote_log(h,message,status != SERVICE_STATUS_OK); }
         reply[1] = status as f32;
     } else if op == DEVTOOLS_OP_TUNED {

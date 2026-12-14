@@ -59,7 +59,6 @@ fn browser_key(key: u8[:], down: bool, repeat: bool, typed: bool, events: EventR
 }
 
 fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events: EventRecord[>..]&) -> bool {
-    if !gfx::frame() { return false; }
     var raw: f64[5120] = [0.0;5120];
     var text: u8[16384] = [0;16384];
     let count = browser_input(raw,text) as i64;
@@ -225,8 +224,11 @@ fn run_browser<Render>(use_gpu: bool) {
                 gfx::end_pass();
             }
         } else {
+            let start = if opts.dev_dir.len > 0 { clock_ns() } else { 0 };
             if use_gpu { browser_pace(2); }
-            running = read_window(pads,mouse,touches,events);
+            running = gfx::frame();
+            if start != 0 { graphics.timing.poll_ns = clock_ns()-start; }
+            if running { running = read_window(pads,mouse,touches,events); }
         }
         running
     };

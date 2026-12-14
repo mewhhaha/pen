@@ -1375,3 +1375,10 @@ Chromium test checks pause, step, back, replay, rejection and recovery
 on software and WebGPU. The WebGPU overlay test requires zero ordinary
 readbacks and one for the isolated 256×160 preview. Static pages
 leave the keyboard shortcuts and developer guest disabled.
+
+Developer frame timings. Headless Chromium with a held queue measured
+381.7 ms pacing and 0.7 ms rendering. Delaying canvas acquisition by
+120 ms reported 120 ms acquisition and 0.6 ms rendering. Checked the
+sum through a tools guest and the native remote protocol. The same
+browser test bakes overrides into a temporary checkout and checks the
+busy reply and log. Current executable hashes are in pen-goose/QUALIFICATION.md.

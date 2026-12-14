@@ -54,7 +54,25 @@ export function webGPU(memory, canvas) {
       () => submitted.delete(done), () => submitted.delete(done));
     submitted.add(done);
   }
+  let timing = false, acquire = 0, repaintWait = 0;
+  function surface() {
+    if (!timing) return context.getCurrentTexture();
+    const start = performance.now();
+    const image = context.getCurrentTexture();
+    acquire += performance.now() - start;
+    return image;
+  }
+  async function nextPaint() {
+    const start = timing ? performance.now() : 0;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (timing) repaintWait += performance.now() - start;
+  }
   const imports = {
+    wgpu_begin_timing() { timing = true; acquire = repaintWait = 0; },
+    wgpu_end_timing(p) {
+      timing = false;
+      new Float64Array(memory().buffer, Number(p), 2).set([acquire, repaintWait]);
+    },
     wgpu_open: new WebAssembly.Suspending(async () => {
       const adapter = await navigator.gpu?.requestAdapter();
       if (!adapter) return 0;
@@ -149,16 +167,16 @@ export function webGPU(memory, canvas) {
       if (submitted.size >= limit) return Promise.race(submitted);
     }),
     wgpu_present: new WebAssembly.Suspending(async (id, w, h) => {
-      if (!painting) await new Promise(resolve => requestAnimationFrame(resolve));
+      if (!painting) await nextPaint();
       if (w !== canvas.width || h !== canvas.height || stack.length) throw Error('Invalid WebGPU picture');
-      encoder.copyTextureToTexture({texture: resources.get(id)}, {texture: context.getCurrentTexture()}, [w, h]);
+      encoder.copyTextureToTexture({texture: resources.get(id)}, {texture: surface()}, [w, h]);
       presented = true;
     }),
     wgpu_pixels: new WebAssembly.Suspending(async (p, n) => {
-      if (!painting) await new Promise(resolve => requestAnimationFrame(resolve));
+      if (!painting) await nextPaint();
       const { width, height } = canvas;
       if (Number(n) !== width * height * 4) throw Error('Invalid filtered picture');
-      device.queue.writeTexture({texture: context.getCurrentTexture()}, bytes(p, n),
+      device.queue.writeTexture({texture: surface()}, bytes(p, n),
         {bytesPerRow: width * 4}, [width, height]);
       track();
     }),

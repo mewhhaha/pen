@@ -170,6 +170,32 @@ fn preset_space(c: f32) -> bool {
            c == 8239.0 || c == 8287.0 || c == 12288.0;
 }
 
+// Browser development gives the server a copied list of overrides.
+// The checkout, its declarations and the atomic write stay on the server.
+extern fn browser_bake(body: const u8[:]) -> bool = "pen_bake";
+extern fn browser_baked(message: u8[:]) -> i32 = "pen_baked";
+
+fn request_bake(game: LiveGame&, pending: bool&, log: u8[>..]&) -> i64 {
+    if pending { return SERVICE_STATUS_UNAVAILABLE; }
+    var state: f32[>..] = [];
+    var overrides: f32[>..] = [];
+    if !debug_snapshot(game,state) || !ink_tuned(game.adapter,state,overrides) {
+        return SERVICE_STATUS_UNAVAILABLE;
+    }
+    if overrides.len == 0 {
+        log.append("bake: nothing to bake, each value is its default");
+        return SERVICE_STATUS_OK;
+    }
+    var body = str("[");
+    for i in overrides.len/2 {
+        if i > 0 { body.push(','); }
+        format(body,"[",overrides[i*2] as i64,",",lane_decimal(overrides[i*2+1]),"]");
+    }
+    body.push(']');
+    pending = browser_bake(body);
+    return if pending { SERVICE_STATUS_OK } else { SERVICE_STATUS_UNAVAILABLE };
+}
+
 fn developer_tuning(project: const u8[:], op: i64, only: i64, values: const f32[:], game: LiveGame&,
                     queued: EventRecord[>..]&, reply: f32[>..]&, log: u8[>..]&) -> i64 {
     var lib = TuneLibrary {};

@@ -158,6 +158,8 @@ def check_remote(pen, scratch, *, client=None, mode=()):
                 assert lanes[:2] == (i, 0) and lanes[3] == size-4, lanes
                 return lanes[4:]
 
+            sock.sendall(message(0, 1, 1))
+            read(0)  # Enable measurement before the game resumes.
             watch = message(1, 21, 20, 0, 3, value+3)
             sock.sendall(watch[:5])
             time.sleep(.05)
@@ -170,6 +172,11 @@ def check_remote(pen, scratch, *, client=None, mode=()):
                 if paused >= 0:
                     break
             assert (current, paused) == (value+4, start+4), (current, paused)
+            sock.sendall(message(18, 1, 1) + message(19, 1, 1))
+            frame = read(18)
+            assert all(ms >= 0 for ms in frame[1:11]) and frame[10] > 0, frame
+            assert frame[1] == frame[2] and abs(sum(frame[2:10]) - frame[10]) < .1, frame
+            assert read(19)[1:12] == (-1,) * 11  # No new tick while paused.
         assert run("packets", "1").startswith("ok 4:")
         diff = run("packet_diff", str(start+1), str(start+3))
         triples = list(map(int, diff.split(": ")[1].split()))

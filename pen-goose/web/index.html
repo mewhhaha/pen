@@ -115,9 +115,12 @@ button.addEventListener('click', async () => {
       node.start(next);
       next += buffer.duration;
     }
-    // Forward raw touch contacts in canvas coordinates. Goose handles
-    // pointer emulation, slot assignment, cancellation and gestures.
-    const contacts = [];
+    // Pass device events to Goose in DOM order. The browser requires
+    // the lock request itself to run inside the user gesture.
+    const pointers = [];
+    function enqueue(kind, a = 0, b = 0, c = 0, d = 0) {
+      if (pointers.length <= 5120) pointers.push(kind, a, b, c, d);
+    }
     const signal = listeners.signal;
     if (window.PointerEvent) {
       // The generic canvas driver turns the first touch into a mouse.
@@ -133,21 +136,59 @@ button.addEventListener('click', async () => {
             event.preventDefault();
             canvas.focus({preventScroll: true});
           }
-          if (contacts.length > 4096) return;
           const rect = canvas.getBoundingClientRect();
           if (!rect.width || !rect.height) return;
-          contacts.push(event.pointerId >>> 0, phase,
+          enqueue(0, event.pointerId >>> 0, phase,
             (event.clientX - rect.left) * canvas.width / rect.width,
             (event.clientY - rect.top) * canvas.height / rect.height);
         }, {signal});
       });
     }
-    function readTouches(ptr, len) {
-      const n = contacts.length;
+    window.addEventListener('mousemove', event => {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
+      if (document.pointerLockElement === canvas) enqueue(2, event.movementX, event.movementY, sx, sy);
+      else enqueue(1, (event.clientX - rect.left) * sx, (event.clientY - rect.top) * sy);
+    }, {signal});
+    let wantLock = false;
+    function unlock() {
+      wantLock = false;
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    }
+    document.addEventListener('pointerlockchange', event => {
+      // The generic canvas driver releases any lock it didn't request.
+      // Keep Pen's lock until the button comes up or the user exits it.
+      if (document.pointerLockElement === canvas) {
+        event.stopImmediatePropagation();
+        if (!wantLock) unlock();
+      }
+    }, {signal});
+    window.addEventListener('blur', unlock, {signal});
+    signal.addEventListener('abort', unlock);
+    window.addEventListener('mousedown', event => {
+      if (event.target !== canvas || event.button < 0) return;
+      if (event.button === 2) {
+        wantLock = true;
+        try { canvas.requestPointerLock?.()?.catch(() => {}); } catch { /* Optional. */ }
+      }
+      enqueue(3, event.button);
+    }, {signal});
+    window.addEventListener('mouseup', event => {
+      if (event.button === 2) unlock();
+      if (event.button >= 0) enqueue(4, event.button);
+    }, {signal});
+    canvas.addEventListener('wheel', event => {
+      event.preventDefault();
+      const mode = event.deltaMode;
+      enqueue(5, event.deltaY, mode, window.innerHeight);
+    }, {passive: false, signal});
+    function readPointers(ptr, len) {
+      const n = pointers.length;
       if (!n) return 0;
-      if (n <= Number(len)) new Float64Array(player.instance.exports.memory.buffer, Number(ptr), n).set(contacts);
-      contacts.length = 0;
-      return n <= Number(len) ? n / 4 : -1;
+      if (n <= Number(len)) new Float64Array(player.instance.exports.memory.buffer, Number(ptr), n).set(pointers);
+      pointers.length = 0;
+      return n <= Number(len) ? n / 5 : -1;
     }
     function readGamepads(ptr, len, buttons, axes) {
       if (!navigator.getGamepads) return 0;
@@ -177,7 +218,7 @@ button.addEventListener('click', async () => {
     gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, pen_touches: readTouches, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
+      imports: { env: { ...gpu.imports, pen_pointers: readPointers, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),

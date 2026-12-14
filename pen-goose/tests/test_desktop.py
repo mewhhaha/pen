@@ -132,7 +132,7 @@ def check_device(tmp, gpu=False):
                 ["xdotool", "search", "--onlyvisible", "--name", "^Pen$"], text=True
             ).splitlines()[0]
             subprocess.run(["xdotool", "windowfocus", window, "keydown", "Right",
-                            "mousemove", "--window", window, "40", "60"], check=True)
+                            "mousemove", "--window", window, "40", "60", "click", "5"], check=True)
             time.sleep(0.25)
             subprocess.run(["xdotool", "keyup", "Right"], check=True)
             _, log = proc.communicate(timeout=30)
@@ -144,6 +144,7 @@ def check_device(tmp, gpu=False):
     assert any(ev[:2] == (1, 1114369) for ev in events), events[:20]
     assert any(ev[:2] == (2, 1114369) for ev in events)
     assert any(ev[0] == 5 and ev[2:4] == (40, 60) for ev in events)
+    assert (6, 0, 40, 60, 100) in events and all(ev[0] != 22 for ev in events), events[:20]
     replay = subprocess.run([PEN_GOOSE, "run", game, *flags, "--size", "320x240", "--replay", rec,
                              "--shot", tmp / "replay.png"], text=True, capture_output=True, check=True)
     assert replay.stdout.split("fnv1a=")[1].split()[0] in log

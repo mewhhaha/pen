@@ -1198,4 +1198,6 @@ processes, one warm-up, 31,655-byte module). The x64 player and shipping AOT gue
 now default to x86-64-v2. Default, v2, v3, v4 and native matched over ten
 frames (Rust guest). Virtual SDL2 and Chromium gamepads
 verified input and rumble on two controllers. Both devices passed synthetic two-finger pan,
-pinch and lift tests. Next qualify mouse lock and wheel units.
+pinch and lift tests. Xvfb and headless Chromium verified right-button
+lock, raw deltas and release. Wheel units passed in packaged replay and a
+browser guest. Next qualify input methods for focused text boxes.

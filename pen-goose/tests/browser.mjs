@@ -90,6 +90,28 @@ try {
           clientY: rect.top + rect.height * 80 / this.canvas.height,
         }));
         switch (window.draws) {
+          case 8: {
+            // Half-width canvas, so relative motion scales by two but
+            // the guest still sees the raw device motion in CSS pixels.
+            this.canvas.style.width = '480px';
+            const bounds = this.canvas.getBoundingClientRect();
+            const mouse = (type, options = {}) => this.canvas.dispatchEvent(new MouseEvent(type, {
+              bubbles: true, clientX: bounds.left + 60, clientY: bounds.top + 40, ...options,
+            }));
+            let locked = null;
+            Object.defineProperty(document, 'pointerLockElement', {get: () => locked});
+            this.canvas.requestPointerLock = () => { locked = this.canvas; };
+            document.exitPointerLock = () => { locked = null; };
+            mouse('mousemove');
+            mouse('mousedown', {button: 2});
+            mouse('mousemove', {movementX: -4, movementY: 3});
+            mouse('mouseup', {button: 2});
+            for (const [deltaMode, deltaY] of [[0, 3.5], [1, -2], [2, 1]]) {
+              this.canvas.dispatchEvent(new WheelEvent('wheel', {deltaMode, deltaY, cancelable: true}));
+            }
+            mouse('mousemove');
+            break;
+          }
           case 4: touch('pointerdown', 27, 120); touch('pointerdown', 5, 240); break;
           case 5: touch('pointermove', 5, 360); break;
           case 6: touch('pointerup', 5, 372); touch('pointercancel', 27, 120); break;
@@ -103,7 +125,7 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'gamepads' ? 8 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'gamepads' ? 9 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -114,6 +136,13 @@ try {
   if (mode === 'keyboard') {
     assert.ok(requests.has('player.wasm.br') && !requests.has('player.wasm'));
     const live = await page.evaluate(() => window.frame);
+    await page.mouse.move(360, 250);
+    await page.mouse.down({button: 'right'});
+    await page.waitForFunction(() => document.pointerLockElement === document.querySelector('canvas'));
+    await page.mouse.move(372, 238);
+    assert.equal(await page.evaluate(() => document.pointerLockElement?.tagName), 'CANVAS');
+    await page.mouse.up({button: 'right'});
+    await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
       const resources = ['index.html', 'index.js', 'files.json', 'game.tar', 'player.wasm'];
       return navigator.serviceWorker.controller &&

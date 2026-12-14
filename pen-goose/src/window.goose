@@ -33,6 +33,7 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyTexture(texture: u64);
     fn SDL_DestroyRenderer(renderer: u64);
     fn SDL_DestroyWindow(window: u64);
+    fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
     fn SDL_StartTextInput();
     fn SDL_PollEvent(event: u8&) -> i32;
     fn SDL_GameControllerOpen(index: i32) -> u64;
@@ -96,7 +97,7 @@ fn read_pads(dev: Controllers&, events: EventRecord[>..]&) {
     pad_finish(dev.pads,events);
 }
 
-fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -> bool {
+fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
@@ -104,6 +105,7 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -
         let kind = integer(raw,0);
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
         if kind == 0x200 && raw[12] == 13 {
+            if mouse.locked { let _ = SDL_SetRelativeMouseMode(0); mouse.locked = false; }
             cancel_touches(touches,events);
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
         } else if (kind == 0x300 || kind == 0x301) && raw[13] == 0 {
@@ -123,17 +125,25 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -
             }
             if composing { events[start].b = (events.len-start-1) as f32; }
         } else if kind >= 0x400 && kind <= 0x403 && integer(raw,12) != -1 {
-            let x = integer(raw,20) as f32;
-            let y = integer(raw,24) as f32;
             if kind == 0x400 {
-                events.push(ev_make(EV_POINTER_MOVE,0.0,x,y,0.0));
-                events.push(ev_make(EV_MOUSE_MOTION,0.0,integer(raw,28) as f32,integer(raw,32) as f32,0.0));
+                if mouse.locked {
+                    mouse_motion(mouse,integer(raw,28) as f32,integer(raw,32) as f32,1.0,1.0,events);
+                } else {
+                    mouse_position(mouse,integer(raw,20) as f32,integer(raw,24) as f32,events);
+                }
             } else if kind == 0x403 {
-                let amount = if integer(raw,24) == 1 { -x } else { x };
-                events.push(ev_make(EV_WHEEL,0.0,integer(raw,36) as f32,integer(raw,40) as f32,amount));
+                // SDL 2.0.18 added fractional wheel steps. Positive Y
+                // points up unless SDL_MOUSEWHEEL_FLIPPED is set.
+                let precise = binary::f32_of_bits(binary::u32le(raw,32));
+                let lines = if precise != 0.0 { precise } else { integer(raw,20) as f32 };
+                mouse_wheel(mouse,if integer(raw,24) == 1 { lines } else { -lines },1,0.0,events);
             } else if raw[16] != 0 {
-                let tag = if kind == 0x401 { EV_POINTER_DOWN } else { EV_POINTER_UP };
-                events.push(ev_make(tag,(raw[16]-1) as f32,x,y,0.0));
+                let down = kind == 0x401;
+                if raw[16] == 3 && mouse.locked != down {
+                    let result = SDL_SetRelativeMouseMode(if down { 1 } else { 0 });
+                    mouse.locked = down && result == 0;
+                }
+                mouse_button(mouse,down,(raw[16]-1) as f32,events);
             }
         } else if kind == 0x653 {
             for i in MAX_GAMEPADS {
@@ -227,6 +237,7 @@ fn window_loop<Render>() {
     if samples > 0 && audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
     var controllers = Controllers {};
     var touches = TouchState {};
+    var mouse = MouseState {};
     var target = clock_ns();
     var finished = false;
     while read_exact(bytes,4) {
@@ -237,7 +248,7 @@ fn window_loop<Render>() {
             if target > now { sleep_ms((target-now)/1000000); }
             if now > target+16666667 { target = now; }
             target += 16666667;
-            if !poll_input(w,h,controllers,touches) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,mouse,touches) { send_word(WINDOW_CLOSE); }
         } else if kind == WINDOW_RUMBLE {
             if !read_exact(bytes,12) { break; }
             let slot = binary::u32le(bytes,0) as i64;

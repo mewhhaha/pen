@@ -77,6 +77,9 @@ def check_browser_gamepads(tmp):
         8: [(23, 1, 372, 80, 2), (23, 0, 120, 80, 3)],
         9: [(23, 0, 120, 80, 0), (5, 0, 120, 80, 0), (3, 0, 120, 80, 0),
             (23, 0, 132, 80, 2), (4, 0, 132, 80, 0)],
+        10: [(5, 0, 120, 80, 0), (3, 2, 120, 80, 0), (22, 0, -4, 3, 0),
+             (5, 0, 112, 86, 0), (4, 2, 112, 86, 0), (6, 0, 112, 86, 3.5),
+             (6, 0, 112, 86, -200), (6, 0, 112, 86, 640), (5, 0, 120, 80, 0)],
     }
     # The asset prefetch pass has no hardware. Start checking when a
     # controller connects and require the subsequent disconnect/reuse.

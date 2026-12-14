@@ -430,6 +430,8 @@ Clipboard access is off by default. For a trusted game, pass `--clipboard` to `p
 
 Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
 
+Hold the right mouse button to request pointer lock. While locked, the game receives raw motion followed by the updated position in game pixels. Wheel deltas are positive down, with 100 pixels per line.
+
 Desktop and browser players track up to 32 simultaneous contacts. One finger drives the pointer until a second finger joins. The game then receives pan and pinch gestures. Losing focus cancels the active contacts.
 
 Desktop and browser players assign gamepads stable slots. Both stick axes are sampled together before applying the radial dead zone. Disconnecting a controller releases held inputs before the slot is reused. Haptic requests target the connected controller in that slot. Rumble requires SDL2 force feedback on Linux or a browser with a dual-rumble actuator.

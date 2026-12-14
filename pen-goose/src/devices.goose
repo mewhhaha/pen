@@ -132,6 +132,36 @@ fn each_haptic<Send>(packet: const f32[:], layout: const PacketLayout&) {
     }
 }
 
+// A locked mouse sends unscaled device deltas, followed by a new
+// pointer position in game coordinates. Buttons and wheels use that
+// same position even if the system cursor has stopped at a window edge.
+struct MouseState {
+    x: f32 = 0.0,
+    y: f32 = 0.0,
+    locked: bool = false,
+}
+
+fn mouse_position(m: MouseState&, x: f32, y: f32, events: EventRecord[>..]&) {
+    m.x = x;
+    m.y = y;
+    events.push(ev_make(EV_POINTER_MOVE,0.0,x,y,0.0));
+}
+
+fn mouse_motion(m: MouseState&, dx: f32, dy: f32, sx: f32, sy: f32, events: EventRecord[>..]&) {
+    events.push(ev_make(EV_MOUSE_MOTION,0.0,dx,dy,0.0));
+    mouse_position(m,m.x+dx*sx,m.y+dy*sy,events);
+}
+
+fn mouse_button(m: MouseState&, down: bool, button: f32, events: EventRecord[>..]&) {
+    let tag = if down { EV_POINTER_DOWN } else { EV_POINTER_UP };
+    events.push(ev_make(tag,button,m.x,m.y,0.0));
+}
+
+fn mouse_wheel(m: MouseState&, amount: f32, mode: i64, page: f32, events: EventRecord[>..]&) {
+    let unit = if mode == 1 { 100.0 as f32 } else if mode == 2 { page } else { 1.0 as f32 };
+    events.push(ev_make(EV_WHEEL,0.0,m.x,m.y,amount*unit));
+}
+
 struct TouchPoint {
     active: bool = false,
     id: u64 = 0,

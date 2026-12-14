@@ -37,18 +37,30 @@ fn poll_browser_pads(p: Gamepads&, events: EventRecord[>..]&) {
     pad_finish(p,events);
 }
 
-extern fn browser_touches(data: f64[:]) -> i32 = "pen_touches";
+// Each record from the DOM adapter has a kind and four numeric fields.
+// Use one queue for touches and mouse events so they retain their order.
+extern fn browser_pointers(data: f64[:]) -> i32 = "pen_pointers";
 
-fn read_window(pads: Gamepads&, touches: TouchState&, events: EventRecord[>..]&) -> bool {
+fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events: EventRecord[>..]&) -> bool {
     if !gfx::frame() { return false; }
-    var raw: f64[4096] = [0.0;4096];
-    let count = browser_touches(raw) as i64;
-    if count < 0 { cancel_touches(touches,events); }
-    else {
+    var raw: f64[5120] = [0.0;5120];
+    let count = browser_pointers(raw) as i64;
+    if count < 0 {
+        cancel_touches(touches,events);
+        events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
+    } else {
         for i in count {
-            let at = i*4;
-            touch_input(touches,raw[at] as u64,raw[at+1] as i64,
-                        raw[at+2] as! f32,raw[at+3] as! f32,events);
+            let at = i*5;
+            let kind = raw[at] as i64;
+            let x = raw[at+1] as! f32;
+            let y = raw[at+2] as! f32;
+            let u = raw[at+3] as! f32;
+            let v = raw[at+4] as! f32;
+            if kind == 0 { touch_input(touches,raw[at+1] as u64,raw[at+2] as i64,u,v,events); }
+            else if kind == 1 { mouse_position(mouse,x,y,events); }
+            else if kind == 2 { mouse_motion(mouse,x,y,u,v,events); }
+            else if kind == 3 || kind == 4 { mouse_button(mouse,kind == 3,x,events); }
+            else if kind == 5 { mouse_wheel(mouse,x,y as i64,u,events); }
         }
     }
     for ev in gfx::events() {
@@ -61,14 +73,6 @@ fn read_window(pads: Gamepads&, touches: TouchState&, events: EventRecord[>..]&)
             }
         } else if kind == gfx::EVENT_TEXT {
             events.push(ev_make(EV_TEXT_INPUT,ev.keycode as f32,0.0,0.0,0.0));
-        } else if kind == gfx::EVENT_MOUSE_MOTION {
-            events.push(ev_make(EV_POINTER_MOVE,0.0,ev.x,ev.y,0.0));
-            events.push(ev_make(EV_MOUSE_MOTION,0.0,ev.dx,ev.dy,0.0));
-        } else if kind == gfx::EVENT_MOUSE_DOWN || kind == gfx::EVENT_MOUSE_UP {
-            let tag = if kind == gfx::EVENT_MOUSE_UP { EV_POINTER_UP } else { EV_POINTER_DOWN };
-            events.push(ev_make(tag,(ev.button-1) as f32,ev.x,ev.y,0.0));
-        } else if kind == gfx::EVENT_MOUSE_WHEEL {
-            events.push(ev_make(EV_WHEEL,0.0,ev.x,ev.y,ev.wheel_y));
         } else if kind == gfx::EVENT_FOCUS_LOST {
             cancel_touches(touches,events);
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
@@ -91,6 +95,7 @@ fn run_browser<Render>(use_gpu: bool) {
     gfx::text_input(true);
     var pads = Gamepads {};
     var touches = TouchState {};
+    var mouse = MouseState {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
     let image = gfx::texture2d(opts.width,opts.height);
@@ -114,7 +119,7 @@ fn run_browser<Render>(use_gpu: bool) {
             gfx::bind_texture(gfx::FRAGMENT,0,image,filter);
             gfx::draw(3);
             gfx::end_pass();
-        } else { running = read_window(pads,touches,events); }
+        } else { running = read_window(pads,mouse,touches,events); }
         running
     };
     gfx::close();

@@ -56,7 +56,9 @@ async function checkPacing(page) {
   assert.equal(await page.evaluate(() => pacing.outside), 0, 'canvas acquired outside repaint');
 }
 
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const engine = process.env.PEN_WEB_BROWSER || 'chromium';
+if (!['chromium', 'firefox', 'webkit'].includes(engine)) throw Error('Unknown PEN_WEB_BROWSER: ' + engine);
+const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const [site, expected, mode, nativePacket] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
 const requests = new Set();
@@ -82,9 +84,9 @@ const server = http.createServer(async (req, res) => {
     res.end(data);
   } catch { res.writeHead(404).end(); }
 });
-const browser = await chromium.launch({
+const browser = await playwright[engine].launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
-  args: browserArgs,
+  args: engine === 'chromium' ? browserArgs : [],
 });
 // Play a native recording at a different viewport from the exported site.
 // Test both page transports against a native rendering of the last frame.
@@ -108,6 +110,7 @@ async function replay(page, url, errors) {
     const data = document.querySelector('canvas').dataset;
     return data.frame === '21' && data.ready === 'true' && data.paused === 'true';
   });
+  if (engine === 'webkit') assert.ok(await page.evaluate(() => crossOriginIsolated));
   if (noJspi) {
     assert.ok(await page.evaluate(() => crossOriginIsolated && !WebAssembly.Suspending));
     assert.ok(page.workers().some(worker => worker.url().endsWith('/device_worker.js')));

@@ -6,7 +6,23 @@ import {createGfxImports} from './gfx.js';
 import {createOsImports} from './os.js';
 import {createMemoryAccess} from './memory.js';
 
-// TextEncoder and TextDecoder disallow SharedArrayBuffer views.
+// WebKit copies the entire unshared memory64 on growth. The sparse
+// regions of the Direct Wasm player can span several GiB at startup.
+// Only change the player's memory. Guest modules stay byte-for-byte intact.
+const webKit = /AppleWebKit\//.test(navigator.userAgent) && !/Chrom(e|ium)\//.test(navigator.userAgent);
+export const needsIsolation = webKit || !supportsJspi();
+
+// goosew's WebGL host decodes text views directly. On engines that
+// disallow shared views, use the worker bridge that copies those slices.
+function canDecodeShared() {
+  try {
+    new TextDecoder().decode(new Uint8Array(new SharedArrayBuffer(1)));
+    return true;
+  } catch { return false; }
+}
+export const direct = supportsJspi() && (!webKit || canDecodeShared());
+
+// TextEncoder may disallow SharedArrayBuffer views.
 export function writeText(text, out) {
   const buffer = out.buffer instanceof ArrayBuffer ? out : new Uint8Array(Math.min(out.length, text.length * 3));
   const {written} = new TextEncoder().encodeInto(text, buffer);
@@ -15,7 +31,7 @@ export function writeText(text, out) {
 }
 
 export function suspend(fn) {
-  return supportsJspi() ? new WebAssembly.Suspending(fn) : fn;
+  return direct ? new WebAssembly.Suspending(fn) : fn;
 }
 
 // Set the shared bit on goosew's single bounded memory64 definition.
@@ -48,14 +64,15 @@ async function sharedPlayer(source) {
 }
 
 export async function loadPlayer(source, options) {
-  if (supportsJspi()) {
-    const player = await loadGoose(source, options);
+  if (needsIsolation && (!crossOriginIsolated || !globalThis.SharedArrayBuffer)) {
+    throw Error('This browser needs an isolated page with COOP and COEP headers to run Pen.');
+  }
+  if (direct) {
+    const player = await loadGoose(webKit ? await sharedPlayer(source) : source, options);
     player.access = createMemoryAccess(player.host.state);
     return player;
   }
-  if (!crossOriginIsolated || !globalThis.SharedArrayBuffer || !globalThis.Worker) {
-    throw Error('Without WebAssembly JSPI, Pen needs an isolated page with COOP and COEP headers.');
-  }
+  if (!globalThis.Worker) throw Error('Pen needs Web Workers in this browser.');
   const module = await sharedPlayer(source);
   const worker = new Worker(new URL('./device_worker.js', import.meta.url), {type: 'module'});
   const control = new Int32Array(new SharedArrayBuffer(32));

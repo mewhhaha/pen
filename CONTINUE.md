@@ -1736,3 +1736,10 @@ Nested Standard32 6902c69a778f8e4a1d2cc7fd5044645e0d17d54e6db3eb408338f624997295
 nested Squid 94104bc060a5d0e72b759758f35ffc4f8470f50bf180500229a072afd577765f.
 Across those layouts and seven JSON settings cases the checkout
 comparison matched all 76 generated files, including 1,041 numbers.
+
+Browser replay. At d86185b WebKit 26.6 stalled before the first
+guest call. Its player now uses shared memory under isolation.
+WebKit 26.6 and Firefox 160 on Linux software graphics matched
+native replay pixels and packet 4686bfac4882a529 at frame 21 with
+and without JSPI. Run tests/test_browser.py --replay-only in
+pen-goose with PEN_WEB_BROWSER and PEN_WEB_EXECUTABLE set.

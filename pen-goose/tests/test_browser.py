@@ -377,6 +377,10 @@ def compare(tmp, game, mode, script):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
+        if "--replay-only" in sys.argv:
+            example, _ = ensure_rust_guest_bundle(tmp)
+            check_linked_replay(tmp, example)
+            sys.exit(0)
         if Path(PEN_GOOSE).with_name("pen-socket").exists():
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)

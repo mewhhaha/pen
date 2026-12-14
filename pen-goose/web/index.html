@@ -52,11 +52,11 @@ await Promise.race([
 ]);
 const {snapshotDevice} = await import('./storage.js');
 const {openSound, soundDevice} = await import('./sound.js');
-const { loadPlayer, writeText, suspend } = await import('./device.js');
-const { MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
+const { loadPlayer, writeText, suspend, needsIsolation, direct } = await import('./device.js');
+const { MemoryFS, LocalStorageFS } = await import('./index.js');
 // The exported service worker adds isolation headers on navigation.
 // Try once after activation, including on static hosts without headers.
-if (!supportsJspi() && !crossOriginIsolated && navigator.serviceWorker?.controller &&
+if (needsIsolation && !crossOriginIsolated && navigator.serviceWorker?.controller &&
     document.documentElement.hasAttribute('data-export')) {
   const key = location.pathname + ':pen.isolating';
   try {
@@ -452,7 +452,7 @@ button.addEventListener('click', async () => {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, ...accessibility(() => player.instance.exports.memory, canvas, enqueue, signal),
         ...snapshotDevice(() => player.instance.exports.memory),
-        ...(supportsJspi() ? gameEngine(() => player.instance.exports.memory) : {}), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
+        ...(direct ? gameEngine(() => player.instance.exports.memory) : {}), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_asset_yield: suspend(() => globalThis.scheduler?.yield?.() ?? new Promise(r => setTimeout(r, 0))),

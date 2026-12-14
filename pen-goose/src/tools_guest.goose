@@ -3,6 +3,7 @@
 // change the timeline or enqueue commands for the game.
 import std;
 import engine;
+import viewport;
 import browser_saves;
 import os;
 import protocol;
@@ -76,17 +77,31 @@ fn tools_inside(t: const ToolsGuest&,x: f32,y: f32) -> bool {
 
 // Use the previous layout for window events. A drag begun outside a dialog
 // belongs to the game until release, even if it crosses the dialog.
-fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&) {
+fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&,v: Viewport&,inspect: bool,running: bool) {
     var kept: i64 = 0;
     for i in events.len {
         let ev = events[i];
         let tag = ev.a as! i64;
-        if tag == EV_KEY_DOWN || tag == EV_KEY_UP || tag == EV_TEXT_INPUT || tag == EV_COMPOSITION {
+        if inspect && (tag == EV_KEY_DOWN || tag == EV_KEY_UP) && ev.b == KEY_F8 as f32 {
+            if running { t.events.push(ev); }
+            if tag == EV_KEY_DOWN { let _ = viewport_command(v,"/viewport toggle"); }
+            continue;
+        }
+        if running && (tag == EV_KEY_DOWN || tag == EV_KEY_UP || tag == EV_TEXT_INPUT || tag == EV_COMPOSITION) {
             t.events.push(ev);
             if t.typing || ((tag == EV_KEY_DOWN || tag == EV_KEY_UP) && ev.b == 96.0) { continue; }
         } else if tag >= EV_POINTER_DOWN && tag <= EV_WHEEL {
-            t.events.push(ev);
-            let over = tools_inside(t,ev.c,ev.d);
+            if running { t.events.push(ev); }
+            let over = running && tools_inside(t,ev.c,ev.d);
+            if inspect && tag != EV_WHEEL {
+                v.x = ev.c;
+                v.y = ev.d;
+                if v.enabled && tag == EV_POINTER_DOWN && ev.b == 0.0 && !over && t.buttons == 0 {
+                    v.pending = true;
+                    v.click_x = v.x;
+                    v.click_y = v.y;
+                }
+            }
             t.over = over;
             if tag == EV_WHEEL && over { continue; }
             if (tag == EV_POINTER_MOVE || tag == EV_POINTER_DOWN) && t.buttons == 0 && over { continue; }
@@ -94,7 +109,11 @@ fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&) {
                 let bit: u32 = 1 << (ev.b as! u32);
                 if tag == EV_POINTER_DOWN { t.buttons |= bit; } else { t.buttons &= ~bit; }
             }
-        } else if tag == EV_FOCUS_LOST { t.events.push(ev); t.buttons = 0; t.over = false; }
+        } else if tag == EV_FOCUS_LOST {
+            if running { t.events.push(ev); }
+            t.buttons = 0;
+            t.over = false;
+        }
         events[kept] = ev;
         kept += 1;
     }
@@ -186,7 +205,6 @@ fn tools_reload(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,root_dir: 
 fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,
               events: EventRecord[>..]&,host: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,sc: ScriptRunner&,
               history: const RecordingData&,tl: const Timeline&) -> bool {
-    tools_route(t,events);
     if t.opening {
         tools_tap(t.events,96.0);
         t.opening = false;

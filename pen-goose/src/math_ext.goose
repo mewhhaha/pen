@@ -278,7 +278,7 @@ fn mat4_mul_dir(m: const Mat4&, d: Vec3) -> Vec3 {
 
 // Invert the view or projection by pivoting on the largest remaining
 // column element. Matrices and their products use column-major order.
-fn mat4_inverse(m: const Mat4&) -> Mat4 {
+fn mat4_try_inverse(m: const Mat4&, tolerance: f64) -> Mat4,bool {
     var a = m;
     var out = mat4_identity();
     for col in 4 {
@@ -287,7 +287,7 @@ fn mat4_inverse(m: const Mat4&) -> Mat4 {
             if abs_f64(a.m[col*4+row]) > abs_f64(a.m[col*4+pivot]) { pivot = row; }
         }
         let divisor = a.m[col*4+pivot];
-        if abs_f64(divisor) < 1.0e-14 { return mat4_identity(); }
+        if divisor == 0.0 || !is_finite_f64(divisor) || abs_f64(divisor) < tolerance { return mat4_identity(),false; }
         for j in 4 {
             let from_idx = j*4+pivot;
             let to_idx = j*4+col;
@@ -307,7 +307,12 @@ fn mat4_inverse(m: const Mat4&) -> Mat4 {
             }
         }
     }
-    return out;
+    return out,true;
+}
+
+fn mat4_inverse(m: const Mat4&) -> Mat4 {
+    let inverted,_ = mat4_try_inverse(m,1.0e-14);
+    return inverted;
 }
 
 fn mat4_normal(m: const Mat4&) -> Mat4 {

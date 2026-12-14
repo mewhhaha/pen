@@ -1757,3 +1757,15 @@ and RGBA in those cases and a wider 7,721-glyph run. Seven Noto
 CJK collections matched on 441 more glyphs. Synthetic font hashes
 for tests/fonts.py are 50c605c3f751638e90ee0e14bcbdb32ee899c355cdb77033dc5f5e11520071d1
 and 6449e6edb98a05fc34cb9fb8b989e40abba1dd53d800bb56042f512de47e89de.
+
+Native viewport inspection. The CLI and player in
+[QUALIFICATION.md](pen-goose/QUALIFICATION.md) support F8 and scripted
+`/viewport` controls in GPU checkouts. On Vulkan, the three-draw guest
+0c7569a1eec3a8d0b8b1aa82a3bd1d306bd1fe22f2f7ebfad4321187a01fd0b9
+matched Rust cb01e4dc605a7b06a690b0a04d7f5e4d35102e2c081d90a8a90eacc436958cd7
+on five scripted captures, the 15-frame recording and the two final
+captures after an Xvfb click and hover. Live SDL and winit startup
+pointer events differ. A zero scene scale now renders at 1×1 with
+full-size UI. The five camera modes and invalid inputs in Rust's
+picker test matched in the isolated Goose AOT harness
+3a2098a49ad9bacffa02dc1188610d2ef2d9c0474697a14fafc67ef1d9c2edc3.

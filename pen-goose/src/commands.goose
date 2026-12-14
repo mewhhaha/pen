@@ -1,6 +1,7 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
+import viewport;
 import frame_profile;
 import game_clock;
 import startup;
@@ -323,9 +324,12 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
 
 fn draw_tools<Display>(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,atlas: const ToolAtlas&,
               dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,opts: const RunOpts&,
-              game: LiveGame&,renderer: GpuScene&) -> bool {
-    dst.width = clean.width;
-    dst.height = clean.height;
+              game: LiveGame&,renderer: GpuScene&,running: bool,inspect: bool) -> bool {
+    if !running || (inspect && tools.layout.sprites_count == 0) { return true; }
+    if !inspect {
+        dst.width = clean.width;
+        dst.height = clean.height;
+    }
     if opts.gpu && (tools.layout.sprites_count > 0 || g.local_picture) {
         var empty: EventRecord[>..] = [];
         var ready = g_console(g,atlas,dir,assets,tools.packet,tools.layout) { chunk =>
@@ -686,6 +690,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
     var composite = Framebuffer {};
     let local = !networking && !watching && !replay_mode && !streaming;
+    let inspectable = !opts.browser && opts.gpu && (opts.checkout || developing) && local && !driven;
     let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven &&
         (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
     if available && !local {
@@ -1137,6 +1142,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 access_input(interface,events,tools.events,running,replay_mode);
             }
         }
+        if inspectable && !debugging { tools_route(tools,events,gpu_scene.inspector,true,false); }
         var timing = FrameClock {};
         if profile.active || debug.measuring { timing.start = clock_ns(); }
         var past = false;
@@ -1233,6 +1239,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     audit_read(audit,ui,empty,0,0,0);
                 }
             }
+            if running || inspectable { tools_route(tools,events,gpu_scene.inspector,inspectable,running); }
             if running && !tools_tick(tools,program,active,replacement.width,replacement.height,
                                      events,debug,packet_trace,audit,sc,history,tl) {
                 write_stderr(str("devtools: stopped ",tools.err,tools_session.err,"\n"));
@@ -1305,9 +1312,20 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         if has_script && !replay_mode && !recovering {
             let stepping = debugging && sc.advancing;
+            let start = events.len;
             script_tick(sc, replacement.width, events);
+            if inspectable {
+                for ev in events[start..] {
+                    if ev.a == EV_POINTER_MOVE as f32 {
+                        gpu_scene.inspector.x = ev.c;
+                        gpu_scene.inspector.y = ev.d;
+                    }
+                }
+            }
             if stepping { sc.advancing = true; }
-            if running && sc.overlay_line.len > 0 { tools_command(tools,sc.overlay_line); }
+            if sc.overlay_line.len > 0 && !(inspectable && viewport_command(gpu_scene.inspector,sc.overlay_line)) && running {
+                tools_command(tools,sc.overlay_line);
+            }
         }
         // Both scripted and interactive stepping consume recorded input
         // while it exists. Only resuming live play abandons the suffix.
@@ -1851,7 +1869,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         let presenting = !opts.headless && (active.sess.published || dev.rejected) &&
             (running || sought || reloaded || refreshed || !sc.paused || sc.advancing || rejected_now);
         let tool_shot = debug.shots.len > 0;
-        let overlay = running && (presenting || sc.overlay_shot || tool_shot);
+        let overlay = (running || gpu_scene.inspector.enabled) && (presenting || sc.overlay_shot || tool_shot);
+        let inspect = overlay && gpu_scene.inspector.enabled;
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
         if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
@@ -1862,7 +1881,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
             graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting &&
-                (!pictured || overlay) && !picture_due && !tool_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
+                (!pictured || overlay) && !sc.has_shot && !picture_due && !tool_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
                 svcs.simulate < 0 && svcs.pref_color_filter == 0;
             // Consume exactly one poll per tick. The copied events let the
             // next tick start while SDL presents or the GPU completes. A
@@ -1882,15 +1901,27 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
             graphics.timing.submission = profile.log && timing.checked != 0;
-            if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
-                                                      graphics,gpu_scene,replacement,events,active.cat) { return 1; }
+            // Captures, history and audits consume the clean frame. Only
+            // render both targets when both are needed. Neither pass calls
+            // the guest again, including while inspecting a paused frame.
+            let clean = !inspect || opts.headless || making_movie || thumbnail >= 0 || audit_due ||
+                        (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
+            if clean && !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                                              graphics,gpu_scene,replacement,events,active.cat) { return 1; }
+            if inspect {
+                gpu_scene.inspector.showing = true;
+                if !render_picture<Display>(composite,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                            graphics,gpu_scene,replacement,events,active.cat) { return 1; }
+                gpu_scene.inspector.showing = false;
+            }
             if first_picture && !pictured {
                 startup_mark(opts.startup,"first complete frame");
                 first_picture = false;
             }
             graphics.timing.submission = false;
             graphics.timing.skip_pixels = false;
-            pictured = true;
+            pictured = !inspect;
+            if inspect { pending_history = false; }
             if debugging && opts.gpu {
                 let d = graphics.stats;
                 debug.numbers[DEVTOOLS_FRAME_DRAW_CALLS] = d.calls as f32;
@@ -1913,7 +1944,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 audit.wanted = false;
             }
             if thumbnail >= 0 { atlas_capture(atlas,thumbnail,fb); }
-            if overlay && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene) { return 1; }
+            if overlay && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene,running,inspect) { return 1; }
             if tool_shot {
                 if overlay { remote_shots(debug,composite); }
                 else { remote_shots(debug,fb); }
@@ -2059,8 +2090,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             shots_written += 1;
         }
         if opts.overlay_file.len > 0 {
-            if running && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene) { return 1; }
-            let saved = if running { save_fb_png(composite,opts.overlay_file) } else { save_fb_png(fb,opts.overlay_file) };
+            let inspect = gpu_scene.inspector.enabled;
+            if inspect {
+                gpu_scene.inspector.showing = true;
+                if !render_picture<Display>(composite,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+                                            graphics,gpu_scene,replacement,events,active.cat) { return 1; }
+                gpu_scene.inspector.showing = false;
+            }
+            if running && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene,running,inspect) { return 1; }
+            let saved = if running || inspect { save_fb_png(composite,opts.overlay_file) } else { save_fb_png(fb,opts.overlay_file) };
             if !saved { write_stderr(str("cannot write ",opts.overlay_file,"\n")); return 1; }
             shots_written += 1;
         }

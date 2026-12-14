@@ -8,6 +8,8 @@ import binary;
 import packets;
 import assets;
 import protocol;
+import viewport;
+import gpu_viewport;
 import math_ext;
 import render;
 import retained_scene;
@@ -102,6 +104,8 @@ root struct GpuScene {
     world: WorldPass = WorldPass {},
     shapes: ShapePass = ShapePass {},
     outline: OutlinePass = OutlinePass {},
+    inspection: OutlinePass = OutlinePass {},
+    inspector: Viewport = Viewport {},
     lines: LinePass = LinePass {},
     particles: ParticlePass = ParticlePass {},
     clusters: ClusterPass = ClusterPass {},
@@ -278,6 +282,7 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, change_pipelines: bool, preserve: bo
     s.cull.depth_view = 0;
     for &slot in s.clusters.slots { slot.depth = 0; }
     s.outline = OutlinePass {};
+    s.inspection = OutlinePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.oit = OitTargets {};
@@ -296,18 +301,9 @@ fn scaled_side(side: u32, scale: f64) -> u32 {
     return clamp_f64((side as f64)*scale+0.5,1.0,8192.0) as! u32;
 }
 
-// Leave the current depth convention in place for orthographic views.
-// A right-handed perspective with an infinite far plane has m[10] == 0.
-fn camera_reversed(proj: const f32[:], current: bool) -> bool {
-    if proj[11] < -0.5 && all_f32_finite(proj) {
-        if proj[10] >= 0.0 && proj[14] > 0.0 { return true; }
-        if proj[10] < 0.0 && proj[14] < 0.0 { return false; }
-    }
-    return current;
-}
-
 fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
-    let requested = if p[HDR_QUALITY_SCALE] > 0.0 { p[HDR_QUALITY_SCALE] } else { 1.0 };
+    // Scale zero requests the minimum scene size, with a full-size UI.
+    let requested = p[HDR_QUALITY_SCALE];
     let scale = bounded_scale(g,(requested*g.timing.factor) as f64);
     g.timing.scale = scale as f32;
     let w = scaled_side(g.width,scale);
@@ -552,6 +548,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.opaque = OpaqueScene {};
     s.pyramid = DepthPyramid {};
     s.outline = OutlinePass {};
+    s.inspection = OutlinePass {};
     s.outdoors = OutdoorScene {};
     s.area = AreaLights {};
     s.oit = OitTargets {};
@@ -1355,6 +1352,7 @@ fn picture_passes(p: const f32[:], lay: const PacketLayout&, retained: bool, fil
 fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: const f32[:],
              lay: const PacketLayout&, retained: const RetainedScene&, width: i64, height: i64,
              moved: f32[>..]&) -> PicturePasses {
+    if s.inspector.showing { viewport_update(s.inspector,original,lay,width,height,g.stats.calls); }
     g.stats = DrawStats {};
     s.views.used = 0;
     s.cull.entries = 0;
@@ -1377,7 +1375,7 @@ fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: co
         let mid = p[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
         if assets.materials[mid].scene_filter { filters = true; break; }
     }
-    let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
+    let world_lines = line_prepare(g,s.lines,p,lay,s.samples,s.inspector);
     s.swarm_at = swarm_offset(p,lay);
     let passes = picture_passes(p,lay,retained.slots.len > 0,filters,world_lines,s.swarm_at != 0,g.timing.scale);
     if !passes.scene || p[HDR_EXPOSURE_CUT] != 0.0 { s.pyramid.ready = false; }
@@ -1397,7 +1395,7 @@ fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: cons
     if lay.extensions_count > 0 && !world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay) {
         return false;
     }
-    shape_prepare<Flush>(g,s.shapes,p,lay);
+    shape_prepare<Flush>(g,s.shapes,p,lay,s.inspector);
     shape_draw(g,s.shapes,0,s.shapes.base);
     mesh_overlay(g,s,p,lay,assets);
     shape_draw(g,s.shapes,s.shapes.base,s.shapes.overlay);
@@ -1471,14 +1469,24 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         var targets: u32[>..] = [];
         let outline = outline_targets(p,lay,targets);
+        var inspected: u32[>..] = [];
+        var combined: u32[>..] = [];
+        viewport_targets(s.inspector,lay.draws_count,inspected);
+        // Keep both sets out of instancing and meshlet batches, but
+        // draw the masks independently so their style IDs cannot collide.
+        if inspected.len != 0 && outline > 0 {
+            combined.append(targets);
+            for style,i in inspected { combined[i] |= style; }
+        }
+        let masked = if combined.len != 0 { combined[..] } else if inspected.len != 0 { inspected[..] } else { targets[..] };
         if measure { g.stats.boundaries[2] = clock_ns(); }
         g_stamp(g,G_SCENE_MS);
         for i in s.main_count {
             let draw = s.draws[i];
             if draw.batch_shader == 0 || draw.vertex != s.meshes[draw.mesh].vertex { continue; }
-            if targets.len > 0 && (draw.source < lay.retained_after || draw.source >= lay.retained_after+retained.order.len) {
+            if masked.len > 0 && (draw.source < lay.retained_after || draw.source >= lay.retained_after+retained.order.len) {
                 let index = packet_draw(draw.source,lay,retained);
-                if index >= 0 && index < targets.len && targets[index] != 0 { continue; }
+                if index >= 0 && index < masked.len && masked[index] != 0 { continue; }
             }
             let color = mesh_pipeline(g,s,draw.batch_shader,false,false,false,-1,false,0,true);
             s.draws[i].batch = color;
@@ -1487,7 +1495,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
                 s.draws[i].batch_depth = depth;
             }
         }
-        cluster_prepare<Prepare,Flush>(g,s.clusters,s.pyramid,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
+        cluster_prepare<Prepare,Flush>(g,s.clusters,s.pyramid,assets,p,lay,retained,masked,s.draws[..s.main_count],s.meshes,s.uniforms);
         var records: LocalShadow[>..] = [];
         records.resize(lay.lights_count,LocalShadow {});
         var faces: LightFace[>..] = [];
@@ -1496,7 +1504,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
                       s.cull_params,s.cull_batches,s.cull_commands,s.cull_input);
         g_stamp(g,G_CULL_MS);
         if measure { g.stats.boundaries[3] = clock_ns(); }
-        if trails.len > 0 || world_lines || outline > 0 {
+        if trails.len > 0 || world_lines || outline > 0 || inspected.len != 0 {
             s.translucent = true;
             s.oit.fallback = true;
         }
@@ -1571,6 +1579,10 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         mesh_pass(g,s,p,lay,batches,trails);
         if outline > 0 {
             outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],
+                         s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
+        }
+        if inspected.len != 0 {
+            outline_draw(g,s.inspection,p,lay,retained,VIEW_STYLES,inspected,s.draws[..s.main_count],
                          s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
         }
         g_stamp(g,G_SCENE_MS);

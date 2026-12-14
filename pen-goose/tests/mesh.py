@@ -58,6 +58,7 @@ def frame(second):
     header[8] = 2
     header[20:52] = 2 * IDENTITY
     header[67] = 4
+    header[69] = 1  # Full resolution for tests of scene geometry.
     header[157:159] = [1, 8]
     header[198] = header[200] = 1
     header[205:211] = [1] * 6
@@ -703,7 +704,7 @@ def check_outdoors(tmp, run):
     header = frame_header()
     header[20:52] = 2 * IDENTITY
     header[59:65] = [0.2, -1, 0.1, 1, 0.98, 0.93]
-    header[67] = 1
+    header[67] = header[69] = 1
     header[198] = header[200] = 1
     header[205:211] = [1] * 6
     # Look straight down with the camera one metre above the heightmap.
@@ -1429,7 +1430,7 @@ def check_lines(tmp, run):
     print("[PASS] depth-tested, X-ray, on-top and connected dashed screen lines at 1× and 4× MSAA")
 
 
-def outline_fixture(game, samples=1, animated=False):
+def outline_packets(game, samples=1, animated=False):
     picture = scale_fixture(game)
     (game/"assets"/"mesh.wgsl").write_text("""
         @group(1) @binding(0) var<uniform> model: mat4x4f;
@@ -1467,6 +1468,11 @@ def outline_fixture(game, samples=1, animated=False):
     outlines = scene + [5260632, 1, 65007, len(values), *values]
     clipped = outlines.copy()
     clipped[-len(values)+1] = 2
+    return outlines, scene, clipped
+
+
+def outline_fixture(game, samples=1, animated=False):
+    outlines, scene, clipped = outline_packets(game, samples, animated)
     make_frames(game, outlines, scene, clipped, startup=outlines, save_clock=True)
 
 

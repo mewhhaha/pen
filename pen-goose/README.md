@@ -866,9 +866,21 @@ pen-goose/out/pen compile --devtools --project DIR
 
 Set `compiler.devtools` in `pen.json` to an entry the selected Wasm plugin understands. When omitted, Pen checks `devtools/main.sq` and then `src/devtools/main.sq`. The plugin builds `.pen/runtime/devtools.wasm` with the checkout’s normal settings. Native `dev` watches this entry separately. It validates a new build with the console’s own checkpoint and restores the previous build if necessary. Windowed sessions save that checkpoint in `.pen/devtools.state`.
 
-Use the backquote key in a window, `--overlay` or `PEN_OVERLAY=1` to open the console. In scripts, `overlay=/COMMAND,ARGUMENT` types a command into the checkout’s console. Allow one turn for opening and another for typing. The command set belongs to that guest. `overlay-shot=NAME` and `--overlay-shot FILE.png` include its sprites. Normal shots and game saves exclude them. A checkout without a tools program produces the game picture alone.
+Use the backquote key in a window, `--overlay` or `PEN_OVERLAY=1` to open the console. In scripts, `overlay=/COMMAND,ARGUMENT` types a command into the checkout’s console. Allow one turn for opening and another for typing. The command set belongs to that guest. `overlay-shot=NAME` and `--overlay-shot FILE.png` include its sprites. Normal shots and game saves exclude them. The built-in viewport inspector works independently of the console guest.
 
-The console gets window events and the answers to its own developer service requests. Focused UI nodes take keyboard input, and dialogs take pointer input except during a game drag. Console frames continue during a pause. The console uses an independent VM or, with `--aot`, its own worker. This path supports live local play. Replay and network sessions do not run the console. The separate F8 inspection overlay and some developer service operations remain open.
+The console gets window events and the answers to its own developer service requests. Focused UI nodes take keyboard input, and dialogs take pointer input except during a game drag. Console frames continue during a pause. The console uses an independent VM or, with `--aot`, its own worker. This path supports live local play. Replay and network sessions do not run the console. Some developer service operations remain open.
+
+### Inspect a viewport
+
+Use `pen dev --project DIR --gpu` and press F8. Hover over a draw to outline it in cyan. A left click outside the console selects a draw in gold and still reaches the game. Picking uses the transformed unit cube, so the selected area may differ from the visible mesh. The panel shows draw calls per draw, selection and UI node count. The inspector also draws world axes, light ranges and visible UI bounds.
+
+In a local GPU checkout, use `overlay=/viewport,on`, `off` or `toggle` to control visibility. The actions `outlines`, `gizmos`, `ui` and `hud` toggle individual layers. Use `clear` to clear the selection. Only overlay captures include these layers. This example saves both pictures from the same game session.
+
+```sh
+pen-goose/out/pen run --project DIR --headless --gpu --size 960x640 \
+  --script 'wait=2 move=480,320 overlay=/viewport,on overlay-shot=inspect shot=game' \
+  --shots pictures
+```
 
 Use `pictures 1 MATERIAL` to capture a clean image every 30 game ticks, or `pictures 0 -1` to stop and list the retained slot and frame pairs. The console supplies a material with a 1024×640 RGBA atlas. Slots 0–15 hold timeline thumbnails, oldest first in the response. `preview KIND INDEX OTHER SLOT` uses slots 16–63. For a mesh (kind 0), OTHER is its material. For a material (kind 1), OTHER is its mesh. A repeated request returns 1 once drawn. The original game texture stays unchanged. The console clock uses elapsed wall time, so polling and status text can differ between machines.
 

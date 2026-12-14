@@ -6,6 +6,7 @@ from occlusion import check_occlusion, check_reversed_depth
 from mesh_filters import check_mesh_filters
 from material_panel import check_materials
 from tool_pictures import check_tool_pictures
+from viewport import check_viewport
 import json
 import os
 import re
@@ -236,6 +237,7 @@ if __name__ == "__main__":
         check_post(tmp, draw_scene)
         check_lines(tmp, draw_scene)
         check_outlines(tmp, draw_scene)
+        check_viewport(PEN_GOOSE, tmp)
         check_shapes(tmp, draw_scene)
         check_failed_materials(tmp)
         check_world(tmp, draw_scene)

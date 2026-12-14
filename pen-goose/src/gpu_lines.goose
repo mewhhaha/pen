@@ -6,6 +6,8 @@ import math;
 import math_ext;
 import packets;
 import protocol;
+import viewport;
+import gpu_viewport;
 import gpu;
 import gpu_wire;
 import scene_data;
@@ -104,9 +106,12 @@ fn line_collect(data: f32[>..]&, pass: i64, v: const f32[:], view: const f32[:])
     }
 }
 
-fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const PacketLayout&, samples: u32) -> bool {
+fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const PacketLayout&, samples: u32,
+                inspector: const Viewport&) -> bool {
     lines.count = [0;4];
-    if lay.extensions_count == 0 { return false; }
+    var extra: f32[>..] = [];
+    viewport_lines(inspector,p,lay,g.width as f32,g.height as f32,extra);
+    if lay.extensions_count == 0 && extra.len <= 2 { return false; }
     var data: f32[>..] = [];
     var view: f32[24] = [0.0;24];
     let projection = mat4_from_f32(p,HDR_PROJECTION);
@@ -115,6 +120,7 @@ fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const Pack
     write_matrix(view,0,matrix);
     view[16] = g.scene_w as f32;
     view[17] = g.scene_h as f32;
+    if extra.len > 2 { view[18] = extra[0]; view[19] = extra[1]; }
     // Hidden X-ray strokes, visible depth-tested strokes, on-top world
     // strokes and finally the full-resolution screen overlay.
     for pass in 4 {
@@ -130,6 +136,7 @@ fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const Pack
             }
             at += size+2;
         }
+        if extra.len > 2 { line_collect(data,pass,extra,view); }
         if pass == 0 && view[18] <= 0.0 { data.clear(); }
         lines.count[pass] = (data.len/20) as u32-lines.first[pass];
     }

@@ -542,6 +542,8 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["--virtual-gpu"]:
             check_device(Path(tmp), gpu=True)
             check_local_picture(Path(tmp))
+            from viewport import check_selection
+            check_selection(PEN_GOOSE, Path(tmp))
         elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
             if Path(PEN_GOOSE).with_name("pen-socket").is_file():

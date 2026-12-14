@@ -4,6 +4,8 @@
 import std;
 import binary;
 import protocol;
+import viewport;
+import gpu_viewport;
 import math_ext;
 import gpu;
 import gpu_wire;
@@ -28,10 +30,11 @@ fn shape_init(g: GpuFrame&, s: ShapePass&) {
     g.unused_ids.push(shader);
 }
 
-fn shape_prepare<Flush>(g: GpuFrame&, s: ShapePass&, p: const f32[:], lay: const PacketLayout&) {
+fn shape_prepare<Flush>(g: GpuFrame&, s: ShapePass&, p: const f32[:], lay: const PacketLayout&,
+                        inspector: const Viewport&) {
     s.base = 0;
     s.overlay = 0;
-    if lay.extensions_count == 0 { return; }
+    if lay.extensions_count == 0 && !inspector.showing { return; }
     var data: f32[>..] = [];
     // Count against the shared budget in original packet order on both
     // passes, even if an earlier record belongs to the opposite layer.
@@ -62,6 +65,7 @@ fn shape_prepare<Flush>(g: GpuFrame&, s: ShapePass&, p: const f32[:], lay: const
         }
         if layer == 0 { s.base = (data.len/40) as u32; }
     }
+    viewport_hud(inspector,lay,g.width as f32,g.height as f32,data);
     if data.len == 0 { return; }
     s.overlay = (data.len/40) as u32-s.base;
     if s.pipeline == 0 { shape_init(g,s); }

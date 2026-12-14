@@ -98,6 +98,16 @@ fn check_count(packet: const f32[:], idx: i64, max_val: i64) -> i64, bool {
     return v as! i64, true;
 }
 
+// Leave the current depth convention in place for orthographic views.
+// A right-handed perspective with an infinite far plane has m[10] == 0.
+fn camera_reversed(proj: const f32[:], current: bool) -> bool {
+    if proj[11] < -0.5 && all_f32_finite(proj) {
+        if proj[10] >= 0.0 && proj[14] > 0.0 { return true; }
+        if proj[10] < 0.0 && proj[14] < 0.0 { return false; }
+    }
+    return current;
+}
+
 fn all_f32_finite(vals: const f32[:]) -> bool {
     for v in vals {
         if !is_finite_f32(v) { return false; }

@@ -31,6 +31,7 @@ import patch;
 import loudness;
 import texture_encode;
 import font;
+import play_checks;
 import lightmap;
 import package_manifest;
 import web_server;
@@ -64,6 +65,8 @@ fn print_usage() {
     print("    --update --software         Write goldens or request a software adapter");
     print("  test-squid                    Alias for test-guest");
     print("  test [SCENARIOS.json]         Run golden-image visual scenario tests (--update)");
+    print("  fuzz [--seed N] [--runs N]    Check seeded gameplay or --script-file without rendering");
+    print("    --frames N --out DIR        Frames per run and directory for reduced gameplay scripts");
     print("  diverge RECORDING [OPTIONS]   Compare each packet and resulting state");
     print("  new DIR [--name NAME]         Scaffold a minimal Pen project");
     print("    --plugin NAME --entry PATH  Select a Wasm compiler and project-relative entry");
@@ -101,7 +104,7 @@ fn print_usage() {
     print("Common options:");
     print("  --game DIR                    Use an existing bundle or checkout build");
     print("  --project DIR                 Build with the checkout plugin before run, build,");
-    print("                                packets, bench, test or diverge");
+    print("                                packets, bench, test, fuzz or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
@@ -150,6 +153,8 @@ fn cli_main() -> i64 {
     var cmd: u8[>..] = [];
     var opts = RunOpts {};
     var timing = BenchOptions {};
+    var play_seed: u64 = 1;
+    var play_runs: i64 = 10;
     var pos_args: StrSpan[>..] = [];
     var pos_pool: u8[>..] = [];
     var schema_path: u8[>..] = [];
@@ -208,7 +213,7 @@ fn cli_main() -> i64 {
         return status;
     }
     if cur[..] == "assets" { return assets_command(); }
-    if cur[..] == "patch" || cur[..] == "apply" || str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
+    if cur[..] == "fuzz" || cur[..] == "patch" || cur[..] == "apply" || str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
        str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
        str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
        str_eq(cur, "check") || str_eq(cur, "codegen") {
@@ -295,7 +300,7 @@ fn cli_main() -> i64 {
             }
         }
         if cur[..] == "--aot" && (cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "packets" ||
-                                  cmd[..] == "test" || cmd[..] == "diverge" || cmd[..] == "build") {
+                                  cmd[..] == "test" || cmd[..] == "diverge" || cmd[..] == "fuzz" || cmd[..] == "build") {
             opts.aot = true;
             i += 1;
             continue;
@@ -304,6 +309,16 @@ fn cli_main() -> i64 {
             let used = visual_option(suite,cur,i);
             if used < 0 { return 2; }
             if used > 0 { i += used; continue; }
+        }
+        if cmd[..] == "fuzz" && (cur[..] == "--seed" || cur[..] == "--runs") {
+            var value: u8[>..] = [];
+            if i+1 < argc { arg(i+1,value); }
+            let n,ok = parse_uint(value);
+            if !ok || (cur[..] == "--runs" && n > 0x7fffffffffffffff) {
+                write_stderr(str("error: invalid ",cur,"\n")); return 2;
+            }
+            if cur[..] == "--seed" { play_seed = n; } else { play_runs = n as i64; }
+            i += 2; continue;
         }
         if cmd[..] == "bench" {
             let used = bench_option(timing,cur,i);
@@ -412,7 +427,7 @@ fn cli_main() -> i64 {
         cmd[..] == "build" || cmd[..] == "export" || cmd[..] == "compile" ||
         cmd[..] == "packets" || cmd[..] == "test" || cmd[..] == "diverge" ||
         (cmd[..] == "codegen" && schema_path.len == 0 && out_path.len == 0) ||
-        ((cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "check") && pos_args.len == 0) ||
+        ((cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "fuzz" || cmd[..] == "check") && pos_args.len == 0) ||
         (project_tests && (tests_request.session || pos_args.len == 0 || !ends_with(pos_pool,".wasm")))));
     if resolve {
         var root: u8[>..] = [];
@@ -433,6 +448,14 @@ fn cli_main() -> i64 {
         }
         if !prepare_game(opts) { return 1; }
         return cmd_run(opts);
+    }
+    if cmd[..] == "fuzz" {
+        if pos_args.len > 0 {
+            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 2; }
+            opts.game_dir.append(pos_pool);
+        }
+        if !prepare_game(opts) { return 1; }
+        return cmd_play_checks(opts,out_path,play_seed,play_runs);
     }
     if str_eq(cmd, "bench") {
         if !size_set { opts.width = 1280; opts.height = 720; }

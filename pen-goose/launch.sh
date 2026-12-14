@@ -29,7 +29,7 @@ run_cli() {
       for arg in "$@"; do
         case "$arg" in --software) software=1 ;; --aot) aot=1 ;; --last) gpu=0 ;; --review) http=1 ;; esac
       done ;;
-    run|packets|bench|diverge|build|-*)
+    run|packets|bench|diverge|fuzz|build|-*)
       for arg in "$@"; do
         if [[ $arg == --aot ]]; then aot=1; fi
       done ;;
@@ -45,7 +45,7 @@ run_cli() {
   fi
   case "${1:-}" in
     compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
-    run|bench|packets|diverge|-*)
+    run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
       if (( !gpu && !aot )); then

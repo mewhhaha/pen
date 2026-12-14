@@ -54,7 +54,7 @@ pen-goose/out/pen run --project "$GAME" --frames 10
 pen-goose/out/pen build --project "$GAME" --out game.tar
 ```
 
-With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
+With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `fuzz`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
 `compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.
 
@@ -215,6 +215,17 @@ pen-goose/out/pen diverge demo.penrec --game "$CANDIDATE" --against "$REFERENCE"
 Pass two bundle directories to compare the published packet and the resulting snapshot at each frame. Each side uses its own game module, catalog and state adapter. The report stops at the first difference and gives the reference values first. Omit `--against` to check two independent instances of the same bundle. Add `--aot` to run compiled guests.
 
 The default save payload is opaque. Select `{"format":"ink-persist-v1"}` in `assets/saved.json` to enable Ink section reports and optional [declared migrations](../docs/saved-types.md). The guest gets the original state first. When a restore report identifies reset sections with declared conversions, the host converts only those sections and retries once in a fresh guest. Scene loads use the guest’s own scene operation. A missing file or `{"format":"opaque"}` leaves every lane under the guest’s control. The Web export includes an explicit default when necessary.
+
+## Checking gameplay with seeded input
+
+```sh
+pen-goose/out/pen fuzz --game "$GAME" --seed 41 --runs 3 --frames 120 --out replays
+pen-goose/out/pen fuzz --game "$GAME" --script-file replays/seed-41.steps
+```
+
+The first command plays three independent sessions at 960×640 without drawing. With no flags the defaults are seed 1, ten runs and 600 frames per run. The generator chooses keys, chords, clicks, drags, wheel moves, console commands and actions on visible, enabled UI nodes. A checkout can supply ranges in `src/tunables.json`. Saves stay in memory and service replies are deterministic.
+
+Pen checks each render packet and requests a snapshot every 30 frames and at the end. On a failed check it shortens the sequence, confirms it in a fresh session and writes `seed-N.steps` under `--out` (default `.pen/fuzz`). Use the second command with the reported path to replay the checks. The ordinary `run --script-file` command can also read the script. Add `--aot` with the Linux guest worker installed to reuse a compiled module across trials.
 
 ## Exporting and shipping a game
 

@@ -16,6 +16,7 @@ from edits import check_edits
 from state_adapter import check_adapter
 from images import check_images, check_texture_command
 from fonts import check_font
+from play_checks import check_gameplay
 from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed
@@ -394,6 +395,7 @@ def main():
         check_loudness(tmp, PEN_GOOSE, find_rust_pen())
         check_adapter(tmp, run, PEN_GOOSE)
         check_edits(tmp, run, PEN_GOOSE)
+        check_gameplay(tmp, PEN_GOOSE, run)
         check_packed(tmp, run, PEN_GOOSE)
         check_packing(tmp, run, PEN_GOOSE)
         check_pipeline(PEN_GOOSE, tmp)

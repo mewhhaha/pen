@@ -128,18 +128,15 @@ fn parse_button(s: const u8[:]) -> f64 {
     return 0.0;
 }
 
+const UI_NAMES: const u8[:][UI_ACTION_COUNT] = [
+    "focus","blur","activate","increment","decrement","set_value","expand","collapse"
+];
+
 fn parse_ui_action(s: const u8[:]) -> f64 {
-    if str_eq(s, "focus") { return 0.0; }
-    if str_eq(s, "blur") { return 1.0; }
-    if str_eq(s, "activate") { return 2.0; }
-    if str_eq(s, "increment") { return 3.0; }
-    if str_eq(s, "decrement") { return 4.0; }
-    if str_eq(s, "set_value") { return 5.0; }
-    if str_eq(s, "expand") { return 6.0; }
-    if str_eq(s, "collapse") { return 7.0; }
-    let v, ok = parse_f64_simple(s);
-    if ok { return v; }
-    return 0.0;
+    for name,i in UI_NAMES { if s == name { return i as f64; } }
+    let v, ok = parse_int(s);
+    if ok && v >= 0 && v < UI_ACTION_COUNT { return v as f64; }
+    return -1.0;
 }
 
 fn printable(cp: f32) -> bool {
@@ -397,14 +394,19 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
     }
     if str_eq(key, "ui") {
         if parts.len < 2 || parts.len > 3 { err_out.append("expected ui=ID,ACTION[,VALUE]"); return false; }
-        let nid, okn = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
+        let target = val[parts[0].start..parts[0].start + parts[0].len];
+        let hex = starts_with(target,"0x") || starts_with(target,"0X");
+        let node,okn = parse_uint(if hex { target[2..] } else { target },if hex { 16 } else { 10 });
+        let nid = node as f64;
         let act = parse_ui_action(val[parts[1].start..parts[1].start + parts[1].len]);
         var uval = 0.0;
         if parts.len >= 3 {
             let uv, oku = parse_f64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
-            if oku { uval = uv; }
+            if !oku || !is_finite_f32(uv as! f32) { err_out.append("invalid ui value"); return false; }
+            uval = uv;
         }
-        if !okn { err_out.append("invalid ui node id"); return false; }
+        if act < 0.0 { err_out.append("invalid ui action"); return false; }
+        if !okn || node < 1 || node > MAX_UI_ID as u64 { err_out.append("invalid ui node id"); return false; }
         sc.steps.push(ScriptStep { kind: STEP_UI, text_span: StrSpan { start: 0, len: 0 }, a: nid, b: act, c: uval, d: 0.0, count: 0 });
         return true;
     }

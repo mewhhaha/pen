@@ -1001,3 +1001,10 @@ Font CLI
 All ten TrueType atlases (eight Gdev/Wchair fonts and two Fredoka weights)
 matched Rust on decoded RGBA and all 361 glyph records. CFF/CFF2 and
 independent HVAR/MVAR remain open.
+
+Gameplay checks CLI
+`ed25ae9d8044cb20691aa3f99a35346f434b9ec27b2e9eb5aaf51b656b1430ad`.
+Seeds 41–43 over 120 frames with --aot matched Rust step counts on
+Wchair (18/22/18) and Gdev (21/22/32). Both guest modes matched the
+reference fixture's reduced drag at frame 5. The interpreted Wchair
+validation frame alone executed 152 million instructions.

@@ -1060,3 +1060,8 @@ Brotli player (789,149 bytes) then replayed offline. The encoder uses a
 GPU extension 65006 now draws 3D and 2D strokes. Six Vulkan line captures
 matched the PR base Rust host exactly at 1× and 4× MSAA. Chromium was
 within one RGB level of native. See pen-goose/QUALIFICATION.md.
+
+GPU selection outlines (65007) matched all 12 static and animated Vulkan
+references from the PR base Rust host, including occluded fill, clipping
+the radius and removing the selection. Chromium differed by at most one
+RGB level from native Goose.

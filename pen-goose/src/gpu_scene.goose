@@ -21,6 +21,7 @@ import gpu_environment;
 import gpu_reflections;
 import gpu_particles;
 import gpu_lines;
+import gpu_outline;
 import ray_scene;
 import gpu_ddgi;
 import gpu_volume;
@@ -79,6 +80,7 @@ root struct GpuScene {
     indirect: IndirectLight = IndirectLight {},
     rays: RayPool = RayPool {},
     objects: RayObject[>..] = [],
+    outline: OutlinePass = OutlinePass {},
     lines: LinePass = LinePass {},
     particles: ParticlePass = ParticlePass {},
     reflections: ReflectionMaps = ReflectionMaps {},
@@ -246,6 +248,7 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
     s.post.meter.reset = reset;
     s.post.effects.frame = frame;
     s.opaque = OpaqueScene {};
+    s.outline = OutlinePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.oit = OitTargets {};
@@ -497,6 +500,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.scene_group = 0;
     s.temporal = TemporalView {};
     s.opaque = OpaqueScene {};
+    s.outline = OutlinePass {};
     s.outdoors = OutdoorScene {};
     s.area = AreaLights {};
     s.oit = OitTargets {};
@@ -1124,7 +1128,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         if !s.tracing.active { s.tracing.remembered = false; }
         var trails: TrailDraw[>..] = [];
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
-        if trails.len > 0 || world_lines {
+        var targets: u32[>..] = [];
+        let outline = outline_targets(p,lay,targets);
+        if trails.len > 0 || world_lines || outline > 0 {
             s.translucent = true;
             s.oit.fallback = true;
         }
@@ -1189,6 +1195,10 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                           s.meshes,s.uniforms,s.palettes,assets,s.tracing.active);
         }
         mesh_pass(g,s,p,lay,batches,trails);
+        if outline > 0 {
+            outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],
+                         s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
+        }
         if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
             let opaque: u32 = if s.translucent { s.opaque.color } else { 0 };

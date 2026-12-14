@@ -372,6 +372,10 @@ The default uses the same Goose software renderer as the desktop player. The bro
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
+## Selection outlines
+
+GPU players read extension 65007 to select mesh draws by packet index. Each style controls color, hidden color, feathering, width and interior opacity. The mask uses the animated mesh, resolved scene depth and the packet’s depth bias. The shared jump-flood shader expands the mask up to 64 pixels before post-processing. A frame can select up to 2,048 draws across 256 styles.
+
 ## Debug lines
 
 With `--gpu`, extension 65006 draws world-space strokes after translucent geometry and screen-space strokes after sprites and insets. It supports depth testing, X-ray color and opacity, on-top lines, anti-aliasing and connected dashes. The width and dash period use pixels. Clipping a world-space segment at the near plane changes how much it advances the dash pattern.

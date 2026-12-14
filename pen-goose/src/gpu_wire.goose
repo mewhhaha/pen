@@ -49,6 +49,7 @@ const G_R8UINT: u32 = 3;
 const G_R16F: u32 = 9;
 const G_RG8: u32 = 10;
 const G_R32F: u32 = 14;
+const G_R32UINT: u32 = 15;
 const G_RG16F: u32 = 21;
 const G_RGBA8: u32 = 22;
 const G_SRGBA8: u32 = 23;

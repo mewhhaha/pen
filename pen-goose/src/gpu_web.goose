@@ -71,6 +71,7 @@ fn web_format(fmt: u32) -> const u8[:] {
     if fmt == G_R8UINT { return "r8uint"; }
     if fmt == G_R16F { return "r16float"; }
     if fmt == G_RG8 { return "rg8unorm"; }
+    if fmt == G_R32UINT { return "r32uint"; }
     if fmt == G_R32F { return "r32float"; }
     if fmt == G_RG16F { return "rg16float"; }
     if fmt == G_RGBA8 { return "rgba8unorm"; }

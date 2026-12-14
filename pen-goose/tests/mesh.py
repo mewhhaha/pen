@@ -1379,3 +1379,67 @@ def check_lines(tmp, run):
         assert pixel(a, 96, 202) == pixel(a, 96, 220) == [255, 0, 0]
         assert pixel(a, 96, 210) == pixel(b, 96, 210)
     print("[PASS] depth-tested, X-ray, on-top and connected dashed screen lines at 1× and 4× MSAA")
+
+
+def outline_fixture(game, samples=1, animated=False):
+    picture = scale_fixture(game)
+    (game/"assets"/"mesh.wgsl").write_text("""
+        @group(1) @binding(0) var<uniform> model: mat4x4f;
+        @group(3) @binding(0) var<storage, read> bones: array<mat4x4f>;
+        @vertex fn vertex_skinned(@location(0) p: vec3f, @location(9) j: vec4u) -> @builtin(position) vec4f {
+            return model * bones[j.x] * vec4f(p, 1.0);
+        }
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+            return model * vec4f(p, 1.0);
+        }
+        @fragment fn fragment() -> @location(0) vec4f { return vec4f(0.0,0.0,0.0,1.0); }
+    """)
+    scene = scene_packet(picture, samples)[:266]
+    scene[3] = 3
+
+    def quad(w, h, x, z):
+        model = IDENTITY.copy()
+        model[0], model[5], model[12], model[14] = w, h, x, z
+        return [0, 0, *model, *([0]*6)]
+
+    scene.extend(quad(.25, .25, -.4, 0) + quad(.25, .25, .4, 0) + quad(.17, .45, -.25, -.2))
+    if animated:
+        path = game/"assets"/"quad.mesh.json"
+        mesh = json.loads(path.read_text())
+        mesh["morphs"] = [dict(positions=[0, .5, 0]*4)]
+        path.write_text(json.dumps(mesh))
+        scene[235:237] = [1, 1]
+        bone = IDENTITY.copy()
+        bone[12] = -.5
+        scene.extend([0, 0, 0, *bone, 0, 0, 0, 1])
+    styles = [2, 0, .0001, 1, 0, 0, 1, 0, 1, 0, 1, 8, 2, .5,
+              0, 0, 1, 1, 1, 1, 0, 1, 4, 0, 0]
+    # The last style for the same draw wins. Invalid draw IDs are skipped.
+    values = styles + [0, 1, 1, 1, 0, 0, 4, 0]
+    outlines = scene + [5260632, 1, 65007, len(values), *values]
+    clipped = outlines.copy()
+    clipped[-len(values)+1] = 2
+    make_frames(game, outlines, scene, clipped, startup=outlines, save_clock=True)
+
+
+def check_outlines(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"outline-{samples}"
+        animated = samples == 4
+        outline_fixture(game, samples, animated)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+
+        def color(data, x, y=120):
+            at = 4*(y*320+x)
+            return list(data[at:at+3])
+
+        edge = 56 - (20 if animated else 0)
+        assert 200 < color(a, edge-7)[0] < color(a, edge-2)[0]
+        assert color(c, edge-7) == [0, 0, 0] and color(c, edge-2)[0] > 220
+        assert 110 < color(a, 60)[0] < 140 and 110 < color(a, 107)[1] < 140
+        assert color(a, edge+84)[1] > 220 and color(a, 183)[2] > 220
+        assert color(b, 60) == color(b, 107) == color(b, 183) == [0, 0, 0]
+        if animated:
+            assert color(a, 90, 72)[0] > 220 and color(a, 90, 85)[0] < 140
+    print("[PASS] jump-flood styles, hidden fill, explicit radius, skin and morph targets")

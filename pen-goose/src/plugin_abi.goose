@@ -74,16 +74,37 @@ struct ReactorModule {
 }
 
 // Forwarding components can wrap a normal reactor without adding code.
-// Resolve their instance indices, including imports and aliases. Only
-// forward matching interface names and direct pass-through imports.
+// Resolve instance indices and names through each explicit pass-through.
+// Spans are absolute offsets into the original component, including
+// names in an outer wrapper that are no longer in the selected slice.
 struct PluginInstance {
     component: i64 = -1,
     imported: bool = false,
     alias: bool = false,
+    host: StrSpan = StrSpan {0,0},
     arg_start: i64 = 0,
     arg_count: i64 = 0,
     first: i64 = 0,
     end: i64 = 0,
+}
+
+root struct ForwardRoute {
+    args: PluginInstance[>..] = [],
+    iface: StrSpan = StrSpan {0,0},
+    compiler: StrSpan = StrSpan {0,0},
+}
+
+fn forwarded_name(src: const u8[:], route: const ForwardRoute&, key: const u8[:]) -> StrSpan {
+    for arg in route.args {
+        if key == src[arg.first..arg.end] { return arg.host; }
+    }
+    return StrSpan {0,0};
+}
+
+fn host_interface(name: const u8[:]) -> bool {
+    return starts_with(name,"wasi:") || name == "pen:plugin/types@0.4.0" ||
+           name == "pen:plugin/log@0.4.0" || name == "pen:plugin/files@0.4.0" ||
+           name == "pen:plugin/process@0.4.0" || name == "pen:plugin/guest@0.4.0";
 }
 
 fn component_name(src: const u8[:], r: Rdr&) -> const u8[:] {
@@ -130,7 +151,9 @@ fn forwarding_arguments(src: const u8[:], child: ReactorModule, args: PluginInst
                 while index >= 0 && name != src[args[index].first..args[index].end] { index -= 1; }
                 if index < 0 { return false; }
                 remaining -= 1;
+                let matched = args[index];
                 args[index] = args[remaining];
+                args[remaining] = matched;
             }
             if part.bad || part.pos != next { return false; }
         }
@@ -139,12 +162,14 @@ fn forwarding_arguments(src: const u8[:], child: ReactorModule, args: PluginInst
     return remaining == 0;
 }
 
-fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
+fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8[:],
+                        compiler_name: const u8[:], route: ForwardRoute&) -> i64,i64 {
     var modules: ReactorModule[>..] = [];
     var instances: PluginInstance[>..] = [];
     var bindings: PluginInstance[>..] = [];
     var selected = PluginInstance {};
-    var r = Rdr { pos: 8, end: src.len, bad: false };
+    var compiler = PluginInstance {};
+    var r = Rdr { pos: base+8, end: limit, bad: false };
     while r.pos < r.end {
         let id = r_u8(src,r);
         let n = r_uleb(src,r);
@@ -163,7 +188,14 @@ fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
                     let end = part.pos;
                     if r_u8(src,part) != 5 { return 0,0; }
                     let _ = r_uleb(src,part);
-                    instances.push(PluginInstance { imported: true, first: end-name.len, end: end });
+                    var host = StrSpan {end-name.len,name.len};
+                    if base == 0 {
+                        if !host_interface(name) { return 0,0; }
+                    } else {
+                        host = forwarded_name(src,route,name);
+                        if host.len == 0 { return 0,0; }
+                    }
+                    instances.push(PluginInstance { imported: true, host: host });
                 } else if id == 5 {
                     if r_u8(src,part) != 0 { return 0,0; }
                     let index = r_uleb(src,part);
@@ -172,12 +204,13 @@ fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
                     let arg_start = bindings.len;
                     for _ in args as i64 {
                         let name = component_name(src,part);
+                        let end = part.pos;
                         if r_u8(src,part) != 5 { return 0,0; }
                         let from = r_uleb(src,part);
                         if part.bad || from >= instances.len as u64 { return 0,0; }
                         let source = instances[from as i64];
-                        if !source.imported || name != src[source.first..source.end] { return 0,0; }
-                        bindings.push(source);
+                        if !source.imported { return 0,0; }
+                        bindings.push(PluginInstance { host: source.host, first: end-name.len, end: end });
                     }
                     instances.push(PluginInstance { component: index as i64, arg_start: arg_start,
                         arg_count: bindings.len-arg_start });
@@ -198,7 +231,8 @@ fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
                     let name,index,instance = component_instance_export(src,part);
                     if part.bad || !instance || index >= instances.len as u64 { return 0,0; }
                     let source = instances[index as i64];
-                    if !source.alias || name != src[source.first..source.end] { return 0,0; }
+                    if !source.alias { return 0,0; }
+                    if name == compiler_name { compiler = source; }
                     if name == iface {
                         if selected.component >= 0 { return 0,0; }
                         selected = source;
@@ -208,13 +242,21 @@ fn forwarding_component(src: const u8[:], iface: const u8[:]) -> i64,i64 {
                 if part.bad { return 0,0; }
             }
             if part.pos != next { return 0,0; }
-        } else if id != 0 && id != 7 { return 0,0; }
+        // Definitions alone never instantiate a module or run its start.
+        } else if id != 0 && id != 1 && id != 3 && id != 7 { return 0,0; }
         r.pos = next;
     }
     if selected.component < 0 { return 0,0; }
     let target = modules[selected.component];
     let begin = selected.arg_start;
     if !forwarding_arguments(src,target,bindings[begin..begin+selected.arg_count]) { return 0,0; }
+    route.args.clear();
+    route.args.append(bindings[begin..begin+selected.arg_count]);
+    route.iface = StrSpan {selected.first,selected.end-selected.first};
+    route.compiler = StrSpan {0,0};
+    if compiler.component == selected.component && compiler.arg_start == begin {
+        route.compiler = StrSpan {compiler.first,compiler.end-compiler.first};
+    }
     return target.first,target.end;
 }
 

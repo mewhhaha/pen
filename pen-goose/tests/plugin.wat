@@ -4,6 +4,9 @@
   (memory (export "memory") 8)
   (global $next (mut i32) (i32.const 2048))
   (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+    ;; A U32 packet can follow an odd number of UTF-8 bytes.
+    global.get $next local.get 2 i32.add i32.const 1 i32.sub
+    i32.const 0 local.get 2 i32.sub i32.and global.set $next
     global.get $next
     global.get $next local.get 3 i32.add global.set $next)
   (data (i32.const 4) "\20\00\00\00\03\00\00\00\50\00\00\00\01\00\00\00")

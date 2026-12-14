@@ -44,7 +44,15 @@ fn raw_field(text: const u8[:], key: const u8[:]) -> const u8[:] {
     json::each_member(r) {
         let begin = r.pos;
         json::skip(r);
-        if it == key { first = begin; last = r.pos; }
+        // each_member exposes the original spelling, while the manifest
+        // tree used for selection has already decoded escaped keys.
+        var equal = it == key;
+        if contains(it,'\\') {
+            var bytes: u8[>..] = [];
+            let name,ok = json::decode_string(it,0,it.len,bytes);
+            equal = ok && name == key;
+        }
+        if equal { first = begin; last = r.pos; }
     }
     if first == last { return "{}"; }
     return text[first..last];

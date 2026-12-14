@@ -56,6 +56,7 @@ root struct LiftTable {
     compiler_group: i64 = -1,
     types: ResourceType[>..] = [],
     session: i64 = -1,
+    initializer: i64 = -1,
 }
 
 fn link_name(src: const u8[:], r: Rdr&) -> StrSpan {
@@ -270,7 +271,8 @@ fn link_type(src: const u8[:], r: Rdr&, sort: u8) -> bool {
     return !r.bad;
 }
 
-fn read_lifts(src: const u8[:], iface: const u8[:], total: i64, t: LiftTable&) -> bool {
+fn read_lifts(src: const u8[:], iface: const u8[:], compiler_name: const u8[:],
+              total: i64, t: LiftTable&) -> bool {
     var r = Rdr { pos: 8, end: src.len, bad: false };
     while r.pos < src.len {
         let id = r_u8(src,r);
@@ -305,7 +307,7 @@ fn read_lifts(src: const u8[:], iface: const u8[:], total: i64, t: LiftTable&) -
             } else if id == 11 {
                 let name,index,instance = component_instance_export(src,r);
                 if !instance || index >= t.groups.len as u64 { return false; }
-                if name == "pen:plugin/compiler@0.4.0" {
+                if name == compiler_name {
                     if t.compiler_group >= 0 { return false; }
                     t.compiler_group = index as i64;
                 }
@@ -432,7 +434,8 @@ fn same_core_signature(a: const WasmModule&, x: i64, b: const WasmModule&, y: i6
            a.type_pool[p.res_start..p.res_start+p.res_len] == b.type_pool[q.res_start..q.res_start+q.res_len];
 }
 
-fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, instance: i64) -> bool {
+fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, instance: i64,
+              owner: i64, reactor: const WasmModule&) -> bool {
     let group = t.core[instance];
     let target = modules[group.module_id];
     var fix = WasmModule {};
@@ -440,7 +443,7 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
     // A direct module argument does not necessarily supply a table.
     // Imports that still lack a lowering are checked in bind_lowerings.
     if fix.tables.len == 0 { return true; }
-    if fix.has_start || fix.tables.len != 1 ||
+    if fix.tables.len != 1 ||
        fix.funcs.len != fix.num_import_funcs || fix.elem_segs.len != 1 { return false; }
     let segment = fix.elem_segs[0];
     if !segment.active || segment.table_idx != 0 || segment.offset != 0 { return false; }
@@ -451,6 +454,17 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
         let source = core_field(src,t,group,mod_str(fix,imp.mod_span),false);
         if source < 0 || imp.kind > 1 { return false; }
         let key = mod_str(fix,imp.name_span);
+        // Standard32's fixup starts an imported function from the
+        // reactor after wiring the table. Defer that exact function to
+        // start_reactor, once per new instance, before any method runs.
+        if imp.kind == 0 && fix.has_start && args.len == fix.start_func {
+            if source != owner || t.initializer >= 0 { return false; }
+            let init = mod_find_export(reactor,key,0);
+            if !hook_signature(reactor,init,false,false) { return false; }
+            t.initializer = init;
+            args.push(-1);
+            continue;
+        }
         if imp.kind == 1 && t.core[source].module_id >= 0 {
             // The shim instance can supply its exported table directly,
             // without a separate alias and a synthetic core instance.
@@ -466,7 +480,7 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
             table_name.append(src[ref_table.name.start..ref_table.name.start+ref_table.name.len]);
         } else { args.push(idx); }
     }
-    if table_owner < 0 { return false; }
+    if table_owner < 0 || (fix.has_start && fix.start_func >= args.len) { return false; }
     let module_id = t.core[table_owner].module_id;
     if module_id < 0 { return false; }
     let origin = modules[module_id];
@@ -483,7 +497,7 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
         let ref_func = fix.elem_vals[segment.vals_start+slot];
         if ref_func == 0 || ref_func > args.len as u64 { return false; }
         let fi = (ref_func as i64)-1;
-        if !same_core_signature(shim,shim.funcs[index].type_idx,fix,fix.funcs[fi].type_idx) { return false; }
+        if args[fi] < 0 || !same_core_signature(shim,shim.funcs[index].type_idx,fix,fix.funcs[fi].type_idx) { return false; }
         let lower = t.functions[args[fi]].lower;
         t.functions[i].lower = lower;
         t.functions[i].forward = args[fi];
@@ -491,13 +505,14 @@ fn bind_table(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&, 
     return true;
 }
 
-fn resolve_tables(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&) -> bool {
+fn resolve_tables(src: const u8[:], modules: const ReactorModule[:], t: LiftTable&,
+                  owner: i64, reactor: const WasmModule&) -> bool {
     for group,i in t.core {
         if group.module_id < 0 { continue; }
         for arg in t.fields[group.start..group.start+group.count] {
             let from = t.core[arg.index];
             if from.has_table || from.module_id >= 0 {
-                if !bind_table(src,modules,t,i) { return false; }
+                if !bind_table(src,modules,t,i,owner,reactor) { return false; }
                 break;
             }
         }
@@ -581,9 +596,10 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModu
     return true;
 }
 
-fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorModule[:], m: WasmModule&) -> bool {
+fn decode_lifted(src: const u8[:], iface: const u8[:], local: const u8[:], compiler_name: const u8[:],
+                 modules: const ReactorModule[:], m: WasmModule&) -> bool {
     var t = LiftTable {};
-    if !read_lifts(src,iface,modules.len,t) { return false; }
+    if !read_lifts(src,local,compiler_name,modules.len,t) { return false; }
     var methods: LinkName[>..] = [];
     if !group_methods(src,t,t.selected,methods) || methods.len == 0 { return false; }
 
@@ -625,11 +641,9 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], modules: const ReactorMod
             if post.index != owner || !bind_method(m,exports,str("cabi_post_",name),linked_export(src,m,post,0),0) { return false; }
         }
     }
-    if !resolve_tables(src,modules,t) || !bind_lowerings(src,t,owner,m) { return false; }
+    if !resolve_tables(src,modules,t,owner,m) || !bind_lowerings(src,t,owner,m) { return false; }
     if iface == "pen:plugin/compiler@0.4.0" && !bind_destructor(src,t,owner,m,exports) { return false; }
-    for exp in m.exports {
-        if exp.kind == 0 && mod_str(m,exp.name_span) == "cm32p2_initialize" { exports.push(exp); }
-    }
+    if t.initializer >= 0 && !bind_method(m,exports,"cm32p2_initialize",t.initializer,0) { return false; }
     m.exports.clear();
     m.exports.append(exports);
     return true;

@@ -1407,7 +1407,6 @@ fn compile_func_body(
     return true;
 }
 
-// Lifecycle exports take zero or one i32 and return zero or one i32.
 fn game_exchange_import(m: const WasmModule&) -> bool {
     if m.imports.len == 0 || m.num_import_funcs != m.imports.len { return false; }
     // Linkers may emit several imports of the same exchange function.
@@ -1448,6 +1447,7 @@ fn arena_reset(m: const WasmModule&) -> i64 {
     return mod_find_export(m,"squid:reset",0);
 }
 
+// Lifecycle exports take zero or one i32 and return zero or one i32.
 fn hook_signature(m: const WasmModule&, idx: i64, param: bool, result: bool) -> bool {
     if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import { return false; }
     let ty = m.types[m.funcs[idx].type_idx];

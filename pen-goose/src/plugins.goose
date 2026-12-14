@@ -14,6 +14,7 @@ import generator;
 import plugin_abi;
 import plugin_lifts;
 import plugin_wasi;
+import plugin_json;
 import packed_program;
 
 import launcher;
@@ -40,11 +41,16 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
     var start: i64 = 0;
     var end = data.len;
     var lifted = false;
+    var route = ForwardRoute {};
     while mem_r32(data,start+4) == 0x1000d {
         let base = start;
         let src = data[base..end];
         var r = Rdr { pos: 8, end: src.len, bad: false };
+        let local = if route.iface.len == 0 { iface } else { data[route.iface.start..route.iface.start+route.iface.len] };
+        let compiler_name = if route.compiler.len == 0 { "pen:plugin/compiler@0.4.0" }
+                            else { data[route.compiler.start..route.compiler.start+route.compiler.len] };
         var exported = false;
+        var has_core_instance = false;
         var modules: ReactorModule[>..] = [];
         while r.pos < r.end {
             let id = r_u8(src, r);
@@ -52,6 +58,7 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             if r.bad || n > (r.end - r.pos) as u64 { return plugin_error("truncated component"); }
             let next = r.pos + (n as i64);
             if id == 1 { modules.push(ReactorModule { first: r.pos, end: next }); }
+            if id == 2 { has_core_instance = true; }
             if id == 11 {
                 var ex = Rdr { pos: r.pos, end: next, bad: false };
                 let count = r_uleb(src, ex);
@@ -59,25 +66,37 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
                 for _ in count as i64 {
                     let name,_,instance = component_instance_export(src,ex);
                     if ex.bad { return plugin_error("invalid component export"); }
-                    if !plugin_version(name) { return false; }
-                    if instance && name == iface { exported = true; }
+                    if base == 0 && !plugin_version(name) { return false; }
+                    if instance && name == local { exported = true; }
                 }
                 if ex.pos != next { return plugin_error("invalid component exports"); }
             }
             r.pos = next;
         }
         if !exported { return plugin_error(str("component does not expose ",iface)); }
-        if modules.len == 0 {
-            let first,last = forwarding_component(src,iface);
-            if last-first < 8 || mem_r32(src,first) != 0x6d736100 || mem_r32(src,first+4) != 0x1000d {
+        if !has_core_instance {
+            let first,last = forwarding_component(data,base,end,local,compiler_name,route);
+            if last-first < 8 || mem_r32(data,first) != 0x6d736100 || mem_r32(data,first+4) != 0x1000d {
                 return plugin_error(str("invalid or unsupported component forwarding for ",iface));
             }
-            start = base+first;
-            end = base+last;
+            start = first;
+            end = last;
             continue;
         }
-        if !decode_lifted(src,iface,modules,m) {
+        if !decode_lifted(src,iface,local,compiler_name,modules,m) {
             return plugin_error(str("invalid or unsupported canonical bindings for ",iface));
+        }
+        // A private name is meaningful only in the innermost component.
+        // Resolve imports against the public arguments before dispatch.
+        if base != 0 {
+            for i in m.imports.len {
+                let name = mod_str(m,m.imports[i].mod_span);
+                if name == "[export]pen:plugin/compiler@0.4.0" { continue; }
+                let host = forwarded_name(data,route,name);
+                if host.len == 0 { return plugin_error("missing forwarded import"); }
+                let label = mod_push_str(m,data[host.start..host.start+host.len]);
+                m.imports[i].mod_span = label;
+            }
         }
         lifted = true;
         break;
@@ -355,13 +374,17 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         if !ok || value < 1 || value > 86400 { return plugin_error("invalid plugin timeout"); }
         timeout = value;
     }
+    let choice = json::member(root,"compiler");
+    var settings: u8[>..] = [];
+    if !plugin_json(raw_field(raw_field(manifest,"compiler"),"settings"),settings) {
+        return plugin_error("invalid compiler settings");
+    }
+    if settings[..] == "null" { settings.clear(); settings.append("{}"); }
     if compile {
         compiler.squid_hints = name == "squid";
-        let choice = json::member(root,"compiler");
         let entry_node = json::member(choice,"entry");
         let entry,has_entry = json::as_string(entry_node);
         if entry_node && !has_entry { return plugin_error("invalid compiler.entry"); }
-        let settings = raw_field(raw_field(manifest,"compiler"),"settings");
         let grants = raw_field(raw_field(manifest,"plugins"),name);
         var tools_entry: u8[>..] = [];
         if compiler.check_devtools || compiler.tools_only {
@@ -399,9 +422,12 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     if !start_reactor(vm,m,timeout) { return false; }
     var args: u64[>..] = [];
     let options = method_options(m,GENERATE);
+    var extensions: u8[>..] = [];
+    if !json::member(root,"protocol") { extensions.append("null"); }
+    else if !plugin_json(raw_field(manifest,"protocol"),extensions) { return plugin_error("invalid protocol extensions"); }
     if !plugin_string(vm,m,options,schema,args) ||
-       !plugin_string(vm,m,options,raw_field(manifest,"protocol"),args) ||
-       !plugin_string(vm,m,options,raw_field(raw_field(manifest,"compiler"),"settings"),args) { return false; }
+       !plugin_string(vm,m,options,extensions,args) ||
+       !plugin_string(vm,m,options,settings,args) { return false; }
     let result = plugin_call(vm,m,GENERATE,args,1);
     if result < 0 { return false; }
     var pool: u8[>..] = [];

@@ -1728,3 +1728,11 @@ alternate arena names. Rust Pen, Goose VM and Goose AOT accepted
 the same seven variants. Inputs, outputs and snapshot matched for
 all three frames of each. Four mod variants also agreed. The WASM
 source stays unchanged when binding the private wtime allocator.
+
+Plugin wrappers. At c6133a8 one of ten layouts generated the Rust
+outputs. All ten now match, including nested private imports and
+exports, an unused core module and Standard32 fixup initialization.
+Nested Standard32 6902c69a778f8e4a1d2cc7fd5044645e0d17d54e6db3eb408338f62499729505,
+nested Squid 94104bc060a5d0e72b759758f35ffc4f8470f50bf180500229a072afd577765f.
+Across those layouts and seven JSON settings cases the checkout
+comparison matched all 76 generated files, including 1,041 numbers.

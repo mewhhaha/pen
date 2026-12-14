@@ -129,7 +129,8 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
         imports = b"\x01" + export("wasi:random/random@0.2.0", 5, 0)
         aliases = b"\x03" + alias(2, 2, "arena") + b"\x01\0\0" + string(key) + alias(0, 2, "reserve-list")
         lower = bytes([1, 1, 0, 0, 2, 3, 0, 4, 1])
-        actual = b"\x02\x01\x01" + string("0") + b"\0\x02\0\x02\x02"
+        actual = b"\x02\x01\x01" + string("0") + b"\0\x02\0\x02\x03"
+        actual += string("main") + b"\x12\x02"
         actual += string("actual") + b"\x12\x03" + string("shim") + b"\x12\0"
         methods = b"\x03" + b"".join(alias(0, 2, key) for key in ("build", "reserve", "release"))
         reactor = (section(7, random) + section(10, imports) + section(1, core) + section(1, shim)
@@ -211,6 +212,22 @@ def forwarding_component(binary, decoy=None, tests=None):
     return out
 
 
+def private_wrapper(binary):
+    """Use private interface names on both sides of the nested instance."""
+    out = bytearray(forwarding_component(binary))
+    for kind, start, end in core_sections(out):
+        if kind == 4:
+            child = out[start:end]
+            for tag, a, b in core_sections(child):
+                if tag in (10, 11):
+                    child[a:b] = child[a:b].replace(b"pen:plugin/", b"lab:engine/")
+            out[start:end] = child
+        elif kind in (5, 6):
+            out[start:end] = out[start:end].replace(b"pen:plugin/", b"lab:engine/")
+    # An uninstantiated core definition has no effect on the selection.
+    return out[:8] + section(1, b"\0asm\1\0\0\0") + out[8:]
+
+
 def check_plugins(pen, tmp):
     root = Path(tmp) / "language"
     plugins = root / "plugins"
@@ -223,7 +240,7 @@ def check_plugins(pen, tmp):
         "plugins": {"sample": {"timeout": 1}},
         "protocol": protocol,
     }
-    manifest.write_text(json.dumps(project, ensure_ascii=False))
+    manifest.write_text(json.dumps(project, indent=2).replace('"settings"', r'"s\u0065ttings"'))
     wat = Path(__file__).with_name("plugin.wat").read_text()
     wasm = plugins / "sample.wasm"
 
@@ -245,8 +262,18 @@ def check_plugins(pen, tmp):
     assert not output.exists()
     invoke()
     assert (output / "schema").read_bytes() == Path("protocol/schema.json").read_bytes()
-    assert json.loads((output / "settings").read_text()) == settings
-    assert json.loads((output / "extensions").read_text()) == protocol
+    assert (output / "settings").read_text() == json.dumps(settings, ensure_ascii=False, separators=(",", ":"))
+    assert (output / "extensions").read_text() == json.dumps(protocol, ensure_ascii=False, separators=(",", ":"))
+    manifest.write_text(json.dumps({**project, "compiler": {"plugin": "sample", "settings": None},
+                                    "protocol": [2**64-1, 1e-6, -0.0, 1e16]}, indent=4))
+    invoke()
+    assert (output / "settings").read_bytes() == b"{}"
+    assert (output / "extensions").read_bytes() == b"[18446744073709551615,1e-6,-0.0,1e+16]"
+    manifest.write_text(json.dumps({"compiler": {"plugin": "sample"}}))
+    invoke()
+    assert (output / "extensions").read_bytes() == b"null"
+    manifest.write_text(json.dumps(project, ensure_ascii=False))
+    invoke()
     (output / "old").write_bytes(b"stale")
     invoke("--check", failure="gen/old")
     assert (output / "old").exists()
@@ -278,7 +305,9 @@ def check_plugins(pen, tmp):
     shim = wasm.read_bytes()
     compile_wat("""(module
       (import "actual" "0" (func (param i64 i32)))
+      (import "main" "init" (func $init))
       (import "shim" "$imports" (table 1 1 funcref))
+      (start $init)
       (elem (i32.const 0) func 0))""")
     fixup = wasm.read_bytes()
     # Only the import allocator can return 512. The larger codegen
@@ -291,7 +320,15 @@ def check_plugins(pen, tmp):
         i32.const 400 i32.load i32.const 512 i32.ne if unreachable end
         i32.const 404 i32.load i32.const 16 i32.ne if unreachable end
         i32.const 40 local.get""")
-    compile_wat(separate)
+    # The fixup's start import initializes the selected reactor before
+    # its first allocation. Running it twice would also trap.
+    initialized = separate.replace('(func (export "reserve-list")', """
+      (global $ready (mut i32) (i32.const 0))
+      (func (export "init")
+        global.get $ready if unreachable end i32.const 1 global.set $ready)
+      (func (export "reserve-list")""")
+    compile_wat(initialized.replace("global.get $next local.get 3",
+                                   "global.get $ready i32.eqz if unreachable end global.get $next local.get 3"))
     wasm.write_bytes(lifted_codegen(wasm.read_bytes(), forwarding=(shim, fixup)))
     invoke("--check")
     compile_wat(separate.replace('"reserve-list"', '"cabi_import_realloc"')
@@ -468,6 +505,8 @@ def check_plugins(pen, tmp):
         nested = forwarding_component(forwarding_component(base), decoy=base)
         wasm.write_bytes(nested)
         invoke("--check", timeout=30)
+        wasm.write_bytes(private_wrapper(base))
+        invoke("--check", timeout=30)
         wrong = nested.replace(b"pen:plugin/files@", b"pen:plugin/fault@", 1)
         assert wrong != nested
         wasm.write_bytes(wrong)
@@ -534,7 +573,8 @@ def check_resources(pen, tmp, component, checkout):
     module = plugins / "squid.wasm"
     env = {**os.environ, "PEN_PLUGINS": str(plugins)}
     game = tmp / "sessions"
-    module.write_bytes(private_compiler(component))
+    original = private_compiler(component)
+    module.write_bytes(private_wrapper(original))
     subprocess.run([pen, "new", game, "--squid", checkout], env=env, check=True, timeout=30)
     cmd = [pen, "compile", "--project", game]
     subprocess.run(cmd, check=True, env=env, timeout=30)
@@ -542,7 +582,7 @@ def check_resources(pen, tmp, component, checkout):
     expected = output.read_bytes()
     subprocess.run([pen, "test-squid", "--project", game], env=env, check=True, timeout=30)
     broken = private_compiler(component, trap=True)
-    module.write_bytes(forwarding_component(module.read_bytes(), tests=broken))
+    module.write_bytes(forwarding_component(original, tests=broken))
     subprocess.run([pen, "test-squid", "--project", game], env=env, check=True, timeout=30)
     print("[PASS] discovery and compiler in separate component instances")
     module.write_bytes(broken)

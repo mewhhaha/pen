@@ -691,7 +691,11 @@ The default port is 7812. Use `--devtools-listen 127.0.0.1:0` for an ephemeral p
 
 The client accepts the schema's operation names, up to four numbers and `--text`. Use `log --follow` to keep reading log lines. The host supports frame and memory information, log messages, pause, play, step, history, rewind, seek, replay, console and tuning events, and the last 120 packet summaries after `packets 1`. Unavailable frame timings are reported as `-1`. `history` retains checkpoints covering 30 seconds of simulation, subject to frame and memory limits. After seeking, stepping uses recorded input. Playing branches at the current position. Use a live local session without scripted controls, streaming or netplay.
 
-Use `memory` to see current and peak guest bytes, exported counters and counts of callbacks, completed guest calls and failures. As in Pen, the first query enables observation of exported counters starting with the next callback. AOT answers from the suspended guest. The initial Goose checkpoint counts as a callback.
+Use `memory` to see current and peak guest bytes, exported counters and counts of callbacks, completed guest calls and failures. As in Pen, the first query enables observation of exported counters starting with the next callback. AOT answers from the suspended guest. Sessions that retain inputs count their initial checkpoint as a callback.
+
+For an interpreted checkout with a declared ABI 8 `main_trace` entry, `systems 1` starts live timing or reads the last interval and starts a fresh one. Use `systems 1 64` to read the next 64 rows from the same interval. `systems 0` disables the collector. Without instrumentation, the command returns `unavailable`.
+
+Set `PEN_TRACE_SYSTEMS=trace.json` to trace an interpreted game that also exports `squid:allocation`. Pen writes Chrome trace events and `trace.summary.json`. Set `PEN_TRACE_LIMIT` to bound the number of events (default 1,000,000). The summary keeps counting calls, requested allocation bytes and aborted spans after the timeline fills. Live-only timing leaves allocation counts at −1.
 
 In the interpreter, `profile 1` starts sampling, `profile 0` stops it, `profile 2` clears the samples and `profile 3` reads the status. The sample clock advances only during guest execution. `flame` returns the eight hottest functions and the caller tree. Names come from the Wasm name section, then exports, then function indices. Capture storage is bounded to 131,072 call nodes. Use `profile 2` to begin another capture when full. AOT guests return `unavailable` for `profile`.
 

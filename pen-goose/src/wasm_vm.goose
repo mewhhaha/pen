@@ -45,6 +45,9 @@ root struct WasmVm {
     // Plugins and isolated guest tests arm the monotonic deadline.
     deadline_ns: i64 = 0,
     next_poll: u64 = 0,
+    trace_allocator: i64 = -1,
+    trace_bytes: i64 = 0,
+    trace_allocations: i64 = 0,
     sampling: SampleClock = SampleClock {},
     profile: SampleCall[>..] = [],
 }
@@ -1121,6 +1124,12 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
         let f_top = vm.frames.len - 1;
         var pc = vm.frames[f_top].pc;
         let fp = vm.frames[f_top].fp;
+        // Count nonzero requests at the guest's declared allocator entry.
+        // This covers direct, indirect, tail and host calls without rewriting Wasm.
+        if vm.trace_allocator == vm.frames[f_top].func_idx && pc == m.funcs[vm.trace_allocator].code_start {
+            let bytes = (vm.stack[fp]&0xffffffff) as i64;
+            if bytes > 0 { vm.trace_bytes += bytes; vm.trace_allocations += 1; }
+        }
 
         loop {
             let op = code[pc];

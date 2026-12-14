@@ -14,6 +14,7 @@ import packets;
 import wasm_dec;
 import wasm_vm;
 import guest;
+import system_trace;
 import assets;
 import script;
 import recording;
@@ -388,6 +389,15 @@ fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
 }
 
 fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
+    var session_a = PenSession {};
+    session_a.systems.requested = opts.checkout || opts.dev_dir.len > 0;
+    if !systems_file(session_a,opts.aot) { return 1; }
+    let status = play_session<Display,Advance>(opts,monitor,driven,session_a);
+    if !system_close(session_a) { write_stderr("cannot finish system trace\n"); return 1; }
+    return status;
+}
+
+fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool, session_a: PenSession&) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -403,8 +413,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
     var vm_b = WasmVm {};
     vm_a.deadline_ns = opts.deadline_ns;
     vm_b.deadline_ns = opts.deadline_ns;
-    var session_a = PenSession {};
     var session_b = PenSession {};
+    session_b.systems.requested = opts.checkout || developing;
     if opts.aot { session_a.aot_slot = 1; session_b.aot_slot = 2; }
     var bytes_a: u8[>..] = [];
     var bytes_b: u8[>..] = [];
@@ -663,6 +673,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
         loading = output[HDR_LOADING] != 0.0;
         startup_loading = loading;
     }
+    // Keep an initial moment only for sessions that retain inputs.
+    let keep_inputs = opts.history || !opts.headless || developing || debugging || networking ||
+        streaming || recording_active || has_script || driven;
     if replay_mode {
         if start_display {
             retained_clear(active.scene);
@@ -677,7 +690,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
             write_stderr("error: failed to restore recording start state\n");
             return 1;
         }
-    } else {
+    } else if keep_inputs {
         history.schema = active.sess.schema;
         if !checkpoint_scene(active,edits) { write_stderr("error: could not read initial scene\n"); return 1; }
         write_edits(edits,history.scene_header);
@@ -1344,7 +1357,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
                 if debug.cursor == history.frames.len { debug.cursor = -1; debug.replaying = false; }
             } else if !replay_mode || streaming {
                 let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
-                if !debug.keep && !debugging && !streaming && !recording_active && !has_script && !driven {
+                if !keep_inputs {
                     // Headless playback without a history consumer can
                     // release each input immediately.
                     rec_truncate(history,0);

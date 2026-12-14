@@ -4,6 +4,7 @@ import std;
 import os;
 import binary;
 import session_state;
+import system_trace;
 import aot_client;
 import protocol;
 import text_util;
@@ -148,7 +149,7 @@ fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
 
 // Reuse the compiled module, with fresh globals and linear memory on restore.
 fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
-    if !bind_game_exports(sess,m) { return false; }
+    if !bind_game_exports(sess,m) || !systems_bind(sess,m,vm) { return false; }
     if sess.aot_slot > 0 {
         if !aot_open(sess,m,sess.reset_func,sess.finish_func,sess.raw_resp,sess.err) { return false; }
     } else if !open_interpreter(sess,m,vm) { return false; }
@@ -214,16 +215,42 @@ fn open_interpreter(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> boo
     vm.sp = f.local_slots;
     vm.frames.push(VmFrame { func_idx: sess.main_func, pc: f.code_start, fp: 0 });
 
-    let st = vm_run(vm, m, 0);
+    let st = guest_resume(sess,m,vm);
     if st != VM_YIELD_HOST {
         sess.err.append("guest did not yield handshake: ");
         sess.err.append(vm.trap_msg);
         return false;
     }
-    if !session_extract_yield_packet(sess, vm, sess.raw_resp) {
-        return false;
-    }
     return true;
+}
+
+// The timing protocol is internal to the suspended invocation. A nested
+// marker gets an empty numeric array, never a new simulation request.
+fn guest_resume(s: PenSession&, m: const WasmModule&, vm: WasmVm&) -> i64 {
+    let tracing = s.systems.active;
+    loop {
+        let st = vm_run(vm,m,0);
+        let now = if tracing { clock_ns() } else { 0 };
+        if st != VM_YIELD_HOST {
+            if tracing && !system_finish(s,vm,now,st == VM_TRAP) { break; }
+            return st;
+        }
+        if !session_extract_yield_packet(s,vm,s.raw_resp) { break; }
+        if !tracing { return st; }
+        if s.raw_resp.len == 0 || s.raw_resp[0] != SYSTEM_MAGIC {
+            if !system_finish(s,vm,now,false) { break; }
+            return st;
+        }
+        if !system_marker(s,vm,now) { break; }
+        let begin = s.raw_resp[1] == 1.0;
+        var empty: f32[>..] = [];
+        let ptr,ok = guest_write_f32_array(vm,m,s.alloc_func,empty,s.err);
+        if !ok { break; }
+        vm_push(vm,ptr);
+        if begin { system_resume(s,vm); }
+    }
+    if tracing { let _ = system_finish(s,vm,clock_ns(),true); }
+    return VM_TRAP;
 }
 
 fn session_accept(sess: PenSession&) {
@@ -294,7 +321,8 @@ fn exchange_interpreted(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op
         return false;
     }
     vm_push(vm, ptr_u);
-    let st = vm_run(vm, m, 0);
+    if sess.systems.active && !system_command(sess,vm,op) { return false; }
+    let st = guest_resume(sess,m,vm);
 
     if op == OP_STOP {
         sess.alive = false;
@@ -317,10 +345,6 @@ fn exchange_interpreted(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op
         sess.alive = false;
         sess.err.append("guest trapped or exited during request: ");
         sess.err.append(vm.trap_msg);
-        return false;
-    }
-    if !session_extract_yield_packet(sess, vm, sess.raw_resp) {
-        sess.alive = false;
         return false;
     }
     return valid_response(sess,op);

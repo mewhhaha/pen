@@ -13,6 +13,7 @@ import edits;
 import ink_restore;
 import debug_state;
 import debug_memory;
+import system_trace;
 import debug_profile;
 import developer_assets;
 import tool_atlas;
@@ -368,6 +369,10 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
         sc.paused = op != DEVTOOLS_OP_PLAY;
         h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
+    } else if op == DEVTOOLS_OP_SYSTEMS {
+        let first,valid = whole_nonneg(b);
+        if !valid || (a != 0.0 && a != 1.0) { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        else { systems_page(game.sess,a == 1.0,first,reply); }
     } else if op == DEVTOOLS_OP_PROFILE {
         if !whole { reply[1] = SERVICE_STATUS_FAILED as f32; }
         else if game.sess.aot_slot > 0 { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }

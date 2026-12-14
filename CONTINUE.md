@@ -1158,5 +1158,9 @@ Mute, solo, reset and device availability passed with SDL dummy audio.
 Hardware latency is unknown. The interpreter and AOT worker reported
 2 MiB in Gdev and matched Rust's exported counters on the growing-memory
 fixture. The interpreter now samples stacks during guest execution.
-Verified start, pause, stop, clear and named caller order. Next compare
-system timing markers in a development guest.
+Verified start, pause, stop, clear and named caller order. Interpreted checkouts can
+collect live system timings from main_trace. PEN_TRACE_SYSTEMS and
+PEN_TRACE_LIMIT matched Rust on eight events, five dropped events and four
+summary rows excluding timings. Verified 66 systems across two pages and
+aborted nested spans. Unrecorded headless runs without a history consumer
+skip the opening snapshot. Next compare semantic extension capture.

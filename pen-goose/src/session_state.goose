@@ -1,10 +1,18 @@
 import wasm_dec;
+import system_types;
 
 root struct PenSession {
     aot_slot: i64 = 0,
     aot_pipe: u8[>..] = [],
     aot_bytes: u8[>..] = [],
     aot_fresh: bool = true,
+    systems: SystemClock = SystemClock {},
+    trace_rows: SystemRow[>..] = [],
+    trace_page: SystemRow[>..] = [],
+    trace_stack: SystemSpan[>..] = [],
+    trace_names: u8[>..] = [],
+    trace_events: u8[>..] = [],
+    trace_path: u8[>..] = [],
     callbacks: u64 = 0,
     calls: u64 = 0,
     failed_calls: u64 = 0,

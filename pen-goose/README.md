@@ -225,6 +225,8 @@ pen-goose/out/pen bench --project "$CHECKOUT" --aot --frames 600
 
 The game must expose the normal Pen session over one `pen:guest/1` or Squid ABI 8 exchange import. The Goose host adds a `wtime:allocate` alias to the allocator in a private copy and invokes `wtime-aot --cdylib`. Each guest runs in a separate process. A restore reuses the compiled library with new linear memory and globals. The Goose host and worker exchange copied, length-prefixed numeric packets. Guest memory views stay inside the callback, which reacquires the base after guest allocation. Mods and kernel batches continue to use the interpreter.
 
+Development `run --aot` and `desktop --aot` sessions cache native guests of at least 128 KiB under the platform cache's `pen/wasm/guest-v1` directory. Smaller modules compile directly. Pen uses the staged module, compiler executable, backend and native CPU features to identify a build. It checks the SHA-256 digest of a private copy before loading it. Only a guest that passes the opening handshake can populate the cache. Use a trusted cache directory. If the launcher cannot establish ownership and permissions, it skips the cache. Use `--no-wasm-cache` to skip reads and writes for one run or `pen clean` to remove the entries. Shipping builds and benchmarks compile independently.
+
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 
 ## Frame mods

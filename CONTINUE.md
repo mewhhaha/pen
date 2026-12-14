@@ -1260,3 +1260,10 @@ execute synchronously. Three slots passed ordered context replies, 500 ms
 timeout recovery, rewind, unexpected exit and packaged playback checks.
 Gdev 04ccbc1d live and replay traces matched over 45 frames at 320x240
 (fnv1a 7636b185eaf8defd). This trace alone does not establish worker use.
+
+Compiled guest cache. Development --aot runs verify a private copy keyed
+by staged Wasm, native CPU features, backend and compiler. --no-wasm-cache
+bypasses it. Over 45 frames at 320x240 the median of three interleaved
+runs went from 1.947 to 1.127 s for Gdev 04ccbc1d and 1.297 to 0.618 s for
+Wchair 4bf3d562. Traces and recordings were identical. The Rust example
+was slower with caching, so guests under 128 KiB compile directly.

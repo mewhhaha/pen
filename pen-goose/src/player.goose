@@ -55,6 +55,7 @@ fn main() {
         arg(i,flag);
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
         if flag[..] == "--overlap" && !opts.headless { opts.overlap = true; i += 1; continue; }
+        if flag[..] == "--no-wasm-cache" { opts.no_wasm_cache = true; i += 1; continue; }
         if flag[..] == "--aot" { opts.aot = true; i += 1; continue; }
         if flag[..] == "--gpu" {
             var device: u8[>..] = [];

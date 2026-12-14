@@ -6,6 +6,8 @@ root struct PenSession {
     aot_pipe: u8[>..] = [],
     aot_bytes: u8[>..] = [],
     aot_fresh: bool = true,
+    aot_cache: bool = false,
+    aot_entry: u8[>..] = [],
     systems: SystemClock = SystemClock {},
     trace_rows: SystemRow[>..] = [],
     trace_page: SystemRow[>..] = [],

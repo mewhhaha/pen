@@ -142,6 +142,7 @@ fn print_usage() {
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (headless default 1920x1280)");
     print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
+    print("  --no-wasm-cache               Skip compiled guest cache reads and writes for this run");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
@@ -419,6 +420,11 @@ fn cli_main() -> i64 {
                 i += 2;
                 continue;
             }
+        }
+        if cmd[..] == "run" && cur[..] == "--no-wasm-cache" {
+            opts.no_wasm_cache = true;
+            i += 1;
+            continue;
         }
         if cur[..] == "--aot" && (cmd[..] == "run" || cmd[..] == "bench" || cmd[..] == "packets" ||
                                   cmd[..] == "test" || cmd[..] == "diverge" || cmd[..] == "fuzz" || cmd[..] == "build") {

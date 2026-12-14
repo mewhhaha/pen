@@ -85,6 +85,7 @@ root struct RunOpts {
     checkout: bool = false,
     dev_dir: u8[>..] = [],
     aot: bool = false,
+    no_wasm_cache: bool = false,
     game_dir: u8[>..] = [],
     asset_path: u8[>..] = [],
     scene_file: u8[>..] = [],
@@ -445,7 +446,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     vm_b.deadline_ns = opts.deadline_ns;
     var session_b = PenSession {};
     session_b.systems.requested = opts.checkout || developing;
-    if opts.aot { session_a.aot_slot = 1; session_b.aot_slot = 2; }
+    if opts.aot {
+        session_a.aot_slot = 1;
+        session_b.aot_slot = 2;
+        session_a.aot_cache = !opts.no_wasm_cache;
+        session_b.aot_cache = !opts.no_wasm_cache;
+    }
     var bytes_a: u8[>..] = [];
     var bytes_b: u8[>..] = [];
     var cat_a = Catalog {};
@@ -557,7 +563,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var tools_code = WasmModule {};
     var tools_vm = WasmVm {};
     var tools_session = PenSession {};
-    if opts.aot { tools_session.aot_slot = 3; }
+    if opts.aot { tools_session.aot_slot = 3; tools_session.aot_cache = !opts.no_wasm_cache; }
     var tools_bytes: u8[>..] = [];
     var tools_catalog = Catalog {};
     var tools_scene = RetainedScene {};

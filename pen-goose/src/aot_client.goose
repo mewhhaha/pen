@@ -6,6 +6,7 @@ import binary;
 import os;
 import aot_wire;
 import session_state;
+import asset_cache;
 import sha256;
 import wasm_dec;
 import wasm_vm;
@@ -72,6 +73,38 @@ fn game_exchange_import(m: const WasmModule&) -> bool {
            sig.param_len == 2 && m.type_pool[sig.param_start] == VT_EXTERNREF && m.type_pool[sig.param_start+1] == VT_I32;
 }
 
+// Ask the idle slot to hash the exact file its compiler or loader will
+// consume. Keep each digest bound to its input, even if a cache entry
+// gets copied over a different key.
+fn aot_digest(c: PenSession&, name: const u8[:], key: const u8[:], digest: u8[>..]&) -> bool {
+    var hash: u8[>..] = [];
+    if !write_file(c.aot_pipe,str("hash ",name,"\n")) || !read_exact(hash,64) || hash[0] == ' ' {
+        return false;
+    }
+    hash.append(key);
+    let sum = sha256_bytes(hash);
+    append_sha256_hex(digest,sum);
+    return true;
+}
+
+fn aot_cached(c: PenSession&, dir: const u8[:]) -> bool {
+    var compiler: u8[>..] = [];
+    var key: u8[>..] = [];
+    var base: u8[>..] = [];
+    if !platform_cache_root(base) || !write_file(c.aot_pipe,"identity 0\n") ||
+       !read_exact(compiler,64) || compiler[0] == ' ' ||
+       !aot_digest(c,"game.wasm",compiler,key) { return false; }
+    format(c.aot_entry,base,"/wasm/guest-v1/",key);
+    // Copy before verifying. Replacing a shared entry cannot change the
+    // file we checked or disturb a worker that already mapped it.
+    var library: u8[>..] = [];
+    if !read_file(c.aot_entry,library) || library.len <= 64 { return false; }
+    let end = library.len-64;
+    var check: u8[>..] = [];
+    return write_file_atomic(str(dir,"/",c.aot_slot,"/guest.so"),library[..end]) &&
+           aot_digest(c,"guest.so",c.aot_entry,check) && check[..] == library[end..];
+}
+
 fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
     if !env("PEN_GUEST_AOT",dir) || dir.len == 0 {
@@ -83,6 +116,7 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
     }
     c.aot_pipe.clear();
     format(c.aot_pipe,dir,"/",c.aot_slot,"/requests");
+    c.aot_entry.clear();
     let stamp = str(dir,"/module.sha256");
     if file_exists(stamp) {
         var digest: u8[>..] = [];
@@ -103,7 +137,9 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
     if !write_file(str(dir,"/",c.aot_slot,"/game.wasm"),module_bytes) {
         err.append("cannot stage Wasm for wtime-aot"); return false;
     }
-    c.aot_fresh = true;
+    // Tiny guests (including the Rust example) compile faster than the
+    // cost of identifying the native toolchain and verifying a cache hit.
+    c.aot_fresh = !(c.aot_cache && module_bytes.len >= 128*1024 && aot_cached(c,dir));
     return true;
 }
 
@@ -151,6 +187,10 @@ fn aot_compile(c: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool 
 
 fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, cpu: const u8[:]) -> bool {
     if !aot_stage(c,wasm,m,c.err) { return false; }
+    return aot_build(c,cpu);
+}
+
+fn aot_build(c: PenSession&, cpu: const u8[:]) -> bool {
     if !c.aot_fresh { return true; }
     if !write_file(c.aot_pipe,str("build 0 ",cpu,"\n")) || !aot_reply(c,c.raw_resp,true,c.err) {
         c.err.append(" guest compilation failed"); return false;
@@ -160,7 +200,7 @@ fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, c
 }
 
 fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
-            response: f32[>..]&, err: u8[>..]&) -> bool {
+            digest: u8[>..]&, response: f32[>..]&, err: u8[>..]&) -> bool {
     var flags: i64 = 0;
     if m.abi_kind == ABI_SQUID { flags |= AOT_SQUID; }
     if m.abi_version == 3 { flags |= AOT_OWNERSHIP; }
@@ -169,12 +209,23 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
         if mod_find_export(m,"pen:reset",0) == reset { flags |= AOT_PEN_RESET; }
         else { flags |= AOT_RESET; }
     }
-    let mode = if c.aot_fresh { "compile" } else { "reuse" };
-    if !write_file(c.aot_pipe,str(mode," ",flags,"\n")) {
+    let publish = c.aot_fresh && c.aot_entry.len > 0;
+    if !aot_build(c,"") { return false; }
+    if publish { let _ = aot_digest(c,"guest.so",c.aot_entry,digest); }
+    if !write_file(c.aot_pipe,str("reuse ",flags,"\n")) {
         err.append("cannot start guest worker"); return false;
     }
-    c.aot_fresh = false;
     return aot_reply(c,response,false,err);
+}
+
+// Publish only after the guest's first exchange passed the protocol checks.
+fn aot_publish(c: PenSession&, digest: const u8[:]) {
+    var dir: u8[>..] = [];
+    var library: u8[>..] = [];
+    if env("PEN_GUEST_AOT",dir) && read_file(str(dir,"/",c.aot_slot,"/guest.so"),library) {
+        library.append(digest);
+        let _ = write_file_atomic(c.aot_entry,library);
+    }
 }
 
 fn aot_exchange(c: PenSession&, request: const f32[:], response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {

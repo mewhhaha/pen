@@ -1,6 +1,27 @@
 # Linux guest launcher shared by the development CLI and desktop player.
 # wtime-aot has no spawn primitive. The host writes commands and numeric
 # packets to each guest's private FIFO and waits for replies on stdin.
+
+# A compiled guest has the current user's permissions. Only enable reuse
+# inside an owned cache, and include the actual compiler and the native
+# CPU features in the identity handed to the Goose host.
+aot_identity() (
+  local cache="${XDG_CACHE_HOME:-}" part bits features digest
+  [[ $cache == /* ]] || cache="${HOME:?}/.cache"
+  [[ $cache == /* ]] || return 1
+  umask 077
+  mkdir -p -- "$cache/pen/wasm/guest-v1" || return 1
+  for part in "$cache" "$cache/pen" "$cache/pen/wasm" "$cache/pen/wasm/guest-v1"; do
+    [[ -O $part && ! -L $part ]] || return 1
+    bits=$(stat -c %a -- "$part") || return 1
+    (( (8#$bits & 022) == 0 )) || return 1
+  done
+  features=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo) || return 1
+  digest=$(sha256sum <"$guest_compiler") || return 1
+  digest=$(printf '%s\n' "$guest_backend" "$features" "$digest" | sha256sum) || return 1
+  printf '%s' "${digest:0:64}"
+)
+
 aot_prepare() {
   local root=$1
   guest_compiler=${WTIME_AOT_BIN:-"$dir/test-compiler"}
@@ -32,7 +53,7 @@ aot_prepare() {
 }
 
 aot_serve() {
-  local mode flags cpu
+  local mode flags cpu sum
   local -a target
   cd "$PEN_GUEST_AOT/$1"
   while read -r mode flags cpu; do
@@ -46,14 +67,23 @@ aot_serve() {
       fi
       continue
     fi
-    if [[ $mode == compile || $mode == build ]]; then
+    if [[ $mode == identity ]]; then
+      aot_identity 2>/dev/null || printf '%64s' ''
+      continue
+    fi
+    if [[ $mode == hash && ( $flags == game.wasm || $flags == guest.so ) ]]; then
+      if sum=$(sha256sum <"$flags"); then printf '%.64s' "$sum"; else printf '%64s' ''; fi
+      continue
+    fi
+    if [[ $mode == build ]]; then
       target=()
       if [[ -n $cpu ]]; then target=(--target-cpu "$cpu"); fi
       if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$guest_backend" "${target[@]}" --cdylib -o guest.so </dev/null >&2; then
         printf '\377\377\377\377'
         continue
       fi
-      if [[ $mode == build ]]; then printf '\0\0\0\0'; continue; fi
+      printf '\0\0\0\0'
+      continue
     elif [[ $mode != reuse ]]; then
       printf '\377\377\377\377'
       return 1

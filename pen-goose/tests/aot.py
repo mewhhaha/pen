@@ -1,6 +1,9 @@
 """Cross-check compiled gameplay against the same game's interpreter session."""
+import os
 from pathlib import Path
 import platform
+import shutil
+import struct
 import subprocess
 import tarfile
 
@@ -14,8 +17,11 @@ def check_game_aot(pen, bundle, tmp):
     root = Path(tmp) / "compiled guest"
     root.mkdir()
 
+    cache = root / "cache"
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+
     def invoke(*args, ok=True, cwd=root):
-        result = subprocess.run(args, cwd=cwd, text=True, capture_output=True, timeout=30)
+        result = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True, timeout=30)
         assert bool(result.returncode == 0) == ok, (args, result.stderr)
         return result
 
@@ -37,6 +43,48 @@ def check_game_aot(pen, bundle, tmp):
     assert (root / "shots/over.png").read_bytes() == (root / "vm.png").read_bytes()
     compared = invoke(pen, "diverge", "live.penrec", "--game", bundle, "--aot")
     assert "IDENTICAL" in compared.stdout
+
+    # Count actual compiler invocations, including replacements at the same
+    # path. A hit must still launch a fresh session with matching output.
+    store = cache / "pen/wasm/guest-v1"
+    # Tiny games skip the disk cache. Include a valid 128 KiB custom section
+    # in this fixture to exercise the same path as the two large Squid games.
+    large = shutil.copytree(bundle, root / "large")
+    padding = b"\0\x80\x80\x08" + bytes(128 * 1024)
+    (large / "game.wasm").write_bytes(original + padding)
+    invoke(pen, "run", large, "--aot", "--frames", "2")
+    entries = set(store.iterdir())
+    compiler = root / "compiler"
+    calls = root / "calls"
+    compiler.write_text('#!/bin/sh\necho build >> "$CALLS"\nexec "$COMPILER" "$@"\n')
+    compiler.chmod(0o700)
+    env.update(COMPILER=env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler")),
+               CALLS=str(calls), WTIME_AOT_BIN=str(compiler))
+
+    def playback(builds, *flags):
+        played = invoke(pen, "run", large, "--aot", "--replay", "live.penrec", "--size", "320x240", *flags)
+        assert replay.stdout.split("fnv1a=")[1].split()[0] in played.stdout
+        assert calls.read_text().splitlines() == ["build"] * builds
+
+    playback(1)
+    playback(1)
+    entry, = set(store.iterdir()) - entries
+    damaged = bytearray(entry.read_bytes())
+    damaged[0] ^= 1
+    entry.write_bytes(damaged)
+    playback(2, "--no-wasm-cache")
+    assert entry.read_bytes() == damaged
+    playback(3)
+    playback(3)
+    compiler.write_text(compiler.read_text() + "# rebuilt\n")
+    playback(4)
+    assert len(set(store.iterdir()) - entries) == 2
+    invoke(pen, "clean")
+    assert not store.exists()
+    playback(5, "--no-wasm-cache")
+    assert not store.exists()
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+    print("[PASS] compiled guest reuse, compiler change, corruption recovery, bypass and clean")
 
     # The Linux archive must run after moving it away from the build tree
     # and must reject a different Wasm paired with a stale native library.
@@ -75,6 +123,12 @@ def check_game_aot(pen, bundle, tmp):
         invoke(pen, "run", squid, "--frames", "3", "--record-input", backend + ".penrec",
                *(["--aot"] if backend == "aot" else []))
     assert (root / "vm.penrec").read_bytes() == (root / "aot.penrec").read_bytes()
+    handshake = struct.pack("<ff", 4670544, 2)
+    raw = (squid / "game.wasm").read_bytes()
+    assert raw.count(handshake) == 1
+    (squid / "game.wasm").write_bytes(raw.replace(handshake, bytes(8)) + padding)
+    bad = invoke(pen, "run", squid, "--frames", "2", "--aot", ok=False)
+    assert "invalid game program handshake" in bad.stderr and not list(store.iterdir()), bad
     make_guest(squid, [], finish="unreachable")
     bad = invoke(pen, "run", squid, "--frames", "2", "--aot", ok=False)
     assert "squid:finish_invocation" in bad.stderr and "worker failed" in bad.stderr, bad

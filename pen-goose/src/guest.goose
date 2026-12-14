@@ -150,10 +150,14 @@ fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
 // Reuse the compiled module, with fresh globals and linear memory on restore.
 fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if !bind_game_exports(sess,m) || !systems_bind(sess,m,vm) { return false; }
+    var digest: u8[>..] = [];
     if sess.aot_slot > 0 {
-        if !aot_open(sess,m,sess.reset_func,sess.finish_func,sess.raw_resp,sess.err) { return false; }
+        if !aot_open(sess,m,sess.reset_func,sess.finish_func,digest,sess.raw_resp,sess.err) { return false; }
     } else if !open_interpreter(sess,m,vm) { return false; }
-    if accept_handshake(sess) { return true; }
+    if accept_handshake(sess) {
+        if digest.len > 0 { aot_publish(sess,digest); }
+        return true;
+    }
     if sess.aot_slot > 0 {
         // A worker that reached the first exchange is waiting for a
         // command, even when the handshake itself is malformed.

@@ -4,6 +4,7 @@
 import std;
 import wasm_dec;
 import wasm_vm;
+import plugin_core;
 import text_util;
 
 fn standard_namespace(ns: const u8[:], out: u8[>..]&) -> bool {
@@ -349,13 +350,9 @@ fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8
 // Imported lists are allocated with the reactor's realloc while its
 // exported function is suspended. The copied bytes belong to the plugin.
 fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {
-    let idx = import_realloc(vm,m);
-    if !hook_allocator(m,idx) || at+8 > vm.mem.len { return false; }
-    let args: u64[4] = [0,0,stride as u64,data.len as u64];
-    var out: u64[>..] = [];
-    if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
-    let p = u32v(out[0]) as i64;
-    if p%stride != 0 || p+data.len > vm.mem.len { return false; }
+    if at+8 > vm.mem.len { return false; }
+    let p = import_allocate(vm,m,stride,data.len);
+    if p < 0 || p%stride != 0 || p+data.len > vm.mem.len { return false; }
     copy_from(vm.mem[p..p+data.len],data);
     mem_w32(vm.mem,at,p as! u32);
     mem_w32(vm.mem,at+4,(data.len/stride) as! u32);
@@ -374,8 +371,16 @@ fn hook_allocator(m: const WasmModule&, idx: i64) -> bool {
 
 // A nested allocator call must finish synchronously, so the suspended
 // import still identifies the allocator for every item in a returned list.
-fn import_realloc(vm: const WasmVm&,m: const WasmModule&) -> i64 {
-    return m.imports[m.funcs[vm.yield_func_idx].import_idx].canonical.realloc;
+fn import_allocate(vm: WasmVm&, m: const WasmModule&, alignment: i64, size: i64) -> i64 {
+    let args: u64[4] = [0,0,alignment as u64,size as u64];
+    if m.graph_start >= 0 {
+        return graph_realloc(vm,m,m.imports[vm.yield_func_idx].canonical.realloc,args);
+    }
+    let idx = m.imports[m.funcs[vm.yield_func_idx].import_idx].canonical.realloc;
+    if !hook_allocator(m,idx) { return -1; }
+    var out: u64[>..] = [];
+    if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return -1; }
+    return u32v(out[0]) as i64;
 }
 
 const WIT_UTF16: u8 = 1;

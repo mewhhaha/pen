@@ -1934,7 +1934,24 @@ two pairs measured 20.46 to 10.49 and 36.64 to 12.58 ms (median frames
 traces matched. Load varied. Frame 18 differed by one RGB level at one
 pixel even with PEN_GPU_MULTI_DRAW=0. Inspect per-item preparation next.
 
-Final CLI 0c8f1d96 reproduced the Rust packet traces and recordings on
+CLI 0c8f1d96 reproduced the Rust packet traces and recordings on
 45 Wchair frames (0ea5e86e, 44b3f4c0) and 14 Gdev frames (d8695230,
 f18d557a). Passed GPU, desktop GPU, browser depth and meshlet checks,
 ARM64 QEMU devices and the three-helper plugin on QEMU.
+
+Plugin linking on PR #5. x64 efcea81c and ARM64 eba6f5c6 use the
+same pinned Goose wtime store for components that share core objects.
+Seventeen validated wrappers matched Rust cb01e4dc on generated files
+after the initial eight memory/table/global cases all failed. Both
+hosts reject lowered clock calls in realloc and post-return. The
+QEMU CLI ran a projected clock component and a WASI list allocator
+that grows memory. General composition of component resources is open.
+Keep conventional reactors on the Pen interpreter. The Squid codegen
+experiment took 1.53 s there and 31.72 s with every instance in wtime.
+Both produced protocol.sq d2cd5f4d. No forced path was shipped.
+
+The 45 Wchair and 14 Gdev traces and recordings above matched again.
+QEMU desktop, GPU, AOT and both Chromium replay modes passed. Full
+candidate digests are in pen-goose/QUALIFICATION.md.
+The native and session suite reported 159 passes with the repository
+Squid component, file grants, test discovery and destructor checks.

@@ -58,7 +58,7 @@ struct CanonicalOptions {
 }
 
 struct WasmImport {
-    provider: i64 = -1,
+    lowered: bool = false,
     canonical: CanonicalOptions = CanonicalOptions {},
     mod_span: StrSpan,
     name_span: StrSpan,
@@ -191,6 +191,8 @@ struct WasmProcessEntry {
 root struct WasmModule {
     provider_start: i64 = 0,
     provider_count: i64 = 0,
+    graph_start: i64 = -1,
+    graph_count: i64 = 0,
     metadata_only: bool = false,
     ok: bool = false,
     err: u8[>..] = [],
@@ -235,6 +237,8 @@ root struct WasmModule {
 fn clear_module(m: WasmModule&) {
     m.provider_start = 0;
     m.provider_count = 0;
+    m.graph_start = -1;
+    m.graph_count = 0;
     m.metadata_only = false;
     m.ok = false;
     m.err.clear();

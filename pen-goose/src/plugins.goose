@@ -91,7 +91,6 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
         // Resolve imports against the public arguments before dispatch.
         if base != 0 {
             for i in m.imports.len {
-                if m.imports[i].provider >= 0 { continue; }
                 let name = mod_str(m,m.imports[i].mod_span);
                 if name == "[export]pen:plugin/compiler@0.4.0" { continue; }
                 let arg = forwarded_import(data,route,name);
@@ -123,16 +122,16 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
         for i in m.exports.len { m.exports[i].canonical.realloc = if outgoing >= 0 { outgoing } else { common }; }
     }
     for imp in m.imports {
-        if imp.provider < 0 && !plugin_version(mod_str(m, imp.mod_span)) { return false; }
+        if !plugin_version(mod_str(m, imp.mod_span)) { return false; }
         if imp.kind != 0 { return plugin_error("expected a reactor with private memory and tables"); }
     }
     return m.has_mem && mod_find_export(m, "memory", 2) == 0 && !m.has_start;
 }
 
-fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
-    let index = m.funcs[vm.yield_func_idx].import_idx;
+fn plugin_import(vm: WasmVm&, m: const WasmModule&, may_leave: bool = true) -> bool {
+    let index = if m.graph_start >= 0 { vm.yield_func_idx } else { m.funcs[vm.yield_func_idx].import_idx };
     let imp = m.imports[index];
-    if imp.provider >= 0 { return call_provider(vm,m,index); }
+    if imp.lowered && !may_leave { return plugin_error("cannot leave component instance"); }
     let ns = mod_str(m, imp.mod_span);
     let name = mod_str(m, imp.name_span);
     let a = vm.yield_args;
@@ -167,6 +166,12 @@ fn plugin_call(vm: WasmVm&, m: const WasmModule&, name: const u8[:], args: const
 }
 
 fn plugin_invoke(vm: WasmVm&, m: const WasmModule&, idx: i64, name: const u8[:], args: const u64[:], results: i64) -> i64 {
+    // Canonical allocation and post-return execute inside the component.
+    // They cannot call a lowered import while arguments or results are live.
+    let may_leave = name != "cabi_realloc" && !starts_with(name,"cabi_post_");
+    if m.graph_start >= 0 {
+        return invoke_graph(vm,m,idx,name,args,results) { v,mod => plugin_import(v,mod,may_leave) };
+    }
     if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import {
         let _ = plugin_error(str("missing export ", name));
         return -1;
@@ -183,7 +188,7 @@ fn plugin_invoke(vm: WasmVm&, m: const WasmModule&, idx: i64, name: const u8[:],
     var status = vm_call_nested(vm, m, idx, args, out);
     if status == VM_YIELD_HOST {
         while status == VM_YIELD_HOST {
-            if !plugin_import(vm, m) { return -1; }
+            if !plugin_import(vm,m,may_leave) { return -1; }
             status = vm_run(vm, m, 0);
         }
         if status == VM_DONE && results == 1 { out.push(vm_pop(vm)); }
@@ -351,7 +356,11 @@ fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
     compiler.has_session = false;
     reset_wasi();
     vm.deadline_ns = clock_ns()+timeout*1000000000;
-    if !start_providers(m,vm.deadline_ns) || !vm_instantiate(vm,m) { return plugin_error("cannot instantiate plugin reactor"); }
+    if m.graph_start >= 0 {
+        vm.mem.clear();
+        return start_providers(m,vm.deadline_ns) { v,mod => plugin_import(v,mod) };
+    }
+    if !vm_instantiate(vm,m) { return plugin_error("cannot instantiate plugin reactor"); }
     return mod_find_export(m,"cm32p2_initialize",0) < 0 ||
            plugin_call(vm,m,"cm32p2_initialize",[],0) == 0;
 }
@@ -1099,13 +1108,8 @@ fn return_names(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, lines:
         start = i+1;
     }
     sort(names) { x,y => compare(lines[x.start..x.start+x.len],lines[y.start..y.start+y.len]) < 0 };
-    let alloc = import_realloc(vm,m);
-    if !hook_allocator(m,alloc) { return false; }
-    var out: u64[>..] = [];
-    let args: u64[4] = [0,0,4,(names.len*8) as u64];
-    if vm_call_nested(vm,m,alloc,args,out) != VM_DONE { return false; }
-    let table = u32v(out[0]) as i64;
-    if table%4 != 0 || table+names.len*8 > vm.mem.len { return false; }
+    let table = import_allocate(vm,m,4,names.len*8);
+    if table < 0 || table%4 != 0 || table+names.len*8 > vm.mem.len { return false; }
     for span,i in names {
         if !return_string(vm,m,table+i*8,lines[span.start..span.start+span.len],encoding) { return false; }
     }

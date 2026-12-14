@@ -93,7 +93,7 @@ def method_group(owner, first_type, method, source, exposed):
     return section(6, aliases) + section(5, members)
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False, project=False):
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False, project=False, shared=None, list_provider=None):
     """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
@@ -126,7 +126,32 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
     # Lift core function 3 with memory 0, realloc 1, post-return 2 and type 6.
     lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 1, 5, 2, 6])
     api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
-    if providers:
+    if shared is not None:
+        # The same memory is visible through two aliases. Pick the memory
+        # and allocator independently of the module exporting the method.
+        owner, alloc, projected, with_clock = shared
+        reactor = section(7, clock) + section(10, imports) + section(6, method)
+        reactor += section(1, providers[0]) + section(2, bytes([1, 0, 0, 0]))
+        if projected:
+            fields = [(0, "query"), (1, "calls"), (2, "arena"), (3, "next")]
+            reactor += section(6, bytes([len(fields)]) + b"".join(alias(k, 0, n) for k,n in fields))
+            reactor += section(2, bytes([1, 1, len(fields)]) +
+                               b"".join(string("via-" + n) + bytes([k, 0]) for k,n in fields))
+        arg = int(projected)
+        main = arg + 1
+        args = string(module) + bytes([0x12, arg])
+        if with_clock:
+            reactor += section(8, lower) + section(2, bindings[:-1] + bytes([arg]))
+            args += string("timer") + bytes([0x12, main])
+            main += 1
+        reactor += section(1, core) + section(2, bytes([1, 0, 1, 1 + with_clock]) + args)
+        memory = alias(2, main, "arena") if owner else alias(2, arg, "via-arena" if projected else "arena")
+        reactor += section(6, bytes([4]) + memory
+                           + alias(0, main if alloc else 0, "reserve")
+                           + alias(0, main, "release") + alias(0, main, "build"))
+        first = arg + with_clock
+        lift = bytes([1, 0, 0, first+2, 4, encoding, 3, arg, 4, first, 5, first+1, 6])
+    elif providers:
         # Pass each helper either the previous instance or a new instance
         # exposing only its "next" function under the name "query".
         reactor = section(7, clock) + section(10, imports) + section(6, method)
@@ -155,30 +180,42 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
         aliases = b"\x04" + alias(2, source + 1, "arena")
         aliases += b"".join(alias(0, source + 1, key) for key in ("reserve", "release", "build"))
         reactor += section(6, aliases)
-    elif forwarding is None:
+    elif forwarding is None and list_provider is None:
         reactor = (section(7, clock) + section(10, imports) + section(6, method)
                    + section(8, lower) + section(2, bindings) + section(1, core)
                    + section(2, b"\x02" + instance * 2) + section(6, aliases))
     else:
-        # A returned list needs the reactor's memory. Instantiate with a
-        # forwarding table, then fill it with the lower using reserve-list.
-        shim, fixup = forwarding
         key = "get-random-bytes"
         random = b"\x01\x42\x03\x01\x70\x7d\x01\x40\x01" + string("len") + b"\x77\0\0\x04" + export(key, 1, 1)
         imports = b"\x01" + export("wasi:random/random@0.2.0", 5, 0)
-        aliases = b"\x03" + alias(2, 2, "arena") + b"\x01\0\0" + string(key) + alias(0, 2, "reserve-list")
-        lower = bytes([1, 1, 0, 0, 2, 3, 0, 4, 1])
-        actual = b"\x02\x01\x01" + string("0") + b"\0\x02\0\x02\x03"
-        actual += string("main") + b"\x12\x02"
-        actual += string("actual") + b"\x12\x03" + string("shim") + b"\x12\0"
-        methods = b"\x03" + b"".join(alias(0, 2, key) for key in ("build", "reserve", "release"))
-        reactor = (section(7, random) + section(10, imports) + section(1, core) + section(1, shim)
-                   + section(2, b"\x01\0\x01\0") + section(6, b"\x01" + alias(0, 0, "0"))
-                   + section(2, b"\x02" + bindings[1:] + instance)
-                   + section(1, fixup) + section(6, aliases) + section(8, lower)
-                   + section(2, actual) + section(6, methods))
-        # Core function 3, memory 0, realloc 4, post-return 5.
-        lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 4, 5, 5, 6])
+        if list_provider is not None:
+            # The allocator for an imported list belongs to the provider.
+            # The exported method uses the imported memory and its own allocator.
+            aliases = b"\x03" + alias(2, 0, "arena") + b"\x01\0\0" + string(key) + alias(0, 0, "reserve-list")
+            lower = bytes([1, 1, 0, 0, 2, 3, 0, 4, 0])
+            methods = b"\x03" + b"".join(alias(0, 2, key) for key in ("build", "reserve", "release"))
+            args = bytes([1, 0, 1, 2]) + string("arena") + b"\x12\0" + string(module) + b"\x12\x01"
+            reactor = (section(7, random) + section(10, imports) + section(1, list_provider)
+                       + section(2, b"\x01\0\0\0") + section(6, aliases) + section(8, lower)
+                       + section(2, bindings[:-1] + b"\x01") + section(1, core) + section(2, args)
+                       + section(6, methods))
+            lift = bytes([1, 0, 0, 2, 4, encoding, 3, 0, 4, 3, 5, 4, 6])
+        else:
+            # Instantiate with a forwarding table, then fill it with the lower.
+            shim, fixup = forwarding
+            aliases = b"\x03" + alias(2, 2, "arena") + b"\x01\0\0" + string(key) + alias(0, 2, "reserve-list")
+            lower = bytes([1, 1, 0, 0, 2, 3, 0, 4, 1])
+            actual = b"\x02\x01\x01" + string("0") + b"\0\x02\0\x02\x03"
+            actual += string("main") + b"\x12\x02"
+            actual += string("actual") + b"\x12\x03" + string("shim") + b"\x12\0"
+            methods = b"\x03" + b"".join(alias(0, 2, key) for key in ("build", "reserve", "release"))
+            reactor = (section(7, random) + section(10, imports) + section(1, core) + section(1, shim)
+                       + section(2, b"\x01\0\x01\0") + section(6, b"\x01" + alias(0, 0, "0"))
+                       + section(2, b"\x02" + bindings[1:] + instance)
+                       + section(1, fixup) + section(6, aliases) + section(8, lower)
+                       + section(2, actual) + section(6, methods))
+            # Core function 3, memory 0, realloc 4, post-return 5.
+            lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 4, 5, 5, 6])
     component = b"\0asm\x0d\0\x01\0" + reactor + section(7, types) + section(8, lift) + section(5, api)
     if regroup:
         component += method_group(1, 7, 2, "generate", "generate")
@@ -407,6 +444,15 @@ def check_plugins(pen, tmp):
         i32.const 400 i32.load i32.const 512 i32.ne if unreachable end
         i32.const 404 i32.load i32.const 16 i32.ne if unreachable end
         i32.const 40 local.get""")
+    compile_wat("""(module (memory (export "arena") 8)
+        (func (export "reserve-list") (param i32 i32 i32 i32) (result i32)
+          local.get 3 i32.const 16 i32.ne if unreachable end
+          i32.const 1 memory.grow i32.const 8 i32.ne if unreachable end i32.const 512))""")
+    list_provider = wasm.read_bytes()
+    compile_wat(separate.replace('(memory (export "arena") 8)', '')
+                .replace('(func (export "reserve-list")', '(import "arena" "arena" (memory 8)) (func (export "reserve-list")'))
+    wasm.write_bytes(lifted_codegen(wasm.read_bytes(), list_provider=list_provider))
+    invoke("--check")
     # The fixup's start import initializes the selected reactor before
     # its first allocation. Running it twice would also trap.
     initialized = separate.replace('(func (export "reserve-list")', """
@@ -450,15 +496,78 @@ def check_plugins(pen, tmp):
     compile_wat("""(module (import "system" "query" (func $source (result i64)))
       (func (export "query") (export "next") (result i64) call $source))""")
     middle = wasm.read_bytes()
-    for depth, project in ((1, False), (2, False), (2, True), (3, True)):
+    for depth, project_fields in ((1, False), (2, False), (2, True), (3, True)):
         chain = (provider,) + (middle,) * (depth - 1)
         for alias in (False, True):
-            wasm.write_bytes(lifted_codegen(consumer, providers=chain, alias_query=alias, project=project))
+            wasm.write_bytes(lifted_codegen(consumer, providers=chain, alias_query=alias, project=project_fields))
             invoke("--check")
+    # Exercise shared storage, active data, call_indirect and growth from
+    # the other side of a module boundary before returning canonical lists.
+    compile_wat("""(module
+      (memory (export "arena") 8 32)
+      (global $next (export "next") (mut i32) (i32.const 2048))
+      (table (export "calls") 1 funcref)
+      (func $probe (result i64)
+        i32.const 320 i32.load i32.const 77 i32.ne if unreachable end
+        i32.const 9 memory.grow i32.const 8 i32.ne if unreachable end
+        i32.const 1048576 i32.const 99 i32.store i64.const 42)
+      (elem (i32.const 0) func $probe)
+      (func (export "query") (result i64)
+        i32.const 128 i32.load8_u i32.const 103 i32.ne if unreachable end
+        i32.const 320 i32.const 77 i32.store i64.const 41)
+      (func (export "reserve") (param i32 i32 i32 i32) (result i32)
+        global.get $next global.get $next local.get 3 i32.add global.set $next))""")
+    storage = wasm.read_bytes()
+    split = private.replace('(memory (export "arena") 8)', """
+      (import "system" "arena" (memory 8 32))
+      (import "system" "next" (global $next (mut i32)))
+      (import "system" "calls" (table 1 funcref))
+      (export "arena" (memory 0))
+      (type $probe (func (result i64)))""").replace('(global $next (mut i32) (i32.const 2048))', '')
+    split = split.replace("call $query i64.const 1 i64.ne if unreachable end", """global.get $next i32.const 2048 i32.le_u if unreachable end
+        call $query i64.const 41 i64.ne if unreachable end
+        i32.const 0 call_indirect (type $probe) i64.const 42 i64.ne if unreachable end
+        i32.const 1048576 i32.load i32.const 99 i32.ne if unreachable end""")
+    for with_clock in (False, True):
+        source = split
+        if with_clock:
+            source = source.replace('(module', '(module (import "timer" "query" (func $clock (result i64)))')
+            source = source.replace('call $query', 'call $clock i64.eqz if unreachable end call $query')
+        for projected in (False, True):
+            compile_wat(source.replace('"system" "', '"system" "via-') if projected else source)
+            shared_core = wasm.read_bytes()
+            for owner in (False, True):
+                for alloc in (False, True):
+                    shared = owner, alloc, projected, with_clock
+                    wasm.write_bytes(lifted_codegen(shared_core, providers=(storage,), shared=shared))
+                    invoke("--check")
+    # Failure at link time or post-return must leave existing files intact.
+    (output / "schema").write_bytes(b"keep")
+    # Rust traps on a lowered call during canonical allocation or cleanup.
+    for marker in ("global.get $next local.get 2", "i32.const 0 i32.const 0 global.get"):
+        for linked in (False, True):
+            invalid = (source if linked else private).replace(marker,
+                        ("call $clock drop " if linked else "call $query drop ") + marker)
+            compile_wat(invalid)
+            options = dict(providers=(storage,), shared=(False, True, False, True)) if linked else {}
+            wasm.write_bytes(lifted_codegen(wasm.read_bytes(), **options))
+            invoke(failure="cannot leave component instance")
+            assert (output / "schema").read_bytes() == b"keep"
+    for candidate, failure in (
+        (split.replace("(memory 8 32)", "(memory 8 16)"), "memory import mismatch"),
+        (split.replace('release") (param i32)', 'release") (param i32) unreachable'), "trapped"),
+        (split.rstrip()[:-1] + " (func $fail unreachable) (start $fail))", "private core module"),
+    ):
+        compile_wat(candidate)
+        wasm.write_bytes(lifted_codegen(wasm.read_bytes(), providers=(storage,), shared=(False,) * 4))
+        invoke(failure=failure)
+        assert (output / "schema").read_bytes() == b"keep"
+    (output / "schema").write_bytes(Path("protocol/schema.json").read_bytes())
+    print("[PASS] shared memory growth, table, mutable global, WASI, cross-module allocators and failed publication")
     # A bad helper must fail before publication, including a start
     # function that consumes the deadline before the first exported call.
     for body, failure in (
-        ("(func (export \"query\") (result i32) i32.const 41)", "incompatible function type"),
+        ("(func (export \"query\") (result i32) i32.const 41)", "function import type mismatch"),
         ("(func (export \"query\") (result i64) unreachable)", "private core module"),
         ("(func $spin (loop br 0)) (start $spin) (func (export \"query\") (result i64) i64.const 41)",
          "execution interrupted"),
@@ -492,7 +601,9 @@ def check_plugins(pen, tmp):
     wasm.write_bytes(lifted_codegen(wasm.read_bytes(), module=clock, field="now"))
     invoke("--check")
     wasm.write_bytes(lifted_codegen(core, other_memory=True))
-    invoke(failure="canonical bindings")
+    # The method populated a different memory. Rust accepts the component
+    # and reports the empty strings read from the selected memory as stale.
+    invoke("--check", failure="stale generated file")
     compile_wat(private.replace('release") (param i32)', 'release") (param i32) unreachable'))
     wasm.write_bytes(lifted_codegen(wasm.read_bytes()))
     invoke(failure="trapped")

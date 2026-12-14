@@ -410,7 +410,9 @@ def check_device(tmp, gpu=False):
     subprocess.run(["tar", "xf", archive, "-C", target], check=True)
     rec = target / "demo.penrec"
     final = target / "last.png"
-    cmd = ["./play", *flags, "--size", "320x240", "--frames", "90", "--shot", final.name,
+    # Xvfb can present 90 frames before xdotool releases Right.
+    # Give the input sequence a fixed interval even without display sync.
+    cmd = ["./play", *flags, "--size", "320x240", "--fps", "60", "--frames", "90", "--shot", final.name,
            "--audio-buffer", "256", "--record-input", rec.name]
     with subprocess.Popen(cmd, cwd=target, stderr=subprocess.PIPE, text=True) as proc:
         try:

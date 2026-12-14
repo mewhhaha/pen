@@ -561,6 +561,8 @@ Launch an exported game with `?replay=movie.penrec` to play a recording the page
 
 Drop a recording onto a running game to play it at its recorded resolution. Drop a GDEVSAVE file to load it at the next live frame. Pen checks the state in a separate guest before replacing the current session or updating the quicksave. Replay URLs accept recordings only. The development console can also open a file chooser, export a save or capture a screenshot. Dismiss a download to release the page's copy.
 
+The browser stores native GDEVSAVE bytes in IndexedDB under the same keys as Rust Pen. Each page path has separate game and console autosaves, a quicksave and a scene save. On startup Pen reads the game autosave. Every five seconds it checks for changed snapshots and queues writes. Game-requested saves and normal game exit wait for the commit. Closing a tab between saves can lose recent changes. Browser storage limits and site data settings still apply.
+
 The web player measures real elapsed time between game ticks. During replay it polls the page on every repaint and waits for the recorded interval before advancing the guest. The picture stays visible while waiting.
 
 In static exports the browser compiles supported game modules directly. Goose chooses the ABI, validates the handshake and packets, and decides when to restore or replace an instance. `web/engine.js` exposes WebAssembly calls, suspension and memory copies. Restores reuse compiled code with separate memory. Unsupported layouts and browser compilation refusals fall back to the interpreter before gameplay starts. A running guest that traps is never retried in another engine. Development sessions keep the interpreter for tracing.
@@ -765,7 +767,7 @@ The first retained frame of a new instance requires a reset. The host checks the
 
 ## Saves and scenes
 
-A live session resumes a compatible `quicksave.bin` from the data directory. Otherwise it starts a new world and prefers the player's `main.scene` over the bundled scene. Game-requested writes use stamped GDEVSAVE v2, retain up to eight ancestor identifiers and rotate five copies in `backups/`. Scripted `save=FILE` snapshots remain v1. Both formats work with `inspect` and `load=FILE`. The standalone host preserves an unrecognized local version before replacing it.
+A live native session resumes a compatible `quicksave.bin` from the data directory. Otherwise it starts a new world and prefers the player's `main.scene` over the bundled scene. Game-requested writes use stamped GDEVSAVE v2, retain up to eight ancestor identifiers and rotate five copies in `backups/`. Scripted `save=FILE` snapshots remain v1. Both formats work with `inspect` and `load=FILE`. The standalone host preserves an unrecognized local version before replacing it.
 
 Games with a scene export can checkpoint up to 200 edits. Undo and redo restore the current simulation snapshot in a fresh guest, apply the chosen scene and validate a zero-time frame before switching. A failed scene load leaves the running guest intact. New checkpoints discard later edits after an undo. Rewind and replay recover the edit cursor and redo history. Recordings embed successful loads so replay can run without the original player files.
 

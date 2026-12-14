@@ -50,6 +50,7 @@ await Promise.race([
   enableOffline().catch(error => console.warn('Offline play unavailable', error)),
   new Promise(resolve => setTimeout(resolve, 3000)),
 ]);
+const {snapshotDevice} = await import('./storage.js');
 const {openSound, soundDevice} = await import('./sound.js');
 const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
 const { webGPU } = await import('./webgpu.js');
@@ -109,13 +110,23 @@ button.addEventListener('click', async () => {
       linked = null;
     }
     const pending = [];
-    async function receive(file) {
+    let reading = false, arrived;
+    async function readNext() {
+      if (reading || arrived) return;
+      reading = true;
+      while (pending.length && !arrived) {
+        try {
+          const bytes = new Uint8Array(await pending.shift().arrayBuffer());
+          if (bytes.length) arrived = bytes;
+        } catch (error) { console.warn('File unavailable', error); }
+      }
+      reading = false;
+    }
+    function receive(file) {
       if (!file) return;
       if (file.size > 256 * 1024 * 1024) { console.warn('File exceeds 256 MiB'); return; }
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (bytes.length) pending.push(bytes);
-      } catch (error) { console.warn('File unavailable', error); }
+      pending.push(file);
+      readNext();
     }
     const picker = document.getElementById('import');
     picker.addEventListener('change', () => {
@@ -126,17 +137,17 @@ button.addEventListener('click', async () => {
     window.addEventListener('dragover', event => event.preventDefault(), {signal: listeners.signal});
     window.addEventListener('drop', event => {
       event.preventDefault();
-      receive(event.dataTransfer?.files[0]);
+      for (const file of event.dataTransfer?.files ?? []) receive(file);
       canvas.focus();
     }, {signal: listeners.signal});
     function readFile(ptr, capacity) {
-      const file = linked ?? pending[0];
+      const file = linked ?? arrived;
       if (!file) return 0;
       const n = file.length;
       if (Number(capacity) === n) {
         new Uint8Array(player.instance.exports.memory.buffer, Number(ptr), n).set(file);
         if (linked) linked = null;
-        else pending.shift();
+        else { arrived = null; readNext(); }
       }
       return n;
     }
@@ -393,6 +404,7 @@ button.addEventListener('click', async () => {
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, ...accessibility(() => player.instance.exports.memory, canvas, enqueue, signal),
+        ...snapshotDevice(() => player.instance.exports.memory),
         ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,

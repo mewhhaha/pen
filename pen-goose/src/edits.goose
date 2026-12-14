@@ -2,6 +2,8 @@
 // validated in the spare instance. Ordinary rejected frames never use
 // this path and never restore the simulation.
 import std;
+import engine;
+import browser_saves;
 import os;
 import protocol;
 import packets;
@@ -177,23 +179,37 @@ fn player_requests<Display>(game: LiveGame&, spare: LiveGame&, edits: EditHistor
         let scene = pass == 0;
         if scene && !game.sess.has_scenes { continue; }
         let dest = if scene { edited } else { quicksave };
+        let name = if scene { "pen.scene" } else { "pen.quicksave" };
         let save = if scene { lay.scene_save_requested } else { lay.save_requested };
         let load = if scene { lay.scene_load_requested } else { lay.load_requested };
         if save {
             let op = if scene { OP_SCENE } else { OP_SNAPSHOT };
             var state: f32[>..] = [];
             if !session_state_lanes(game,op,state) { return false; }
-            if scene && !kept_scene {
-                var bytes: u8[>..] = [];
-                encode_save_file(game.sess.schema,state,bytes);
-                if !ensure_directory(path_dir(dest)) || !write_file_atomic(dest,bytes) {
-                    write_stderr(str("warning: could not write scene ",dest,"\n"));
+            const if WEB_GUEST {
+                if !write_page_save(name,game.sess.schema,state) {
+                    write_stderr(str("warning: could not keep ",name,"\n"));
                 }
-            } else if !write_kept(dest,game.sess.schema,state) {
-                write_stderr(str("warning: could not keep save ",dest,"\n"));
+            } else {
+                if scene && !kept_scene {
+                    var bytes: u8[>..] = [];
+                    encode_save_file(game.sess.schema,state,bytes);
+                    if !ensure_directory(path_dir(dest)) || !write_file_atomic(dest,bytes) {
+                        write_stderr(str("warning: could not write scene ",dest,"\n"));
+                    }
+                } else if !write_kept(dest,game.sess.schema,state) {
+                    write_stderr(str("warning: could not keep save ",dest,"\n"));
+                }
             }
         }
         if load {
+            const if WEB_GUEST {
+                var state: f32[>..] = [];
+                if read_page_save(name,game.sess.schema,state) && apply_load<Display>(game,spare,edits,result,scene,state) {
+                    rec_push_load(history,state,if scene { 1 } else { 0 });
+                }
+                continue;
+            }
             let path = if scene && !file_exists(dest) { bundled } else { dest };
             let _ = load_player_file<Display>(game,spare,edits,result,history,path,scene);
         }

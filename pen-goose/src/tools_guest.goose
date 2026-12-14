@@ -2,6 +2,8 @@
 // game memory, saves or the input stream. Only explicit service requests can
 // change the timeline or enqueue commands for the game.
 import std;
+import engine;
+import browser_saves;
 import os;
 import protocol;
 import packets;
@@ -121,7 +123,9 @@ fn tools_start(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,root_dir: c
        !session_start(program.sess,program.code,program.vm,program.bytes) { return false; }
     var state: f32[>..] = [];
     var answer: f32[>..] = [];
-    var restored = read_saved(str(root_dir,"/.pen/devtools.state"),program.sess.schema,state);
+    var restored = false;
+    const if WEB_GUEST { restored = read_page_save("pen.devtools",program.sess.schema,state); }
+    else { restored = read_saved(str(root_dir,"/.pen/devtools.state"),program.sess.schema,state); }
     if restored && !session_request(program.sess,program.code,program.vm,OP_RESTORE,state,answer) {
         if !restart_program(program.sess,program.code,program.vm) { return false; }
         restored = false;
@@ -232,7 +236,10 @@ fn tools_stop(program: LiveGame&,root_dir: const u8[:],keep: bool) {
             session_accept(program.sess);
             var bytes: u8[>..] = [];
             encode_save_file(program.sess.schema,state,bytes);
-            if !write_file_atomic(str(root_dir,"/.pen/devtools.state"),bytes) {
+            var saved = false;
+            const if WEB_GUEST { saved = page_save_write("pen.devtools",bytes); }
+            else { saved = write_file_atomic(str(root_dir,"/.pen/devtools.state"),bytes); }
+            if !saved {
                 write_stderr("warning: could not save developer tools state\n");
             }
         }

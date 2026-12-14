@@ -7,6 +7,7 @@ import startup;
 import graphics_presets;
 import browser_access;
 import browser_replay;
+import browser_saves;
 import developer_tuning;
 import asset_data;
 import std;
@@ -387,6 +388,15 @@ fn page_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const Recordin
     }
 }
 
+fn autosave_page(slot: PageSlot&, name: const u8[:], game: LiveGame&) {
+    // A snapshot must never consume the pending rejection bit.
+    if !game.sess.published || !page_save_due(slot,name) { return; }
+    var state: f32[>..] = [];
+    if session_state_lanes(game,OP_SNAPSHOT,state) {
+        keep_page_save(slot,name,game.sess.schema,state);
+    } else { write_stderr(str("warning: could not snapshot ",name,"\n")); }
+}
+
 fn cmd_run(opts: const RunOpts&) -> i64 {
     var capture = Movie {};
     var offline = Mixer {};
@@ -732,7 +742,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     // A replay starts at the snapshot *after* validation. Recover the
     // opening display history in an independent invocation when drawing.
     let start_display = !replay_mode || (opts.gpu && need_render);
-    let resumed = !replay_mode && read_saved(quicksave, active.sess.schema, initial);
+    var resumed = false;
+    const if WEB_GUEST { resumed = read_page_save("pen.autosave",active.sess.schema,initial); }
+    else { resumed = !replay_mode && read_saved(quicksave, active.sess.schema, initial); }
     if start_display {
         let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
                     else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
@@ -934,6 +946,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
     var file_playback = false;
+    var saves = PageSaves {};
+    const if WEB_GUEST { saves.previous = clock_ns(); }
     var pending_save = false;
     var imported: f32[>..] = [];
     let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
@@ -1080,6 +1094,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             sc.advancing = false;
             const if WEB_GUEST {
                 page_actions(events,tools.events,running);
+                let now = clock_ns();
+                if now-saves.previous >= 5000000000 {
+                    saves.previous = now;
+                    autosave_page(saves.game,"pen.autosave",active);
+                    if running {
+                        saves.tools.dirty = true;
+                        autosave_page(saves.tools,"pen.devtools",program);
+                    }
+                }
                 page_shortcuts(debug,sc,history,tl);
                 let width,height = page_arrival(candidate,active.sess.schema,imported,pending_save);
                 if width > 0 {
@@ -1090,7 +1113,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     replacement.width = width;
                     replacement.height = height;
                     replacement.checkpoint = true;
-                    let accepted = width > 0 && candidate.schema == active.sess.schema &&
+                    let accepted = candidate.schema == active.sess.schema &&
                         replace_state<Display>(active,spare,candidate.start_state,false,empty_f32,replacement);
                     replacement.checkpoint = false;
                     if accepted {
@@ -1576,6 +1599,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if net.next%128 == 0 { net_forget(net); }
             }
             frames_run += 1;
+            const if WEB_GUEST { saves.game.dirty = true; }
             exit_requested = lay.valid && lay.exit_requested;
             if debug.save_exports.len > 0 { remote_exports(debug,active); }
             if debug.save_imports.len > 0 && (past || replay_mode) {
@@ -1619,7 +1643,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         pending_save = false;
                         if apply_load<Display>(active,spare,edits,replacement,false,imported) {
                             rec_push_load(history,imported,0);
-                            if !write_kept(quicksave,active.sess.schema,imported) {
+                            if !write_page_save("pen.quicksave",active.sess.schema,imported) {
                                 write_stderr("could not keep imported save\n");
                             }
                         } else { write_stderr("imported save refused\n"); }
@@ -1695,6 +1719,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { remote_cursor(debug,history) };
         const if WEB_GUEST {
+            if sought || reloaded { saves.game.dirty = true; }
             browser_transport(debug.base+final_end,sc.paused,debug.replaying);
         }
         if streaming && !broadcast_advance(stream,history,tl,final_end,false) {
@@ -1870,6 +1895,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
 
     if !trace_flush(trace,opts.trace_file) { return 1; }
+    const if WEB_GUEST {
+        if active.sess.published {
+            var state: f32[>..] = [];
+            if !session_state_lanes(active,OP_SNAPSHOT,state) ||
+               !write_page_save("pen.autosave",active.sess.schema,state) {
+                write_stderr("warning: could not autosave before closing\n");
+            }
+        }
+    }
     if running { tools_stop(program,target_dir,!opts.headless); }
     if listening && !remote_stop(debug) { return 1; }
     if networking {

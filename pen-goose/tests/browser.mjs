@@ -124,14 +124,24 @@ async function replay(page, url, errors) {
   }
   const save = Buffer.from(bytes.subarray(0, 20 + 4*bytes.readUInt32LE(16)));
   save.write('GDEVSAVE');
+  const quicksave = () => page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('pen', 1);
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const get = db.transaction('saves').objectStore('saves').get('/:pen.quicksave');
+        get.onsuccess = () => resolve(Array.from(get.result ?? []));
+        get.onerror = () => reject(get.error);
+      });
+    } finally { db.close(); }
+  });
+  const start = await page.evaluate(() => Number(document.querySelector('canvas').dataset.frame));
   await drop('game.save', save);
-  await page.waitForFunction(() => JSON.stringify(localStorage).includes('quicksave.bin'));
-  const saved = await page.evaluate(() => JSON.stringify(localStorage));
-  const entries = Object.values(JSON.parse(saved)).flatMap(value => JSON.parse(value));
-  const kept = Buffer.from(entries.find(([path]) => path.endsWith('quicksave.bin'))[1], 'base64');
-  assert.equal(kept.readUInt32LE(8), 2);
-  assert.deepEqual(kept.subarray(12, 20), save.subarray(12, 20));
-  assert.deepEqual(kept.subarray(32 + kept.readUInt32LE(28)*8), save.subarray(20));
+  await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n + 4, start);
+  assert.deepEqual(Buffer.from(await quicksave()), save);
   // This is a valid save with the right schema but only two state lanes.
   const refused = Buffer.from(save.subarray(0, 28));
   refused.writeUInt32LE(2, 16);
@@ -143,7 +153,7 @@ async function replay(page, url, errors) {
   const current = await page.evaluate(() => Number(document.querySelector('canvas').dataset.frame));
   await drop('wrong.penrec', mismatch);
   await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n + 4, current);
-  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved);
+  assert.deepEqual(Buffer.from(await quicksave()), save);
   assert.ok(errors.some(e => e.includes('could not restore recording')));
   assert.ok(errors.some(e => e.includes('imported save refused')), errors.join('\n'));
   errors.length = 0;
@@ -152,7 +162,7 @@ async function replay(page, url, errors) {
   await page.click('button');
   await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 2);
   assert.ok(errors.some(e => e.includes('could not read replay')));
-  assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), saved);
+  assert.deepEqual(Buffer.from(await quicksave()), save);
   errors.length = 0;
   await page.goto(url + '?case=mismatch#replay=' + deflateRawSync(mismatch).toString('base64url'));
   await page.click('button');
@@ -162,12 +172,64 @@ async function replay(page, url, errors) {
   console.log('[PASS] browser link, fragment and dropped replay, save persistence and refused loads');
 }
 
+async function pageSaves(page, url, errors) {
+  await page.addInitScript(() => {
+    const db = new Promise((resolve, reject) => {
+      const open = indexedDB.open('pen', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('saves');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    window.snapshot = async (name, write) => {
+      const database = await db;
+      const store = database.transaction('saves', write ? 'readwrite' : 'readonly').objectStore('saves');
+      return new Promise((resolve, reject) => {
+        const request = write ? store.put(new Uint8Array(write), name) : store.get(name);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          if (!request.result || write) return resolve(null);
+          const data = request.result;
+          const view = new DataView(data.buffer);
+          resolve([data.length, view.getFloat32(20, true), view.getFloat32(data.length - 4, true)]);
+        };
+      });
+    };
+  });
+  await page.goto(url);
+  const seed = Buffer.alloc(24);
+  seed.write('GDEVSAVE');
+  for (const i of [8, 12, 16]) seed.writeUInt32LE(1, i);
+  seed.writeFloatLE(100, 20);
+  await page.evaluate(bytes => snapshot('/:pen.autosave', bytes), Array.from(seed));
+  await page.click('button');
+  await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) >= 3, null, {timeout: 30000});
+  const size = 6*1024*1024 + 20;
+  assert.deepEqual(await page.evaluate(() => snapshot('/:pen.quicksave')), [size, 102, 23]);
+  const deadline = Date.now() + 15000;
+  while ((await page.evaluate(() => snapshot('/:pen.autosave')))[0] !== size) {
+    assert.ok(Date.now() < deadline, 'missing periodic snapshot');
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  await page.keyboard.press('Control+Shift+p');
+  await page.waitForFunction(() => document.querySelector('canvas').dataset.paused === 'true');
+  const [, start, last] = await page.evaluate(() => snapshot('/:pen.autosave'));
+  assert.ok(start >= 102);
+  assert.equal(last, 23);
+  await page.reload();
+  await page.click('button');
+  await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) >= 3, null, {timeout: 15000});
+  assert.deepEqual(await page.evaluate(() => snapshot('/:pen.quicksave')), [size, start + 2, 23]);
+  assert.deepEqual(errors, []);
+  console.log('[PASS] browser native-compatible IndexedDB startup, 6 MiB quicksave, autosave and reload');
+}
+
 async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  if (mode === 'saves') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   await page.addInitScript(observeCanvas);
   if (mode === 'replay') return replay(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'webgpu') await page.addInitScript(observePacing);
@@ -425,7 +487,7 @@ async function exercise() {
     await page.mouse.up({button: 'right'});
     await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
-      const resources = ['index.html', 'index.js', 'engine.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
+      const resources = ['index.html', 'index.js', 'engine.js', 'storage.js', 'sound.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
       return navigator.serviceWorker.controller &&
         (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
     });

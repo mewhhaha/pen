@@ -1523,3 +1523,8 @@ matched the final 320×240 native frame for all three transports with
 SwiftShader on both ends. Native NVIDIA versus SwiftShader differed by
 up to 11 RGB levels in 271 channels. The browser retained its previous
 save after a refused load. Native play loaded a browser console export.
+
+Browser persistence. Full player b2902d4cdf9ab1f6bcfda43fdb2e88c6d72d9bb0fb65aa9985c6f8e57b01d1b2
+with web/storage.js opened the Rust IndexedDB layout, advanced a seeded
+counter and resumed a 6 MiB autosave. The previous player failed to
+persist that quicksave. The game and tools keep independent snapshots.

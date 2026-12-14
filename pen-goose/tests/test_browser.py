@@ -27,6 +27,52 @@ from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
+def check_page_saves(tmp, pen):
+    """The snapshot is larger than Chromium's localStorage quota."""
+    from services import packet
+
+    game = tmp / "page-saves"
+    site = tmp / "saves-site"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    # Increment the saved counter every frame. Write one quicksave just
+    # after startup, leaving autosave and the other page's state distinct.
+    frame = [2, 4670534, 1] + [0]*264
+    module = f"""(module
+      (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
+      (memory (export "memory") 256)
+      (func (export "pen:allocate") (param i32) (result i32) i32.const 8388608)
+      (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
+      (data (i32.const 32) "{packet([1])}")
+      (data (i32.const 64) "{packet([4])}")
+      (data (i32.const 128) "{packet(frame)}")
+      (func (export "pen:main")
+        (local $reply i32) (local $op f32) (local $request i32) (local $calls i32)
+        (i32.store (i32.const 4096) (i32.const 1572865))
+        (f32.store (i32.const 4100) (f32.const 3))
+        (f32.store (i32.const 6295556) (f32.const 23))
+        (local.set $reply (i32.const 4))
+        (loop $next
+          (local.set $request (call $exchange (local.get $reply)))
+          (local.set $op (f32.load offset=8 (local.get $request)))
+          (if (f32.eq (local.get $op) (f32.const 0)) (then return))
+          (local.set $reply (i32.const 32))
+          (if (f32.eq (local.get $op) (f32.const 2)) (then
+            (local.set $calls (i32.add (local.get $calls) (i32.const 1)))
+            (f32.store (i32.const 4104) (f32.add (f32.load (i32.const 4104)) (f32.const 1)))
+            (f32.store (i32.const {128 + 4*(2+12)}) (f32.convert_i32_u (i32.eq (local.get $calls) (i32.const 2))))
+            (local.set $reply (i32.const 128))))
+          (if (f32.eq (local.get $op) (f32.const 3)) (then
+            (local.set $reply (i32.const 4096))))
+          (if (f32.eq (local.get $op) (f32.const 4)) (then
+            (f32.store (i32.const 4104) (f32.load offset=12 (local.get $request)))
+            (local.set $reply (i32.const 64))))
+          br $next)))"""
+    subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=module, text=True, check=True)
+    subprocess.run([pen, "build", "--web", "--game", game, "--out", site], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "saves"], check=True)
+
+
 def check_linked_replay(tmp, game):
     site = tmp / "replay-site"
     expected = tmp / "replay.png"
@@ -304,6 +350,7 @@ if __name__ == "__main__":
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         check_linked_replay(tmp, example)
+        check_page_saves(tmp, PEN_GOOSE)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
         check_browser_services(tmp)
         check_browser_kernels(tmp)

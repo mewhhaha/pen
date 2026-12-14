@@ -11,7 +11,19 @@ if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
         fi
     done
 fi
-if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^[1-9][0-9]{0,8}$ &&
+# Match the live host's worker policy. Headless checks retain synchronous
+# execution unless explicitly configured. The supervisor starts no guest
+# workers until Goose dispatches a real batch.
+if [[ -z ${PEN_KERNEL_WORKERS:-} && -x $dir/pen-window && -f $dir/kernel.sh &&
+      ${PEN_KERNELS:-} != 0 && ${PEN_KERNELS:-} != false ]] &&
+   ((BASH_VERSINFO[0]>5 || (BASH_VERSINFO[0]==5 && BASH_VERSINFO[1]>=1))); then
+    setting=auto
+    for option in "$@"; do
+        if [[ $option == --headless ]]; then setting=""; fi
+    done
+    if [[ -n $setting ]]; then export PEN_KERNEL_WORKERS=auto; fi
+fi
+if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^(auto|[1-9][0-9]{0,8})$ &&
       ${1:-} != apply && ${1:-} != check-workers ]]; then
     worker="$dir/player-bin"
     if [[ ! -x $worker ]]; then worker="$dir/pen"; fi

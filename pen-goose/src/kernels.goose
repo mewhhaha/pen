@@ -1087,6 +1087,10 @@ fn kernel_dispatch(kh: KernelHost&, request: u32, km: WasmKernelEntry, bh: u64, 
         kh_push_batch_err(kh,request,SERVICE_STATUS_UNAVAILABLE,KERR_UNAVAILABLE,km.id);
         return;
     }
+    if kh.next_job == 0 && !write_file(str(kh.pool,"/start"),"start\n") {
+        kh_push_batch_err(kh,request,SERVICE_STATUS_UNAVAILABLE,KERR_UNAVAILABLE,km.id);
+        return;
+    }
     kh.next_job += 1;
     var batch = PendingKernel {seq:kh.next_job, epoch:kh.host_epoch, request:request, kid:km.id,
                                binding:bh, geometry:gh, count:count, lanes:min(kh.worker_count,count as i64)};

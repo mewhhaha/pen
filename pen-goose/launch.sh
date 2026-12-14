@@ -19,7 +19,7 @@ case "${1:-}" in
     fi
     ;;
 esac
-if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^[1-9][0-9]{0,8}$ &&
+if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^(auto|[1-9][0-9]{0,8})$ &&
       (${1:-} == run || ${1:-} == --game) ]]; then
   exec bash "$dir/kernel.sh" "$dir/pen-bin" "$0" "$@"
 fi

@@ -10,13 +10,36 @@ import tempfile
 import time
 import wave
 
-from services import make_guest, recorded_events
+from services import kernel_context, make_guest, recorded_events
 from mesh import make_frames
 from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
 from audio_monitor import check_monitor, check_monitor_pcm
 from dev import check_dev_shaders
 from movie import check_movies
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
+
+
+def check_kernel_sizing(tmp):
+    # The fixture adds nine only to the first element in each worker's
+    # slice. Limit affinity to at most three CPUs and observe the game reply.
+    game, _, _ = kernel_context(tmp)
+    rec = game / "desktop.penrec"
+    cpus = sorted(os.sched_getaffinity(0))[:3]
+    env = dict(os.environ, PEN_KERNELS="1")
+    for key in ("PEN_KERNEL_WORKERS", "PEN_KERNEL_DIR", "OMP_NUM_THREADS", "OMP_THREAD_LIMIT"):
+        env.pop(key, None)
+    affinity = ["taskset", "-c", ",".join(map(str, cpus))]
+    # nproc can also observe a container CPU quota.
+    available = int(subprocess.check_output([*affinity, "nproc"], env=env))
+    subprocess.run([*affinity, PEN_GOOSE, "desktop", game,
+                    "--size", "160x128", "--mute", "--frames", "60", "--record-input", rec],
+                   env=env, check=True, timeout=15)
+    rows = [e for frame in recorded_events(rec) for e in frame if e[0] in (13, 14)]
+    pos = rows.index((13, 0, 0, 12, 16))
+    lanes = [v for row in rows[pos+1:] for v in row[2:]]
+    expected = {1: [42, 42, 55], 2: [42, 51, 55], 3: [42, 51, 64]}
+    assert lanes[13:16] == expected[available], rows
+    print("[PASS] desktop kernel dispatch with limited CPU affinity")
 
 
 def check_mixer(tmp):
@@ -298,6 +321,7 @@ if __name__ == "__main__":
             if Path(PEN_GOOSE).with_name("pen-socket").is_file():
                 check_monitor(PEN_GOOSE, Path(tmp))
             check_clipboard(Path(tmp))
+            check_kernel_sizing(Path(tmp))
             check_opus_streams(Path(tmp))
         else:
             gpu = sys.argv[1:] == ["--gpu"]

@@ -355,7 +355,7 @@ def worker_recording(pen, game, rec, extra=(), count=12, delay=.02):
     return list(recorded_events(rec))
 
 
-def check_worker_slots(pen, tmp):
+def kernel_context(tmp):
     game = Path(tmp) / "kernel-context"
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
@@ -373,6 +373,11 @@ def check_worker_slots(pen, tmp):
     # This fixture adds the context to the first item of each invocation.
     # All three values change only when three separate slices execute.
     make_guest(game, requests, live_tick=ONCE)
+    return game, binding, geometry
+
+
+def check_worker_slots(pen, tmp):
+    game, binding, geometry = kernel_context(tmp)
     rec = game / "slots.penrec"
     frames = worker_recording(pen, game, rec)
     assert not any(e[0] == 13 for e in frames[0]), frames[0]

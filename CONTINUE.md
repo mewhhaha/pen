@@ -1254,9 +1254,11 @@ binaries passed a Unicode address to a local xdg-open stand-in. The browser
 guest checked URL and asynchronous clipboard responses under mocked page
 permissions. No live external navigation or real clipboard was exercised.
 
-Native kernels. Set PEN_KERNEL_WORKERS=1..16 for asynchronous AOT
-processes. Pinned wtime-aot lacks hardware_threads. Default and web still
-execute synchronously. Three slots passed ordered context replies, 500 ms
+Native kernels. Pinned wtime-aot lacks hardware_threads. Live desktop
+sessions start up to eight AOT processes on first dispatch. Xvfb verified
+one, two and three CPUs, including a packaged game at three CPUs. Use
+PEN_KERNEL_WORKERS=auto to opt in headlessly, 1..16 for an explicit pool
+or 0 for local execution. Three slots passed ordered context replies, 500 ms
 timeout recovery, rewind, unexpected exit and packaged playback checks.
 Gdev 04ccbc1d live and replay traces matched over 45 frames at 320x240
 (fnv1a 7636b185eaf8defd). This trace alone does not establish worker use.

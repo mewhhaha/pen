@@ -94,7 +94,7 @@ fn print_usage() {
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  check-workers DIR             Verify a package's isolated kernel worker");
-    print("    --network                   Include the Linux socket device for spectator streams");
+    print("    --network                   Include the Linux socket device for netplay and streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu] --game DIR --out SITE  Export a static browser player");
@@ -109,6 +109,7 @@ fn print_usage() {
     print("  --project DIR                 Build with the checkout plugin before run, build,");
     print("                                packets, bench, test, fuzz or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
+    print("  --net SPEC                    Play with peers over UDP or a TCP relay");
     print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
     print("  --spectate ADDRESS            Watch a live WebSocket stream (requires --http)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
@@ -333,8 +334,8 @@ fn cli_main() -> i64 {
             if used < 0 { return 2; }
             if used > 0 { i += used; continue; }
         }
-        if cmd[..] != "run" && (cur[..] == "--broadcast" || cur[..] == "--spectate") {
-            write_stderr("spectator streams require run\n"); return 2;
+        if cmd[..] != "run" && (cur[..] == "--broadcast" || cur[..] == "--spectate" || cur[..] == "--net") {
+            write_stderr("network sessions require run\n"); return 2;
         }
         let consumed = run_option(opts,cur,i,size_set);
         if consumed < 0 { return 2; }

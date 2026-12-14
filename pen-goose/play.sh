@@ -6,6 +6,7 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 device="$dir/pen-window"
 aot=0
 link=0
+net=0
 window=1
 if [[ -x "$dir/player-bin" ]]; then
     player=("$dir/player-bin" --allow-files / --allow-env '*')
@@ -51,6 +52,7 @@ for arg in "$@"; do
     case "$arg" in
       --headless) window=0 ;;
       --aot) aot=1 ;;
+      --net) net=1 ;;
       --spectate|--broadcast) link=1 ;;
       --gpu) device="$dir/pen-window-gpu" ;;
     esac
@@ -66,16 +68,16 @@ fi
 for arg in "$@"; do
     if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
 done
-if ((aot || link)); then
+if ((aot || link || net)); then
     work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
     trap 'rm -rf -- "$work"' EXIT
 fi
-if ((link)); then
+if ((link || net)); then
     if [[ ! -f $dir/link.sh ]]; then echo "This player needs a socket device" >&2; exit 1; fi
     source "$dir/link.sh"
     link_prepare "$work"
     if [[ ! -x "$dir/player-bin" ]]; then
-        player+=(--allow-files "$work" --allow-env PEN_LINK_PIPE)
+        player+=(--allow-files "$work" --allow-env PEN_LINK_PIPE --allow-env PEN_NET_PIPE)
     fi
 fi
 if ((aot)); then
@@ -90,29 +92,29 @@ fi
 player+=(-- "${mode[@]}")
 status=0
 if ((!window)); then
-    if ((!aot && !link)); then exec "${player[@]}" "$@"; fi
+    if ((!aot && !link && !net)); then exec "${player[@]}" "$@"; fi
     coproc HEADLESS { exec "${player[@]}" "$@"; }
     pid=$HEADLESS_PID
     exec 3<&"${HEADLESS[0]}" 4>&"${HEADLESS[1]}"
     if ((aot)); then aot_start >&4; fi
-    if ((link)); then link_start >&4; fi
+    if ((link || net)); then link_start >&4; fi
     cat <&3
     wait "$pid" || status=$?
     if ((aot)); then aot_stop; fi
-    if ((link)); then link_stop; fi
+    if ((link || net)); then link_stop; fi
     exit "$status"
 fi
 
 # The player requests either a guest reply or a device reply at a time.
 # Share the response channel without relaying frame data through Bash.
-if ((aot || link)); then
+if ((aot || link || net)); then
     coproc DEVICE {
         if ((aot)); then aot_start; fi
-        if ((link)); then link_start; fi
+        if ((link || net)); then link_start; fi
         device_status=0
-        "$device" 5>&- 6>&- 7>&- || device_status=$?
+        "$device" 5>&- 6>&- 7>&- 8>&- || device_status=$?
         if ((aot)); then aot_stop; fi
-        if ((link)); then link_stop; fi
+        if ((link || net)); then link_stop; fi
         exit "$device_status"
     }
 else

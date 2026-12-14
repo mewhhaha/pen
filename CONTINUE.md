@@ -1012,11 +1012,18 @@ validation frame alone executed 152 million instructions.
 Linux relay CLI and socket device identities are in pen-goose/QUALIFICATION.md.
 Native TCP and Chromium peers communicated through both the Goose and
 Rust servers on loopback. A separate Goose check held partial frames
-for 520 peers, then checked every reply and the sorted lobby. Game-side
-netplay is separate from the relay.
+for 520 peers, then checked every reply and the sorted lobby.
 
 Linux spectator streams (current candidate hashes in pen-goose/QUALIFICATION.md)
 matched the original Rust broadcaster's input for 330 frames, and Rust
 watched a matching 950-frame suffix from Goose. A packaged AOT spectator
 followed a live rewind with final hash b8fa95ccc5606730. The socket device
 currently uses numeric IPs or localhost and a 32 MiB stream message limit.
+
+Linux netplay (current hashes in pen-goose/QUALIFICATION.md) matched the
+Rust host and peer over UDP and relay, 150 frames each, five checks per
+run. Per-peer restore markers reflect local predictions. Three peers
+matched after 650 frames. VM and AOT packages matched after 1,100 without
+recording, and in a 75-frame Xvfb desktop session. A spectator received
+440 final frames from a 450-frame session. The network transport supports
+numeric IPs or localhost and checkpoints up to 32 MiB.

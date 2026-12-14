@@ -21,6 +21,12 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
+    if cur == "--net" {
+        if i+1 >= argc || opts.net_spec.len != 0 { write_stderr("expected --net SPEC\n"); return -1; }
+        arg(i+1,opts.net_spec);
+        if opts.net_spec.len == 0 { write_stderr("empty netplay argument\n"); return -1; }
+        return 2;
+    }
     if cur == "--broadcast" {
         if i+1 >= argc || opts.broadcast_to.len != 0 { write_stderr("expected --broadcast ADDRESS\n"); return -1; }
         arg(i+1,opts.broadcast_to);

@@ -62,6 +62,9 @@ const LINK_CONNECT: u32 = 1;
 const LINK_SEND: u32 = 2;
 const LINK_RECV: u32 = 3;
 const LINK_SERVE: u32 = 4;
+const LINK_UDP: u32 = 5;
+const LINK_TURN: u32 = 6;
+const LINK_TRY_READ: u32 = 7;
 const STREAM_STOP: u32 = 0xfffffffd;
 const LINK_FAILED: u32 = 0xffffffff;
 

@@ -18,6 +18,10 @@ import script;
 import recording;
 import spectate;
 import broadcast;
+import net_link;
+import net_inputs;
+import net_wire;
+import net_rollback;
 import bugreport;
 import png;
 import render;
@@ -73,6 +77,7 @@ root struct RunOpts {
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
     spectator: u8[>..] = [],
+    net_spec: u8[>..] = [],
     broadcast_to: u8[>..] = [],
     packets_dir: u8[>..] = [],
     against: u8[>..] = [],
@@ -309,6 +314,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var history = RecordingData {};
     var replay_mode = false;
     let watching = opts.spectator.len != 0;
+    let networking = opts.net_spec.len > 0;
+    var link = NetLink {};
+    var net = NetSession {};
+    if networking && (watching || opts.replay_file.len > 0 || developing) {
+        write_stderr("error: --net needs a live game\n"); return 2;
+    }
     let streaming = opts.broadcast_to.len != 0;
     var stream = Broadcast {};
     if streaming && (watching || developing) {
@@ -458,6 +469,22 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
         session_accept(active.sess);
         timeline_push_moment(tl,edits,0, history.start_state,1,0.0);
+    }
+
+    if networking {
+        if !net_open(link,opts.net_spec,target_dir,opts.checkout) { return 1; }
+        net_setup(net,link,active.bytes,history,opts.width,opts.height);
+        while !net.connected { if !net_poll(net,link,true) { return 1; } }
+        if net.adopted {
+            if !watch_start(net.moment,history,active.sess.schema) || !read_edits(edits,history.scene_header) ||
+               !restore_game(active.adapter,active.sess,active.code,active.vm,history.start_state) {
+                write_stderr("net: host moment refused\n"); return 1;
+            }
+            retained_clear(active.scene);
+            timeline_truncate(tl,0);
+            timeline_push_moment(tl,edits,0,history.start_state,1,0.0);
+            write_stderr("net: playing from the host's moment\n");
+        }
     }
 
     if need_render && !driven {
@@ -621,6 +648,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 script_tick(sc, opts.width, events);
             }
 
+            if networking && (sc.rewind_frames > 0 || sc.has_load || sc.paused) {
+                write_stderr("net: time travel and local loads are unavailable in net sessions\n"); return 2;
+            }
             if sc.rewind_frames > 0 && history.frames.len > 0 {
                 var target = history.frames.len - sc.rewind_frames;
                 if target < 0 { target = 0; }
@@ -659,8 +689,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         write_stderr("error: failed to restore recorded checkpoint\n");
                         return 1;
                     }
-                    if watching { watch.played = true; }
-            if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
+                    if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
                     let inp = history.inputs_pool[rf.input_start..rf.input_start + rf.input_len];
                     if !session_request(active.sess, active.code, active.vm, OP_FRAME, inp, render_pkt) {
                         write_stderr("error: rewind frame failed\n");
@@ -775,7 +804,21 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                         return 1;
                     }
                 }
-                cap_strip = kernel_splice_live_events(kh, input_pkt);
+                if networking {
+                    if !net_local(net,input_pkt) || !net_ready(net,link,tl,active.sess.published) { return 1; }
+                    if net.wrong >= 0 {
+                        if !net_correct(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
+                            write_stderr("net: could not correct the predicted input\n"); return 1;
+                        }
+                        mesh_forget(gpu_scene);
+                        pictured = false;
+                    }
+                    if net.next >= net_confirmed(net) {
+                        net.predicted += 1;
+                        if !net_checkpoint(active,tl,history,edits) { return 1; }
+                    }
+                    if !net_merge(net,net.next,input_pkt) { return 1; }
+                } else { cap_strip = kernel_splice_live_events(kh, input_pkt); }
             }
         }
 
@@ -796,7 +839,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     services_answer_frame(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
-                    kernel_submit(kh, active.code, k_vm, render_pkt, lay);
+                    if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
                 // Keep the published packet intact until another frame is
@@ -816,6 +859,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             if cap_strip > 0 {
                 strip_trailing_input_events(input_pkt, cap_strip);
             }
+            if networking {
+                net.hashes[net.next%NET_HISTORY] = hash_published_frame(last_pkt,last_lay,active.scene);
+                net.next += 1;
+                if !net_settle(net) { return 1; }
+                if net.next%128 == 0 { net_forget(net); }
+            }
             frames_run += 1;
             exit_requested = lay.valid && lay.exit_requested;
             replacement.changed = false;
@@ -828,7 +877,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 }
             } else {
                 rec_push_frame(history,input_pkt);
-                if lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
+                if !networking && lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
                    !player_requests(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path) { return 1; }
                 if sc.has_save {
                     var snapshot: f32[>..] = [];
@@ -852,7 +901,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 pictured = false;
                 if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
             }
-            if !replay_mode || streaming {
+            if networking {
+                if lay.valid && net.next%NET_INTERVAL == 0 && !net_checkpoint(active,tl,history,edits) { return 1; }
+            } else if !replay_mode || streaming {
                 let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
                 if !streaming && !opts.headless && !has_script && !recording_active {
                     // A continuous live player without rewind need not keep
@@ -871,12 +922,16 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
         }
 
-        if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },false) {
+        let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { history.frames.len };
+        if streaming && !broadcast_advance(stream,history,tl,final_end,false) {
             write_stderr("error: failed to stream frame\n"); return 1;
         }
         // With no scripted rewind or recording, the latest checkpoint
         // and its suffix are sufficient for all future viewers.
-        if streaming && !replay_mode && !recording_active && !has_script &&
+        if networking {
+            let removed = net_prune(net,tl,history,recording_active);
+            if streaming { stream.sent -= removed; stream.base += removed; }
+        } else if streaming && !replay_mode && !recording_active && !has_script &&
            tl.moments.len > 0 && tl.moments[0].frame_idx == history.frames.len {
             stream.base += stream.sent;
             stream.sent = 0;
@@ -923,6 +978,27 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
     }
 
+    if networking {
+        let until = clock_ns()+10000000000;
+        if !net_poll(net,link,false) { return 1; }
+        while (net_acked(net) < net.next || net_confirmed(net) < net.next) && clock_ns() < until {
+            if !net_poll(net,link,true) { return 1; }
+        }
+        if net.wrong >= 0 {
+            if !net_correct(net,active,spare,tl,history,edits,replacement,last_pkt,last_lay) {
+                write_stderr("net: final correction failed\n"); return 1;
+            }
+            mesh_forget(gpu_scene);
+            pictured = false;
+        }
+        if net.settled < net.next {
+            write_stderr("net: missing final peer input\n"); return 1;
+        }
+        // Send the final acknowledgment after the last correction.
+        net.sent_frame = -1;
+        if !net_poll(net,link,false) { return 1; }
+        net_leave(net,link);
+    }
     if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },true) {
         write_stderr("error: failed to finish stream\n"); return 1;
     }

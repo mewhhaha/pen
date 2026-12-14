@@ -537,6 +537,21 @@ Omitting `--listen` binds all IPv4 interfaces on port 7813. Port zero selects a 
 
 The AOT host manages room discovery, membership, routing, fragmented messages and WebSocket control frames. The native Goose device polls Linux sockets and queues partial writes. The relay supports 1,024 connections and 32 players per room, with a 65,500-byte message limit. Use a trusted network. The wire protocol is unencrypted.
 
+### Network games
+
+Declare the player count with `players` in the checkout's `game` object or the bundle's `game.json`. Build the Linux socket device with `just pen-goose --http`. Add `--network` to a Linux package for the same support in `./play`.
+
+For a two-player loopback game run these commands in separate terminals.
+
+```sh
+pen-goose/out/pen desktop --game DIR --net 0:127.0.0.1:7820,127.0.0.1:7821
+pen-goose/out/pen desktop --game DIR --net 1:127.0.0.1:7820,127.0.0.1:7821
+```
+
+With a relay at port 7813 the corresponding arguments are `--net relay:0/2@127.0.0.1:7813/demo` and `--net relay:1/2@127.0.0.1:7813/demo`. A room name may end in `#` followed by a shared unsigned integer. The token is sent in plaintext.
+
+The host checks the game build and sends its starting checkpoint to peers that need it. Sessions merge 2 to 32 players' input in player order at 60 Hz. The default delay is two frames. A peer can predict up to eight frames, then restore and rerun the affected suffix if input arrives late. Recorded input and spectators follow the corrected frames. Peers compare packet hashes every 30 frames. Restore markers in their recordings may differ because each peer sees different arrival times. Local time travel and loading saves during play are disabled.
+
 ### Watching a game
 
 With the same socket device, broadcast a live game or a replay and watch it from another Linux player running the same game.

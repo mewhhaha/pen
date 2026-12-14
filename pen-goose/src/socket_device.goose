@@ -6,6 +6,7 @@ import binary;
 import window_wire;
 
 import socket_linux;
+import socket_api;
 import socket_stream;
 
 // Forward a chunk. A reply of all ones asks for more input. Otherwise

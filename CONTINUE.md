@@ -1593,3 +1593,9 @@ split Squid component e8ffcc09350a84cd9d3e09bca0906a8f86df9003e9d46e702294d9342a
 and compiler 6b173286e9a32dafed35dea62fcbad03624db5d4341bee1c5ce884ebacaec1c5,
 Rust and Goose passed all three starter tests. The old CLI selected the
 discovery instance's deliberately trapping compiler destructor.
+
+Plugin diagnostics. CLI 2ac2bef385b82c45652fd1cbf87d49adc5393499ad5eefa7fa6f7a4e94ac15e4
+matched the formatted Rust blocks for unknown value, unexpected character,
+syntax, delimiter and type errors in the split Squid starter above.
+The independent identity plugin also checked generated source, test
+overlays, related locations, UTF-8 columns and optional WIT fields.

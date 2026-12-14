@@ -289,19 +289,24 @@ fn canonical_string(text: const u8[:], encoding: u8, out: u8[>..]&) -> i64 {
     return out.len/2 + (if encoding == WIT_COMPACT { WIT_WIDE } else { 0 });
 }
 
+fn plugin_utf8(mem: const u8[:]) -> bool {
+    // Reject malformed byte sequences, retaining literal U+FFFD.
+    var pos: i64 = 0;
+    var valid = true;
+    each_utf8(mem) {
+        if it == 0xfffd && (pos+3 > mem.len || mem[pos] != 0xef || mem[pos+1] != 0xbf || mem[pos+2] != 0xbd) {
+            valid = false;
+        }
+        pos += if it < 128 { 1 } else if it < 2048 { 2 } else if it < 65536 { 3 } else { 4 };
+    }
+    return valid;
+}
+
 fn read_string(mem: const u8[:], p: i64, size: i64, encoding: u8) -> u8[>..],bool {
     var text: u8[>..] = [];
     if encoding == 0 {
         if p+size > mem.len { return text,false; }
-        // Reject malformed byte sequences, retaining literal U+FFFD.
-        var pos = p;
-        var valid = true;
-        each_utf8(mem[p..p+size]) {
-            if it == 0xfffd && (pos+3 > p+size || mem[pos] != 0xef || mem[pos+1] != 0xbf || mem[pos+2] != 0xbd) {
-                valid = false;
-            }
-            pos += if it < 128 { 1 } else if it < 2048 { 2 } else if it < 65536 { 3 } else { 4 };
-        }
+        let valid = plugin_utf8(mem[p..p+size]);
         if valid { text.append(mem[p..p+size]); }
         return text,valid;
     }

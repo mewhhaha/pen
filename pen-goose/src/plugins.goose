@@ -7,6 +7,7 @@ import assets;
 import wasm_dec;
 import wasm_vm;
 import text_util;
+import diagnostics;
 import protocol;
 import guest;
 import generator;
@@ -355,6 +356,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         timeout = value;
     }
     if compile {
+        compiler.squid_hints = name == "squid";
         let choice = json::member(root,"compiler");
         let entry_node = json::member(choice,"entry");
         let entry,has_entry = json::as_string(entry_node);
@@ -422,6 +424,7 @@ root struct Compiler {
     tools_ms: i64 = -1,
     children: bool[>..] = [],
     first_child: i64 = 0,
+    squid_hints: bool = false,
     root_dir: u8[>..] = [],
     entry: u8[>..] = [],
     cache: u8[>..] = [],
@@ -633,19 +636,62 @@ fn plugin_post(vm: WasmVm&, m: const WasmModule&, name: const u8[:], result: i64
     return mod_find_export(m,cleanup,0) < 0 || plugin_call(vm,m,cleanup,post,0) == 0;
 }
 
-fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
+fn diagnostic_option(mem: const u8[:], encoding: u8, at: i64) -> u8[>..],bool {
+    if mem[at] == 0 { return [],true; }
+    if mem[at] != 1 { return [],false; }
+    return plugin_text(mem,encoding,at+4);
+}
+
+// Test overlays are owned copies made before post-return. The compiler
+// is free to reuse the memory containing its build arguments.
+fn diagnostic_source(file: const u8[:], plan: const TestPlan&, index: i64,
+                     shown: u8[>..]&, text: u8[>..]&) -> bool {
+    if index >= 0 {
+        let test = plan.modules[index];
+        if file == plan_text(plan,test.entry) { shown.append(plan_text(plan,test.path)); }
+        for i in test.count {
+            let overlay = plan.overlays[test.start+i];
+            if file == plan_text(plan,overlay.path) {
+                if overlay.present { text.append(plan_text(plan,overlay.contents)); }
+                return overlay.present;
+            }
+        }
+    }
+    // A diagnostic must not confer a new file grant.
+    var path: u8[>..] = [];
+    if !readable_path(file,path) || !file_exists(path) { return false; }
+    return read_file(path,text) && !contains(text,0) && plugin_utf8(text);
+}
+
+fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&,
+                plan: const TestPlan&, index: i64) -> bool {
     if !plugin_success(encoding,mem,result) || result+16 > mem.len { return false; }
     if mem[result+4] == 1 {
         // diagnostic: three strings, two offsets, message, three optional strings
         let p, n, ok = plugin_list(mem,result+8,76);
         if !ok || n > 4096 { return plugin_error("invalid build diagnostics"); }
+        // Group consecutive reports against one source snapshot.
+        var previous: u8[>..] = [];
+        var shown: u8[>..] = [];
+        var source: u8[>..] = [];
+        var found = false;
         for i in n {
             let at = p+76*i;
             let file, f = plugin_text(mem,encoding,at);
+            let _, s = plugin_text(mem,encoding,at+8);
             let code, c = plugin_text(mem,encoding,at+16);
             let msg, v = plugin_text(mem,encoding,at+32);
-            if !f || !c || !v { return plugin_error("invalid diagnostic"); }
-            format(diagnostics,file,":",mem_r32(mem,at+24)," [",code,"] ",msg,"\n");
+            let details,d = diagnostic_option(mem,encoding,at+40);
+            let fix,x = diagnostic_option(mem,encoding,at+52);
+            let doc,u = diagnostic_option(mem,encoding,at+64);
+            if !f || !s || !c || !v || !d || !x || !u { return plugin_error("invalid diagnostic"); }
+            if i == 0 || previous[..] != file[..] {
+                previous.clear(); previous.append(file);
+                shown.clear(); source.clear();
+                found = diagnostic_source(file,plan,index,shown,source);
+            }
+            describe_problem(if shown.len > 0 { shown[..] } else { file[..] },source,found,code,
+                             mem_r32(mem,at+24) as i64,mem_r32(mem,at+28) as i64,msg,details,fix,doc,compiler.squid_hints,diagnostics);
         }
         return n > 0;
     }
@@ -685,7 +731,8 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], path: 
     }
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
-    let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics);
+    var empty = TestPlan {};
+    let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics,empty,-1);
     if !close_compiler(vm,m,handle as u64) || !built { return false; }
     if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
     return publish_module(path,wasm);
@@ -779,11 +826,12 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
     var current: u8[>..] = [];
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
+    var empty = TestPlan {};
     while true {
         wasm.clear();
         diagnostics.clear();
         let previous_count = watch.roots.len;
-        if !build_module(vm,m,handle,4,0,wasm,diagnostics) || !watch_inputs(vm,m,handle,watch) { return false; }
+        if !build_module(vm,m,handle,4,0,wasm,diagnostics,empty,-1) || !watch_inputs(vm,m,handle,watch) { return false; }
         if diagnostics.len > 0 {
             write_stderr(diagnostics);
             write_stderr("build rejected, keeping previous game\n");
@@ -859,12 +907,12 @@ fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i6
 }
 
 fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, count: i64,
-                wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
+                wasm: u8[>..]&, diagnostics: u8[>..]&, plan: const TestPlan&, index: i64) -> bool {
     let build: u64[3] = [rep,overlays as u64,count as u64];
     begin_compiler_call(vm);
     let result = plugin_call(vm,m,BUILD_SESSION,build,1);
     if result < 0 { return false; }
-    let built = build_result(method_options(m,BUILD_SESSION).encoding,vm.mem,result,wasm,diagnostics);
+    let built = build_result(method_options(m,BUILD_SESSION).encoding,vm.mem,result,wasm,diagnostics,plan,index);
     let released = plugin_post(vm,m,BUILD_SESSION,result);
     return released && built;
 }
@@ -1168,7 +1216,8 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
     return true;
 }
 
-fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, test: const TestModule&) -> i64,i64,bool {
+fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, index: i64) -> i64,i64,bool {
+    let test = plan.modules[index];
     let options = method_options(m,BUILD_SESSION);
     let table = allocate_table(vm,m,options,test.count*20);
     if table < 0 { return 0,0,false; }
@@ -1181,7 +1230,7 @@ fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&
     }
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
-    if !build_module(vm,m,rep,table,test.count,wasm,diagnostics) { return 0,0,false; }
+    if !build_module(vm,m,rep,table,test.count,wasm,diagnostics,plan,index) { return 0,0,false; }
     if test.kind == 2 {
         let expected = plan_text(plan,test.expected);
         if diagnostics.len > 0 && find(diagnostics,expected) >= 0 {
@@ -1242,7 +1291,7 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     var failed: i64 = 0;
     var handle: i64 = -1;
     var ok = true;
-    for test in plan.modules {
+    for test,index in plan.modules {
         let entry = plan_text(plan,test.entry);
         if handle < 0 || entry != compiler.entry[..] {
             if handle >= 0 && !close_compiler(vm,m,handle as u64) { return false; }
@@ -1252,7 +1301,7 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
             if handle < 0 { return false; }
         }
         write_stderr(str(plan_text(plan,test.path),"\n"));
-        let p,f,valid = build_test(vm,m,handle as u64,plan,test);
+        let p,f,valid = build_test(vm,m,handle as u64,plan,index);
         if !valid { ok = false; break; }
         passed += p;
         failed += f;

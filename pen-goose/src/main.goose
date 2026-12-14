@@ -54,6 +54,7 @@ fn print_usage() {
     print("Commands:");
     print("  web [--project DIR] [--port N] [--gpu]  Serve a live browser checkout");
     print("  dev [--project DIR]           Watch the checkout and reload the running game");
+    print("    --no-pipeline               Skip asset recipes during development");
     print("    --headless                  Run without a window, paced at 60 ticks per second");
     print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
@@ -92,12 +93,16 @@ fn print_usage() {
     print("  apply PATCH [DIR]            Verify and publish a package update");
     print("    --store DIR                Version store for build or patch (default .pen/store in a checkout)");
     print("  bake-lightmaps FILE [--out DIR]  Bake HDR lightmaps, dominant directions and sun visibility");
+    print("    --size N --samples N --bounces N   Override job settings (defaults 256, 64, 2)");
     print("  texture IMAGE [--out FILE]    Write KTX2 variants. Use --linear for data or --flat to skip mips");
     print("  font FONT [--out FILE.ktx2]   Bake a multi-channel distance field atlas and JSON metrics");
+    print("    --em N --width N --range N  Glyph size, atlas width and distance range in pixels (48, 512, 4)");
+    print("    --weight N --chars TEXT     Set a variable font weight and choose glyphs (default printable ASCII)");
     print("  loudness FILE...              Measure LUFS and true peak. Normalize with --normalize");
     print("    --lufs N --ceiling N --targets FILE  Set target, peak ceiling and overrides");
     print("  clean                         Clear Pen caches in the platform cache directory");
     print("  assets [--project DIR]       Build or check pipeline.json recipes using a shared cache");
+    print("    --cache DIR                 Override PEN_ASSET_CACHE or the assets folder in Pen's cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
     print("  serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT]");

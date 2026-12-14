@@ -780,6 +780,18 @@ def check_compiler(pen, tmp, game):
     manifest.write_text(json.dumps(config))
     invoke()
     assert output.read_bytes() == expected
+    helper = project / "echo version=1"
+    config["plugins"]["sample"]["run"]["echo"] = helper.name
+    manifest.write_text(json.dumps(config))
+    invoke(failure="cannot start granted program")
+    helper.write_text(
+        "#!/bin/sh\n"
+        '[ "$LANGUAGE_MODE" = "one=two" ] && [ "$1" = "-u" ] && [ "$#" = 1 ] || exit 2\n'
+        "printf '\\377' >&2\nexec /bin/cat\n"
+    )
+    helper.chmod(0o755)
+    invoke()
+    assert output.read_bytes() == expected
     packed = project / "packed echo.gz"
     packed.write_bytes(gzip.compress(Path("/bin/cat").read_bytes()))
     config["plugins"]["sample"]["run"]["echo"] = packed.name
@@ -794,7 +806,7 @@ def check_compiler(pen, tmp, game):
     config["plugins"]["sample"]["run"]["echo"] = "/bin/cat"
     del config["compiler"]["settings"]
     manifest.write_text(json.dumps(config))
-    print("[PASS] simultaneous plugin children, binary short reads and independent shutdown")
+    print("[PASS] plugin process grants, arguments, binary short reads, stderr and closed input")
 
     check_diagnostics(pen, project, source, expected)
 
@@ -880,7 +892,7 @@ def check_compiler(pen, tmp, game):
     component = os.getenv("PEN_TEST_COMPONENT")
     if component:
         config = {"wasm": str(Path(component).resolve()), "timeout": 3}
-        for program, failure in [(None, "program not granted"), ("/bin/false", "closed its output")]:
+        for program, failure in [(None, "pen.json lets this plugin run no program named squidc"), ("/bin/false", "closed its output")]:
             if program:
                 config["run"] = {"squidc": program}
             manifest.write_text(json.dumps({

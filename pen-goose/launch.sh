@@ -103,7 +103,7 @@ run_cli() {
   fi
   # Keep each granted process on its own pipes. A plugin can leave its main
   # compiler open while another builds a generator. No shell command strings.
-  local work id op ms limit cwd count value i fd size status n worker end
+  local work id op ms limit cwd count value i fd size status n worker end env_count supervisor
   local -a readers=() writers=() workers=() argv=() roots=() exclude=()
   local output digest recipe_pid=''
   local timed_out=999999999
@@ -319,29 +319,38 @@ run_cli() {
           field digest && [[ $digest =~ ^[0-9a-f]{64}$ ]] || exit 1
           chmod 700 "$work/program-$digest"
         fi
-        field cwd && field count || exit 1
-        [[ $cwd == /* && $count =~ ^[0-9]+$ ]] || exit 1
+        field cwd && field count && field env_count || exit 1
+        [[ $cwd == /* && $count =~ ^[0-9]+$ && $env_count =~ ^[0-9]+$ ]] && ((env_count < count)) || exit 1
         argv=()
         for ((i=0;i<count;i++)); do field value; argv+=("$value"); done
+        if [[ ! -f ${argv[env_count]} || ! -x ${argv[env_count]} ]]; then reply 1; continue; fi
+        supervisor=$(realpath -- "$(type -P timeout)")
+        [[ $supervisor != *=* ]] || exit 1
+        : >"$work/$id.err"
         mkfifo "$work/in" "$work/out"
         (
           exec 3<&- 4>&-
           for fd in "${writers[@]}" "${readers[@]}"; do exec {fd}>&-; done
           cd -- "$cwd" || exit 1
-          exec timeout -k 1 0 env -i -- "${argv[@]}" 2> >(tee "$work/$id.err" >&2)
+          # Only the explicitly counted fields are assignments. Give env
+          # a fixed executable so even a granted path containing '=' is
+          # passed as the program to timeout, never another assignment.
+          exec env -i -- "${argv[@]:0:env_count}" "$supervisor" -k 1 0 "${argv[@]:env_count}" 2>"$work/$id.err"
         ) <"$work/in" >"$work/out" &
         workers[id]=$!
         exec {fd}>"$work/in"
         writers[id]=$fd
         exec {fd}<"$work/out"
         readers[id]=$fd
-        rm "$work/in" "$work/out" ;;
+        rm "$work/in" "$work/out"
+        reply 0 ;;
       write)
         field size
         [[ $size =~ ^[0-9]+$ ]] || exit 1
         # Drain the frame before writing, even if the child has exited.
         head -c "$size" <&3 >"$work/data"
-        if [[ -n ${writers[id]:-} ]] && timeout "$limit" cat "$work/data" >&"${writers[id]}"; then reply 0
+        if [[ -z ${writers[id]:-} ]]; then reply 2
+        elif timeout "$limit" cat "$work/data" >&"${writers[id]}"; then reply 0
         else reply 1; fi ;;
       read)
         field size

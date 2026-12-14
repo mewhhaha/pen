@@ -1714,3 +1714,10 @@ and prior browser screenshot pixels. New native decoder matched all
 1,000 zlib streams. The six Gdev instance recipes (89,217 records) took
 225/231 ms vs 801/804 ms, output SHA-256 unchanged
 1d686be944390c930e9538ed9874440449a73fb0a918c95308900fc3aa48757c.
+
+Compiler processes. From 4e6fc7b, the sample plugin went from one to
+five passing probes covering normal echo, '=' in a program name,
+missing grants, writes after close and a zero read limit. The checked-in
+fixture also tests stderr and argument separation. The stock plugin
+pairing passed 14 checks. Include both pen and pen-bin from
+pen-goose/QUALIFICATION.md when comparing process behavior.

@@ -443,7 +443,9 @@ fn finish_compilation() {
     finish_launch();
 }
 
-fn start_program(encoding: u8, mem: const u8[:], a: const u64[:]) -> bool {
+// Invalid ABI data or a broken launcher fails the call. A program that
+// cannot be started returns the WIT error so the plugin can recover.
+fn start_program(encoding: u8, mem: const u8[:], a: const u64[:], err: u8[>..]&) -> bool {
     var marker: u8[>..] = [];
     if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("process requires the pen launcher"); }
     let p = u32v(a[0]) as i64;
@@ -455,17 +457,16 @@ fn start_program(encoding: u8, mem: const u8[:], a: const u64[:]) -> bool {
     let root, _ = json::parse(compiler.grants,nodes,decoded);
     let program, granted = json::as_string(json::member(json::member(root,"run"),name));
     if !granted || program.len == 0 || contains(program,0) {
-        return plugin_error(str("program not granted: ", name));
+        format(err,"pen.json lets this plugin run no program named ",name);
+        return true;
     }
     var exe: u8[>..] = [];
     if program[0] == '/' { exe.append(program); }
     else { path_join(compiler.root_dir,program,exe); }
-    // env -i consumes assignments before the executable. Never let a
-    // path containing '=' turn the first plugin argument into a command.
-    if contains(exe,'=') { return plugin_error("unsupported executable path containing '='"); }
     var digest: u8[>..] = [];
     if ends_with(exe,".gz") && !unpack_program(exe,digest) {
-        return plugin_error(str("cannot unpack granted program ",program));
+        format(err,"cannot unpack granted program ",program);
+        return true;
     }
     let args = u32v(a[2]) as i64;
     let argc = u32v(a[3]) as i64;
@@ -485,12 +486,16 @@ fn start_program(encoding: u8, mem: const u8[:], a: const u64[:]) -> bool {
         if !ok || contains(s,0) || vector.len+s.len > 1048576 { return false; }
         vector.append(s); vector.push(0);
     }
-    compiler.children.push(true);
-    child_request(if digest.len == 0 { "spawn" } else { "spawn-packed" },compiler.children.len,compiler.timeout*1000);
+    child_request(if digest.len == 0 { "spawn" } else { "spawn-packed" },compiler.children.len+1,compiler.timeout*1000);
     if digest.len > 0 { pipe_field(digest); }
     pipe_field(compiler.root_dir);
     pipe_field(str(argc+count+1));
-    write_stdout(vector); flush_stdout();
+    pipe_field(str(count));
+    write_stdout(vector);
+    let status = child_reply();
+    if status < 0 { return false; }
+    if status != 0 { format(err,"cannot start granted program ",program); return true; }
+    compiler.children.push(true);
     return true;
 }
 
@@ -548,7 +553,12 @@ fn compiler_import(encoding: u8, vm: WasmVm&, m: const WasmModule&, ns: const u8
         return return_string(vm,m,at,compiler.cache,encoding);
     }
     if name == "spawn" && a.len == 7 && at+12 <= vm.mem.len {
-        if !start_program(encoding,vm.mem,a) { return false; }
+        var err: u8[>..] = [];
+        if !start_program(encoding,vm.mem,a,err) { return false; }
+        if err.len > 0 {
+            vm.mem[at] = 1;
+            return return_string(vm,m,at+4,err,encoding);
+        }
         vm.mem[at] = 0;
         mem_w32(vm.mem,at+4,compiler.children.len as u32);
         return true;
@@ -572,17 +582,21 @@ fn compiler_import(encoding: u8, vm: WasmVm&, m: const WasmModule&, ns: const u8
         let p = u32v(a[1]) as i64;
         let n = u32v(a[2]) as i64;
         if p+n > vm.mem.len { return false; }
-        if n > 0 {
-            child_request("write",id,remaining);
-            pipe_field(str(n));
-            write_stdout(vm.mem[p..p+n]);
-            if child_reply() != 0 { return plugin_error("compiler input closed or timed out"); }
+        child_request("write",id,remaining);
+        pipe_field(str(n));
+        if n > 0 { write_stdout(vm.mem[p..p+n]); }
+        let status = child_reply();
+        if status < 0 { return false; }
+        if status != 0 {
+            vm.mem[at] = 1;
+            return return_string(vm,m,at+4,if status == 2 { "its input is closed" }
+                                 else { "compiler input closed or timed out" },encoding);
         }
         vm.mem[at] = 0;
         return true;
     }
     if name == "[method]child.read" && a.len == 5 && at+16 <= vm.mem.len {
-        let n = min(u32v(a[1]) as i64,1048576);
+        let n = max(1,min(u32v(a[1]) as i64,1048576));
         let ms = if a[2] == 0 { remaining } else { min(remaining,u32v(a[3]) as i64) };
         child_request("read",id,ms);
         pipe_field(str(n));
@@ -614,7 +628,13 @@ fn compiler_import(encoding: u8, vm: WasmVm&, m: const WasmModule&, ns: const u8
         if size < 0 || size > 65536 { return false; }
         var bytes: u8[>..] = [];
         if !child_payload(bytes,size) { return false; }
-        return return_string(vm,m,at,bytes,encoding);
+        // Child stderr is an arbitrary byte stream. The WIT result must
+        // be text, even when truncation cut through a multi-byte character.
+        var text: u8[>..] = [];
+        each_utf8(bytes) { push_utf8(text,it); }
+        var first = max(0,text.len-65536);
+        while first < text.len && (text[first] & 192) == 128 { first += 1; }
+        return return_string(vm,m,at,text[first..],encoding);
     }
     return plugin_error(str("unsupported process method ",name));
 }

@@ -6,6 +6,8 @@
   (import "pen:plugin/files@0.4.0" "is-file" (func $file (param i32 i32) (result i32)))
   (import "pen:plugin/files@0.4.0" "canonical" (func $canonical (param i32 i32 i32)))
   (import "pen:plugin/files@0.4.0" "read-directory" (func $list (param i32 i32 i32)))
+  (import "pen:plugin/log@0.4.0" "write" (func $log (param i32 i32 i32)))
+  (import "pen:plugin/process@0.4.0" "[method]child.error-tail" (func $tail (param i32 i32)))
   (import "pen:plugin/process@0.4.0" "spawn" (func $spawn (param i32 i32 i32 i32 i32 i32 i32)))
   (import "pen:plugin/process@0.4.0" "[method]child.write" (func $send (param i32 i32 i32 i32)))
   (import "pen:plugin/process@0.4.0" "[method]child.read" (func $receive (param i32 i32 i32 i32 i32)))
@@ -20,24 +22,52 @@
   (global $testing (mut i32) (i32.const 0))
   ;; Exercise the process transport with two independent echo programs.
   (data (i32.const 640) "echo")
+  (data (i32.const 744) "absent")
+  (data (i32.const 752) "LANGUAGE_MODE")
+  (data (i32.const 768) "one=two")
+  (data (i32.const 776) "-u")
+  (func $denied
+    i32.const 744 i32.const 6 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 656 call $spawn
+    i32.const 656 i32.load8_u i32.const 1 i32.ne if unreachable end
+    i32.const 664 i32.load i32.eqz if unreachable end)
   (func $echo (param $byte i32) (result i32) (local $handle i32)
-    i32.const 640 i32.const 4 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 656 call $spawn
-    i32.const 656 i32.load8_u if unreachable end
+    i32.const 1024 i32.const 776 i32.store
+    i32.const 1028 i32.const 2 i32.store
+    i32.const 1032 i32.const 752 i32.store
+    i32.const 1036 i32.const 13 i32.store
+    i32.const 1040 i32.const 768 i32.store
+    i32.const 1044 i32.const 7 i32.store
+    i32.const 640 i32.const 4 i32.const 1024 i32.const 1 i32.const 1032 i32.const 1 i32.const 656 call $spawn
+    i32.const 656 i32.load8_u if
+      i32.const 2 i32.const 660 i32.load i32.const 664 i32.load call $log
+      unreachable
+    end
     i32.const 660 i32.load local.set $handle
     i32.const 672 local.get $byte i32.store8
     local.get $handle i32.const 672 i32.const 1 i32.const 688 call $send
     i32.const 688 i32.load8_u if unreachable end
     local.get $handle)
   (func $check_echo (param $handle i32) (param $byte i32)
-    ;; Request more than the program will send, with stdin still open.
-    local.get $handle i32.const 64 i32.const 1 i32.const 2000 i32.const 704 call $receive
+    ;; Read one short reply with stdin open and another with max=0.
+    local.get $handle i32.const 64 i32.const 0 local.get $byte select i32.const 1 i32.const 2000 i32.const 704 call $receive
     i32.const 704 i32.load8_u if unreachable end
     i32.const 712 i32.load i32.const 1 i32.ne if unreachable end
     i32.const 708 i32.load i32.load8_u local.get $byte i32.ne if unreachable end
     local.get $handle call $close
+    ;; Even an empty write must return err after closing input.
+    local.get $handle i32.const 672 local.get $byte i32.eqz i32.const 688 call $send
+    i32.const 688 i32.load8_u i32.const 1 i32.ne if unreachable end
+    i32.const 696 i32.load i32.const 19 i32.ne if unreachable end
     local.get $handle i32.const 1 i32.const 2000 i32.const 720 call $wait
     i32.const 720 i32.load8_u i32.eqz if unreachable end
     i32.const 724 i32.load if unreachable end
+    local.get $handle i32.const 728 call $tail
+    i32.const 732 i32.load if
+      ;; The test helper emits a non-UTF-8 byte. Expect U+FFFD.
+      i32.const 732 i32.load i32.const 3 i32.ne if unreachable end
+      i32.const 728 i32.load i32.load16_u i32.const 0xbfef i32.ne if unreachable end
+      i32.const 728 i32.load i32.load8_u offset=2 i32.const 0xbd i32.ne if unreachable end
+    end
     local.get $handle call $drop)
   (data (i32.const 480) "spec_")
   (data (i32.const 496) "overlay")
@@ -83,6 +113,7 @@
     end
     ;; A nonempty settings object enables the two-child check.
     local.get 5 i32.const 2 i32.gt_u if
+      call $denied
       i32.const 0 call $echo
       i32.const 255 call $echo
       i32.const 255 call $check_echo

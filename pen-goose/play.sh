@@ -103,6 +103,49 @@ fi
 for arg in "$@"; do
     if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
 done
+# Snapshot the queue and consent before the game can change either. The
+# Goose worker sends approved report bodies one at a time in the background.
+start_report_delivery() (
+    coproc REPORTS { exec ./pen --allow-files . -- send-reports "$1" "$2"; }
+    exec 3<&"${REPORTS[0]}" 4>&"${REPORTS[1]}"
+    IFS= read -r -d '' state <&3 && [[ $state == ready ]] || return 0
+    {
+        printf '000000000'
+        while IFS= read -r -d '' kind && IFS= read -r -d '' game &&
+              IFS= read -r -d '' endpoint && IFS= read -r -d '' body; do
+            case "$kind" in
+                crash) type="text/plain; charset=utf-8" ;;
+                performance) type=application/json ;;
+                *) break ;;
+            esac
+            if printf '%s' "$body" | curl -q --globoff --disallow-username-in-url --silent --show-error --fail \
+                --max-time 30 --proto '=https,http' --header "Content-Type: $type" \
+                --header "X-Pen-Report: $kind" --header "X-Pen-Game: $game" \
+                --data-binary @- --url "$endpoint" >/dev/null; then
+                printf '000000000'
+            else
+                printf '000000001'
+                break
+            fi
+        done
+    } <&3 >&4 &
+)
+
+if [[ ! -x $dir/player-bin && ${PEN_REPORTS:-} != off ]]; then
+    report_game=game
+    report_data=data
+    for ((pos=1; pos<=$#; pos++)); do
+        case "${!pos}" in
+            --game) pos=$((pos+1)); report_game=${!pos:-} ;;
+            --data) pos=$((pos+1)); report_data=${!pos:-} ;;
+            --replay|--spectate) report_game=""; break ;;
+        esac
+    done
+    if [[ -n $report_game && -n $report_data && -f $report_game/reports.json &&
+          -f $report_data/reports/consent.json && -d $report_data/reports/queue ]]; then
+        start_report_delivery "$report_game" "$report_data" || echo "reports: could not start transport" >&2
+    fi
+fi
 if ((aot || link || net || mods>1)); then
     work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
     trap 'rm -rf -- "$work"' EXIT

@@ -31,13 +31,23 @@ fn report_consent(dir: const u8[:]) -> i64 {
     if dir.len == 0 || !read_file(str(dir,"/consent.json"),raw) { return 0; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
-    let crash = json::member(root,"crashes");
-    let perf = json::member(root,"performance");
-    let a,ok = json::as_bool(crash);
-    let b,valid = json::as_bool(perf);
-    if (crash && !ok) || (perf && !valid) { return 0; }
-    return (if a { 1 } else { 0 })+(if b { 2 } else { 0 });
+    let root,err = json::parse(raw,doc,decoded);
+    if err.len > 0 || !root || !json_is_obj(root) { return 0; }
+    // Like serde, reject duplicate known fields, even if they agree.
+    var seen: i64 = 0;
+    var mask: i64 = 0;
+    var field .= root.first;
+    while field {
+        let bit = if field.key == "crashes" { 1 } else if field.key == "performance" { 2 } else { 0 };
+        if bit != 0 {
+            let yes,ok = json::as_bool(field);
+            if !ok || (seen&bit) != 0 { return 0; }
+            seen |= bit;
+            if yes { mask |= bit; }
+        }
+        field .= field.next;
+    }
+    return mask;
 }
 
 fn report_suffix(name: const u8[:]) -> const u8[:] {

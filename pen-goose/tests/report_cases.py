@@ -131,3 +131,91 @@ def check_reports(pen, tmp):
         else:
             assert not list(queued.glob("performance-*"))
     print("[PASS] package failure diagnostics, crash retention, opt-in and failed frame counts")
+    check_delivery(package)
+
+
+def check_delivery(package):
+    # This game never changes consent during a run. Stand in for curl so
+    # delivery and retries are entirely local, even on an online builder.
+    game = package / "sender"
+    counter_guest(game)
+    (game / "game.json").write_text('{"name":"delivery-fixture"}')
+    endpoint = "http://127.0.0.1:1/test?part=[1-3]"
+    (game / "reports.json").write_text(json.dumps({"endpoint": endpoint}))
+    queue = package / "send data/reports/queue"
+    queue.mkdir(parents=True)
+    consent = queue.parent / "consent.json"
+    consent.write_text('{"crashes": true}')
+    first = queue / "crash-00000000000000000001-10.txt"
+    failed = queue / "crash-00000000000000000003-10.txt"
+    later = queue / "crash-00000000000000000004-10.txt"
+    held = queue / "performance-00000000000000000002-10.json"
+    first.write_text("first\n\n")
+    failed.write_text("second")
+    later.write_text("third")
+    held.write_text('{"frames":7}')
+    posted = package / "requests.jsonl"
+    mock = package / "curl"
+    mock.write_text("""#!/usr/bin/env python3
+import sys, json, os
+args=sys.argv[1:]
+assert args[0]=='-q' and '--globoff' in args
+assert args[args.index('--data-binary')+1]=='@-'
+headers=[args[i+1] for i,a in enumerate(args) if a=='--header']
+body=sys.stdin.read()
+with open('requests.jsonl','a') as log:
+    print(json.dumps([args[-1],headers,body]),file=log)
+sys.exit(int(body=='second' and os.environ.get('FAIL_POST')=='1'))
+""")
+    mock.chmod(0o755)
+
+    def deliver(*args, enabled=True, fail=False):
+        env = dict(
+            os.environ,
+            PATH=str(package) + os.pathsep + os.environ["PATH"],
+            PEN_REPORTS="on" if enabled else "off",
+            FAIL_POST=str(int(fail)),
+        )
+        subprocess.run(
+            ["./play", "--game", "sender", "--data", "send data", "--headless", "--frames", "3", *args],
+            env=env,
+            cwd=package,
+            check=True,
+            timeout=10,
+            capture_output=True,
+        )
+
+    deliver("--record-input", "delivery.penrec", enabled=False)
+    deliver("--replay", "delivery.penrec")
+    assert not posted.exists() and first.exists()
+    consent.write_text('{"crashes": true,"crashes": false}')
+    deliver()
+    assert not posted.exists() and first.exists()
+    consent.write_text('{"crashes": true}')
+    deliver(fail=True)
+    assert not first.exists() and failed.exists() and later.exists() and held.exists()
+    consent.write_text('{"performance": true}')
+    deliver()
+    assert not held.exists() and later.exists()
+    # Only the queue at launch is eligible. This run's new report waits.
+    (generated,) = queue.glob("performance-*.json")
+    payload = generated.read_text()
+    assert json.loads(payload)["frames"] == 3
+    consent.write_text('{"crashes": true,"performance": true}')
+    deliver()
+    (remaining,) = queue.iterdir()
+    assert remaining.name.startswith("performance-") and remaining != generated
+    requests = [json.loads(line) for line in posted.read_text().splitlines()]
+    assert [r[2] for r in requests] == ["first\n\n", "second", '{"frames":7}', "second", "third", payload], (
+        requests
+    )
+    for i, (url, headers, _) in enumerate(requests):
+        kind, mime = (
+            ("performance", "application/json") if i in (2, 5) else ("crash", "text/plain; charset=utf-8")
+        )
+        assert url == endpoint and headers == [
+            f"Content-Type: {mime}",
+            f"X-Pen-Report: {kind}",
+            "X-Pen-Game: delivery-fixture",
+        ]
+    print("[PASS] package delivery, disabled transport, consent filtering, failed POST and ordered retry")

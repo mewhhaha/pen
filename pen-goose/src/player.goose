@@ -7,9 +7,22 @@ import options;
 import desktop;
 import patch;
 import launcher;
+import report_transport;
 import assets;
 
 fn main() {
+    if arg_count() == 4 {
+        var op: u8[>..] = [];
+        arg(1,op);
+        if op[..] == "send-reports" {
+            var game: u8[>..] = [];
+            var data: u8[>..] = [];
+            arg(2,game);
+            arg(3,data);
+            deliver_reports(game,data);
+            return;
+        }
+    }
     if arg_count() == 3 {
         var command: u8[>..] = [];
         arg(1,command);

@@ -137,3 +137,19 @@ fn opus_request(opus: OpusDevice&, kind: u32, bytes: u8[>..]&) -> bool {
     } else { return false; }
     return true;
 }
+
+fn audio_loop() {
+    var d = OpusDevice {};
+    var bytes: u8[>..] = [];
+    while read_exact(bytes,4) {
+        let kind = binary::u32le(bytes,0);
+        if kind == WINDOW_CLOSE || kind == 0 {
+            close_tracks(d);
+            send_word(0);
+            return;
+        }
+        if !opus_request(d,kind,bytes) { break; }
+    }
+    close_tracks(d);
+    exit(1);
+}

@@ -7,6 +7,18 @@ dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ ${1:-} == web ]]; then shift; exec bash "$dir/dev.sh" --web "$@"; fi
 if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
+case "${1:-}" in
+  run|-*)
+    if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
+        for ((pos=1; pos<$#; pos++)); do
+            if [[ ${!pos} == --record ]]; then
+                next=$((pos+1))
+                exec bash "$dir/movie.sh" "${!next}" "$0" "$@"
+            fi
+        done
+    fi
+    ;;
+esac
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   local net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
@@ -48,12 +60,13 @@ run_cli() {
       exit 1
     fi
   fi
+  if [[ -n ${PEN_MOVIE_WORK:-} && -x "$dir/pen-audio" ]] && ((!gpu)); then audio=1; fi
   case "${1:-}" in
     remote|serve|push|relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
-      if (( !gpu && !aot && !link && !net )); then
+      if (( !gpu && !aot && !link && !net && !audio )); then
         for arg in "$@"; do
           if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
         done

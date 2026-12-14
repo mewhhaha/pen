@@ -347,7 +347,7 @@ The packaged `play` launcher starts the AOT player with access to the package di
 
 Clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
 
-Run `python3 pen-goose/tests/test_desktop.py` with Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
+Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
 
 ## Shipping a browser game
 
@@ -439,6 +439,17 @@ The packager writes PMSH v2 with byte-plane compression or PMSH v1 when smaller.
 For nonplanar meshes with at least 256 triangles and no embedded instances, omitting `lods` enables automatic detail generation. The packer tries errors of 0.25%, 1% and 4% of the largest axis and keeps each level that saves at least a quarter of the preceding triangles. Set `"lods": []` to opt out. The Goose simplifier adapts [meshopt-rs 0.1.2](LICENSE-meshopt-rs). Run `pen --licenses` for its notice.
 
 The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
+
+## Recording movies on Linux
+
+```sh
+pen-goose/out/pen run --game "$GAME" --gpu --fps 29.97 --frames 300 --record clip.mp4
+pen-goose/out/pen run --game "$GAME" --replay demo.penrec --mute --record replay.webm
+```
+
+The `pen` and packaged `play` launchers require FFmpeg on PATH for `--record`. They stream clean frames through a pipe. Goose mixes 48 kHz stereo up to each frame boundary. Pauses and the developer overlay stay out of the recording. The encoder pads odd dimensions to even sizes. MP4 and MKV use H.264 and AAC. WebM uses VP9 and Opus. Allow temporary space under `/var/tmp` for the encoded movie and uncompressed sound. Set `PEN_RECORD_PCM=audio.f32` to keep the interleaved little-endian float samples.
+
+Use `--mute` to omit the audio track and skip audio output on desktop. For Ogg Opus input, use a build with `--audio`, `--desktop` or the active GPU device and install libopusfile. On desktop, `--audio-buffer N` overrides `PEN_AUDIO_BUFFER`. The SDL2 device rounds up to a power of two from 64 to 32,768 samples. The default is 512.
 
 ## Shared sound support
 

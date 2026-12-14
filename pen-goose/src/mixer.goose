@@ -1,4 +1,4 @@
-// Fixed 60 Hz session ticks feed 48 kHz interleaved stereo PCM on both
+// Session ticks feed 48 kHz interleaved stereo PCM on both
 // platforms. The cache and all playback state belong to this session.
 import std;
 import os;
@@ -49,6 +49,8 @@ struct Playback {
 root struct Mixer {
     revision: i64 = 0,
     web: bool = false,
+    opus_available: bool = true,
+    missing_codec: bool = false,
     clips: SoundClip[>..] = [],
     samples: f32[>..] = [],
     encoded: u8[>..] = [],
@@ -75,6 +77,11 @@ fn load_sound<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i
                 let rate = render_recipe(raw,m.samples);
                 m.clips[id] = SoundClip { offset: base, frames: m.samples.len-base, rate: rate };
             } else if ends_with(file,".ogg") {
+                if !m.opus_available {
+                    write_stderr("recording Ogg Opus needs the audio device from --audio or --desktop\n");
+                    m.missing_codec = true;
+                    return false;
+                }
                 m.clips[id] = opus_clip<Decode>(m.web,raw,m.samples,m.encoded);
             } else { m.clips[id] = wav(raw,m.samples,m.encoded); }
         }
@@ -274,7 +281,13 @@ fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:
     mix_using(m,assets,cat,p,lay,pcm) { raw, start, dst => false };
 }
 
-fn mix_using<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
+fn mix_using<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:],
+                     lay: const PacketLayout&, pcm: u8[>..]&) {
+    mix_schedule<Decode>(m,assets,cat,p,lay);
+    mix_samples<Decode>(m,WINDOW_SAMPLES,pcm);
+}
+
+fn mix_schedule<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&) {
     if m.revision != cat.revision {
         m.revision = cat.revision;
         for clip in m.clips { if clip.opus >= 0 { send_word(WINDOW_OPUS_RESET); break; } }
@@ -306,8 +319,11 @@ fn mix_using<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: con
 
     let last_bus = synth_apply(m.synths,p[lay.synth_start..],p[HDR_SYNTH_COUNT] as i64);
     ensure_bus(m,last_bus);
+}
+
+fn mix_samples<Decode>(m: Mixer&, count: i64, pcm: u8[>..]&) {
     pcm.clear();
-    for i in WINDOW_SAMPLES {
+    for i in count {
         if m.taken == MIX_QUANTUM { mix_quantum<Decode>(m); }
         for ch in 2 {
             binary::write_f32le(pcm,clamp_f32(m.buses[0].dry[m.taken*2+ch],-1.0,1.0));

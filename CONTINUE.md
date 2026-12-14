@@ -1096,3 +1096,9 @@ and four replays matched byte for byte. This covers Gdev and Wchair
 through position 38, restoring from 30 and branching at 33. A displayed
 restore validates and restores again. A rewind with an unseen prefix
 restores once in a fresh guest.
+
+Linux --record uses FFmpeg for encoding. The synthetic two-color
+synth fixture matched all ten Rust silent frames and raw stereo
+samples at 60 and 29.97 fps on CPU and Vulkan. The mux keeps the
+full video even when FFmpeg -shortest trims the Rust output. Packaged
+headless and Xvfb AOT captures passed, including mute and buffer size.

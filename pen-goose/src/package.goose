@@ -196,8 +196,9 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
     if !read_file(str(host,"/play"),play) || !package_member(out,"play",play,493) {
         return package_error("cannot package player launcher");
     }
+    if !package_file(out,str(host,"/movie.sh"),"movie.sh",false) { return false; }
     if out.folder.len == 0 { return true; }
-    let reserved: const u8[:][15] = ["pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
+    let reserved: const u8[:][16] = ["movie.sh","pen-socket","link.sh","game","pen","play","pen-window","pen-window-gpu","pen-guest",
         "module.sha256","guest.so","aot.sh","libpen-aot-callback.so","libpen-gpu-callbacks.so",
         "libwgpu_native.so","LICENSE.WGPU"];
     for item in reserved { if name == item { return true; } }

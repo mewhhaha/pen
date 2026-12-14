@@ -50,7 +50,7 @@ jobs:
             ubuntu=(-o Dir::Etc::sourceparts=- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources)
           fi
           sudo apt-get "${ubuntu[@]}" update
-          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends wabt libsdl2-2.0-0 libopusfile0 xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends wabt libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
           rustup toolchain install --profile minimal
           rustup target add wasm32-unknown-unknown
       - name: Build with the pinned Linux releases and test

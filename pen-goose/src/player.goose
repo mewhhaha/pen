@@ -52,6 +52,8 @@ fn main() {
         if flag[..] == "--headless" && opts.headless { i += 1; continue; }
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--screenshot FILE] [--script STEPS] [--data DIR] [--trace FILE] [--record-input FILE | --replay FILE]");
+            print("  --record FILE [--mute]        Record a movie through the play launcher and ffmpeg");
+            print("  --audio-buffer N              Request an audio buffer in samples");
             print("  --net SPEC  Play over UDP or a TCP relay.");
             print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");

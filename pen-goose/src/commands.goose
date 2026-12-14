@@ -21,6 +21,8 @@ import broadcast;
 import remote_host;
 import tools_guest;
 import ui_audit;
+import movie;
+import mixer;
 import debug_packets;
 import pending_frames;
 import net_link;
@@ -84,6 +86,10 @@ root struct RunOpts {
     overlay_file: u8[>..] = [],
     shot_file: u8[>..] = [],
     trace_file: u8[>..] = [],
+    movie_dir: u8[>..] = [],
+    mute: bool = false,
+    audio_pipe: bool = false,
+    audio_buffer: i64 = 0,
     record_file: u8[>..] = [],
     replay_file: u8[>..] = [],
     spectator: u8[>..] = [],
@@ -249,8 +255,15 @@ fn finish_device() -> bool {
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
+    var capture = Movie {};
+    var offline = Mixer {};
     return run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
-        kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba)
+        if kind == WINDOW_MOVIE {
+            movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
+                        opts.gpu || opts.audio_pipe,rgba,assets,catalog,packet,layout)
+        } else {
+            kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba)
+        }
     };
 }
 
@@ -505,7 +518,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     if !opts.browser && !audit_open(audit) { return 1; }
     var fb = Framebuffer {};
     var graphics = GpuFrame {};
-    var need_render = !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    let making_movie = opts.movie_dir.len > 0;
+    var need_render = making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -1048,6 +1062,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
         }
 
+        var movie_due = false;
         if !sc.paused || sc.advancing {
             let started = if debugging { clock_ns() } else { 0 };
             if !session_request(active.sess, active.code, active.vm, OP_FRAME, input_pkt, render_pkt) {
@@ -1071,6 +1086,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
+                movie_due = making_movie;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = covered && !loading;
                 loading = covered;
@@ -1195,10 +1211,14 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         let overlay = running && (presenting || sc.overlay_shot);
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
-        if last_lay.valid && (presenting || sc.has_shot || audit_due) {
+        if last_lay.valid && (presenting || sc.has_shot || audit_due || movie_due) {
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             pictured = true;
+            if movie_due && !Display(WINDOW_MOVIE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                                     graphics,gpu_scene,asset_store,active.scene) {
+                write_stderr("error: could not record frame\n"); return 1;
+            }
             if audit_due {
                 audit_read(audit,last_pkt[last_lay.ui_start..last_lay.services_start],fb.rgba,fb.width,fb.height,turn);
                 audit.wanted = false;
@@ -1311,7 +1331,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     let summary = str("frames=", frames_run, " schema=", active.sess.schema, " fnv1a=", hhex,
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
-    if opts.headless && opts.gpu && !finish_device() { return 1; }
+    if opts.headless && (opts.gpu || opts.audio_pipe) && !finish_device() { return 1; }
     if opts.headless { print(summary); } else { write_stderr(str(summary,"\n")); }
     return 0;
 }

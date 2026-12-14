@@ -1258,7 +1258,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         if sharp > 0.0 { effects_sharpen(g,s.post.effects,sharp,filters || !fx); }
     } else {
         g_words(g,[G_BEGIN,1,g.target,0,2]);
-        g_floats(g,[p[HDR_CLEAR],p[HDR_CLEAR+1],p[HDR_CLEAR+2],1.0]);
+        g_floats(g,[tone_clear(p[HDR_CLEAR]),tone_clear(p[HDR_CLEAR+1]),tone_clear(p[HDR_CLEAR+2]),1.0]);
         g_words(g,[0,G_END]);
     }
     g.sized = false;

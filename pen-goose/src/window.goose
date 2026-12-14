@@ -145,13 +145,14 @@ fn poll_input(w: i32, h: i32, controller: u64&, state: ScriptPad&, touches: Touc
     return true;
 }
 
-fn open_audio() -> u32 {
+fn open_audio(samples: u32) -> u32 {
     if SDL_InitSubSystem(16) != 0 { return 0; }
     // SDL_AudioSpec on Linux, 48 kHz stereo float, queue mode.
     var spec: u8[32] = [0; 32];
     spec[0] = 0x80; spec[1] = 0xbb;
     spec[4] = 0x20; spec[5] = 0x81;
-    spec[6] = 2; spec[9] = 2;
+    spec[6] = 2;
+    spec[8] = (samples & 255) as u8; spec[9] = (samples >> 8) as u8;
     let id = SDL_OpenAudioDevice(0,0,spec[0],0,0);
     if id != 0 { SDL_PauseAudioDevice(id,0); }
     return id;
@@ -173,6 +174,11 @@ fn paste_text(bytes: u8[>..]&) {
 fn window_loop<Render>() {
     var bytes: u8[>..] = [];
     if !read_exact(bytes,8) { exit(1); }
+    var samples: u32 = 512;
+    if integer(bytes,0) == 0 {
+        samples = binary::u32le(bytes,4);
+        if samples > 32768 || !read_exact(bytes,8) { exit(1); }
+    }
     let w = integer(bytes,0);
     let h = integer(bytes,4);
     if w < 1 || h < 1 || w > 8192 || h > 8192 { exit(1); }
@@ -198,8 +204,8 @@ fn window_loop<Render>() {
     if texture == 0 { device_error("SDL_CreateTexture"); }
     SDL_StartTextInput();
     var opus = OpusDevice {};
-    let audio_id = open_audio();
-    if audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
+    let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
+    if samples > 0 && audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
     var controller: u64 = 0;
     var state = ScriptPad {};
     var touches = TouchState {};
@@ -233,7 +239,7 @@ fn window_loop<Render>() {
             if SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
             SDL_RenderPresent(renderer);
             if !read_exact(bytes,WINDOW_SAMPLES*8) { break; }
-            if audio_id != 0 && SDL_GetQueuedAudioSize(audio_id) < WINDOW_SAMPLES*32 {
+            if audio_id != 0 && SDL_GetQueuedAudioSize(audio_id) < (WINDOW_SAMPLES*16) as u32 + samples*24 {
                 if SDL_QueueAudio(audio_id,bytes[0],bytes.len as u32) != 0 { device_error("SDL_QueueAudio"); }
             }
         } else { break; }

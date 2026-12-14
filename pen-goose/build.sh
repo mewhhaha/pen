@@ -305,6 +305,7 @@ bash "$here/build.sh" "$@" --player
 install -m 644 "$here/dev.sh" "$here/out/dev.sh"
 install -m 644 "$here/test-module.sh" "$here/out/test-module.sh"
 install -m 644 "$here/link.sh" "$here/out/link.sh"
+install -m 644 "$here/movie.sh" "$here/out/movie.sh"
 install -m 644 "$here/aot.sh" "$here/out/aot.sh"
 install -m 755 "$here/launch.sh" "$here/out/pen.new"
 install -m 755 "$here/play.sh" "$here/out/play.new"

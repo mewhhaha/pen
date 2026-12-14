@@ -162,6 +162,15 @@ fn pow_pure(base: f64, exp_val: f64) -> f64 {
     return exp_pure(exp_val * log_pure(base));
 }
 
+// Clear-only frames bypass the full HDR pass. Apply the same shoulder
+// as shaders/toned.wgsl before compositing display-space sprites.
+fn tone_clear(v: f32) -> f32 {
+    if v <= 0.9 { return v; }
+    let shoulder: f32 = 0.9;
+    let d: f32 = 1.0-shoulder;
+    return 1.0-d*d/(v+d-shoulder);
+}
+
 // Linear-to-sRGB channel conversion (0..1 -> 0..255)
 fn linear_to_srgb_u8(v: f64) -> u8 {
     let c = clamp_f64(v, 0.0, 1.0);

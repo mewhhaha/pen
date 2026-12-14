@@ -133,6 +133,9 @@ fn print_usage() {
     print("                                Use overlay=/COMMAND[,ARGS] and overlay-shot=NAME in scripts");
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --screenshot FILE.png         Capture the final clean frame (also --shot)");
+    print("  --record FILE                 Record MP4, MKV or WebM with ffmpeg");
+    print("  --mute                        Disable desktop sound and omit the recorded audio track");
+    print("  --audio-buffer N              Request a desktop audio buffer in samples");
     print("  --trace FILE                  Write tick positions and input and packet hashes");
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
     print("  --replay FILE.penrec          Replay inputs from a .penrec file");

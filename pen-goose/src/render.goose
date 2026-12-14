@@ -326,9 +326,9 @@ fn render_packet(
     let h = fb.height;
 
     // Clear color / sky gradient
-    let cr: f64 = packet[HDR_CLEAR];
-    let cg: f64 = packet[HDR_CLEAR + 1];
-    let cb: f64 = packet[HDR_CLEAR + 2];
+    let cr: f64 = tone_clear(packet[HDR_CLEAR]);
+    let cg: f64 = tone_clear(packet[HDR_CLEAR + 1]);
+    let cb: f64 = tone_clear(packet[HDR_CLEAR + 2]);
     let sz_r: f64 = packet[HDR_SKY_ZENITH];
     let sz_g: f64 = packet[HDR_SKY_ZENITH + 1];
     let sz_b: f64 = packet[HDR_SKY_ZENITH + 2];

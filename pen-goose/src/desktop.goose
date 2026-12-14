@@ -7,22 +7,47 @@ import commands;
 import protocol;
 import window_wire;
 import mixer;
+import movie;
 import gpu_scene;
 
 fn desktop_run(opts: const RunOpts&) -> i64 {
+    var samples = opts.audio_buffer;
+    var setting: u8[>..] = [];
+    if samples == 0 && !opts.mute && env("PEN_AUDIO_BUFFER",setting) {
+        let n,ok = parse_int(setting);
+        if !ok || n <= 0 { write_stderr("invalid PEN_AUDIO_BUFFER\n"); return 2; }
+        samples = n;
+    }
+    // A zero width introduces audio configuration before the viewport.
+    // SDL2 uses a power of two in its 16-bit samples field.
+    if samples > 0 || opts.mute {
+        var request: i64 = 64;
+        while request < samples && request < 32768 { request *= 2; }
+        send_word(0);
+        send_word(if opts.mute { 0 } else { request as u32 });
+    }
     send_word(opts.width as u32);
     send_word(opts.height as u32);
     var mix = Mixer {};
+    var offline = Mixer {};
+    var capture = Movie {};
     var bytes: u8[>..] = [];
     var failed = false;
     let status = run_game(opts) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
-        if kind == WINDOW_GPU {
+        if kind == WINDOW_MOVIE {
+            running = movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
+                                  true,rgba,assets,catalog,packet,layout);
+        } else if kind == WINDOW_GPU {
             running = gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
         } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
-            if kind == WINDOW_PAUSED {
+            if opts.mute || kind == WINDOW_PAUSED {
                 bytes.clear();
                 bytes.resize(WINDOW_SAMPLES*8,0);
+            } else if opts.fps == 60.0 && capture.pcm.len == WINDOW_SAMPLES*8 {
+                bytes.clear();
+                bytes.append(capture.pcm);
+                capture.pcm.clear();
             } else { mix_frame(mix,assets,catalog,packet,layout,bytes); }
             send_word(WINDOW_SHOW);
             write_stdout(rgba);

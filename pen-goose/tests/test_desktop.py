@@ -13,6 +13,7 @@ import wave
 from services import make_guest, recorded_events
 from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
 from dev import check_dev_shaders
+from movie import check_movies
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
@@ -94,7 +95,7 @@ def check_device(tmp, gpu=False):
     rec = target / "demo.penrec"
     final = target / "last.png"
     cmd = ["./play", *flags, "--size", "320x240", "--frames", "90", "--shot", final.name,
-           "--record-input", rec.name]
+           "--audio-buffer", "256", "--record-input", rec.name]
     with subprocess.Popen(cmd, cwd=target, stderr=subprocess.PIPE, text=True) as proc:
         try:
             # SDL may replace the initial X window while creating a renderer.
@@ -160,6 +161,7 @@ if __name__ == "__main__":
             check_opus_streams(Path(tmp))
         else:
             gpu = sys.argv[1:] == ["--gpu"]
+            check_movies(PEN_GOOSE, Path(tmp), gpu)
             if not gpu:
                 check_mixer(Path(tmp))
                 check_audio_reference(Path(tmp))

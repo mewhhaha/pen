@@ -21,6 +21,24 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
+    if cur == "--mute" { opts.mute = true; return 1; }
+    if cur == "--audio-buffer" {
+        if i+1 >= argc { write_stderr("expected --audio-buffer N\n"); return -1; }
+        arg(i+1,next_arg);
+        let samples,ok = parse_int(next_arg);
+        if !ok || samples < 1 { write_stderr("expected positive --audio-buffer samples\n"); return -1; }
+        opts.audio_buffer = samples;
+        return 2;
+    }
+    if cur == "--record" {
+        if i+1 >= argc || opts.movie_dir.len > 0 { write_stderr("expected one --record FILE\n"); return -1; }
+        if !env("PEN_MOVIE_WORK",opts.movie_dir) || opts.movie_dir.len == 0 {
+            write_stderr("recording needs the pen or play launcher and ffmpeg\n"); return -1;
+        }
+        var audio: u8[>..] = [];
+        opts.audio_pipe = env("PEN_AUDIO_PIPE",audio) && audio[..] == "1";
+        return 2;
+    }
     if cur == "--net" {
         if i+1 >= argc || opts.net_spec.len != 0 { write_stderr("expected --net SPEC\n"); return -1; }
         arg(i+1,opts.net_spec);

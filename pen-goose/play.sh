@@ -3,6 +3,14 @@
 # precompiled guest and use the same request pipes as a development run.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
+    for ((pos=1; pos<$#; pos++)); do
+        if [[ ${!pos} == --record ]]; then
+            next=$((pos+1))
+            exec bash "$dir/movie.sh" "${!next}" "$0" "$@"
+        fi
+    done
+fi
 device="$dir/pen-window"
 aot=0
 link=0
@@ -43,7 +51,10 @@ else
         exec ./pen --allow-files . -- check-workers "${2:-.}"
     fi
     cd "$dir"
-    player=(./pen --allow-files .)
+    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER)
+    if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
+        player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
+    fi
     if [[ -f module.sha256 ]]; then aot=1; fi
     if [[ ! -x $device ]]; then window=0; fi
     set -- --data data "$@"
@@ -57,6 +68,16 @@ for arg in "$@"; do
       --gpu) device="$dir/pen-window-gpu" ;;
     esac
 done
+codec=()
+if ((!window)) && [[ -n ${PEN_MOVIE_WORK:-} ]]; then
+    if [[ -x $dir/pen-audio ]]; then codec=("$dir/pen-audio")
+    elif [[ -x $dir/pen-window ]]; then codec=("$dir/pen-window" --audio)
+    fi
+    if ((${#codec[@]})); then
+        export PEN_AUDIO_PIPE=1
+        if [[ ! -x $dir/player-bin ]]; then player+=(--allow-env PEN_AUDIO_PIPE); fi
+    fi
+fi
 mode=()
 if ((window)); then
     if [[ ! -x $device ]]; then
@@ -92,12 +113,13 @@ fi
 player+=(-- "${mode[@]}")
 status=0
 if ((!window)); then
-    if ((!aot && !link && !net)); then exec "${player[@]}" "$@"; fi
+    if ((!aot && !link && !net && !${#codec[@]})); then exec "${player[@]}" "$@"; fi
     coproc HEADLESS { exec "${player[@]}" "$@"; }
     pid=$HEADLESS_PID
     exec 3<&"${HEADLESS[0]}" 4>&"${HEADLESS[1]}"
     if ((aot)); then aot_start >&4; fi
     if ((link || net)); then link_start >&4; fi
+    if ((${#codec[@]})); then "${codec[@]}" <&3 >&4; fi
     cat <&3
     wait "$pid" || status=$?
     if ((aot)); then aot_stop; fi

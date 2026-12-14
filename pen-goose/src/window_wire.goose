@@ -8,6 +8,8 @@ const WINDOW_POLL: u32 = 1;
 const WINDOW_SHOW: u32 = 2;
 // Host-only display request. The device sees a normal picture with silence.
 const WINDOW_PAUSED: u32 = 9;
+// Submit the clean picture to the recorder before adding the overlay.
+const WINDOW_MOVIE: u32 = 10;
 const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;

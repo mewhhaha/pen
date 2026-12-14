@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Called by build.sh. The platform library and its ABI declarations come
+# Sourced by build.sh. The platform library and its ABI declarations come
 # from one release. Only generated C from Goose reaches the C compiler.
 set -euo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-out="$here/out"
+out="$bin"
+arch=x86_64
+if [[ $backend == aarch64 ]]; then arch=aarch64; fi
 src="$out/gpu-src"
 version=v29.0.1.1
 cache="$here/toolchain/wgpu-$version"
-case "$(uname -s)-$(uname -m)" in
+case "$(uname -s)-$arch" in
   Linux-x86_64) sha=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a ;;
   Linux-aarch64) sha=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a ;;
   *) echo "pen-goose: --gpu needs 64-bit Linux on x86 or ARM" >&2; exit 1 ;;
 esac
-archive="wgpu-linux-$(uname -m)-release.zip"
+archive="wgpu-linux-$arch-release.zip"
 mkdir -p "$src" "$cache"
 if [[ ! -f "$cache/$archive" ]]; then
   curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/$version/$archive" -o "$cache/$archive.part"
@@ -44,14 +45,14 @@ fi
 echo "pen-goose: building the WebGPU device with wgpu-native $version"
 "$GOOSEW" "$src/gpu_callbacks.goose" --target c "$opt_flag" --shared --standalone \
   --header "$src/callbacks.h" -o "$src/callbacks.c"
-"${CC:-cc}" "$opt_flag" -fPIC -shared "$src/callbacks.c" -ldl -lm -pthread -o "$out/libpen-gpu-callbacks.so.new"
-mv -f "$out/libpen-gpu-callbacks.so.new" "$out/libpen-gpu-callbacks.so"
+"${device_cc[@]}" "$opt_flag" -fPIC -shared "$src/callbacks.c" -ldl -lm -pthread -o "$out/libpen-gpu-callbacks.so.new"
+publish_device libpen-gpu-callbacks.so gpu-callbacks
 mv -f "$src/libwgpu_native.so" "$out/libwgpu_native.so"
 cp "$here/LICENSE.WGPU" "$out/"
 for name in "${devices[@]}"; do
   target=pen-gpu
   if [[ $name == window_gpu ]]; then target=pen-window-gpu; fi
   "$GOOSEW" "$src/$name.goose" --target c "$opt_flag" -o "$src/$name.c"
-  "${CC:-cc}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$out/$target.new"
-  mv -f "$out/$target.new" "$out/$target"
+  "${device_cc[@]}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$out/$target.new"
+  publish_device "$target" "${target#pen-}"
 done

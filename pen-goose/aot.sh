@@ -53,7 +53,7 @@ aot_prepare() {
 }
 
 aot_serve() {
-  local mode flags cpu sum
+  local mode flags cpu sum backend
   local -a target
   cd "$PEN_GUEST_AOT/$1"
   while read -r mode flags cpu; do
@@ -76,9 +76,11 @@ aot_serve() {
       continue
     fi
     if [[ $mode == build ]]; then
+      backend=$guest_backend
+      if [[ $flags == 183 ]]; then backend=aarch64; fi
       target=()
       if [[ -n $cpu ]]; then target=(--target-cpu "$cpu"); fi
-      if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$guest_backend" "${target[@]}" --cdylib -o guest.so </dev/null >&2; then
+      if [[ -z $guest_compiler ]] || ! "$guest_compiler" game.wasm --backend "$backend" "${target[@]}" --cdylib -o guest.so </dev/null >&2; then
         printf '\377\377\377\377'
         continue
       fi

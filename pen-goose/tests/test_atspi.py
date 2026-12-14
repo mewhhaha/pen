@@ -111,10 +111,16 @@ def main():
         package = base / "package"
         package.mkdir()
         archive = base / "desktop.tar"
-        subprocess.run(
-            [pen, "build", "--desktop", "--no-optimize", "--game", game, "--out", archive], check=True
-        )
+        build = [pen, "build", "--desktop", "--no-optimize", "--game", game, "--out", archive]
+        if "--aarch64" in sys.argv:
+            build.extend(["--target", "aarch64-unknown-linux-gnu"])
+        subprocess.run(build, check=True)
         subprocess.run(["tar", "xf", archive, "-C", package], check=True)
+        if "--aarch64" in sys.argv:
+            from test_aarch64 import emulate
+
+            for name in ("pen", "pen-fs", "pen-access"):
+                emulate(package / name)
         env = dict(os.environ, XDG_RUNTIME_DIR=tmp, GSETTINGS_BACKEND="memory", SDL_AUDIODRIVER="dummy")
         for key in (
             "DISPLAY",

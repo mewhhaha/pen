@@ -1682,3 +1682,17 @@ restore rejection, 6 MiB saves, replay, mixer, kernels and WebGPU passed
 with both execution paths. The original browser input scenario with the
 worker path replayed 38/38 Gdev events and kept the canvas focused when
 the console replaced a modal. Worker identities are in pen-goose/QUALIFICATION.md.
+
+Linux ARM64 cross-packages. See pen-goose/README.md and QUALIFICATION.md.
+Zig 0.17.0, Debian 12 sysroot, QEMU user emulation. GNU packages now
+include optional SDL, network, guest AOT and Vulkan devices. A single
+recording matched x86-64 traces in window and offscreen mode under
+lavapipe. Opus, AT-SPI on a private bus and loopback passed. No physical
+ARM test. With PEN_KERNELS=0, three software frames and replay (160x128)
+matched the x86-64 interpreter on traces, recordings and final PNG for
+Gdev 04ccbc1d139310f06c55572772cefa319b99f06e669c9a4106b7a41e2b8daef3
+and Wchair 4bf3d562e4d427c87bb0cb05822bd2ad381ef1de22be1772df8ccd4ddc20d3ae.
+ARM guest.so SHA-256 in the same order
+96bfae964c4bee532dbacb79dfc9013d095ed8e7f1685f6a3962ab40bba4897c
+8898be82b8e5df4b7c449857d20065c3b4416da17b3726a6b4b86d10a47d4ee1.
+Native x86-64 passed 150 CPU and 68 device checks.

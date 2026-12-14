@@ -20,7 +20,7 @@ bash pen-goose/build.sh --check      # type- and lifetime-check only
 
 `build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
 
-The default build targets the Linux host. The full device suite is tested on x86-64. The headless AArch64 build is tested under QEMU.
+The default build targets the Linux host. The full device suite is tested on x86-64. AArch64 tests use QEMU user emulation.
 
 It produces:
 - `pen-goose/out/pen.wasm` — portable Direct Wasm64 module
@@ -37,11 +37,28 @@ just pen-goose --aarch64
 pen-goose/out/pen build --target aarch64-unknown-linux-musl --game GAME --out arm.tar
 ```
 
-The cross build lives under `out/aarch64`. Both Linux GNU and musl target names select that player. The cross package runs headlessly with the Goose guest interpreter. It excludes desktop, GPU, networking and native guest devices. Use `./play` after extraction. For a separate `--runtime`, keep its matching `pen-fs` beside `player-bin`.
+Both Linux target names select the player under `out/aarch64`. The basic package uses the Goose interpreter and runs headlessly. After extraction, run `./play`.
+
+For glibc targets you can add devices. This example includes all of them. The builder compiles the guest for ARM using the local wtime-aot. The target needs no compiler.
+
+```sh
+just pen-goose --desktop --gpu --http --guest-aot
+just pen-goose --aarch64 --desktop --gpu --http --guest-aot
+pen-goose/out/pen build --target aarch64-unknown-linux-gnu --desktop --gpu --network --aot --game GAME --out arm.tar
+```
+
+Omit `--aot` to interpret the guest. The `--network` package option needs the `--http` build. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching `pen-fs` and requested devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
 
 The pinned wtime-aot v0.10.0 AArch64 backend needs `-O1` for the player and lacks two filesystem imports. The build supplies Goose replacements through a private standard library copy. The launchers run a native Goose directory iterator on a private pipe. Direct ELF invocation lacks directory enumeration. File replacement uses a sibling temporary file and rename, without a durability guarantee after power loss.
 
 Run `just test-pen-goose-aarch64` with QEMU user emulation and Python 3.12+ on Linux x86-64. Set `QEMU_AARCH64` for a custom emulator path.
+
+After both full builds, set `QEMU_LD_PREFIX` to an ARM64 glibc sysroot with the device dependencies. Use `QEMU_SET_ENV` for any target library search paths. The optional checks use dummy SDL drivers and a private accessibility bus. The GPU check also needs an ARM64 Vulkan driver. We used Mesa lavapipe with `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.aarch64.json` in a Debian 12 sysroot.
+
+```sh
+python3 pen-goose/tests/test_aarch64.py --desktop --gpu --aot
+python3 pen-goose/tests/test_atspi.py --aarch64
+```
 
 ## Embedding the session runtime
 

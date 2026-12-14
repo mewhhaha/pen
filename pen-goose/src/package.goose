@@ -145,21 +145,27 @@ fn package_assets(out: Package&, dir: const u8[:], wasm: const u8[:]) -> bool {
     return true;
 }
 
-fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
+fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:], machine: u16) -> bool {
     var session = PenSession { aot_slot: 1 };
     var module_data = WasmModule {};
     var bytes: u8[>..] = [];
     if !read_file(wasm,bytes) { return package_error("cannot read game.wasm"); }
     if !decode_wasm_module(bytes,module_data) { return package_error(module_data.err); }
-    if !aot_compile_target(session,bytes,module_data,out.cpu) { return package_error(session.err); }
+    if !aot_compile_target(session,bytes,module_data,out.cpu,machine) { return package_error(session.err); }
+    var library: u8[>..] = [];
+    if !read_file(str(path_dir(session.aot_pipe),"/guest.so"),library) ||
+       library.len < 64 || binary::u32le(library,0) != 0x464c457f ||
+       binary::u16le(library,16) != 3 || binary::u16le(library,18) != machine {
+        return package_error("compiled guest does not match the Linux player");
+    }
+    if machine != 183 && (!package_file(out,str(host,"/pen-guest"),"pen-guest",true) ||
+       !package_file(out,str(host,"/libpen-aot-callback.so"),"libpen-aot-callback.so",false)) { return false; }
     var digest: u8[>..] = [];
     let sha = sha256_bytes(bytes);
     append_sha256_hex(digest,sha);
     return package_member(out,"game/game.wasm",bytes,420) &&
            package_member(out,"module.sha256",digest,420) &&
-           package_file(out,str(path_dir(session.aot_pipe),"/guest.so"),"guest.so",false) &&
-           package_file(out,str(host,"/pen-guest"),"pen-guest",true) &&
-           package_file(out,str(host,"/libpen-aot-callback.so"),"libpen-aot-callback.so",false) &&
+           package_member(out,"guest.so",library,420) &&
            package_file(out,str(host,"/aot.sh"),"aot.sh",false);
 }
 
@@ -240,6 +246,24 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
     return package_member(out,name,play,493);
 }
 
+// A cross package must never pick up the builder's host devices.
+// Check the role, architecture and build of every sibling of the player.
+fn package_arm_device(out: Package&, cli: const u8[:], role: const u8[:]) -> bool {
+    let name = if role == "callback" { str("libpen-aot-callback.so") }
+               else if role == "gpu-callbacks" { str("libpen-gpu-callbacks.so") }
+               else { str("pen-",role) };
+    let mark = str("pen-goose-",role,"-v1:");
+    var device: u8[>..] = [];
+    if !read_file(str(path_dir(out.runtime),"/",name),device) ||
+       device.len < 64+mark.len || binary::u32le(device,0) != 0x464c457f ||
+       device[4] != 2 || device[5] != 1 || binary::u16le(device,18) != 183 ||
+       device[device.len-64-mark.len..device.len-64] != mark ||
+       device[device.len-64..] != cli[cli.len-64..] {
+        return package_error(str("missing or incompatible AArch64 ",name," beside the player"));
+    }
+    return package_member(out,name,device,if ends_with(name,".so") { 420 } else { 493 });
+}
+
 fn package_files(out: Package&, dir: const u8[:], checkout: bool) -> bool {
     var wasm: u8[>..] = [];
     var assets_dir: u8[>..] = [];
@@ -279,7 +303,8 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     let desktop = out.desktop;
     let aot = out.aot;
     if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
-    var directory_device = false;
+    var arm_devices = false;
+    var machine: u16 = 0;
     if !web && !out.loose {
         if out.runtime.len == 0 {
             let name = if arm_target(out.target) && file_exists(str(path_dir(exe),"/aarch64/player-bin")) {
@@ -293,25 +318,34 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             return package_error(str("cannot read CLI or player ",out.runtime));
         }
         if !player_match(cli,player,out.target) { return false; }
-        if binary::u16le(player,18) == 183 {
-            if binary::u16le(cli,18) != 183 && (desktop || gpu || out.network || aot) {
-                return package_error("cross-packaging for AArch64 requires a headless player without native guest or network devices");
+        machine = binary::u16le(player,18);
+        if machine == 183 {
+            if out.target[..] == "aarch64-unknown-linux-musl" && (desktop || out.network || aot) {
+                return package_error("AArch64 desktop, network and guest AOT devices require aarch64-unknown-linux-gnu");
             }
-            var device: u8[>..] = [];
-            let mark = "pen-goose-fs-v1:";
-            if !read_file(str(path_dir(out.runtime),"/pen-fs"),device) ||
-               device.len < 64+mark.len || binary::u32le(device,0) != 0x464c457f ||
-               device[4] != 2 || device[5] != 1 || binary::u16le(device,18) != 183 ||
-               device[device.len-64-mark.len..device.len-64] != mark ||
-               device[device.len-64..] != cli[cli.len-64..] {
-                return package_error("missing or incompatible AArch64 directory device beside the player");
-            }
-            if !package_member(out,"pen-fs",device,493) ||
+            if !package_arm_device(out,cli,"fs") ||
                !package_file(out,str(path_dir(exe),"/filesystem.sh"),"filesystem.sh",false) { return false; }
-            directory_device = true;
+            if desktop && (!package_arm_device(out,cli,"access") ||
+                           !package_arm_device(out,cli,"window")) { return false; }
+            if gpu {
+                if !package_arm_device(out,cli,"window-gpu") ||
+                   !package_arm_device(out,cli,"gpu-callbacks") { return false; }
+                // The unmodified platform library has no Goose role tag.
+                // Match the AArch64 release from gpu-build.sh (v29.0.1.1).
+                var wgpu: u8[>..] = [];
+                if !read_file(str(path_dir(out.runtime),"/libwgpu_native.so"),wgpu) ||
+                   asset_digest(wgpu)[..] != "51d8a711c9a687f824712c42a206800b69f14eff8667a88f2f86936cdef0ebd0" {
+                    return package_error("missing or incompatible AArch64 libwgpu_native.so beside the player");
+                }
+                if !package_member(out,"libwgpu_native.so",wgpu,420) { return false; }
+            }
+            if out.network && !package_arm_device(out,cli,"socket") { return false; }
+            if aot && (!package_arm_device(out,cli,"guest") ||
+                       !package_arm_device(out,cli,"callback")) { return false; }
+            arm_devices = true;
         }
         if aot {
-            if binary::u16le(player,18) == 62 {
+            if machine == 62 {
                 if out.cpu.len == 0 { out.cpu.append("x86-64-v2"); }
             } else if out.cpu.len > 0 {
                 return package_error("--cpu requires the x64 backend");
@@ -320,21 +354,21 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
         if !package_member(out,"pen",player,493) { return false; }
     }
     if desktop {
-        if !package_file(out,str(path_dir(exe),"/pen-access"),"pen-access",true) ||
-           !package_file(out,str(path_dir(exe),"/access.sh"),"access.sh",false) { return false; }
-        if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
+        if !arm_devices && (!package_file(out,str(path_dir(exe),"/pen-access"),"pen-access",true) ||
+                            !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true)) { return false; }
+        if !package_file(out,str(path_dir(exe),"/access.sh"),"access.sh",false) { return false; }
         if gpu {
-            if !package_file(out,str(path_dir(exe),"/pen-window-gpu"),"pen-window-gpu",true) ||
+            if !arm_devices && (!package_file(out,str(path_dir(exe),"/pen-window-gpu"),"pen-window-gpu",true) ||
                !package_file(out,str(path_dir(exe),"/libpen-gpu-callbacks.so"),"libpen-gpu-callbacks.so",false) ||
-               !package_file(out,str(path_dir(exe),"/libwgpu_native.so"),"libwgpu_native.so",false) ||
-               !package_file(out,str(path_dir(exe),"/LICENSE.WGPU"),"LICENSE.WGPU",false) { return false; }
+               !package_file(out,str(path_dir(exe),"/libwgpu_native.so"),"libwgpu_native.so",false)) { return false; }
+            if !package_file(out,str(path_dir(exe),"/LICENSE.WGPU"),"LICENSE.WGPU",false) { return false; }
         }
     }
     if out.network {
-        if !package_file(out,str(path_dir(exe),"/pen-socket"),"pen-socket",true) ||
-           !package_file(out,str(path_dir(exe),"/link.sh"),"link.sh",false) { return false; }
+        if !arm_devices && !package_file(out,str(path_dir(exe),"/pen-socket"),"pen-socket",true) { return false; }
+        if !package_file(out,str(path_dir(exe),"/link.sh"),"link.sh",false) { return false; }
     }
-    if aot && !package_aot(out,path_dir(exe),wasm) { return false; }
+    if aot && !package_aot(out,path_dir(exe),wasm,machine) { return false; }
     if !aot && !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     let base = path_dir(assets_dir);
@@ -345,7 +379,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     if !game_identity(source,checkout,name,metadata,reports) {
         return package_error("invalid game identity or reports configuration");
     }
-    if !web && !out.loose && (desktop || aot || out.network || directory_device || reports.len > 0 || out.folder.len > 0) &&
+    if !web && !out.loose && (desktop || aot || out.network || arm_devices || reports.len > 0 || out.folder.len > 0) &&
        !package_launcher(out,path_dir(exe),name) { return false; }
     if out.deadlines {
         var marked = str("{\"worker_deadlines\":true");

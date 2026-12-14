@@ -204,17 +204,17 @@ fn aot_copy_module(c: PenSession&) -> bool {
 // Compile once without opening an instance. A benchmark times this load
 // separately and reuses the result for every fresh session.
 fn aot_compile(c: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool {
-    return aot_compile_target(c,wasm,m,"");
+    return aot_compile_target(c,wasm,m,"",0);
 }
 
-fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, cpu: const u8[:]) -> bool {
+fn aot_compile_target(c: PenSession&, wasm: const u8[:], m: const WasmModule&, cpu: const u8[:], machine: u16) -> bool {
     if !aot_stage(c,wasm,m,c.err) { return false; }
-    return aot_build(c,cpu);
+    return aot_build(c,cpu,machine);
 }
 
-fn aot_build(c: PenSession&, cpu: const u8[:]) -> bool {
+fn aot_build(c: PenSession&, cpu: const u8[:], machine: u16) -> bool {
     if !c.aot_fresh { return true; }
-    if !write_file(c.aot_pipe,str("build 0 ",cpu,"\n")) || !aot_ack(c) {
+    if !write_file(c.aot_pipe,str("build ",machine," ",cpu,"\n")) || !aot_ack(c) {
         c.err.append(" guest compilation failed"); return false;
     }
     c.aot_fresh = false;
@@ -233,7 +233,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
         else { flags |= AOT_RESET; }
     }
     let publish = c.aot_fresh && c.aot_entry.len > 0;
-    if !aot_build(c,"") { return false; }
+    if !aot_build(c,"",0) { return false; }
     if publish { let _ = aot_digest(c,"guest.so",c.aot_entry,digest); }
     if !write_file(c.aot_pipe,str("reuse ",flags,"\n")) {
         err.append("cannot start guest worker"); return false;

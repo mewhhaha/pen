@@ -13,7 +13,7 @@
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
 #   bash pen-goose/build.sh --http       # Linux socket device for web, visual review and relay
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
-#   bash pen-goose/build.sh --aarch64   # Linux ARM64 headless CLI and player under out/aarch64
+#   bash pen-goose/build.sh --aarch64    # ARM64 CLI and player, optionally with --desktop, --gpu, --http or --guest-aot
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
 
@@ -158,12 +158,27 @@ resolve_wtime_aot() {
   printf '%s\n' "$here/toolchain/wtime/wtime-aot"
 }
 
-if ((arm)) && { ((desktop || gpu || http || guest_aot || audio)) || [[ $entry != main && $entry != player ]]; }; then
-  echo "pen-goose: --aarch64 builds the headless CLI and player. Build other devices on their target." >&2
+if ((arm)) && [[ $entry != main && $entry != player ]]; then
+  echo "pen-goose: --aarch64 supports the CLI and player builds." >&2
   exit 2
 fi
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
+backend=x64
+bin="$here/out"
+stdlib_args=()
+case "$(uname -m)" in
+  aarch64|arm64) backend=aarch64 ;;
+esac
+if ((arm)); then
+  backend=aarch64
+  bin="$here/out/aarch64"
+  mkdir -p "$bin"
+fi
+
+if [[ $entry == main || $entry == player ]]; then
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose access.sh filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
 if [[ -n ${PEN_BUILD+x} ]]; then
@@ -206,53 +221,66 @@ awk '
   END {if (!found) exit 1}
 ' "$repo_root/crates/pen-render/src/volume.rs" > "$here/out/volume-scene.wgsl"
 
+if [[ "$entry" == main ]]; then
+  device_cc=("${CC:-cc}")
+  if [[ $backend == aarch64 && $(uname -m) != aarch64 && $(uname -m) != arm64 ]]; then
+    # Native devices dynamically load the target's SDL2, Opus and D-Bus.
+    if [[ -n ${AARCH64_CC:-} ]]; then device_cc=("$AARCH64_CC")
+    elif command -v zig >/dev/null 2>&1; then device_cc=(zig cc -target aarch64-linux-gnu.2.28)
+    else device_cc=(aarch64-linux-gnu-gcc)
+    fi
+  fi
+fi
+
+publish_device() {
+  if [[ $backend == aarch64 ]]; then
+    printf 'pen-goose-%s-v1:%s' "$2" "${stamp%% *}" >>"$bin/$1.new"
+  fi
+  mv "$bin/$1.new" "$bin/$1"
+}
+
 if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --check "$here/src/test_aot.goose"
     "$GOOSEW" --check "$here/src/aot_callback.goose"
     "$GOOSEW" --check "$here/src/guest_aot.goose"
   else
-    "$GOOSEW" "$here/src/test_aot.goose" --target c "$opt_flag" -o "$here/out/test_aot.c"
-    "${CC:-cc}" "$opt_flag" "$here/out/test_aot.c" -lm -ldl -pthread -o "$here/out/test-aot.new"
-    mv "$here/out/test-aot.new" "$here/out/test-aot"
+    "$GOOSEW" "$here/src/test_aot.goose" --target c "$opt_flag" -o "$bin/test_aot.c"
+    "${device_cc[@]}" "$opt_flag" "$bin/test_aot.c" -lm -ldl -pthread -o "$bin/test-aot.new"
+    mv "$bin/test-aot.new" "$bin/test-aot"
     "$GOOSEW" "$here/src/aot_callback.goose" --target c "$opt_flag" --shared --standalone \
-      --header "$here/out/aot_callback.h" -o "$here/out/aot_callback.c"
-    "${CC:-cc}" "$opt_flag" -fPIC -shared "$here/out/aot_callback.c" -ldl -lm -pthread -o "$here/out/libpen-aot-callback.so.new"
-    mv "$here/out/libpen-aot-callback.so.new" "$here/out/libpen-aot-callback.so"
-    "$GOOSEW" "$here/src/guest_aot.goose" --target c "$opt_flag" -o "$here/out/guest_aot.c"
-    "${CC:-cc}" "$opt_flag" "$here/out/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$here/out/pen-guest.new"
-    mv "$here/out/pen-guest.new" "$here/out/pen-guest"
-    ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$here/out/test-compiler"
+      --header "$bin/aot_callback.h" -o "$bin/aot_callback.c"
+    "${device_cc[@]}" "$opt_flag" -fPIC -shared "$bin/aot_callback.c" -ldl -lm -pthread -o "$bin/libpen-aot-callback.so.new"
+    publish_device libpen-aot-callback.so callback
+    "$GOOSEW" "$here/src/guest_aot.goose" --target c "$opt_flag" -o "$bin/guest_aot.c"
+    "${device_cc[@]}" "$opt_flag" "$bin/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$bin/pen-guest.new"
+    publish_device pen-guest guest
+    if (( !arm )); then
+      ln -sfn "$(readlink -f "$(resolve_wtime_aot)")" "$bin/test-compiler"
+    fi
   fi
 fi
 
 if [[ "$entry" == main ]]; then
-  for device in socket audio access; do
-    if [[ "$device" == access && "$desktop" == 0 ]]; then continue; fi
+  for device in socket audio access window; do
+    if [[ ($device == access || $device == window) && "$desktop" == 0 ]]; then continue; fi
     if [[ "$device" == socket && "$http" == 0 || "$device" == audio && "$audio" == 0 ]]; then continue; fi
     if [[ "$check_only" == 1 ]]; then
       "$GOOSEW" --check "$here/src/${device}_device.goose"
-    else
-      "$GOOSEW" "$here/src/${device}_device.goose" --target c "$opt_flag" -o "$here/out/$device.c"
-      "${CC:-cc}" "$opt_flag" "$here/out/$device.c" -lm -ldl -pthread -o "$here/out/pen-$device.new"
-      mv "$here/out/pen-$device.new" "$here/out/pen-$device"
+      continue
     fi
+    flags=()
+    if [[ $device == window ]]; then flags=(-Wl,-rpath,'$ORIGIN'); fi
+    "$GOOSEW" "$here/src/${device}_device.goose" --target c "$opt_flag" -o "$bin/$device.c"
+    "${device_cc[@]}" "$opt_flag" "$bin/$device.c" -lm -ldl -pthread "${flags[@]}" -o "$bin/pen-$device.new"
+    publish_device "pen-$device" "$device"
   done
 fi
 
 if [[ "$gpu" == 1 && "$entry" == main ]]; then
-  GOOSEW="$GOOSEW" opt_flag="$opt_flag" check_only="$check_only" desktop="$desktop" bash "$here/gpu-build.sh"
-fi
-
-if [[ "$desktop" == 1 && "$entry" == main ]]; then
-  if [[ "$check_only" == 1 ]]; then
-    "$GOOSEW" --check "$here/src/window_device.goose"
-  else
-    echo "pen-goose: building the Goose SDL2 device via native FFI"
-    "$GOOSEW" "$here/src/window_device.goose" --target c "$opt_flag" -o "$here/out/window.c"
-    "${CC:-cc}" "$opt_flag" "$here/out/window.c" -lm -ldl -pthread -Wl,-rpath,'$ORIGIN' -o "$here/out/pen-window.new"
-    mv "$here/out/pen-window.new" "$here/out/pen-window"
-  fi
+  # Share compiler arguments and device stamps. Keep the GPU build's
+  # scratch variables and check-only exit local to its subshell.
+  (source "$here/gpu-build.sh")
 fi
 
 if [[ "$entry" == browser ]]; then
@@ -278,17 +306,6 @@ if [[ "$entry" == browser ]]; then
   exit 0
 fi
 
-backend=x64
-bin="$here/out"
-stdlib_args=()
-case "$(uname -m)" in
-  aarch64|arm64) backend=aarch64 ;;
-esac
-if ((arm)); then
-  backend=aarch64
-  bin="$here/out/aarch64"
-  mkdir -p "$bin"
-fi
 if [[ $backend == aarch64 ]]; then
   # The pinned backend has no list_dir or write_file_atomic imports.
   # Build against a private copy. Never edit the compiler installation.
@@ -347,7 +364,6 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose access.sh filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
   if [[ $entry == player && $backend == aarch64 ]]; then
     printf 'pen-goose-fs-v1:%s' "${stamp%% *}" >>"$bin/pen-fs.new"
     mv -f "$bin/pen-fs.new" "$bin/pen-fs"

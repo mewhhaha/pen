@@ -3,6 +3,7 @@
 // post-return, deadlines and file/process grants with wit-bindgen.
 import std;
 import wasm_dec;
+import wasm_vm;
 import text_util;
 
 fn standard_namespace(ns: const u8[:], out: u8[>..]&) -> bool {
@@ -135,4 +136,21 @@ fn reactor_instances(src: const u8[:], modules: ReactorModule[>..]&) -> bool {
         }
     }
     return r.pos == r.end;
+}
+
+// Imported lists are allocated with the reactor's realloc while its
+// exported function is suspended. The copied bytes belong to the plugin.
+fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {
+    let idx = mod_find_export(m,"cabi_realloc",0);
+    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import || m.funcs[idx].param_slots != 4 ||
+       m.funcs[idx].res_slots != 1 || at+8 > vm.mem.len { return false; }
+    let args: u64[4] = [0,0,stride as u64,data.len as u64];
+    var out: u64[>..] = [];
+    if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
+    let p = u32v(out[0]) as i64;
+    if p+data.len > vm.mem.len { return false; }
+    copy_from(vm.mem[p..p+data.len],data);
+    mem_w32(vm.mem,at,p as! u32);
+    mem_w32(vm.mem,at+4,(data.len/stride) as! u32);
+    return true;
 }

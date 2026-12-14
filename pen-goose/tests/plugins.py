@@ -98,6 +98,7 @@ def check_plugins(pen, tmp):
             assert result.returncode == 0, result.stderr
         else:
             assert result.returncode != 0 and failure in result.stderr, result
+        return result
 
     compile_wat(wat)
     invoke("--check", failure="stale generated file")
@@ -135,6 +136,16 @@ def check_plugins(pen, tmp):
     compile_wat(wat.replace("i32.const 40 local.get", "(loop br 0) i32.const 40 local.get"))
     invoke(failure="deadline exceeded")
     print("[PASS] Wasm plugin selection, settings, post-return, freshness, paths, version and deadline")
+
+    wasi = Path(__file__).with_name("plugin_wasi.wat").read_text()
+    compile_wat(wasi)
+    result = invoke()
+    assert result.stderr.splitlines() == ["second", "first λ"], result
+    assert "second" not in result.stdout and "first" not in result.stdout
+    # Block on the 60-second timer alone. Its wait must honor timeout=1.
+    compile_wat(wasi.replace("i32.const 68 i32.load call $block", "i32.const 64 i32.load call $block"))
+    invoke(failure="deadline exceeded")
+    print("[PASS] WASI clocks, timed poll, line buffering, environment, seed and random bytes")
 
     # A compiler plugin can generate virtual source with a nested Wasm module.
     # A fresh mutable global and non-float bits must survive two round trips.

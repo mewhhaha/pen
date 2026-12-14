@@ -12,6 +12,7 @@ import protocol;
 import guest;
 import generator;
 import plugin_abi;
+import plugin_wasi;
 
 import launcher;
 
@@ -104,12 +105,15 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&) -> bool {
         write_stderr(vm.mem[p..p+n]); write_stderr("\n");
         return true;
     }
-    if starts_with(ns, "wasi:random/insecure-seed@0.2.") && name == "insecure-seed" && a.len == 1 {
-        let p = u32v(a[0]) as i64;
-        if p+16 > vm.mem.len { return false; }
-        mem_w64(vm.mem, p, random_seed());
-        mem_w64(vm.mem, p+8, random_seed());
-        return true;
+    if starts_with(ns,"wasi:") {
+        // Returning a list can enter the reactor allocator again.
+        var args: u64[4] = [0;4];
+        let count = a.len;
+        if count <= args.len {
+            for i in count { args[i] = a[i]; }
+            if wasi_import(vm,m,ns,name,args[..count]) { return true; }
+        }
+        return plugin_error(str("failed or unsupported WASI call ",ns,".",name));
     }
     if ns == "pen:plugin/guest@0.4.0" && name == "run-u32-packet" {
         return plugin_generator(vm,m,a);
@@ -311,6 +315,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     }
     vm.deadline_ns = clock_ns() + timeout*1000000000;
     vm.next_poll = 1;
+    reset_wasi();
     if mod_find_export(m,"cm32p2_initialize",0) >= 0 &&
        plugin_call(vm,m,"cm32p2_initialize",[],0) != 0 { return false; }
     if compile {
@@ -443,23 +448,6 @@ fn start_program(mem: const u8[:], a: const u64[:]) -> bool {
     return true;
 }
 
-// Imported lists are allocated with the reactor's realloc while its
-// exported function is suspended. The copied bytes belong to the plugin.
-fn return_bytes(vm: WasmVm&, m: const WasmModule&, at: i64, data: const u8[:], stride: i64 = 1) -> bool {
-    let idx = mod_find_export(m,"cabi_realloc",0);
-    if idx < 0 || idx >= m.funcs.len || m.funcs[idx].is_import || m.funcs[idx].param_slots != 4 ||
-       m.funcs[idx].res_slots != 1 || at+8 > vm.mem.len { return false; }
-    let args: u64[4] = [0,0,stride as u64,data.len as u64];
-    var out: u64[>..] = [];
-    if vm_call_nested(vm,m,idx,args,out) != VM_DONE { return false; }
-    let p = u32v(out[0]) as i64;
-    if p+data.len > vm.mem.len { return false; }
-    copy_from(vm.mem[p..p+data.len],data);
-    mem_w32(vm.mem,at,p as! u32);
-    mem_w32(vm.mem,at+4,(data.len/stride) as! u32);
-    return true;
-}
-
 // Canonical wasm32 result<list<u32>, call-error>. The largest case is
 // trapped(string, option<trap-info>), occupying 48 bytes including tags.
 fn plugin_generator(vm: WasmVm&, m: const WasmModule&, a: const u64[:]) -> bool {
@@ -504,10 +492,6 @@ fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: con
         }
         if name == "[resource-rep]session" && compiler.has_session && a[0] == 1 { vm_push(vm,compiler.session); return true; }
         if name == "[resource-drop]session" { return true; }
-    }
-    if starts_with(ns,"wasi:clocks/monotonic-clock@0.2.") && name == "now" && a.len == 0 {
-        vm_push(vm,clock_ns() as u64);
-        return true;
     }
     if a.len == 0 { return plugin_error(str("unsupported import ",ns,".",name)); }
     let at = u32v(a[a.len-1]) as i64;

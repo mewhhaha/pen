@@ -1205,4 +1205,7 @@ composition and clearing on focus change. Xvfb recorded Azé, and synthetic
 SDL poll events covered composition. Goose and Rust matched codegen for a
 Standard32 component (c20d6508fd345148fbcad2063f14610940d7c863f0ba1a25d3441636a6e11767)
 and the same component with its shim first. Reordered Squid matched
-eight files. Next qualify WASI imports used by plugins.
+eight files. Rust and Goose passed seven WASI calls in the same wit-bindgen
+fixture (c9609c184bbd0fee310b04bc294464c5770e194db07c093f0c738beddbc19ab4),
+including byte-identical logs. Timed poll and the one-second plugin
+deadline passed independently.

@@ -165,6 +165,26 @@ def check_failed_materials(tmp):
     print("[PASS] failed material dependencies, white atlas fallback and skipped particles and ribbons")
 
 
+def check_shader_backtrace():
+    def shader(text):
+        return struct.pack("<III", 6, 0x3ffffffe, len(text)) + text
+
+    # A rejected hot reload must leave the device able to check its replacement.
+    commands = shader(b"fn broken( {") + shader(b"@compute @workgroup_size(1) fn main() {}") + bytes(4)
+    for enabled in (False, True):
+        env = os.environ.copy()
+        env.pop("PEN_GPU_BACKTRACE", None)
+        if enabled:
+            env["PEN_GPU_BACKTRACE"] = "1"
+        result = subprocess.run([Path(PEN_GOOSE).with_name("pen-gpu")], env=env, input=commands,
+                                capture_output=True, check=True, timeout=30)
+        assert struct.unpack("<III", result.stdout) == (0, 1, 0)
+        assert b"wgpuDeviceCreateShaderModule" in result.stderr, result.stderr
+        assert (b"GPU backtrace" in result.stderr) == enabled, result.stderr
+        assert (b"pen_gpu_error+" in result.stderr) == enabled, result.stderr
+    print("[PASS] optional native GPU validation stack and shader recovery")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
@@ -184,6 +204,7 @@ if __name__ == "__main__":
             times = [int(ms) for _, ms in marks]
             assert times == sorted(times), result.stderr
         print("[PASS] startup phases through first picture with and without settling")
+        check_shader_backtrace()
         # Query the same adapter the player will use. An adapter with
         # no block compression must select the uncompressed fallback.
         query = struct.pack("<III", 6, 0x3fffffff, 0)

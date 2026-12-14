@@ -195,11 +195,15 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
         required[count+1] = WGPUNativeFeature_TimestampQueryInsideEncoders;
         count += 2;
     }
+    var trace: u8[>..] = [];
+    // A non-null second userdata pointer enables tracing. Read the
+    // environment once here, outside the WebGPU error callback.
+    let debug = if env("PEN_GPU_BACKTRACE",trace) { gpu_address(d.error) } else { 0 as u64 };
     let desc = WGPUDeviceDescriptor {
         requiredFeatureCount: count as u64,
         requiredFeatures: gpu_address(required[0]),
         requiredLimits: gpu_address(limits),
-        uncapturedErrorCallbackInfo: WGPUUncapturedErrorCallbackInfo { callback: error, userdata1: gpu_address(d.error) },
+        uncapturedErrorCallbackInfo: WGPUUncapturedErrorCallbackInfo { callback: error, userdata1: gpu_address(d.error), userdata2: debug },
     };
     result[0] = 0;
     result[1] = 0;

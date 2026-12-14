@@ -1557,3 +1557,8 @@ Desktop Steam. With CLI 22080b496d1f575b8b0de15801be08b668f537af17af2d6378841f01
 138 native, 66 device and one AArch64 check passed. Xvfb exercised
 both desktop package launchers and all ten diagnostic commands with
 a local flat API fixture. No real Steam client or cloud storage was used.
+
+GPU diagnostics. Device 8a1d0fbe4fe0fe642eaee881d7bc1b58a811087f71cac991b483fcf50b6d0b96
+and callbacks 2e46b9117c23c26d7d6c87c8b02b20b77f0b4293f217669b68a7a1136d5661df
+passed shader rejection and recovery with and without PEN_GPU_BACKTRACE.
+The stack includes the failing WebGPU call in the device process.

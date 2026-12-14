@@ -289,6 +289,14 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
   --backend "$backend" \
   "${aot_extra[@]}" \
   -o "$here/out/${output}-bin.new"
+# Leave a role and source fingerprint after the ELF image so the CLI can
+# compare a supplied runtime without starting it. No build paths or flags.
+if [[ $entry == main || $entry == player ]]; then
+  role=cli
+  if [[ $entry == player ]]; then role=player; fi
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose play.sh aot.sh movie.sh link.sh | sha256sum)
+  printf 'pen-goose-%s-v1:%s' "$role" "${stamp%% *}" >>"$here/out/${output}-bin.new"
+fi
 mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
 chmod +x "$here/out/${output}-bin"
 

@@ -106,6 +106,8 @@ fn print_usage() {
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu|--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
+    print("    --runtime EXE               Ship a matching Goose player from another build");
+    print("    --target TRIPLE             Check the native player's Linux target");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("    --watch                     Rebuild on changes to plugin-reported paths");
     print("    --devtools                  Build the optional developer tools entry");
@@ -194,6 +196,8 @@ fn cli_main() -> i64 {
     var entry_arg: u8[>..] = [];
     var web = false;
     var compact = false;
+    var runtime: u8[>..] = [];
+    var target: u8[>..] = [];
     var archive: u8[>..] = [];
     var desktop = false;
     var deadlines = false;
@@ -299,6 +303,16 @@ fn cli_main() -> i64 {
             if i+1 >= argc { write_stderr("missing --store DIR\n"); return 2; }
             store.clear();
             arg(i+1,store);
+            i += 2;
+            continue;
+        }
+        if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target") {
+            if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 2; }
+            var value: u8[>..] = [];
+            arg(i+1,value);
+            if value.len == 0 { write_stderr(str("empty value for ",cur,"\n")); return 2; }
+            if cur[..] == "--runtime" { runtime.clear(); runtime.append(value); }
+            else { target.clear(); target.append(value); }
             i += 2;
             continue;
         }
@@ -675,10 +689,13 @@ fn cli_main() -> i64 {
         if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 2; }
         if compact && !web { write_stderr("--web-compact goes with --web\n"); return 2; }
         if compact && opts.gpu { write_stderr("--web-compact uses software rendering and cannot include --gpu\n"); return 2; }
+        if web && (runtime.len > 0 || target.len > 0) {
+            write_stderr("--runtime and --target require a native build\n"); return 2;
+        }
         if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network);
+        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network,runtime,target);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

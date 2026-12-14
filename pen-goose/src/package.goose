@@ -21,6 +21,7 @@ import aot_client;
 import session_state;
 import sha256;
 import package_manifest;
+import runtime_match;
 import asset_cache;
 import wasm_dec;
 
@@ -32,6 +33,8 @@ fn package_error(s: const u8[:]) -> bool {
 // Keep at most a batch of files in the writer, regardless of the total
 // size of the game. Publish the temporary archive only after its trailer.
 root struct Package {
+    runtime: u8[>..] = [],
+    target: u8[>..] = [],
     temp: u8[>..] = [],
     folder: u8[>..] = [],
     store: u8[>..] = [],
@@ -139,8 +142,11 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
 }
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, archive: const u8[:], desktop: bool, gpu: bool, aot: bool,
-                checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool) -> bool {
+                checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool,
+                runtime: const u8[:], target: const u8[:]) -> bool {
     var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
+    out.runtime.append(runtime);
+    out.target.append(target);
     if !web && !loose && ends_with(output,".tar") {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
         path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
@@ -225,7 +231,15 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     var exe: u8[>..] = [];
     arg(0,exe);
     if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
-    if !web && !out.loose && !package_file(out,str(path_dir(exe),"/player-bin"),"pen",true) { return false; }
+    if !web && !out.loose {
+        if out.runtime.len == 0 { path_join(path_dir(exe),"player-bin",out.runtime); }
+        var cli: u8[>..] = [];
+        var player: u8[>..] = [];
+        if !read_file(exe,cli) || !read_file(out.runtime,player) {
+            return package_error(str("cannot read CLI or player ",out.runtime));
+        }
+        if !player_match(cli,player,out.target) || !package_member(out,"pen",player,493) { return false; }
+    }
     if desktop {
         if !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true) { return false; }
         if gpu {
@@ -250,7 +264,7 @@ fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: 
     if !game_identity(source,checkout,name,metadata,reports) {
         return package_error("invalid game identity or reports configuration");
     }
-    if !web && !out.loose && (desktop || aot || out.network || out.folder.len > 0) &&
+    if !web && !out.loose && (desktop || aot || out.network || reports.len > 0 || out.folder.len > 0) &&
        !package_launcher(out,path_dir(exe),name) { return false; }
     if out.deadlines {
         var marked = str("{\"worker_deadlines\":true");

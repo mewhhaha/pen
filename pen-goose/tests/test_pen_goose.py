@@ -241,6 +241,25 @@ def check_player(tmp, bundle):
         package.extractall(dest, filter="data")
     # Failure after a batch is written must preserve the previous archive.
     previous = archive.read_bytes()
+    # A shipped player can be reused. A CLI, stale player, or mismatched
+    # target must fail without overwriting the old archive.
+    runtime = dest / "pen"
+    triple = os.uname().machine + "-unknown-linux-gnu"
+    base = [PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)]
+    run([*base, "--runtime", str(runtime), "--target", triple])
+    assert archive.read_bytes() == previous
+    stale = Path(tmp) / "old player"
+    old = runtime.read_bytes()
+    stale.write_bytes(old[:-1] + (b"0" if old[-1:] != b"0" else b"1"))
+    for source, target, reason in (
+        (PEN_GOOSE_BIN, triple, "compatibility mark"),
+        (stale, triple, "incompatible Goose player"),
+        (runtime, "wasm32-unknown-unknown", "does not match"),
+    ):
+        result = run([*base, "--runtime", str(source), "--target", target], check=False)
+        assert result.returncode and reason in result.stderr, result
+        assert archive.read_bytes() == previous
+    print("[PASS] matched native runtime, incompatible player, target and archive preservation")
     invalid = assets / ("x" * 110)
     invalid.write_bytes(b"invalid ustar name")
     failed = run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)], check=False)

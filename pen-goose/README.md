@@ -7,7 +7,7 @@ A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol 
 ```text
 pen-goose/src/*.goose
   ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O1)──▶ pen-goose/out/pen.wasm
-  ──(wtime-aot --backend x64|aarch64)───────────────────────────────────────▶ pen-goose/out/pen-bin (static ELF)
+  ──(wtime-aot --backend x64)───────────────────────────────────────────────▶ pen-goose/out/pen-bin (static ELF)
 ```
 
 Build with:
@@ -19,6 +19,8 @@ bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
 `build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
+
+Linux x86-64 is the verified platform. The pinned wtime-aot v0.10.0 AArch64 backend rejects this player. Its register allocator reaches a size limit at `-O2` and it lacks the `gs_os_write_file_atomic` import at `-O1`.
 
 It produces:
 - `pen-goose/out/pen.wasm` — portable Direct Wasm64 module
@@ -298,6 +300,8 @@ cd dist/game
 ./pen --allow-files . -- --data data --frames 5 --record-input demo.penrec --shot frame.png
 ./pen --allow-files . -- --data data --replay demo.penrec
 ```
+
+To ship a separate player, use `build --runtime PATH` with a `player-bin` built from the same Goose sources and launcher scripts. The CLI checks a source fingerprint and the Linux ELF architecture before publishing. The fingerprint is a compatibility check. Use trusted builds. `--target x86_64-unknown-linux-gnu` checks the target without cross-compiling. Platform devices and launcher scripts come from the CLI installation.
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep private files out of the assets directory. The packager follows the catalog, nested JSON strings and WGSL includes. It also keeps files named in guest Wasm, `captions.json`, `saved.json` and files of unknown types. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.
 

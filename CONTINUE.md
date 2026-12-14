@@ -1182,5 +1182,6 @@ The exported launcher matched Rust's report delivery requests through
 a local stand-in for curl. Set PEN_REPORTS=off to suppress delivery.
 Eleven material cases matched the Rust CLI on recordings and RGB,
 including missing fields, bad lighting, sprites, particles and ribbons.
-Next verify native runtime selection. Pinned wtime-aot v0.10.0 rejected
+Native --runtime selection matched ten frames on -O0 and -O2. Pinned wtime-aot v0.10.0 rejected
 AArch64 player -O2 for liveness size and -O1 for gs_os_write_file_atomic.
+Next compare shipping Wasm optimization and --no-optimize.

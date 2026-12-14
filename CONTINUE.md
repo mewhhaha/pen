@@ -1356,3 +1356,15 @@ With the compatible local plugin
 3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca2720,
 Cube Game passed all three tests and 15 live and replayed frames
 (e4bd3cb737136fcc). Language syntax stays in the plugin.
+
+Compiled gameplay. Browser builds select platform/web/engine.goose and
+use JSPI to suspend a guest at its exchange import. Goose retains byte
+copies and checks the ABI. Development tracing keeps the interpreter.
+Browser and Linux AOT hosts produce local kernel bytecode on first use.
+Three pairs per game with a warm Linux cache, 45 frames at 320x240,
+produced identical traces and recordings. Wchair median elapsed fell
+from 408 to 99 ms and Gdev from 412 to 72 ms. The Rust example took
+25 and 24 ms. CLI Wasm SHA-256 b593bb347d792a21c1891d088b603f37f96597a708ff0fd62fae31613e014537.
+Against the 1ef2542 browser player, SwiftShader finished Wchair's
+first picture in 42.6 s vs 72.6 s and the mesh in 3.84 s vs 3.81 s.
+Wchair's longest repaint gap was still 29.1 s in this sample.

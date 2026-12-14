@@ -1,3 +1,4 @@
+import engine from "../platform/native";
 // Pen rewritten in Goose — CLI entry point compiled via goosew and wtime-aot.
 import std;
 import mods;

@@ -446,6 +446,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     vm_b.deadline_ns = opts.deadline_ns;
     var session_b = PenSession {};
     session_b.systems.requested = opts.checkout || developing;
+    if opts.browser { session_a.web_slot = 1; session_b.web_slot = 2; }
     if opts.aot {
         session_a.aot_slot = 1;
         session_b.aot_slot = 2;
@@ -775,6 +776,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
     var k_vm = WasmVm {};
+    var k_code = WasmModule {};
     kernel_init(kh, active.code);
     if !replay_mode && !networking { kernel_devices(kh,active.bytes); }
     if kh.enabled {
@@ -911,6 +913,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     services_forget(svcs);
                     mesh_cut(gpu_scene);
                     kernel_fence(kh);
+                    clear_module(k_code);
                     kernel_init(kh,active.code);
                     kernel_devices(kh,active.bytes);
                     reloaded = true;
@@ -1318,7 +1321,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     services_answer_frame<Page>(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
-                    if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }
+                    if !networking { kernel_submit(kh, active.code, active.bytes, k_code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
                 graphics.timing.enabled = opts.gpu && !opts.browser &&

@@ -1,6 +1,8 @@
 // Pen Guest Host: Session Protocol v2 over pen:guest/1 and Squid ABI 8,
 // GDEVSAVE snapshot codec, and squid:tests runner.
 import std;
+import engine;
+import browser_guest;
 import os;
 import binary;
 import session_state;
@@ -100,12 +102,30 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bo
     sess.has_scenes = false;
     sess.published = true;
 
-    if !decode_wasm_module(wasm_bytes, m) {
+    // External engines compile the function bodies themselves. Only a
+    // local kernel batch needs interpreter code in such a session.
+    let external = sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.systems.requested);
+    if !decode_with_code(wasm_bytes,m,[],[],external) {
         sess.err.append("wasm decode failed: ");
         sess.err.append(m.err);
         return false;
     }
+    const if WEB_GUEST {
+        sess.web_compiled = external && web_compile_game(sess,wasm_bytes,m);
+        if external && !sess.web_compiled && !decode_wasm_module(wasm_bytes,m) {
+            sess.err.append(m.err);
+            return false;
+        }
+    }
     return true;
+}
+
+fn copy_game_module(dst: PenSession&, src: const PenSession&) -> bool {
+    const if WEB_GUEST {
+        dst.web_compiled = src.web_compiled;
+        if src.web_compiled { web_copy_game(dst.web_slot,src.web_slot); return true; }
+    }
+    return aot_copy_module(dst);
 }
 
 fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
@@ -150,6 +170,13 @@ fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
 // Reuse the compiled module, with fresh globals and linear memory on restore.
 fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     if !bind_game_exports(sess,m) || !systems_bind(sess,m,vm) { return false; }
+    const if WEB_GUEST {
+        if sess.web_compiled {
+            if web_start_game(sess,m) && accept_handshake(sess) { return true; }
+            web_release(sess.web_slot);
+            return false;
+        }
+    }
     var digest: u8[>..] = [];
     if sess.aot_slot > 0 {
         if !aot_open(sess,m,sess.reset_func,sess.finish_func,digest,sess.raw_resp,sess.err) { return false; }
@@ -306,6 +333,18 @@ fn session_request(
 // The platform adapters pass complete protocol requests and receive the
 // untouched response (including a refused-state packet) in raw_resp.
 fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i64) -> bool {
+    const if WEB_GUEST {
+        if sess.web_compiled {
+            let stop = op == OP_STOP;
+            let ok = web_exchange_game(sess,m,stop);
+            if !ok || stop {
+                web_release(sess.web_slot);
+                sess.alive = false;
+                return ok;
+            }
+            return valid_response(sess,op);
+        }
+    }
     if sess.aot_slot > 0 {
         if !aot_exchange(sess,sess.req_buf,sess.raw_resp,op == OP_STOP,sess.err) {
             sess.alive = false;

@@ -997,6 +997,11 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
 
 // Instantiates a decoded WasmModule into WasmVm and runs its start function if present.
 fn vm_instantiate(vm: WasmVm&, m: const WasmModule&, initial_slots: i64 = 65536) -> bool {
+    if m.metadata_only {
+        vm.trap_msg.clear();
+        vm.trap_msg.append("module has no interpreter bytecode");
+        return false;
+    }
     vm.status = VM_OK;
     vm.trap_msg.clear();
     vm.stack.clear();

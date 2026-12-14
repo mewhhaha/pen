@@ -398,6 +398,18 @@ def kernel_context(tmp, live_tick=ONCE):
 
 def check_worker_slots(pen, tmp):
     game, binding, geometry = kernel_context(tmp)
+    if Path(pen).resolve().with_name("pen-guest").is_file():
+        # Compiled gameplay skips interpreter translation. Exercise the
+        # first local kernel batch, with no external workers to handle it.
+        env = dict(os.environ, PEN_KERNEL_WORKERS="0", PEN_KERNELS="1")
+        local = game / "local.penrec"
+        compiled = game / "compiled.penrec"
+        for path, flags in ((local, []), (compiled, ["--aot"])):
+            subprocess.run([pen, "run", game, "--frames", "3", "--record-input", path, *flags],
+                           env=env, check=True, timeout=30, capture_output=True)
+        assert local.read_bytes() == compiled.read_bytes()
+        assert (13, 0, 0, 12, 16) in list(recorded_events(compiled))[1]
+        print("[PASS] compiled gameplay with a local kernel matches interpreter recording")
     rec = game / "slots.penrec"
     frames = worker_recording(pen, game, rec)
     assert not any(e[0] == 13 for e in frames[0]), frames[0]

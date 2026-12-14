@@ -1,3 +1,4 @@
+import engine from "../platform/native";
 // One fresh process per test. The launcher compiles the guest once per module
 // and sets this process's working directory to its private temporary directory.
 import std;

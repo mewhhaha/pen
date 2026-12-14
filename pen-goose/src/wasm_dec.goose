@@ -180,6 +180,7 @@ struct WasmProcessEntry {
 }
 
 root struct WasmModule {
+    metadata_only: bool = false,
     ok: bool = false,
     err: u8[>..] = [],
     text: u8[>..] = [],
@@ -220,6 +221,7 @@ root struct WasmModule {
 
 // A reload reuses the inactive slot, including after a partial decode.
 fn clear_module(m: WasmModule&) {
+    m.metadata_only = false;
     m.ok = false;
     m.err.clear();
     m.text.clear();
@@ -1451,10 +1453,13 @@ fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
     return decode_with_code(src,m,[],[]);
 }
 
+// Metadata-only results are for external Wasm engines. They contain
+// function signatures and lifecycle metadata but cannot instantiate a VM.
 // Only reuse function bodies from this exact module. Reparse metadata and
 // segment descriptions on every call so none of the VM's state is shared.
-fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], code: const u32[:]) -> bool {
+fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], code: const u32[:], metadata_only: bool = false) -> bool {
     clear_module(m);
+    m.metadata_only = metadata_only;
     if src.len < 8 || src[0] != 0x00 || src[1] != 0x61 || src[2] != 0x73 || src[3] != 0x6d {
         mod_fail(m, "not a Wasm module (bad magic)");
         return false;
@@ -1723,12 +1728,12 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
                     mod_fail(m, "code count exceeds function count");
                     return false;
                 }
-                if !compile_func_body(src, b_start, b_end, func_code_idx, m, cs) {
+                if !metadata_only && !compile_func_body(src, b_start, b_end, func_code_idx, m, cs) {
                     return false;
                 }
                 func_code_idx += 1;
             }
-        } else if sid == 11 {
+        } else if sid == 11 && !metadata_only {
             // Data section
             let cnt = r_uleb(src, r) as! i64;
             for _ in cnt {

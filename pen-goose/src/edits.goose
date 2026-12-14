@@ -95,7 +95,7 @@ fn replace_state<Display>(game: LiveGame&, spare: LiveGame?, state: const f32[:]
     }
     var candidate = LiveGame {spare.sess,game.code,spare.vm,game.bytes,game.cat,spare.scene,game.adapter};
     candidate.sess.err.clear();
-    if !aot_copy_module(candidate.sess) || !session_open(candidate.sess,candidate.code,candidate.vm) ||
+    if !copy_game_module(candidate.sess,game.sess) || !session_open(candidate.sess,candidate.code,candidate.vm) ||
        candidate.sess.schema != game.sess.schema || !prepare_replacement<Display>(candidate,state,with_scene,scene,result) {
         write_stderr(str("state replacement rejected: ",candidate.sess.err,"\n"));
         let _ = session_stop(candidate.sess,candidate.code,candidate.vm);

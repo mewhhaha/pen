@@ -669,6 +669,8 @@ fn kh_exec_batch(
 fn kernel_submit(
     kh: KernelHost&,
     m: const WasmModule&,
+    module_bytes: const u8[:],
+    local_code: WasmModule&,
     kwm: WasmVm&,
     pkt: const f32[:],
     lay: const PacketLayout&,
@@ -972,7 +974,15 @@ fn kernel_submit(
             if kh.pool_ready && cnt_i > 0 {
                 kernel_dispatch(kh,r.request_id,km,bh,gh,cnt_i as! u32,lru_idx,items);
             } else {
-                kh_exec_batch(kh,m,kwm,r.request_id,km,bh,gh,cnt_i as! u32,lru_idx,items);
+                var code: const WasmModule& = m;
+                if m.metadata_only {
+                    if !local_code.ok && !decode_wasm_module(module_bytes,local_code) {
+                        kh_push_batch_err(kh,r.request_id,SERVICE_STATUS_UNAVAILABLE,KERR_UNAVAILABLE,km.id);
+                        continue;
+                    }
+                    code .= local_code;
+                }
+                kh_exec_batch(kh,code,kwm,r.request_id,km,bh,gh,cnt_i as! u32,lru_idx,items);
             }
         } else {
             kh_push_ctl(kh, r.request_id, SERVICE_STATUS_UNKNOWN, KERR_UNKNOWN_OP);

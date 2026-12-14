@@ -1,3 +1,4 @@
+import engine from "../platform/web";
 import browser_gpu;
 import gpu_scene;
 import gpu_web;

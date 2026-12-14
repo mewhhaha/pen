@@ -83,6 +83,28 @@ try {
   await page.addInitScript(observeCanvas);
   if (mode === 'webgpu') await page.addInitScript(observePacing);
   await page.addInitScript(mode => {
+    // Observe real child instances, independent of how the player is loaded.
+    // Force one engine refusal before instantiation to exercise fallback.
+    const game = module => module instanceof WebAssembly.Module &&
+      WebAssembly.Module.imports(module).some(i => ['pen:guest/1', 'squid:host/1'].includes(i.module));
+    const instantiate = WebAssembly.instantiate;
+    window.games = [];
+    WebAssembly.instantiate = async function (...args) {
+      const instance = await instantiate.apply(this, args);
+      if (game(args[0])) window.games.push(instance);
+      return instance;
+    };
+    if (mode === 'services') {
+      const compile = WebAssembly.compile;
+      WebAssembly.compile = async function (...args) {
+        const module = await compile.apply(this, args);
+        if (game(module)) {
+          window.refused = true;
+          throw new WebAssembly.CompileError('guest engine unavailable');
+        }
+        return module;
+      };
+    }
     window.draws = 0;
     window.samples = [];
     if (mode === 'kernels') Object.defineProperty(navigator, 'hardwareConcurrency', { value: 3 });
@@ -247,7 +269,7 @@ try {
     await page.mouse.up({button: 'right'});
     await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
-      const resources = ['index.html', 'index.js', 'files.json', 'game.tar', 'player.wasm'];
+      const resources = ['index.html', 'index.js', 'engine.js', 'files.json', 'game.tar', 'player.wasm'];
       return navigator.serviceWorker.controller &&
         (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
     });
@@ -259,7 +281,16 @@ try {
     assert.equal(await page.evaluate(live => window.frame === live, live), true);
     console.log('[PASS] static export plays the same frame offline');
   }
+  if (mode === 'services') {
+    assert.ok(await page.evaluate(() => window.refused && !window.games.length));
+  } else {
+    assert.ok(await page.evaluate(() => window.games.length > 0), 'browser did not execute guest Wasm');
+  }
   if (mode === 'undo') {
+    assert.ok(await page.evaluate(() => {
+      const memories = window.games.map(g => g.exports.memory);
+      return memories.length >= 2 && new Set(memories).size === memories.length;
+    }), 'restore must instantiate independent guest memory');
     assert.match(errors.shift() || '', /undid an edit/);
   }
   assert.deepEqual(errors, []);

@@ -38,6 +38,7 @@ await Promise.race([
 ]);
 const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
 const { webGPU } = await import('./webgpu.js');
+const { gameEngine } = await import('./engine.js');
 const { kernelDevices } = await import('./kernels.js');
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
@@ -318,7 +319,7 @@ button.addEventListener('click', async () => {
     gpu = webGPU(() => player.instance.exports.memory, canvas);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
+      imports: { env: { ...gpu.imports, ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,

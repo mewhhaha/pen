@@ -1,3 +1,4 @@
+import engine from "../platform/native";
 // One game per platform instance. The first message is a Wasm module,
 // followed by complete Session Protocol 2 requests. Each message starts
 // with its little-endian u32 byte count. Replies add a u32 page count.

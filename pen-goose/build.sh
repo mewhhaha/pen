@@ -265,7 +265,7 @@ if [[ "$entry" == browser ]]; then
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
   done
-  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$here/web/kernels.js" "$dest/"
+  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$here/web/kernels.js" "$here/web/engine.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
 fi
@@ -339,7 +339,7 @@ echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $W
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose arm_os.goose filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose arm_os.goose filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
   if [[ $entry == player && $backend == aarch64 ]]; then
     printf 'pen-goose-fs-v1:%s' "${stamp%% *}" >>"$bin/pen-fs.new"
     mv -f "$bin/pen-fs.new" "$bin/pen-fs"

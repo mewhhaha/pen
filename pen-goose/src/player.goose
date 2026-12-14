@@ -1,3 +1,4 @@
+import engine from "../platform/native";
 // Shipping entry point. The package contains only the player and game data.
 import std;
 import os;

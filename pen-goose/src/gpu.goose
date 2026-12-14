@@ -348,6 +348,7 @@ fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
 
 fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, id: i64) -> bool {
     if id < 0 || id >= g.sprite_groups.len { return false; }
+    if !assets.materials[id].loaded { return !g.trial; }
     if g.sprite_groups[id] != 0 { return true; }
     let mat = assets.materials[id];
     let shader = g_program(g,dir,assets,mat.shader_id);
@@ -411,7 +412,7 @@ fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:],
         let mid = packet[base] as! i64;
         var count: i64 = 1;
         while first+count < end && packet[base+count*SPRITE_FLOATS] == packet[base] { count += 1; }
-        if assets.materials[mid].scene_filter { first += count; continue; }
+        if !assets.materials[mid].loaded || assets.materials[mid].scene_filter { first += count; continue; }
         let pipe = g.programs[assets.materials[mid].shader_id].sprite;
         g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,g.sprite_groups[mid],0,
                    G_DRAW,6,count as u32,0,first as u32]);

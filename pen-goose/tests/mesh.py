@@ -9,6 +9,12 @@ from images import VERTEX, png, shot_pixels
 from services import packet
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+
+
+def lit_material(shader="mesh.wgsl", **fields):
+    return json.dumps({"shader": shader, "color": [.8, .8, .8, 1], "lighting": "lit", **fields})
+
+
 MESH = """
 struct Draw {
   model: mat4x4f, normal: mat4x4f, color: vec4f, settings: vec4f,
@@ -239,8 +245,8 @@ def check_transmission(tmp, run):
         "meshes": ["quad.mesh.json"],
         "materials": ["stone.json", "water.json"], "sounds": [],
     }))
-    (assets / "stone.json").write_text('{"shader":"stone.wgsl"}')
-    (assets / "water.json").write_text('{"shader":"water.wgsl", "blend":true}')
+    (assets / "stone.json").write_text(lit_material("stone.wgsl"))
+    (assets / "water.json").write_text(lit_material("water.wgsl", blend=True))
     vertex = """
         @group(1) @binding(0) var<uniform> model: mat4x4f;
         @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
@@ -289,8 +295,8 @@ def check_post(tmp, run):
         "meshes": ["quad.mesh.json"],
         "materials": ["plain.json", "marked.json"], "sounds": [],
     }))
-    (assets / "plain.json").write_text('{"shader":"mesh.wgsl"}')
-    (assets / "marked.json").write_text('{"shader":"mesh.wgsl", "aberration":true}')
+    (assets / "plain.json").write_text(lit_material())
+    (assets / "marked.json").write_text(lit_material(aberration=True))
     (assets / "mesh.wgsl").write_text("""
         @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
           return vec4f(p.x * 0.5, p.y, p.z, 1.0);
@@ -395,9 +401,9 @@ def check_lighting_layers(tmp, run):
         "materials": ["solid.json", "glass.json", "overlay.json"], "sounds": [],
     }))
     for name in ("solid", "glass", "overlay"):
-        (assets / f"{name}.json").write_text(json.dumps({
-            "shader": "mesh.wgsl", "blend": name == "glass", "overlay": name == "overlay",
-        }))
+        (assets / f"{name}.json").write_text(lit_material(
+            blend=name == "glass", overlay=name == "overlay",
+        ))
     (assets / "mesh.wgsl").write_text("""
         @group(0) @binding(4) var sky: texture_cube<f32>;
         @group(0) @binding(6) var sky_sampler: sampler;
@@ -501,9 +507,7 @@ def oit_fixture(game, samples, *, opacity=0.5):
             @fragment fn fragment() -> Color { return Color(draw[8]); }
         """),
     ]:
-        (assets / f"{name}.json").write_text(json.dumps({
-            "blend": True, "shader": name + ".wgsl", "color": color,
-        }))
+        (assets / f"{name}.json").write_text(lit_material(name + ".wgsl", blend=True, color=color))
         (assets / f"{name}.wgsl").write_text(vertex + shader)
 
     header = frame(False)[:266]
@@ -541,7 +545,7 @@ def area_fixture(game):
         "meshes": ["quad.mesh.json"],
         "materials": ["plain.json", "first.json", "second.json"], "sounds": [],
     }))
-    (assets / "plain.json").write_text('{"shader":"mesh.wgsl"}')
+    (assets / "plain.json").write_text(lit_material())
     (assets / "mesh.wgsl").write_text("""
         #include "pen/lights.wgsl"
         struct Corner { @builtin(position) pos: vec4f, @location(0) world: vec3f };
@@ -556,7 +560,7 @@ def area_fixture(game):
     """)
     cookie = [[255, 0, 0, 255], [0, 0, 255, 255]]
     for name in ("first", "second"):
-        (assets / f"{name}.json").write_text(json.dumps({"shader": "mesh.wgsl", "texture": name + ".png"}))
+        (assets / f"{name}.json").write_text(lit_material(texture=name + ".png"))
         (assets / f"{name}.png").write_bytes(png(2, 1, 8, 6, bytes([0] + cookie[0] + cookie[1])))
         cookie.reverse()
     header = frame(False)[:266]
@@ -607,8 +611,8 @@ def decal_fixture(game, samples):
         "meshes": ["quad.mesh.json"],
         "materials": ["plain.json", "receive.json", "multiply.json", "paint.json"], "sounds": [],
     }))
-    (assets / "plain.json").write_text('{"shader":"mesh.wgsl", "aberration":true}')
-    (assets / "receive.json").write_text('{"shader":"mesh.wgsl", "aberration":true, "decals":true, "ormTexture":"orm.png"}')
+    (assets / "plain.json").write_text(lit_material(aberration=True))
+    (assets / "receive.json").write_text(lit_material(aberration=True, decals=True, ormTexture="orm.png"))
     (assets / "mesh.wgsl").write_text("""
         @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
           return vec4f(p, 1.0);

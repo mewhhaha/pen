@@ -100,6 +100,7 @@ fn draw_mesh_3d(
     var mat = MaterialRec { r: 0.75, g: 0.75, b: 0.75, a: 1.0, lit: true, loaded: false };
     if mat_idx >= 0 && mat_idx < assets.materials.len {
         mat = assets.materials[mat_idx];
+        if !mat.loaded { return; }
     }
     let mvp = mat4_mul(vp, model);
     let ldir = v3_norm(v3(-light_dir.x, -light_dir.y, -light_dir.z));
@@ -212,6 +213,7 @@ fn draw_sprite_2d(fb: Framebuffer&, packet: const f32[:], base: i64, assets: con
     let mat_idx = packet[base + LANE_SPRITE_MATERIAL] as! i64;
     if mat_idx < 0 || mat_idx >= assets.materials.len { return; }
     let m = assets.materials[mat_idx];
+    if !m.loaded { return; }
     var tex = TextureInfo {};
     if m.texture_id >= 0 { tex = assets.textures[m.texture_id]; }
     sprite_pixels(fb,packet,base,m,tex,assets.pixels,decode);

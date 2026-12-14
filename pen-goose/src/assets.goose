@@ -1,6 +1,7 @@
 // Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json).
 import geometry;
 import solids;
+import material_checks;
 import asset_data;
 import std;
 import os;
@@ -272,29 +273,23 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
         if read_file(pbuf, raw) {
             var doc: json::Node[>..] = [];
             var dec: u8[>..] = [];
-            let root, _ = json::parse(raw, doc, dec);
-            if root && json_is_obj(root) {
+            let root, err = json::parse(raw, doc, dec);
+            var why: u8[>..] = [];
+            // Keep the catalog slot for failed materials, but never schedule
+            // their dependencies or announce those as completed loads.
+            if err.len == 0 && root && inspect_material(root,why) {
                 mat.loaded = true;
                 material_properties(root,cat,mat);
                 material_dependencies(store, root, mat);
                 material_dependencies(store, json::member(root, "surface"), mat);
-                let cnode = json::member(root, "color");
-                if cnode && json_is_arr(cnode) {
-                    var comps: f32[>..] = [];
-                    if json_read_f32_array(cnode, comps) && comps.len >= 3 {
-                        mat.r = comps[0];
-                        mat.g = comps[1];
-                        mat.b = comps[2];
-                        if comps.len >= 4 { mat.a = comps[3]; }
-                    }
-                }
-                let lnode = json::member(root, "lighting");
-                if lnode {
-                    let ls, lok = json::as_string(lnode);
-                    if lok && str_eq(ls, "unlit") {
-                        mat.lit = false;
-                    }
-                }
+                var color: f32[4] = [0.0;4];
+                material_values(root,"color",color);
+                mat.r = color[0];
+                mat.g = color[1];
+                mat.b = color[2];
+                mat.a = color[3];
+                let lighting,_ = json::as_string(json::member(root,"lighting"));
+                mat.lit = lighting == "lit";
             }
         }
         store.materials.push(mat);

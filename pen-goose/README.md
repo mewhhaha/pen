@@ -81,6 +81,8 @@ pen-goose/out/pen check --project "$CHECKOUT" --assets-only
 pen-goose/out/pen check --game "$BUNDLE" --gpu
 ```
 
+The full player and `check` share the material validator. A material needs a shader key, a four-channel color with nonzero alpha and `lit` or `unlit` lighting. Failed materials keep their catalog indices. They load no dependencies. Their mesh and sprite draws are skipped, and world tiles use a white atlas.
+
 `check` visits every asset, including files that would be left out of a package. It checks mesh, material, image and audio formats, shader includes, catalog references, texture size and mip levels. It checks translations against the base table, including placeholders and plural forms. An existing game module counts toward asset reachability even with `--assets-only`.
 
 Configure `assets.lints` in `pen.json` with `maxTextureSize` (4096 pixels), `maxFileSize` (16000000 bytes), `deny` (lint names to make fatal) and `allow` (lint names mapped to lists of relative globs). The lint names are `format`, `missing`, `unused`, `oversized`, `mips` and `locale`. For example, `{"deny":["unused"],"allow":{"unused":["drafts/**"]}}` rejects unused assets outside the drafts folder.

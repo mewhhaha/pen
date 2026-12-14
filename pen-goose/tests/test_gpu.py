@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 
 from mesh import check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
+from services import recorded_events
+from mesh import particle_fixture, world_fixture
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -133,6 +135,33 @@ def draw_scene(game, *args):
     return run([PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args])
 
 
+def check_failed_materials(tmp):
+    # A rejected material keeps its catalog index. Its shader and texture
+    # never enter the load queue. A world atlas uses white in its place.
+    for name, fixture, changed, count in (
+        ("world", world_fixture, ["mesh"], 4),
+        ("trails", particle_fixture, ["mesh", "sheet"], 5),
+    ):
+        game = tmp / f"bad-{name}"
+        fixture(game, 4)
+        for key in changed:
+            path = game / f"assets/{key}.material.json"
+            mat = json.loads(path.read_text())
+            del mat["color"]
+            path.write_text(json.dumps(mat))
+        draw_scene(game, "--frames", "2", "--shot", str(game/"image.png"),
+                   "--record-input", str(game/"session.penrec"))
+        events = next(iter(recorded_events(game/"session.penrec")))
+        assert sum(event[0] == 8 for event in events) == count
+        image = shot_pixels(game/"image.png")
+        if name == "world":
+            assert image[(30*320+35)*4:][:3] == bytes([255]*3)
+            assert image[(120*320+160)*4:][:3] == bytes(3)
+        else:
+            assert image == bytes([0, 0, 0, 255]) * (320*240)
+    print("[PASS] failed material dependencies, white atlas fallback and skipped particles and ribbons")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
@@ -167,6 +196,7 @@ if __name__ == "__main__":
         check_lines(tmp, draw_scene)
         check_outlines(tmp, draw_scene)
         check_shapes(tmp, draw_scene)
+        check_failed_materials(tmp)
         check_world(tmp, draw_scene)
         check_radiance(tmp, draw_scene)
         check_swarm(tmp, draw_scene)

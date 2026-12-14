@@ -1180,4 +1180,7 @@ Reference shipping player 17515306374d868ba70b78c8281b04b761e918e2d1d9d03ec509e6
 built without default features. Matching Rust CLI cb01e4dc605a7b06a690b0a04d7f5e4d35102e2c081d90a8a90eacc436958cd7.
 The exported launcher matched Rust's report delivery requests through
 a local stand-in for curl. Set PEN_REPORTS=off to suppress delivery.
-Next compare invalid material loading against the matched Rust host.
+Eleven material cases matched the Rust CLI on recordings and RGB,
+including missing fields, bad lighting, sprites, particles and ribbons.
+Next verify native runtime selection. Pinned wtime-aot v0.10.0 rejected
+AArch64 player -O2 for liveness size and -O1 for gs_os_write_file_atomic.

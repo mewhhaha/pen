@@ -307,13 +307,16 @@ def check_capture(pen, scratch, mode=()):
 def check_overlay(pen, scratch, mode=()):
     """A second guest can pause the game while its own sprites keep changing."""
     from mesh import make_frames
-    from images import shot_pixels
+    from images import VERTEX, shot_pixels
 
     game = Path(scratch) / "tools-checkout"
     counter_guest(game)
     assets = game / "assets"
     (assets / "catalog.json").write_text('{"meshes":[],"materials":["flat.json"],"sounds":[]}')
-    (assets / "flat.json").write_text('{"color":[1,1,1,1],"lighting":"unlit"}')
+    (assets / "flat.json").write_text('{"shader":"flat.wgsl","color":[1,1,1,1],"lighting":"unlit"}')
+    (assets / "flat.wgsl").write_text(
+        VERTEX + "@fragment fn fragment(c: Corner) -> @location(0) vec4f { return c.color; }"
+    )
     tools = game / ".pen/runtime"
     tools.mkdir(parents=True)
 

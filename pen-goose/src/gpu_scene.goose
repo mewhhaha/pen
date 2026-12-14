@@ -729,6 +729,10 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
             mesh: i64, mat: i64, model: const Mat4&, params: const f32[:], extra: const f32[:], bones: u32, inset: bool) -> bool {
     let source = s.next_source;
     s.next_source += 1;
+    if mat >= 0 && mat < assets.materials.len && !assets.materials[mat].loaded {
+        // A live edit is tried before it replaces the previous picture.
+        return !g.trial;
+    }
     if mat < 0 || mat >= s.materials.len || !mesh_geometry(g,s,assets,mesh) {
         write_stderr(str("cannot prepare mesh ",mesh," with material ",mat,"\n"));
         return false;

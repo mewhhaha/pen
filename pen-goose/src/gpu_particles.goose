@@ -59,6 +59,8 @@ fn emit_particles<Flush>(g: GpuFrame&, fx: ParticlePass&, draws: TrailDraw[>..]&
     for i in lay.emitters_count {
         let start = lay.emitters_start+i*EMITTER_FLOATS;
         let e = p[start..start+EMITTER_FLOATS];
+        let mat = assets.materials[e[LANE_EMITTER_MATERIAL] as i64];
+        if !mat.loaded { continue; }
         let time = e[LANE_EMITTER_TIME] as f64;
         let rate = e[LANE_EMITTER_RATE] as f64;
         let life = e[LANE_EMITTER_LIFETIME] as f64;
@@ -70,7 +72,6 @@ fn emit_particles<Flush>(g: GpuFrame&, fx: ParticlePass&, draws: TrailDraw[>..]&
         let first = max_f64(max_f64(-1.0,floor((time-life)*rate))+1.0,last-slots+1.0);
         let alive = clamp_f64(last-first+1.0,0.0,slots);
         if fx.simulate == 0 { particle_init(g,fx); }
-        let mat = assets.materials[e[LANE_EMITTER_MATERIAL] as i64];
         let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,fx.dot);
         let tint = trail_tint(mat);
         // Keep counts and seeds as integer words, including wrapped birth ids.
@@ -167,6 +168,7 @@ fn emit_ribbons<Flush>(g: GpuFrame&, fx: ParticlePass&, draws: TrailDraw[>..]&, 
         while at < end && p[at..at+3] == p[start..start+3] { at += RIBBON_FLOATS; }
         if at-start < 2*RIBBON_FLOATS { continue; }
         let mat = assets.materials[p[start+LANE_RIBBON_MATERIAL] as i64];
+        if !mat.loaded { continue; }
         let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,g.white);
         let first = vertices.len/10;
         ribbon_strip(p[start..at],eye,mat,vertices);

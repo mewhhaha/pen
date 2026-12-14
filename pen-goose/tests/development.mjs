@@ -219,6 +219,24 @@ try {
   await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n, failed);
   assert.equal(await status.textContent(), '');
   console.log('[PASS] browser pauses a rejected frame, preserves the picture and resumes after a valid build');
+  // A deliberate Pause overrides the promise to resume on reload.
+  // Leave the passive console running so it cannot hide a stray tick.
+  await update('input.bin', 'game paused', upload('fault.wasm'));
+  const stoppedAt = await frame();
+  assert.ok(stoppedAt > failed, 'reload reset the development timeline');
+  await update('tools.bin', 'devtools: reloaded', upload('pause.wasm'));
+  await update('tools.bin', 'devtools: reloaded', upload('passive.wasm'));
+  await update('input.bin', 'state preserved', upload('next.wasm'));
+  assert.equal(await status.textContent(), '');
+  assert.equal(await frame(), stoppedAt, 'manual pause was lost during reload');
+  assert.equal(await page.locator('canvas').getAttribute('data-paused'), 'true');
+  await page.keyboard.press('Control+Shift+Comma');
+  await untilFrame(stoppedAt - 1);
+  await page.keyboard.press('Control+Shift+Period');
+  await untilFrame(stoppedAt);
+  await page.keyboard.press('Control+Shift+p');
+  await page.waitForFunction(n => Number(document.querySelector('canvas').dataset.frame) > n, stoppedAt);
+  console.log('[PASS] manual pause, backward and forward steps across a new game build');
   await update('assets/a b.png', 'assets reloaded', file => fs.writeFile(file, 'changed'));
   if (process.argv.includes('--gpu')) {
     assert.ok(await page.evaluate(() => window.gpuPasses > 0));

@@ -42,7 +42,10 @@ def counter_guest(game, *, declarations='', on_frame='', frame=None):
           (if (f32.eq (local.get $op) (f32.const 2)) (then
             (f32.store (i32.const 4132) (f32.add (f32.load (i32.const 4132)) (f32.const 1)))
             {on_frame}
-            (f32.store (i32.const 728) (f32.div (f32.load (i32.const 4132)) (f32.const 256)))
+            ;; Keep the clear color valid after 256 frames while the saved counter keeps growing.
+            (f32.store (i32.const 728) (f32.div
+              (f32.convert_i32_u (i32.and (i32.trunc_f32_u (f32.load (i32.const 4132))) (i32.const 255)))
+              (f32.const 256)))
             (local.set $reply (i32.const 512))))
           (if (f32.eq (local.get $op) (f32.const 3)) (then
             (local.set $reply (i32.const 4096))))
@@ -96,6 +99,62 @@ def paused_game(pen, game, *mode, desktop=False):
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
         proc.communicate(timeout=10)
+
+
+def check_development_history(pen, scratch):
+    """Replaying old input must use the current code, even across a checkpoint."""
+    project = Path(scratch) / "rebuilt"
+    work = project / "work"
+    work.mkdir(parents=True)
+    (work / "build").write_text("1")
+    counter_guest(project / "src")
+    target = project / ".pen/runtime/game.wasm"
+    target.parent.mkdir(parents=True)
+    (project / "src/game.wasm").replace(target)
+    (project / "pen.json").write_text('{"name":"test","title":"Test"}')
+    counter_guest(project / "next", on_frame="""
+        (f32.store (i32.const 4132) (f32.add (f32.load (i32.const 4132)) (f32.const 1)))""")
+    with paused_game(pen, project, "--dev-session", work) as request:
+        def position():
+            return int(dict(line.split() for line in request().splitlines())["position"])
+
+        def value():
+            return int(request("state", "20").split()[-1])
+
+        def reach(at):
+            deadline = time.monotonic() + 8
+            while (current := position()) != at:
+                assert time.monotonic() < deadline, (current, at)
+                time.sleep(.025)
+
+        start = position()
+        initial = value() - start
+        checkpoint = (start // 30 + 1) * 30
+        change = checkpoint + 8
+        request("step", change - start)
+        reach(change)
+        assert value() == initial + change
+        (project / "next/game.wasm").replace(target)
+        (work / "build").write_text("2")
+        deadline = time.monotonic() + 8
+        while value() == initial + change:
+            assert time.monotonic() < deadline
+            time.sleep(.025)
+        assert position() == change and value() == initial + change + 2
+        request("step", 4)
+        reach(change + 4)
+        assert value() == initial + change + 10
+        # Rewind from the last checkpoint made by the original build.
+        request("seek", checkpoint + 11)
+        reach(checkpoint + 11)
+        assert value() == initial + checkpoint + 2 * 11, value()
+        # Seek behind the previous build's checkpoint and then
+        # re-run forward. No checkpoint made after the branch is valid.
+        for at in (8, checkpoint + 11, checkpoint + 1):
+            assert request("seek", at) == "ok 0"
+            reach(at)
+            assert value() == initial + 2 * at, (at, value(), initial)
+    print("[PASS] new program rewinds through old inputs and discards stale checkpoints")
 
 
 def check_remote(pen, scratch, *, client=None, mode=()):

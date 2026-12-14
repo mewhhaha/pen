@@ -38,7 +38,6 @@ struct Development {
     next_frame: i64 = 0,
     stopped: bool = false,
     rejected: bool = false,
-    resume_after_reload: bool = false,
 }
 
 fn dev_revision(dir: const u8[:], file: const u8[:]) -> i64 {
@@ -178,9 +177,8 @@ fn replace_assets<Display>(game: LiveGame&, cat: Catalog&, dir: const u8[:], wid
 }
 
 fn replace_program<Display>(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width: i64, height: i64,
-                   packet: f32[>..]&, layout: PacketLayout&, history: RecordingData&, tl: Timeline&, edits: EditHistory&, use_gpu: bool) -> bool {
+                   packet: f32[>..]&, layout: PacketLayout&, start: f32[>..]&, edits: EditHistory&, use_gpu: bool) -> bool {
     var err: u8[>..] = [];
-    var start: f32[>..] = [];
     var scene: f32[>..] = [];
     if !prepare_reload(active,spare,dir,width,height,packet,layout,start,scene,err) ||
        !trial_picture<Display>(str(dir,"/src/assets"),spare.cat,spare.scene,packet,layout,width,height,use_gpu,err) {
@@ -191,18 +189,10 @@ fn replace_program<Display>(active: LiveGame&, spare: LiveGame&, dir: const u8[:
     if !session_stop(active.sess,active.code,active.vm) {
         write_stderr(str("warning: previous guest cleanup failed: ",active.sess.err,"\n"));
     }
-    // A replay contains instructions for just one build. Start its history
-    // at the exact post-validation state of the newly running module.
     spare.cat.revision = active.cat.revision+1;
-    rec_truncate(history,0);
-    history.start_state.clear();
-    history.start_state.append(start);
-    history.scene_header.clear();
     if !spare.sess.has_scenes {
-        let _ = read_edits(edits,history.scene_header);
+        var empty: u8[>..] = [];
+        let _ = read_edits(edits,empty);
     } else if edits.scenes.len == 0 { record_scene(edits,scene); }
-    write_edits(edits,history.scene_header);
-    timeline_truncate(tl,0);
-    timeline_push_moment(tl,edits,0,start,1,0.0);
     return true;
 }

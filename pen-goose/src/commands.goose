@@ -268,6 +268,16 @@ fn validate_checkpoint(game: LiveGame&, state: const f32[:], width: i64, height:
     return layout.valid && restore_fresh(game.adapter,game.sess,game.code,game.vm,state);
 }
 
+fn keep_moment(game: LiveGame&, tl: Timeline&, edits: const EditHistory&, at: i64, renderer: const GpuScene&) -> bool {
+    var state: f32[>..] = [];
+    if !session_state_lanes(game,OP_SNAPSHOT,state) {
+        write_stderr("error: checkpoint failed\n");
+        return false;
+    }
+    timeline_push_moment(tl,edits,at,state,renderer.post.effects.frame,renderer.elapsed);
+    return true;
+}
+
 fn replay_prepare(game: LiveGame&, frame: RecFrameSpan, width: i64, height: i64) -> bool {
     if !frame.restored { return true; }
     var state: f32[>..] = [];
@@ -377,14 +387,14 @@ fn page_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const Recordin
         let key = browser_shortcut();
         if key == 0 { break; }
         debug.step = 0;
-        if key == 'P' { sc.paused = !sc.paused; }
-        else if key == '.' { sc.paused = true; debug.step = 1; }
+        if key == 'P' { set_paused(sc,!sc.paused); }
+        else if key == '.' { set_paused(sc,true); debug.step = 1; }
         else if (key == ',' || key == 'R') && history.frames.len > 0 && tl.moments.len > 0 {
             let at = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history) };
             debug.replaying = key == 'R';
             let target = if debug.replaying { remote_before(debug,history,5.0) } else { at-1 };
             debug.seek = max(tl.moments[0].frame_idx,target);
-            sc.paused = true;
+            set_paused(sc,true);
         }
     }
 }
@@ -1017,8 +1027,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             if changed {
                 var layout = empty_layout();
-                let previous_position = debug.base+remote_cursor(debug,history);
-                if replace_program<Display>(active,spare,target_dir,replacement.width,replacement.height,render_pkt,layout,history,tl,edits,opts.gpu) {
+                var start: f32[>..] = [];
+                if replace_program<Display>(active,spare,target_dir,replacement.width,replacement.height,render_pkt,layout,start,edits,opts.gpu) {
                     let old: LiveGame& = active;
                     active .= spare;
                     spare .= old;
@@ -1029,10 +1039,23 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     loading = last_pkt[HDR_LOADING] != 0.0;
                     startup_loading = loading;
                     sem_reset(observations,SEM_REBUILT);
-                    debug.record_first = 0;
-                    debug.record_state.clear();
-                    debug.record_edits.clear();
-                    if debug.recording && debugging { debug.numbers[DEVTOOLS_FRAME_RECORDING] = 0.0; }
+                    // Reload preserves the cursor and input on both sides.
+                    // A recording boundary is independent of rewind cadence.
+                    tl.build += 1;
+                    let at = remote_cursor(debug,history);
+                    if tl.moments.len > 0 && tl.moments[tl.moments.len-1].frame_idx == at {
+                        timeline_truncate(tl,tl.moments.len-1);
+                        timeline_push_moment(tl,edits,at,start,1,0.0);
+                    }
+                    if debug.recording {
+                        // Export only the part run by this executable.
+                        debug.record_first = at;
+                        debug.record_state.clear();
+                        debug.record_state.append(start);
+                        debug.record_edits.clear();
+                        write_edits(edits,debug.record_edits);
+                        if debugging { debug.numbers[DEVTOOLS_FRAME_RECORDING] = (debug.base+at) as f32; }
+                    }
                     services_forget(svcs);
                     mesh_cut(gpu_scene);
                     kernel_fence(kh);
@@ -1040,11 +1063,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     kernel_init(kh,active.code);
                     kernel_devices(kh,active.bytes);
                     if dev.rejected {
-                        if dev.resume_after_reload { sc.paused = false; }
+                        if sc.resume_after_reload { set_paused(sc,false); }
                         dev.rejected = false;
-                        dev.resume_after_reload = false;
-                        debug.base = previous_position;
-                        debug.cursor = -1;
                         const if WEB_GUEST { page_rejection(""); }
                     }
                     reloaded = true;
@@ -1168,7 +1188,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                             debug.numbers[DEVTOOLS_FRAME_WIDTH] = width as f32;
                             debug.numbers[DEVTOOLS_FRAME_HEIGHT] = height as f32;
                         }
-                        sc.paused = false;
+                        set_paused(sc,false);
                         pending_save = false;
                         file_playback = true;
                         replacement.changed = false;
@@ -1255,7 +1275,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
                 if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
                 if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
-                if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted && debug.shots.len == 0 {
+                if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 {
                     const if WEB_GUEST {
                         browser_transport(debug.base+remote_cursor(debug,history),true,debug.replaying);
                     }
@@ -1323,7 +1343,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if earliest > 0 && wanted < earliest {
                     write_stderr(str("time travel: the history starts at frame ",earliest,"\n"));
                     sc.rewind_frames = 0;
-                    sc.paused = true;
+                    set_paused(sc,true);
                 }
             }
             if (sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0 {
@@ -1368,8 +1388,16 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     active.scene.started = false;
                     if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
                 }
+                if mom.build != tl.build {
+                    // Input after this restore will run on the new program.
+                    // Its state can no longer be inferred from later moments.
+                    timeline_truncate(tl,m_idx);
+                    if !keep_moment(active,tl,edits,mom.frame_idx,gpu_scene) { return 1; }
+                }
                 trace.position = debug.base+mom.frame_idx;
                 for idx in mom.frame_idx..target {
+                    if idx%MOMENT_INTERVAL == 0 && tl.moments[tl.moments.len-1].frame_idx < idx &&
+                       !keep_moment(active,tl,edits,idx,gpu_scene) { return 1; }
                     // Replay display history in lockstep with the restored guest.
                     // Defer the last frame so a shot of it cannot advance twice.
                     if pending_history && last_lay.valid {
@@ -1424,7 +1452,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if debug.seek >= 0 {
                     remote_log(debug,str("at frame ",debug.base+target," (",history.frames.len-target," recorded frames ahead)"),false);
                 }
-                sc.paused = true;
+                set_paused(sc,true);
             }
 
             if (sc.has_save && sc.paused && !sc.advancing) || sc.has_report {
@@ -1565,7 +1593,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 session_accept(active.sess);
                 if dev.rejected {
                     dev.rejected = false;
-                    dev.resume_after_reload = false;
+                    sc.resume_after_reload = false;
                     const if WEB_GUEST { page_rejection(""); }
                 }
                 if opts.gpu {
@@ -1606,7 +1634,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
                 rejected_frames += 1;
                 dev.rejected = true;
-                dev.resume_after_reload = !sc.paused;
+                sc.resume_after_reload = !sc.paused;
                 rejected_now = true;
                 sc.paused = true;
                 sc.advancing = false;
@@ -1703,7 +1731,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 let frame = if past || replay_mode { fidx } else { history.frames.len-1 };
                 let restored = replacement.changed || history.frames[frame].restored;
                 if sem_record(observations,debug.base+frame+1,last_pkt,lay,restored,true) {
-                    sc.paused = true;
+                    set_paused(sc,true);
                     debug.replaying = false;
                     debug.step = 0;
                     remote_log(debug,str("semantic watch: paused at position ",observations.paused_at),false);
@@ -1724,11 +1752,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if lay.valid && net.next%NET_INTERVAL == 0 && !net_checkpoint(active,tl,history,edits) { return 1; }
             } else if past {
                 debug.cursor += 1;
+                if tl.build > 0 && debug.cursor%MOMENT_INTERVAL == 0 &&
+                   tl.moments[tl.moments.len-1].frame_idx < debug.cursor &&
+                   !keep_moment(active,tl,edits,debug.cursor,gpu_scene) { return 1; }
                 if debug.cursor == history.frames.len {
                     debug.cursor = -1;
                     if file_playback {
                         // Present this final tick and wait for an explicit resume.
-                        sc.paused = true;
+                        set_paused(sc,true);
                         sc.advancing = true;
                         file_playback = false;
                         debug.live_local = true;
@@ -1749,14 +1780,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     // release each input immediately.
                     rec_truncate(history,0);
                 } else if lay.valid && (checkpoint_at % MOMENT_INTERVAL) == 0 {
-                    var msnap: f32[>..] = [];
-                    if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, msnap) {
-                        write_stderr("error: checkpoint failed\n");
-                        return 1;
-                    }
-                    session_accept(active.sess);
                     if streaming && (replay_mode || !has_script) { timeline_truncate(tl,0); }
-                    timeline_push_moment(tl,edits,checkpoint_at,msnap,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    if !keep_moment(active,tl,edits,checkpoint_at,gpu_scene) { return 1; }
                     if !streaming && !driven { remote_trim(debug,tl,history); }
                 }
             }
@@ -1765,7 +1790,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         let sought = debug.seek >= 0;
         if sought {
             debug.seek = -1;
-            if debug.replaying { sc.paused = false; }
+            if debug.replaying { set_paused(sc,false); }
             if debug.cursor < 0 { debug.replaying = false; }
         }
         let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { remote_cursor(debug,history) };
@@ -1789,7 +1814,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             rec_truncate(history,0);
         }
         let presenting = !opts.headless && (active.sess.published || dev.rejected) &&
-            (running || sought || !sc.paused || sc.advancing || rejected_now);
+            (running || sought || reloaded || refreshed || !sc.paused || sc.advancing || rejected_now);
         let tool_shot = debug.shots.len > 0;
         let overlay = running && (presenting || sc.overlay_shot || tool_shot);
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&

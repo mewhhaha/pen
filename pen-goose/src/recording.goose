@@ -219,6 +219,7 @@ fn rec_decode(bytes: const u8[:], rec: RecordingData&, err_out: u8[>..]&) -> boo
 
 // Rewind timeline storing periodic state snapshots and frame inputs.
 struct MomentEntry {
+    build: i64,
     frame_idx: i64,
     state_start: i64,
     state_len: i64,
@@ -297,6 +298,7 @@ fn read_edits(edits: EditHistory&, bytes: const u8[:]) -> bool {
 }
 
 root struct Timeline {
+    build: i64 = 0,
     states_pool: f32[>..] = [],
     moments: MomentEntry[>..] = [],
     histories: u8[>..] = [],
@@ -314,7 +316,7 @@ fn timeline_push_moment(tl: Timeline&, edits: const EditHistory&, frame_idx: i64
     }
     let st = tl.states_pool.len;
     tl.states_pool.append(state);
-    tl.moments.push(MomentEntry { frame_idx: frame_idx, state_start: st, state_len: state.len,
+    tl.moments.push(MomentEntry { build: tl.build, frame_idx: frame_idx, state_start: st, state_len: state.len,
                                   display_frame: display_frame, elapsed: elapsed, edits: span, revision: edits.revision });
 }
 

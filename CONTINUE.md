@@ -1629,5 +1629,11 @@ passed 146 native checks. Both guest modes preserved the live counter
 through a rejection and a bad replacement. Matching Rust, production
 stopped on the truncated, oversized, nonfinite and startup fixtures.
 Headless Chromium passed WebGL and WebGPU recovery, including meter
-reports delayed by two polls. Recheck manual pause and rewind across
-builds. See pen-goose/QUALIFICATION.md for device and web identities.
+reports delayed by two polls.
+
+Development history. CLI 380470a0e6feb3df33578ca7787c4435270fc16b5d23eb0e1b47f0d195861a56
+passed 147 native checks. An explicit Pause during a rejected frame
+kept the host at one accepted frame instead of 43. WebGL and WebGPU
+stepped backward and forward across a reload. A remote session changed
+the counter increment and verified that seeking from an older checkpoint
+invalidates the subsequent checkpoints. See pen-goose/QUALIFICATION.md for device and web identities.

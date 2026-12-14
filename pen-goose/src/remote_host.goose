@@ -450,7 +450,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         reply[2] = max(index,h.serial) as f32;
         reply.append(h.log[at..]);
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
-        sc.paused = op != DEVTOOLS_OP_PLAY;
+        set_paused(sc,op != DEVTOOLS_OP_PLAY);
         h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
     } else if op == DEVTOOLS_OP_SEMANTIC {
         let start = if h.keep && tl.moments.len > 0 { h.base+earliest } else { -1 };
@@ -458,7 +458,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         if h.observations.tag > 0 { h.keep = true; }
         if target >= 0 {
             h.seek = target-h.base;
-            h.step = 0; h.replaying = false; sc.paused = true;
+            h.step = 0; h.replaying = false; set_paused(sc,true);
         }
     } else if op == DEVTOOLS_OP_SYSTEMS {
         let first,valid = whole_nonneg(b);
@@ -481,7 +481,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
             utf8_to_codepoints("outside_retained_history",reply);
         } else {
             h.seek = if op == DEVTOOLS_OP_SEEK { index-h.base } else { max(earliest,remote_before(h,history,a)) };
-            h.step = 0; h.replaying = op == DEVTOOLS_OP_REPLAY; sc.paused = true;
+            h.step = 0; h.replaying = op == DEVTOOLS_OP_REPLAY; set_paused(sc,true);
         }
     } else if op == DEVTOOLS_OP_COMMAND || op == DEVTOOLS_OP_TUNE {
         if (op == DEVTOOLS_OP_TUNE && !whole) || h.queued.len >= MAX_EVENTS {
@@ -598,7 +598,7 @@ fn remote_poll(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,pending: Pendi
             if peer.watch.key < 0 || peer.watch.observed == position { continue; }
             if state.len == 0 && (!debug_snapshot(game,state) || !saved_sections(game.adapter,state,sections)) { break; }
             if watch_update(h.peers[i].watch,position,sections,state) {
-                sc.paused = true;
+                set_paused(sc,true);
                 remote_log(h,str("watch: paused at frame ",position),false);
             }
         }

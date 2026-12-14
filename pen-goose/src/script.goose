@@ -70,6 +70,7 @@ root struct ScriptRunner {
     gamepad: ScriptPad = ScriptPad {},
     touches: TouchState = TouchState {},
     paused: bool = false,
+    resume_after_reload: bool = false,
     advancing: bool = false,
     quit_hit: bool = false,
     // Per-frame side actions produced by script_tick
@@ -84,6 +85,12 @@ root struct ScriptRunner {
     load_path: u8[>..] = [],
     has_load: bool = false,
     rewind_frames: i64 = 0,
+}
+
+// Any explicit transport command supersedes automatic recovery.
+fn set_paused(sc: ScriptRunner&, paused: bool) {
+    sc.paused = paused;
+    sc.resume_after_reload = false;
 }
 
 fn sc_push_str(sc: ScriptRunner&, s: const u8[:]) -> StrSpan {
@@ -514,7 +521,7 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     }
     if step.kind == STEP_WAIT || step.kind == STEP_ADVANCE {
         if step.kind == STEP_ADVANCE {
-            sc.paused = true;
+            set_paused(sc,true);
             sc.advancing = step.count > 0;
         }
         if step.count <= 0 {
@@ -672,12 +679,12 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         return;
     }
     if step.kind == STEP_PAUSE {
-        sc.paused = true;
+        set_paused(sc,true);
         sc.pos += 1;
         return;
     }
     if step.kind == STEP_RESUME {
-        sc.paused = false;
+        set_paused(sc,false);
         sc.pos += 1;
         return;
     }

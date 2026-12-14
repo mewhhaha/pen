@@ -61,7 +61,7 @@ const [site, expected, mode] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
 const requests = new Set();
 const server = http.createServer(async (req, res) => {
-  const name = req.url === '/' ? 'index.html' : path.basename(req.url);
+  const name = path.basename(new URL(req.url, 'http://localhost').pathname) || 'index.html';
   try {
     const data = await fs.readFile(path.join(site, name));
     requests.add(name);
@@ -74,6 +74,54 @@ const browser = await chromium.launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
   args: browserArgs,
 });
+// Play a native recording at a different viewport from the exported site.
+// Test both page transports against a native rendering of the last frame.
+async function replay(page, url, errors) {
+  const { deflateRawSync } = await import('node:zlib');
+  const bytes = await fs.readFile(path.join(site, 'movie.penrec'));
+  const fragment = deflateRawSync(bytes).toString('base64url');
+  const target = 'data:image/png;base64,' + (await fs.readFile(expected)).toString('base64');
+  await page.addInitScript(() => {
+    window.picture = function () {
+      if (this.canvas.dataset.paused === 'true') window.finalPicture = this.canvas.toDataURL();
+    };
+  });
+  for (const suffix of ['?replay=movie.penrec', '#replay=' + fragment]) {
+    await page.goto(url + suffix);
+    await page.click('button');
+    await page.waitForFunction(() => window.finalPicture || document.querySelector('output').textContent.includes('error'), null, {timeout: 20000});
+    assert.deepEqual(errors, []);
+    const position = await page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      return [canvas.width, canvas.height, Number(canvas.dataset.frame)];
+    });
+    assert.deepEqual(position, [320, 240, 21]);
+    const same = await page.evaluate(async reference => {
+      async function pixels(src) {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, image.width, image.height).data;
+      }
+      const a = await pixels(window.finalPicture), b = await pixels(reference);
+      return a.length === b.length && a.every((v, i) => i % 4 === 3 || v === b[i]);
+    }, target);
+    assert.ok(same, 'replay differs from native player');
+    await page.keyboard.press('Control+Shift+p');
+    await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 21);
+  }
+  const mismatch = Buffer.from(bytes);
+  mismatch.writeUInt32LE(42, 12);
+  await page.goto(url + '?case=mismatch#replay=' + deflateRawSync(mismatch).toString('base64url'));
+  await page.click('button');
+  await page.waitForFunction(() => Number(document.querySelector('canvas').dataset.frame) > 2);
+  assert.ok(errors.some(e => e.includes('could not restore linked recording')));
+  assert.equal(await page.locator('canvas').getAttribute('data-replaying'), 'false');
+  console.log('[PASS] browser file and fragment replay, viewport, final pixels, resume and rejected schema');
+}
+
 async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
@@ -81,6 +129,7 @@ async function exercise() {
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   await page.addInitScript(observeCanvas);
+  if (mode === 'replay') return replay(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'webgpu') await page.addInitScript(observePacing);
   await page.addInitScript(mode => {
     // Observe real child instances, independent of how the player is loaded.

@@ -13,11 +13,17 @@
   button:hover { background: #efffc7; }
   button:focus-visible { outline: 3px solid white; outline-offset: 6px; }
   output { max-width: 34em; line-height: 1.5; padding: 2rem; white-space: pre-wrap; pointer-events: none; }
+  #recording:not([hidden]) { position: fixed; bottom: 1rem; display: flex; gap: 1rem; padding: .8rem 1rem;
+    background: #101417; border: 1px solid #53605e; border-radius: .75rem; }
+  #recording a { color: #e1fa98; }
   [hidden] { display: none; }
 </style>
 <canvas tabindex="0" width="960" height="640" aria-label="Game"></canvas>
 <button disabled><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M1 0L16 9 1 18Z"/></svg>Play</button>
 <output></output>
+<nav id="recording" aria-label="Input recording" hidden>
+  <a download>Download recording</a><a target="_blank" rel="noopener">Replay link</a>
+</nav>
 <script type="module">
 // Only an exported site owns a worker. Load the adapter after activation
 // so its imports and the initial navigation are available offline too.
@@ -81,6 +87,48 @@ button.addEventListener('click', async () => {
       fileExists(path) { return bundle.fileExists(path) || super.fileExists(path); }
     }
     const fs = new PlayerFS({ prefix: new URL('.', location.href).pathname });
+    // Fetch bytes only. The Goose host owns the recording format,
+    // decompression, validation, checkpoint and playback timeline.
+    const fragment = location.hash.startsWith('#replay=') ? location.hash.slice(8) : '';
+    const source = new URLSearchParams(location.search).get('replay');
+    let linked;
+    try {
+      if (fragment) linked = new TextEncoder().encode(fragment);
+      else if (source) linked = new Uint8Array(await (await asset(source)).arrayBuffer());
+    } catch (error) { console.warn('Replay unavailable', error); }
+    const transportKeys = Boolean(development || linked?.length);
+    function replay(ptr, length) {
+      if (!linked) return 0;
+      const n = linked.length;
+      if (n > 256 * 1024 * 1024) {
+        console.warn('Replay exceeds 256 MiB');
+        linked = null;
+        return 0;
+      }
+      if (Number(length) === n) {
+        new Uint8Array(player.instance.exports.memory.buffer, Number(ptr), n).set(linked);
+        linked = null;
+      }
+      return fragment ? -n : n;
+    }
+    function viewport(width, height) {
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.width = 'min(100vw, ' + (100 * width / height) + 'dvh)';
+    }
+    function recording(name, count, ptr, length, link, size) {
+      const nav = document.getElementById('recording');
+      const [download, play] = nav.querySelectorAll('a');
+      const memory = player.instance.exports.memory.buffer;
+      const text = (p, n) => new TextDecoder().decode(new Uint8Array(memory, Number(p), Number(n)));
+      if (download.href) URL.revokeObjectURL(download.href);
+      download.download = text(name, count).split(/[\\/]/).pop() || 'game.penrec';
+      const bytes = new Uint8Array(memory, Number(ptr), Number(length));
+      download.href = URL.createObjectURL(new Blob([bytes], {type: 'application/octet-stream'}));
+      play.hidden = !size;
+      if (size) play.href = location.origin + location.pathname + '#replay=' + text(link, size);
+      nav.hidden = false;
+    }
     kernels = kernelDevices(fs, () => player.module);
     sound = soundDevice(audioContext, fs, () => player);
     // Pass device events to Goose in DOM order. The browser requires
@@ -212,8 +260,8 @@ button.addEventListener('click', async () => {
       for (const name of ['keydown', 'keyup']) {
         target.addEventListener(name, event => {
           if (event.isComposing || event.key === 'Process') return;
-          if (development && name === 'keyup' && held.delete(event.code)) return;
-          if (development && name === 'keydown' && event.ctrlKey && event.shiftKey &&
+          if (transportKeys && name === 'keyup' && held.delete(event.code)) return;
+          if (transportKeys && name === 'keydown' && event.ctrlKey && event.shiftKey &&
               !event.altKey && !event.metaKey && codes.has(event.code)) {
             event.preventDefault();
             held.add(event.code);
@@ -307,6 +355,7 @@ button.addEventListener('click', async () => {
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
+        pen_replay: replay, pen_viewport: viewport, pen_recording: recording,
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false,

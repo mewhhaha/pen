@@ -6,6 +6,8 @@ import commands;
 import worker_package;
 import gfx;
 import browser_sound;
+import browser_replay;
+import recording;
 import audio_monitor;
 import gpu_scene;
 import window_wire;
@@ -154,14 +156,14 @@ fn page_service(svcs: HostServices&, service: i64, op: i64, id: u32, values: con
     return true;
 }
 
-fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
-    return drive_devices<Display,Advance>(opts,monitor,false) { svcs,service,op,id,values =>
+fn page_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, incoming: RecordingData&) -> i64 {
+    return drive_devices<Display,Advance>(opts,monitor,false,incoming) { svcs,service,op,id,values =>
         page_service(svcs,service,op,id,values)
     };
 }
 
-fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
-    return page_session<Display>(opts,monitor) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
+fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&, incoming: RecordingData&) -> i64 {
+    return page_session<Display>(opts,monitor,incoming) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
 }
 
 // Dispatch non-visual instances before probing the presentation device.
@@ -186,6 +188,13 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.browser = true;
     if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = use_gpu;
+    var incoming = RecordingData {};
+    let width,height = linked_recording(incoming);
+    if width > 0 {
+        opts.width = width;
+        opts.height = height;
+        page_viewport(width as i32,height as i32);
+    } else { incoming.frames.clear(); }
     opts.frames = 2147483647;
     // Keep the frame clock in both modes. Only the software player
     // needs a WebGL context and a full-screen presentation pipeline.
@@ -207,7 +216,7 @@ fn run_browser<Render>(use_gpu: bool) {
     var monitor = AudioMonitor {};
     if opts.dev_dir.len > 0 { monitor.buffer = -1; monitor.latency = page_latency(); }
     var sound: f32[>..] = [];
-    let status = page_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    let status = page_game(opts,monitor,incoming) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
             running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);

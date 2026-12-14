@@ -2,6 +2,7 @@
 // packets and explicit snapshots enter a response.
 import std;
 import engine;
+import browser_replay;
 import os;
 import binary;
 import packets;
@@ -217,12 +218,16 @@ fn remote_finish_record(h: RemoteHost&, history: const RecordingData&) -> bool {
     } else {
         rec_encode_from(history,0,end,history.start_state,history.scene_header,bytes);
     }
-    if !write_file_atomic(h.record_path,bytes) {
-        remote_log(h,str("could not write input recording ",h.record_path),true);
-        return false;
+    const if WEB_GUEST {
+        share_recording(h.record_path,bytes);
+    } else {
+        if !write_file_atomic(h.record_path,bytes) {
+            remote_log(h,str("could not write input recording ",h.record_path),true);
+            return false;
+        }
+        if h.record_default { capture_prune(path_dir(h.record_path),".penrec"); }
     }
     remote_log(h,str("recorded ",end-h.record_first," frames of input to ",h.record_path),false);
-    if h.record_default { capture_prune(path_dir(h.record_path),".penrec"); }
     h.recording = false;
     h.record_state.clear();
     h.record_edits.clear();
@@ -349,11 +354,17 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
             if !remote_finish_record(h,history) { reply[1] = SERVICE_STATUS_FAILED as f32; }
         } else {
             h.record_path.clear();
-            if !capture_path(h.project,true,request[8..],h.record_path) {
-                reply[1] = SERVICE_STATUS_FAILED as f32;
-            } else {
-                h.record_default = request.len == 8;
+            const if WEB_GUEST {
+                if request.len > 8 { codepoints_to_utf8(request[8..],h.record_path); }
+                else { h.record_path.append("game.penrec"); }
                 h.record_pending = true;
+            } else {
+                if !capture_path(h.project,true,request[8..],h.record_path) {
+                    reply[1] = SERVICE_STATUS_FAILED as f32;
+                } else {
+                    h.record_default = request.len == 8;
+                    h.record_pending = true;
+                }
             }
         }
     } else if op == DEVTOOLS_OP_SHOT {

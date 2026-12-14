@@ -1512,3 +1512,8 @@ Browser time. Full player 9e6f2ed5cb4deb6cd62771c58ba83bcd46126f0b9697238976b3f1
 carries elapsed time through the guest exchange. Headless Chromium checked
 uneven frame intervals and a held replay clock. Pixel comparisons control
 the test page's clock at the same 60 Hz used by the headless reference.
+
+Browser replay. Full player 04f53bb3d3617c8319181530f174b14ba42663b0d9a42d3da4f48bb03dfd4955
+opened both file and fragment links to a 21-frame Rust recording, paused
+at its final picture and resumed live. Native playback of a five-frame
+browser recording passed. QUALIFICATION.md identifies the paired hosts.

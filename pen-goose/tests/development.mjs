@@ -208,6 +208,16 @@ try {
     assert.deepEqual(await color(), [0, 255, 0], 'preview replaced the game texture');
     assert.equal(await page.evaluate(() => window.readbacks), 1);
   }
+  await update('tools.bin', 'devtools: reloaded', upload('record/game.wasm'));
+  await page.waitForSelector('#recording a[download][href]');
+  const [file, fragment] = await page.evaluate(async () => {
+    const [download, link] = document.querySelectorAll('#recording a');
+    return [Array.from(new Uint8Array(await (await fetch(download.href)).arrayBuffer())), link.hash];
+  });
+  const { inflateRawSync } = await import('node:zlib');
+  assert.match(fragment, /^#replay=[A-Za-z0-9_-]+$/);
+  assert.deepEqual(inflateRawSync(Buffer.from(fragment.slice(8), 'base64url')), Buffer.from(file));
+  await fs.writeFile(path.join(tmp, 'browser.penrec'), Buffer.from(file));
   await update('assets/saved.json', 'assets reloaded', upload('tuned/assets/saved.json'));
   await update('input.bin', 'state preserved', upload('tuned/game.wasm'));
   const defaults = path.join(src, 'tunables.json');

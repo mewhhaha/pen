@@ -78,6 +78,18 @@ def check_web_dev(pen, tmp, gpu=False):
     (tmp / "preview.wasm").write_bytes(counter(tmp, picture=picture))
     # Switch to an Ink guest with unsorted, repeated tunable overrides.
     counter_guest(tmp / "tuned")
+    # Ask the host to record between two game ticks. The console keeps
+    # running after the download so a duplicate toggle would be visible.
+    record = [4670534, 1] + [0]*264
+    record[161:163] = [1, 8]
+    op = 512 + 4*(2 + len(record) + 2)
+    record.extend([30, 5, 0, 0, 0, 0, 0, 0])
+    counter_guest(tmp / "record", frame=record,
+                  declarations="(global $count (mut i32) (i32.const 0))",
+                  on_frame=f"""(global.set $count (i32.add (global.get $count) (i32.const 1)))
+                    (f32.store (i32.const {op}) (select (f32.const 10) (f32.const 0)
+                      (i32.or (i32.eq (global.get $count) (i32.const 3))
+                              (i32.eq (global.get $count) (i32.const 8)))))""")
     # Two Bake requests in one turn, then Log for all subsequent turns.
     requests = [4670534, 1] + [0]*264
     requests[161:163] = [2, 16]
@@ -159,6 +171,15 @@ def check_web_dev(pen, tmp, gpu=False):
         assert b"nothing to bake" in bake(values, 200)
         subprocess.run(["node", Path(__file__).with_name("development.mjs"), url, src, tmp, *options],
                        check=True, timeout=120)
+        # Replay against the program active when the tools requested
+        # recording, before the next game reload.
+        captured = tmp / "captured"
+        captured.mkdir()
+        shutil.copyfile(tmp / "next.wasm", captured / "game.wasm")
+        result = subprocess.run([pen, "run", captured, "--assets", assets,
+                                 "--size", "960x640", "--replay", tmp / "browser.penrec"],
+                                capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0 and "frames=5 " in result.stdout, (result.stdout, result.stderr)
     finally:
         server.terminate()
         server.wait(timeout=15)

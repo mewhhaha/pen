@@ -27,6 +27,16 @@ from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
+def check_linked_replay(tmp, game):
+    site = tmp / "replay-site"
+    expected = tmp / "replay.png"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
+    subprocess.run([PEN_GOOSE, "run", game, "--size", "320x240", "--fps", "30",
+                    "--script", "wait=3 down=ArrowRight wait=17", "--frames", "21",
+                    "--record-input", site / "movie.penrec", "--shot", expected], check=True)
+    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "replay"], check=True)
+
+
 def check_export(site, archive):
     names = sorted(f.name for f in site.iterdir())
     template = Path(__file__).parents[2] / "crates/pen-web/service-worker.js"
@@ -293,6 +303,7 @@ if __name__ == "__main__":
         if Path(PEN_GOOSE).with_name("pen-socket").exists():
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
+        check_linked_replay(tmp, example)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
         check_browser_services(tmp)
         check_browser_kernels(tmp)

@@ -100,10 +100,11 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
-    while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-8 && SDL_PollEvent(raw[0]) != 0 {
+    while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-MAX_TOUCHES-32 && SDL_PollEvent(raw[0]) != 0 {
         let kind = integer(raw,0);
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
         if kind == 0x200 && raw[12] == 13 {
+            cancel_touches(touches,events);
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
         } else if (kind == 0x300 || kind == 0x301) && raw[13] == 0 {
             let code = button_code(integer(raw,16),integer(raw,20));
@@ -144,7 +145,8 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -
         } else if kind >= 0x700 && kind <= 0x702 {
             let x = binary::f32_of_bits(binary::u32le(raw,24));
             let y = binary::f32_of_bits(binary::u32le(raw,28));
-            touch_update(touches,binary::u64le(raw,16),kind == 0x701,x*w,y*h,events);
+            let phase = if kind == 0x700 { TOUCH_PHASE_START } else if kind == 0x701 { TOUCH_PHASE_END } else { TOUCH_PHASE_MOVE };
+            touch_input(touches,binary::u64le(raw,16),phase,x*w,y*h,events);
         }
     }
     read_pads(controllers,events);

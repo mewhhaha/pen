@@ -70,6 +70,13 @@ def check_browser_gamepads(tmp):
             (18, 1, 0, 0.8, 0), (15, 1, 0, 0, 0), (17, 2, 1, 0.5, 1)],
         4: [(17, 0, 0, 0, 0), (18, 0, 0, 0, 0), (18, 1, 0, 0, 0), (16, 0, 0, 0, 0)],
         5: [(15, 0, 1, 0, 0)],
+        # First contact presses the pointer, a second releases it.
+        6: [(23, 0, 120, 80, 0), (5, 0, 120, 80, 0), (3, 0, 120, 80, 0),
+            (23, 1, 240, 80, 0), (4, 0, 120, 80, 0)],
+        7: [(23, 1, 360, 80, 1), (24, 2, 60, 0, 0), (25, 0, 240, 80, 2)],
+        8: [(23, 1, 372, 80, 2), (23, 0, 120, 80, 3)],
+        9: [(23, 0, 120, 80, 0), (5, 0, 120, 80, 0), (3, 0, 120, 80, 0),
+            (23, 0, 132, 80, 2), (4, 0, 132, 80, 0)],
     }
     # The asset prefetch pass has no hardware. Start checking when a
     # controller connects and require the subsequent disconnect/reuse.

@@ -6,7 +6,7 @@
 <style>
   :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101417; }
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
-  canvas { display: block; width: min(100vw, 150dvh); height: auto; outline: none; }
+  canvas { touch-action: none; display: block; width: min(100vw, 150dvh); height: auto; outline: none; }
   button, output { position: absolute; }
   button { display: flex; align-items: center; gap: .75rem; background: #e1fa98; color: #141d1b;
     border: 0; border-radius: 2rem; padding: 1rem 1.65rem; cursor: pointer; font: 650 1.15rem system-ui; }
@@ -53,6 +53,7 @@ button.addEventListener('click', async () => {
   canvas.focus();
   message.textContent = 'Loading…';
   let player, audioContext, gpu;
+  const listeners = new AbortController();
   try {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
     audioContext = new AudioContext({ sampleRate: 48000 });
@@ -114,6 +115,40 @@ button.addEventListener('click', async () => {
       node.start(next);
       next += buffer.duration;
     }
+    // Forward raw touch contacts in canvas coordinates. Goose handles
+    // pointer emulation, slot assignment, cancellation and gestures.
+    const contacts = [];
+    const signal = listeners.signal;
+    if (window.PointerEvent) {
+      // The generic canvas driver turns the first touch into a mouse.
+      // Suppress that path here to avoid a second click.
+      canvas.addEventListener('touchstart', event => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, {capture: true, passive: false, signal});
+      ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'].forEach((type, phase) => {
+        canvas.addEventListener(type, event => {
+          if (event.pointerType !== 'touch') return;
+          if (type === 'pointerdown') {
+            event.preventDefault();
+            canvas.focus({preventScroll: true});
+          }
+          if (contacts.length > 4096) return;
+          const rect = canvas.getBoundingClientRect();
+          if (!rect.width || !rect.height) return;
+          contacts.push(event.pointerId >>> 0, phase,
+            (event.clientX - rect.left) * canvas.width / rect.width,
+            (event.clientY - rect.top) * canvas.height / rect.height);
+        }, {signal});
+      });
+    }
+    function readTouches(ptr, len) {
+      const n = contacts.length;
+      if (!n) return 0;
+      if (n <= Number(len)) new Float64Array(player.instance.exports.memory.buffer, Number(ptr), n).set(contacts);
+      contacts.length = 0;
+      return n <= Number(len) ? n / 4 : -1;
+    }
     function readGamepads(ptr, len, buttons, axes) {
       if (!navigator.getGamepads) return 0;
       let list;
@@ -142,7 +177,7 @@ button.addEventListener('click', async () => {
     gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
+      imports: { env: { ...gpu.imports, pen_touches: readTouches, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),
@@ -158,6 +193,7 @@ button.addEventListener('click', async () => {
     message.textContent = error.message;
     console.error(error);
   } finally {
+    listeners.abort();
     gpu?.dispose();
     await player?.dispose();
     await audioContext?.close();

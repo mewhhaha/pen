@@ -37,8 +37,20 @@ fn poll_browser_pads(p: Gamepads&, events: EventRecord[>..]&) {
     pad_finish(p,events);
 }
 
-fn read_window(pads: Gamepads&, events: EventRecord[>..]&) -> bool {
+extern fn browser_touches(data: f64[:]) -> i32 = "pen_touches";
+
+fn read_window(pads: Gamepads&, touches: TouchState&, events: EventRecord[>..]&) -> bool {
     if !gfx::frame() { return false; }
+    var raw: f64[4096] = [0.0;4096];
+    let count = browser_touches(raw) as i64;
+    if count < 0 { cancel_touches(touches,events); }
+    else {
+        for i in count {
+            let at = i*4;
+            touch_input(touches,raw[at] as u64,raw[at+1] as i64,
+                        raw[at+2] as! f32,raw[at+3] as! f32,events);
+        }
+    }
     for ev in gfx::events() {
         let kind = ev.kind;
         if kind == gfx::EVENT_KEY_UP || kind == gfx::EVENT_KEY_DOWN {
@@ -58,6 +70,7 @@ fn read_window(pads: Gamepads&, events: EventRecord[>..]&) -> bool {
         } else if kind == gfx::EVENT_MOUSE_WHEEL {
             events.push(ev_make(EV_WHEEL,0.0,ev.x,ev.y,ev.wheel_y));
         } else if kind == gfx::EVENT_FOCUS_LOST {
+            cancel_touches(touches,events);
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
         }
     }
@@ -77,6 +90,7 @@ fn run_browser<Render>(use_gpu: bool) {
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
     gfx::text_input(true);
     var pads = Gamepads {};
+    var touches = TouchState {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
     let image = gfx::texture2d(opts.width,opts.height);
@@ -100,7 +114,7 @@ fn run_browser<Render>(use_gpu: bool) {
             gfx::bind_texture(gfx::FRAGMENT,0,image,filter);
             gfx::draw(3);
             gfx::end_pass();
-        } else { running = read_window(pads,events); }
+        } else { running = read_window(pads,touches,events); }
         running
     };
     gfx::close();

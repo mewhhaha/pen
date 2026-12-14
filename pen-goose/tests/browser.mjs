@@ -82,6 +82,20 @@ try {
     WebGL2RenderingContext.prototype.drawArrays = function (...args) {
       draw.apply(this, args);
       window.draws++;
+      if (mode === 'gamepads') {
+        const rect = this.canvas.getBoundingClientRect();
+        const touch = (type, pointerId, x) => this.canvas.dispatchEvent(new PointerEvent(type, {
+          pointerType: 'touch', pointerId, cancelable: true,
+          clientX: rect.left + rect.width * x / this.canvas.width,
+          clientY: rect.top + rect.height * 80 / this.canvas.height,
+        }));
+        switch (window.draws) {
+          case 4: touch('pointerdown', 27, 120); touch('pointerdown', 5, 240); break;
+          case 5: touch('pointermove', 5, 360); break;
+          case 6: touch('pointerup', 5, 372); touch('pointercancel', 27, 120); break;
+          case 7: touch('pointermove', 27, 84); touch('pointerdown', 8, 120); touch('pointerup', 8, 132); break;
+        }
+      }
       if (window.draws === 1 && mode === 'keyboard') {
         this.canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowRight', key: 'ArrowRight'}));
       }
@@ -89,14 +103,14 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'gamepads' ? 4 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'gamepads' ? 8 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
   await page.click('button');
   await page.waitForFunction(mode =>
     (window.frame && (!['audio', 'mix', 'stream'].includes(mode) || window.samples.length >= 4800)) ||
-    document.querySelector('output').textContent.length > 12, mode, {timeout: 90000});
+    !['', 'Loading…'].includes(document.querySelector('output').textContent), mode, {timeout: 90000});
   if (mode === 'keyboard') {
     assert.ok(requests.has('player.wasm.br') && !requests.has('player.wasm'));
     const live = await page.evaluate(() => window.frame);

@@ -1197,4 +1197,5 @@ The 64-call generator fixture fell from 190 to 20 ms median (six measured
 processes, one warm-up, 31,655-byte module). The x64 player and shipping AOT guest
 now default to x86-64-v2. Default, v2, v3, v4 and native matched over ten
 frames (Rust guest). Virtual SDL2 and Chromium gamepads
-verified input and rumble on two controllers. Next qualify browser touch.
+verified input and rumble on two controllers. Both devices passed synthetic two-finger pan,
+pinch and lift tests. Next qualify mouse lock and wheel units.

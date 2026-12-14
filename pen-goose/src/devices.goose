@@ -185,7 +185,14 @@ fn touch_gesture(t: TouchState&, regroup: bool, events: EventRecord[>..]&) {
     }
 }
 
-fn touch_update(t: TouchState&, id: u64, lift: bool, x: f32, y: f32, events: EventRecord[>..]&) {
+fn cancel_touches(t: TouchState&, events: EventRecord[>..]&) {
+    for slot in MAX_TOUCHES {
+        let pt = t.points[slot];
+        if pt.active { touch_input(t,pt.id,TOUCH_PHASE_CANCEL,pt.x,pt.y,events); }
+    }
+}
+
+fn touch_input(t: TouchState&, id: u64, phase: i64, x: f32, y: f32, events: EventRecord[>..]&) {
     if !is_finite_f32(x) || !is_finite_f32(y) { return; }
     var free: i64 = -1;
     var slot: i64 = -1;
@@ -193,14 +200,13 @@ fn touch_update(t: TouchState&, id: u64, lift: bool, x: f32, y: f32, events: Eve
         if pt.active && pt.id == id { slot = i; break; }
         if !pt.active && free < 0 { free = i; }
     }
-    if lift {
+    if phase == TOUCH_PHASE_END || phase == TOUCH_PHASE_CANCEL {
         if slot < 0 { return; }
-        let pt = t.points[slot];
         t.points[slot].active = false;
         t.count -= 1;
-        events.push(ev_make(EV_TOUCH, slot as f32, pt.x, pt.y, TOUCH_PHASE_END as f32));
+        events.push(ev_make(EV_TOUCH, slot as f32, x, y, phase as f32));
         if t.pointer == slot {
-            events.push(ev_make(EV_POINTER_UP, 0.0, pt.x, pt.y, 0.0));
+            events.push(ev_make(EV_POINTER_UP, 0.0, x, y, 0.0));
             t.pointer = -1;
         }
     } else if slot >= 0 {
@@ -212,7 +218,7 @@ fn touch_update(t: TouchState&, id: u64, lift: bool, x: f32, y: f32, events: Eve
         touch_gesture(t, false, events);
         return;
     } else {
-        if free < 0 { return; }
+        if phase != TOUCH_PHASE_START || free < 0 { return; }
         t.points[free] = TouchPoint { active: true, id: id, x: x, y: y };
         t.count += 1;
         events.push(ev_make(EV_TOUCH, free as f32, x, y, TOUCH_PHASE_START as f32));

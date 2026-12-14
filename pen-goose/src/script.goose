@@ -503,8 +503,19 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         return;
     }
     if step.kind == STEP_TOUCH || step.kind == STEP_LIFT {
-        touch_update(sc.touches, step.touch_id, step.kind == STEP_LIFT,
-            (step.a as! f32) * scale, (step.b as! f32) * scale, events);
+        if step.kind == STEP_LIFT {
+            // Script lifts have no coordinates. End at the last known point.
+            for slot in MAX_TOUCHES {
+                let pt = sc.touches.points[slot];
+                if pt.active && pt.id == step.touch_id {
+                    touch_input(sc.touches,pt.id,TOUCH_PHASE_END,pt.x,pt.y,events);
+                    break;
+                }
+            }
+        } else {
+            touch_input(sc.touches,step.touch_id,TOUCH_PHASE_START,
+                        (step.a as! f32)*scale,(step.b as! f32)*scale,events);
+        }
         sc.pos += 1;
         return;
     }

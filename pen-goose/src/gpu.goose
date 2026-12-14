@@ -517,7 +517,7 @@ fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets
         return true;
     }
     if g.console_target == 0 {
-        g.console_target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD);
+        g.console_target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD|G_TEX_SAMPLE);
     }
     let clean = g.target;
     g.target = g.console_target;

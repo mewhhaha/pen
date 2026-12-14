@@ -1814,3 +1814,20 @@ of 255 (repeated Rust runs varied by 0.281 levels; repeated Goose
 runs were pixel-identical). Full native, GPU, desktop, AArch64 QEMU
 (231 passing checks), Chromium JSPI/no-JSPI replay, and codegen
 freshness checks passed.
+
+Direct WebGPU swapchain presentation on Linux GPU windows. CLI
+7567ba18720e5cda168afaec8bab139772940ffb6be0e1ba29f37be43ced7728,
+`pen-window-gpu`
+26888fe81744a15f7b11331cbbb140bcfbb7d3242a70e3d24b283e85fc0d4cb3 and
+AArch64 `pen-window-gpu`
+44627ede64da4098cff2bbdea4235922612689f7b906255827d4f47b615000aa attach a
+native `WGPUSurface` to the SDL2 X11 or Wayland window and blit rendered
+targets straight to the swapchain with zero CPU readback across live
+play, windowed replay, dev sessions, and scripted frames between
+captures, honoring all six `PEN_PRESENT_MODE` values and falling back to
+SDL2 readback when WSI presentation is unavailable (`PEN_GPU_SURFACE=0`
+or lavapipe under QEMU). Verified in Xvfb on `259×171` (`readbacks=0`
+for 45-frame live and replay runs, `readbacks=1` with one mid-run shot,
+exact X11 pixel equality) plus full `test_desktop.py` (GPU and SDL),
+`test_gpu.py`, `test_pen_goose.py --sessions`, `test_aarch64.py --gpu
+--aot`, Chromium JSPI/no-JSPI replay, `codegen --check`, and `cargo fmt`.

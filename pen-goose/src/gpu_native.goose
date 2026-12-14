@@ -104,6 +104,14 @@ extern "libwgpu_native.so" {
     fn wgpuRenderBundleEncoderRelease(encoder: u64);
     fn wgpuRenderBundleRelease(bundle: u64);
     fn wgpuRenderPassEncoderExecuteBundles(pass: u64, count: u64, bundles: const u64&);
+    fn wgpuInstanceCreateSurface(ins: u64, desc: const WGPUSurfaceDescriptor&) -> u64;
+    fn wgpuSurfaceGetCapabilities(surface: u64, adapter: u64, caps: WGPUSurfaceCapabilities&) -> u32;
+    fn wgpuSurfaceCapabilitiesFreeMembers(caps: WGPUSurfaceCapabilities);
+    fn wgpuSurfaceConfigure(surface: u64, config: const WGPUSurfaceConfiguration&);
+    fn wgpuSurfaceGetCurrentTexture(surface: u64, tex: WGPUSurfaceTexture&);
+    fn wgpuSurfacePresent(surface: u64) -> u32;
+    fn wgpuSurfaceUnconfigure(surface: u64);
+    fn wgpuSurfaceRelease(surface: u64);
 }
 
 struct DepthBundle {
@@ -146,6 +154,407 @@ root struct GpuDevice {
     readback: u64 = 0,
     capacity: u64 = 0,
     objects: DeviceResource[>..] = [],
+    // Optional direct window swapchain presentation (Linux X11 / Wayland).
+    window_sub: u32 = 0,
+    window_display: u64 = 0,
+    window_handle: u64 = 0,
+    surface: u64 = 0,
+    surface_format: u32 = 0,
+    surface_alpha: u32 = 0,
+    surface_present: u32 = 0,
+    surface_w: u32 = 0,
+    surface_h: u32 = 0,
+    surface_configured: bool = false,
+    blit_layout: u64 = 0,
+    blit_pipeline: u64 = 0,
+    blit_sampler: u64 = 0,
+    upload_tex: u64 = 0,
+    upload_view: u64 = 0,
+    upload_w: u32 = 0,
+    upload_h: u32 = 0,
+    direct_present: bool = false,
+    present_id: u32 = 0,
+    present_w: u32 = 0,
+    present_h: u32 = 0,
+    readback_count: i64 = 0,
+    presented_count: i64 = 0,
+}
+
+fn gpu_attach_window(d: GpuDevice&, sub: u32, display: u64, handle: u64, w: u32, h: u32) {
+    var setting: u8[>..] = [];
+    if env("PEN_GPU_SURFACE",setting) && setting[..] == "0" { return; }
+    if (sub == 2 || sub == 6) && display != 0 && handle != 0 && w > 0 && h > 0 {
+        d.window_sub = sub;
+        d.window_display = display;
+        d.window_handle = handle;
+        d.surface_w = w;
+        d.surface_h = h;
+    }
+}
+
+fn gpu_create_surface(d: const GpuDevice&) -> u64 {
+    if d.instance == 0 || d.window_display == 0 || d.window_handle == 0 { return 0; }
+    if d.window_sub == 2 {
+        let src = WGPUSurfaceSourceXlibWindow {
+            chain: WGPUChainedStruct { sType: WGPUSType_SurfaceSourceXlibWindow },
+            display: d.window_display,
+            window: d.window_handle,
+        };
+        let desc = WGPUSurfaceDescriptor { nextInChain: gpu_address(src) };
+        return wgpuInstanceCreateSurface(d.instance,desc);
+    }
+    if d.window_sub == 6 {
+        let src = WGPUSurfaceSourceWaylandSurface {
+            chain: WGPUChainedStruct { sType: WGPUSType_SurfaceSourceWaylandSurface },
+            display: d.window_display,
+            surface: d.window_handle,
+        };
+        let desc = WGPUSurfaceDescriptor { nextInChain: gpu_address(src) };
+        return wgpuInstanceCreateSurface(d.instance,desc);
+    }
+    return 0;
+}
+
+fn gpu_list_contains(list: const u32[:], value: u32) -> bool {
+    for item in list { if item == value { return true; } }
+    return false;
+}
+
+fn gpu_pick_present_mode(modes: const u32[:]) -> u32 {
+    var setting: u8[>..] = [];
+    let has = env("PEN_PRESENT_MODE",setting);
+    if !has || setting[..] == "auto-vsync" {
+        if gpu_list_contains(modes,WGPUPresentMode_FifoRelaxed) { return WGPUPresentMode_FifoRelaxed; }
+        return WGPUPresentMode_Fifo;
+    }
+    if setting[..] == "auto-no-vsync" {
+        if gpu_list_contains(modes,WGPUPresentMode_Immediate) { return WGPUPresentMode_Immediate; }
+        if gpu_list_contains(modes,WGPUPresentMode_Mailbox) { return WGPUPresentMode_Mailbox; }
+        return WGPUPresentMode_Fifo;
+    }
+    if setting[..] == "fifo" { return WGPUPresentMode_Fifo; }
+    if setting[..] == "fifo-relaxed" {
+        return if gpu_list_contains(modes,WGPUPresentMode_FifoRelaxed) { WGPUPresentMode_FifoRelaxed } else { WGPUPresentMode_Fifo };
+    }
+    if setting[..] == "immediate" {
+        return if gpu_list_contains(modes,WGPUPresentMode_Immediate) { WGPUPresentMode_Immediate } else { WGPUPresentMode_Fifo };
+    }
+    if setting[..] == "mailbox" {
+        if gpu_list_contains(modes,WGPUPresentMode_Mailbox) { return WGPUPresentMode_Mailbox; }
+        if gpu_list_contains(modes,WGPUPresentMode_Immediate) { return WGPUPresentMode_Immediate; }
+        return WGPUPresentMode_Fifo;
+    }
+    return WGPUPresentMode_Fifo;
+}
+
+fn gpu_read_u32_array(address: u64, count: u64, out: u32[>..]&) {
+    out.clear();
+    if address == 0 || count == 0 { return; }
+    let n = min(count as i64,64);
+    var raw: u8[>..] = [];
+    raw.resize(n*4,0);
+    let _ = copy_pixels(raw[0],address,(n*4) as u64);
+    for i in n { out.push(binary::u32le(raw,i*4)); }
+}
+
+fn gpu_surface_choose_caps(d: GpuDevice&) -> bool {
+    var caps = WGPUSurfaceCapabilities {};
+    if wgpuSurfaceGetCapabilities(d.surface,d.adapter,caps) != WGPUStatus_Success { return false; }
+    var formats: u32[>..] = [];
+    var modes: u32[>..] = [];
+    var alphas: u32[>..] = [];
+    gpu_read_u32_array(caps.formats,caps.formatCount,formats);
+    gpu_read_u32_array(caps.presentModes,caps.presentModeCount,modes);
+    gpu_read_u32_array(caps.alphaModes,caps.alphaModeCount,alphas);
+    let usages = caps.usages;
+    wgpuSurfaceCapabilitiesFreeMembers(caps);
+    if (usages & (WGPUTextureUsage_RenderAttachment as u64)) == 0 || formats.len == 0 { return false; }
+    var chosen: u32 = 0;
+    let preferred: u32[4] = [
+        WGPUTextureFormat_BGRA8Unorm,
+        WGPUTextureFormat_RGBA8Unorm,
+        WGPUTextureFormat_BGRA8UnormSrgb,
+        WGPUTextureFormat_RGBA8UnormSrgb,
+    ];
+    for fmt in preferred {
+        if gpu_list_contains(formats,fmt) { chosen = fmt; break; }
+    }
+    if chosen == 0 { return false; }
+    d.surface_format = chosen;
+    d.surface_alpha = if gpu_list_contains(alphas,WGPUCompositeAlphaMode_Opaque) {
+        WGPUCompositeAlphaMode_Opaque
+    } else if alphas.len > 0 {
+        alphas[0]
+    } else {
+        WGPUCompositeAlphaMode_Auto
+    };
+    d.surface_present = gpu_pick_present_mode(modes);
+    return true;
+}
+
+fn gpu_surface_configure(d: GpuDevice&, width: u32, height: u32) {
+    if d.surface == 0 || d.device == 0 || width == 0 || height == 0 { return; }
+    let cfg = WGPUSurfaceConfiguration {
+        device: d.device,
+        format: d.surface_format,
+        usage: WGPUTextureUsage_RenderAttachment as u64,
+        width: width,
+        height: height,
+        alphaMode: d.surface_alpha,
+        presentMode: d.surface_present,
+    };
+    wgpuSurfaceConfigure(d.surface,cfg);
+    d.surface_w = width;
+    d.surface_h = height;
+    d.surface_configured = true;
+}
+
+fn gpu_surface_init(d: GpuDevice&) -> bool {
+    let wgsl = str(
+        "struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };\n",
+        "@vertex fn vs(@builtin(vertex_index) i: u32) -> Out {\n",
+        "  let x = f32((i & 1u) << 2u) - 1.0;\n",
+        "  let y = 1.0 - f32((i & 2u) << 1u);\n",
+        "  return Out(vec4<f32>(x, y, 0.0, 1.0), vec2<f32>(f32((i & 1u) << 1u), f32(i & 2u)));\n",
+        "}\n",
+        "@group(0) @binding(0) var src_tex: texture_2d<f32>;\n",
+        "@group(0) @binding(1) var src_smp: sampler;\n",
+        "@fragment fn fs_unorm(in: Out) -> @location(0) vec4<f32> {\n",
+        "  let c = textureSampleLevel(src_tex, src_smp, in.uv, 0.0);\n",
+        "  return vec4<f32>(c.rgb, 1.0);\n",
+        "}\n",
+        "fn srgb_lin(v: f32) -> f32 {\n",
+        "  return select(pow((v + 0.055) / 1.055, 2.4), v / 12.92, v <= 0.04045);\n",
+        "}\n",
+        "@fragment fn fs_srgb(in: Out) -> @location(0) vec4<f32> {\n",
+        "  let c = textureSampleLevel(src_tex, src_smp, in.uv, 0.0);\n",
+        "  return vec4<f32>(srgb_lin(c.r), srgb_lin(c.g), srgb_lin(c.b), 1.0);\n",
+        "}\n");
+    let code = WGPUShaderSourceWGSL {
+        chain: WGPUChainedStruct { sType: WGPUSType_ShaderSourceWGSL },
+        code: WGPUStringView { data: gpu_address(wgsl[0]), length: wgsl.len as u64 },
+    };
+    let sdesc = WGPUShaderModuleDescriptor { nextInChain: gpu_address(code) };
+    let shader = wgpuDeviceCreateShaderModule(d.device,sdesc);
+    if shader == 0 { return false; }
+
+    var entries: WGPUBindGroupLayoutEntry[2] = [WGPUBindGroupLayoutEntry {}; 2];
+    entries[0].binding = 0;
+    entries[0].visibility = WGPUShaderStage_Fragment as u64;
+    entries[0].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+    entries[1].binding = 1;
+    entries[1].visibility = WGPUShaderStage_Fragment as u64;
+    entries[1].sampler.type_ = WGPUSamplerBindingType_Filtering;
+    let ldesc = WGPUBindGroupLayoutDescriptor { entryCount: 2, entries: gpu_address(entries[0]) };
+    d.blit_layout = wgpuDeviceCreateBindGroupLayout(d.device,ldesc);
+    if d.blit_layout == 0 { wgpuShaderModuleRelease(shader); return false; }
+
+    let pldesc = WGPUPipelineLayoutDescriptor { bindGroupLayoutCount: 1, bindGroupLayouts: gpu_address(d.blit_layout) };
+    let playout = wgpuDeviceCreatePipelineLayout(d.device,pldesc);
+    if playout == 0 { wgpuShaderModuleRelease(shader); return false; }
+
+    let s_desc = WGPUSamplerDescriptor {
+        addressModeU: WGPUAddressMode_ClampToEdge,
+        addressModeV: WGPUAddressMode_ClampToEdge,
+        addressModeW: WGPUAddressMode_ClampToEdge,
+        minFilter: WGPUFilterMode_Linear,
+        magFilter: WGPUFilterMode_Linear,
+        mipmapFilter: WGPUFilterMode_Linear,
+        lodMaxClamp: 1.0,
+        maxAnisotropy: 1,
+    };
+    d.blit_sampler = wgpuDeviceCreateSampler(d.device,s_desc);
+
+    let vs_name: const u8[:] = "vs";
+    let is_srgb = d.surface_format == WGPUTextureFormat_BGRA8UnormSrgb ||
+                  d.surface_format == WGPUTextureFormat_RGBA8UnormSrgb;
+    let fs_name: const u8[:] = if is_srgb { "fs_srgb" } else { "fs_unorm" };
+    let target = WGPUColorTargetState {
+        format: d.surface_format,
+        writeMask: WGPUColorWriteMask_All as u64,
+    };
+    let frag = WGPUFragmentState {
+        module_: shader,
+        entryPoint: WGPUStringView { data: gpu_address(fs_name[0]), length: fs_name.len as u64 },
+        targetCount: 1,
+        targets: gpu_address(target),
+    };
+    var pdesc = WGPURenderPipelineDescriptor {
+        layout: playout,
+        fragment: gpu_address(frag),
+    };
+    pdesc.vertex.module_ = shader;
+    pdesc.vertex.entryPoint = WGPUStringView { data: gpu_address(vs_name[0]), length: vs_name.len as u64 };
+    pdesc.primitive.topology = WGPUPrimitiveTopology_TriangleList;
+    pdesc.primitive.cullMode = WGPUCullMode_None;
+    pdesc.primitive.frontFace = WGPUFrontFace_CCW;
+    pdesc.multisample.count = 1;
+    pdesc.multisample.mask = 0xffffffff;
+    d.blit_pipeline = wgpuDeviceCreateRenderPipeline(d.device,pdesc);
+    wgpuPipelineLayoutRelease(playout);
+    wgpuShaderModuleRelease(shader);
+    if d.blit_pipeline == 0 || d.blit_sampler == 0 || d.error != 0 { return false; }
+    gpu_surface_configure(d,d.surface_w,d.surface_h);
+    return d.surface_configured && d.error == 0;
+}
+
+fn gpu_surface_close(d: GpuDevice&) {
+    if d.upload_view != 0 { wgpuTextureViewRelease(d.upload_view); d.upload_view = 0; }
+    if d.upload_tex != 0 { wgpuTextureRelease(d.upload_tex); d.upload_tex = 0; }
+    if d.blit_pipeline != 0 { wgpuRenderPipelineRelease(d.blit_pipeline); d.blit_pipeline = 0; }
+    if d.blit_sampler != 0 { wgpuSamplerRelease(d.blit_sampler); d.blit_sampler = 0; }
+    if d.blit_layout != 0 { wgpuBindGroupLayoutRelease(d.blit_layout); d.blit_layout = 0; }
+    if d.surface != 0 {
+        if d.surface_configured { wgpuSurfaceUnconfigure(d.surface); d.surface_configured = false; }
+        wgpuSurfaceRelease(d.surface);
+        d.surface = 0;
+    }
+}
+
+fn gpu_surface_present_view(d: GpuDevice&, src_view: u64, logical_w: u32, logical_h: u32, win_w: u32, win_h: u32) -> bool {
+    if d.surface == 0 || d.device == 0 || d.blit_pipeline == 0 || src_view == 0 || win_w == 0 || win_h == 0 {
+        return false;
+    }
+    if !d.surface_configured || d.surface_w != win_w || d.surface_h != win_h {
+        gpu_surface_configure(d,win_w,win_h);
+    }
+    var stex = WGPUSurfaceTexture {};
+    wgpuSurfaceGetCurrentTexture(d.surface,stex);
+    if stex.status == WGPUSurfaceGetCurrentTextureStatus_Outdated ||
+       stex.status == WGPUSurfaceGetCurrentTextureStatus_Lost {
+        if stex.texture != 0 { wgpuTextureRelease(stex.texture); }
+        gpu_surface_configure(d,win_w,win_h);
+        stex = WGPUSurfaceTexture {};
+        wgpuSurfaceGetCurrentTexture(d.surface,stex);
+    }
+    if (stex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal &&
+        stex.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) || stex.texture == 0 {
+        if stex.texture != 0 { wgpuTextureRelease(stex.texture); }
+        return false;
+    }
+    let vdesc = WGPUTextureViewDescriptor {
+        format: d.surface_format,
+        dimension: WGPUTextureViewDimension_2D,
+        aspect: WGPUTextureAspect_All,
+        mipLevelCount: 1,
+        arrayLayerCount: 1,
+    };
+    let sview = wgpuTextureCreateView(stex.texture,vdesc);
+    if sview == 0 {
+        wgpuTextureRelease(stex.texture);
+        return false;
+    }
+    var entries: WGPUBindGroupEntry[2] = [WGPUBindGroupEntry {}; 2];
+    entries[0].binding = 0;
+    entries[0].textureView = src_view;
+    entries[1].binding = 1;
+    entries[1].sampler = d.blit_sampler;
+    let gdesc = WGPUBindGroupDescriptor {
+        layout: d.blit_layout,
+        entryCount: 2,
+        entries: gpu_address(entries[0]),
+    };
+    let group = wgpuDeviceCreateBindGroup(d.device,gdesc);
+    let enc = wgpuDeviceCreateCommandEncoder(d.device,0);
+    if group == 0 || enc == 0 {
+        if enc != 0 { wgpuCommandEncoderRelease(enc); }
+        if group != 0 { wgpuBindGroupRelease(group); }
+        wgpuTextureViewRelease(sview);
+        wgpuTextureRelease(stex.texture);
+        return false;
+    }
+    var color = WGPURenderPassColorAttachment {
+        view: sview,
+        depthSlice: 0xffffffff,
+        loadOp: WGPULoadOp_Clear,
+        storeOp: WGPUStoreOp_Store,
+        clearValue: WGPUColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 },
+    };
+    let rdesc = WGPURenderPassDescriptor {
+        colorAttachmentCount: 1,
+        colorAttachments: gpu_address(color),
+    };
+    let pass = wgpuCommandEncoderBeginRenderPass(enc,rdesc);
+    if pass != 0 {
+        // Aspect-preserving letterbox matching SDL_RenderSetLogicalSize.
+        var vx: f32 = 0.0;
+        var vy: f32 = 0.0;
+        var vw: f32 = win_w as f32;
+        var vh: f32 = win_h as f32;
+        if logical_w > 0 && logical_h > 0 && (win_w != logical_w || win_h != logical_h) {
+            let sx = (win_w as f64) / (logical_w as f64);
+            let sy = (win_h as f64) / (logical_h as f64);
+            let sc = min(sx,sy);
+            vw = ((logical_w as f64)*sc) as! f32;
+            vh = ((logical_h as f64)*sc) as! f32;
+            vx = (((win_w as f32) - vw) * 0.5);
+            vy = (((win_h as f32) - vh) * 0.5);
+        }
+        wgpuRenderPassEncoderSetViewport(pass,vx,vy,vw,vh,0.0,1.0);
+        wgpuRenderPassEncoderSetPipeline(pass,d.blit_pipeline);
+        wgpuRenderPassEncoderSetBindGroup(pass,0,group,0,0);
+        wgpuRenderPassEncoderDraw(pass,3,1,0,0);
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+    }
+    let cmd = wgpuCommandEncoderFinish(enc,0);
+    wgpuCommandEncoderRelease(enc);
+    if cmd != 0 {
+        if d.error == 0 { wgpuQueueSubmit(d.queue,1,cmd); }
+        wgpuCommandBufferRelease(cmd);
+    }
+    wgpuBindGroupRelease(group);
+    wgpuTextureViewRelease(sview);
+    let presented = d.error == 0 && wgpuSurfacePresent(d.surface) == WGPUStatus_Success;
+    wgpuTextureRelease(stex.texture);
+    if presented { d.presented_count += 1; }
+    return presented;
+}
+
+fn gpu_surface_present_id(d: GpuDevice&, logical_w: u32, logical_h: u32, win_w: u32, win_h: u32) -> bool {
+    if d.present_id == 0 || (d.present_id as i64) >= d.objects.len { return false; }
+    let obj = d.objects[d.present_id as i64];
+    if obj.kind != G_TEXTURE || obj.view == 0 { return false; }
+    return gpu_surface_present_view(d,obj.view,logical_w,logical_h,win_w,win_h);
+}
+
+fn gpu_surface_present_rgba(d: GpuDevice&, pixels: const u8[:], logical_w: u32, logical_h: u32, win_w: u32, win_h: u32) -> bool {
+    if d.surface == 0 || d.device == 0 || logical_w == 0 || logical_h == 0 { return false; }
+    let expected = (logical_w as i64)*(logical_h as i64)*4;
+    if pixels.len != expected { return false; }
+    if d.upload_tex == 0 || d.upload_w != logical_w || d.upload_h != logical_h {
+        if d.upload_view != 0 { wgpuTextureViewRelease(d.upload_view); d.upload_view = 0; }
+        if d.upload_tex != 0 { wgpuTextureRelease(d.upload_tex); d.upload_tex = 0; }
+        var tdesc = WGPUTextureDescriptor {
+            usage: (WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding) as u64,
+            dimension: WGPUTextureDimension_2D,
+            format: WGPUTextureFormat_RGBA8Unorm,
+            mipLevelCount: 1,
+            sampleCount: 1,
+        };
+        tdesc.size.width = logical_w;
+        tdesc.size.height = logical_h;
+        tdesc.size.depthOrArrayLayers = 1;
+        d.upload_tex = wgpuDeviceCreateTexture(d.device,tdesc);
+        if d.upload_tex == 0 { return false; }
+        let vdesc = WGPUTextureViewDescriptor {
+            format: WGPUTextureFormat_RGBA8Unorm,
+            dimension: WGPUTextureViewDimension_2D,
+            aspect: WGPUTextureAspect_All,
+            mipLevelCount: 1,
+            arrayLayerCount: 1,
+        };
+        d.upload_view = wgpuTextureCreateView(d.upload_tex,vdesc);
+        if d.upload_view == 0 { return false; }
+        d.upload_w = logical_w;
+        d.upload_h = logical_h;
+    }
+    let dst = WGPUTexelCopyTextureInfo { texture: d.upload_tex, aspect: WGPUTextureAspect_All };
+    let layout = WGPUTexelCopyBufferLayout { bytesPerRow: logical_w*4, rowsPerImage: logical_h };
+    let extent = WGPUExtent3D { width: logical_w, height: logical_h, depthOrArrayLayers: 1 };
+    wgpuQueueWriteTexture(d.queue,dst,pixels[0],pixels.len as u64,layout,extent);
+    return gpu_surface_present_view(d,d.upload_view,logical_w,logical_h,win_w,win_h);
 }
 
 fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
@@ -158,21 +567,46 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     if request == 0 || error == 0 || d.on_map == 0 { return false; }
     d.instance = wgpuCreateInstance(0);
     if d.instance == 0 { return false; }
+    if d.window_sub != 0 { d.surface = gpu_create_surface(d); }
 
     var result: u64[2] = [0;2];
     var software: u8[>..] = [];
     let fallback = env("PEN_SOFTWARE",software) && software[..] == "1";
-    let opts = WGPURequestAdapterOptions {
+    var opts = WGPURequestAdapterOptions {
         forceFallbackAdapter: if fallback { 1 } else { 0 },
         powerPreference: WGPUPowerPreference_HighPerformance,
         backendType: WGPUBackendType_Vulkan,
+        compatibleSurface: d.surface,
     };
     let cb = WGPURequestAdapterCallbackInfo {
         mode: WGPUCallbackMode_AllowSpontaneous, callback: request, userdata1: gpu_address(result[0]),
     };
     let _ = wgpuInstanceRequestAdapter(d.instance,opts,cb);
-    if result[0] != WGPURequestAdapterStatus_Success || result[1] == 0 { return false; }
-    d.adapter = result[1];
+    if d.surface != 0 {
+        var surface_ok = result[0] == WGPURequestAdapterStatus_Success && result[1] != 0;
+        if surface_ok {
+            d.adapter = result[1];
+            surface_ok = gpu_surface_choose_caps(d);
+            if !surface_ok {
+                wgpuAdapterRelease(d.adapter);
+                d.adapter = 0;
+            }
+        }
+        if !surface_ok {
+            // Fall back to headless adapter + SDL window upload when WSI cannot present
+            // (for example Mesa lavapipe on Xvfb without DRI3 or SDL_VIDEODRIVER=dummy).
+            wgpuSurfaceRelease(d.surface);
+            d.surface = 0;
+            result[0] = 0;
+            result[1] = 0;
+            opts.compatibleSurface = 0;
+            let _ = wgpuInstanceRequestAdapter(d.instance,opts,cb);
+        }
+    }
+    if d.adapter == 0 {
+        if result[0] != WGPURequestAdapterStatus_Success || result[1] == 0 { return false; }
+        d.adapter = result[1];
+    }
     if startup { send_word(1); }
 
     var limits = WGPULimits {};
@@ -217,7 +651,12 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     d.queue = wgpuDeviceGetQueue(d.device);
     if timestamps && d.queue != 0 { d.period = wgpuQueueGetTimestampPeriod(d.queue); }
     d.objects.push(DeviceResource {});
-    return d.queue != 0;
+    if d.queue == 0 { return false; }
+    if d.surface != 0 && !gpu_surface_init(d) {
+        gpu_surface_close(d);
+        d.error = 0;
+    }
+    return true;
 }
 
 fn release_resource(r: DeviceResource) {
@@ -234,10 +673,17 @@ fn release_resource(r: DeviceResource) {
 }
 
 fn gpu_device_close(d: GpuDevice&) {
+    var log: u8[>..] = [];
+    if env("PEN_GPU_SURFACE_LOG",log) && log.len > 0 {
+        let on: i64 = if d.surface != 0 { 1 } else { 0 };
+        write_stderr(str("surface=",on," format=",d.surface_format," present_mode=",d.surface_present,
+                         " readbacks=",d.readback_count," presented=",d.presented_count,"\n"));
+    }
     if d.pass != 0 { wgpuRenderPassEncoderRelease(d.pass); }
     if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
     for view in d.shadows { if view.bundle != 0 { wgpuRenderBundleRelease(view.bundle); } }
     for obj in d.objects { release_resource(obj); }
+    gpu_surface_close(d);
     if d.readback != 0 { wgpuBufferRelease(d.readback); }
     if d.queries != 0 { wgpuQuerySetRelease(d.queries); }
     if d.resolved != 0 { wgpuBufferRelease(d.resolved); }
@@ -837,14 +1283,23 @@ fn gpu_submit(d: GpuDevice&) -> bool {
 // A headless frame can return only the timestamps, with no pixel copy.
 fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     var id: u64 = 0;
+    var tex_reg: u32 = 0;
     var width: u32 = 0;
     var height: u32 = 0;
     if op != G_SUBMIT {
-        id = gpu_handle(d,next_word(r),G_TEXTURE);
+        tex_reg = next_word(r);
+        id = gpu_handle(d,tex_reg,G_TEXTURE);
         width = next_word(r);
         height = next_word(r);
         if width == 0 || height == 0 || width > 16384 || height > 16384 { return false; }
     }
+    if d.direct_present && op == G_READ {
+        d.present_id = tex_reg;
+        d.present_w = width;
+        d.present_h = height;
+        return gpu_submit(d);
+    }
+    if op != G_SUBMIT { d.readback_count += 1; }
     let bytes: u32 = if op == G_READ_RGBA32F { 16 } else { 4 };
     let stride = (width*bytes + 255) & 0xffffff00;
     let end = (stride as u64)*(height as u64);
@@ -971,6 +1426,16 @@ fn gpu_receive_rows<Read>(d: GpuDevice&, input: u8[>..]&, first: u32) -> bool {
         header = binary::u32le(input,0);
     }
     return false;
+}
+
+fn gpu_receive_present(d: GpuDevice&, input: u8[>..]&, first: u32, expect_w: u32, expect_h: u32) -> bool {
+    d.direct_present = true;
+    d.present_id = 0;
+    d.present_w = 0;
+    d.present_h = 0;
+    let ok = gpu_receive_rows(d,input,first) { address,width,height,bytes,stride => false };
+    d.direct_present = false;
+    return ok && d.present_id != 0 && d.present_w == expect_w && d.present_h == expect_h;
 }
 
 // Transfers over the process pipe require a packed owned copy.

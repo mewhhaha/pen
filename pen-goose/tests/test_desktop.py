@@ -272,7 +272,7 @@ def check_workshop(tmp, game, env):
     assert len(set(uploads)) == 2 and not any(p.exists() for p in uploads)
     scene.write_bytes(original)
     log.unlink()
-    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--data", data, "--replay", rec],
+    subprocess.run([PEN_GOOSE, "run", game, "--headless", "--size", "64x64", "--data", data, "--replay", rec],
                    env=env, check=True, timeout=15)
     assert not log.exists() and scene.read_bytes() == original
     print("[PASS] Workshop callbacks, 64-bit IDs, private scene staging, validation and replay")
@@ -365,7 +365,7 @@ def check_steam(tmp):
         else:
             assert calls == ["init"], calls
         log.unlink()
-    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
+    subprocess.run([PEN_GOOSE, "run", game, "--headless", "--size", "64x64", "--replay", rec],
                    env=env, check=True, timeout=15)
     assert not log.exists()
     check_steam_diagnostics(args, env, log)
@@ -397,7 +397,7 @@ def check_clipboard(tmp):
         else:
             assert replies == [(13, 1, 31, 0, 0), (13, 1, 32, 0, 0),
                                (13, 3, 33, 0, 0), (13, 1, 34, 0, 0)], replies
-    subprocess.run([PEN_GOOSE, "run", game, "--size", "64x64", "--replay", rec],
+    subprocess.run([PEN_GOOSE, "run", game, "--headless", "--size", "64x64", "--replay", rec],
                    timeout=15, check=True)
     print("[PASS] opt-in Unicode clipboard, recorded replies and headless replay")
 
@@ -416,12 +416,15 @@ def check_local_picture(tmp):
     make_frames(game, first, second)
     common = [game, "--gpu", "--size", "259x171", "--data", game / "data"]
     shot = game / "second.png"
-    subprocess.run([PEN_GOOSE, "run", *common, "--frames", "2", "--shot", shot], check=True, timeout=30)
+    subprocess.run([PEN_GOOSE, "run", *common, "--headless", "--frames", "2", "--shot", shot], check=True, timeout=30)
     expected = Image.open(shot).convert("RGB")
     assert expected.getpixel((0, 0))[1] > 50
     # Immediate presentation can complete in less than one screen poll.
-    cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "45", "--mute"]
-    with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True) as proc:
+    rec = game / "local.penrec"
+    cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "45",
+           "--mute", "--record-input", rec]
+    env = dict(os.environ, PEN_GPU_SURFACE_LOG="1")
+    with subprocess.Popen(cmd, env=env, stderr=subprocess.PIPE, text=True) as proc:
         seen = False
         deadline = time.monotonic() + 15
         while proc.poll() is None and time.monotonic() < deadline:
@@ -433,6 +436,46 @@ def check_local_picture(tmp):
             time.sleep(0.03)
         _, log = proc.communicate(timeout=10)
         assert seen and proc.returncode == 0 and "frames=45" in log, log
+        if "surface=1 " in log:
+            assert "readbacks=0 presented=45" in log, log
+    # Verify explicit immediate present mode, startup phases, mixed mid-run shot,
+    # windowed replay and SDL2 fallback on the same odd-width scene.
+    imm = subprocess.run(
+        [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "12", "--mute"],
+        env=dict(env, PEN_PRESENT_MODE="immediate", PEN_STARTUP="1"),
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    assert "GPU adapter found" in imm.stderr and "GPU device open" in imm.stderr and "GPU ready" in imm.stderr, imm.stderr
+    if "surface=1 " in imm.stderr:
+        assert "present_mode=3 readbacks=0 presented=12" in imm.stderr, imm.stderr
+    shots = game / "mixed-shots"
+    mixed = subprocess.run(
+        [PEN_GOOSE, "desktop", *common, "--fps", "60", "--frames", "15", "--mute",
+         "--shots", shots, "--script", "wait=5 shot=mid wait=5"],
+        env=env, capture_output=True, text=True, timeout=30, check=True,
+    )
+    assert Image.open(shots / "mid.png").convert("RGB").tobytes() == expected.tobytes()
+    if "surface=1 " in mixed.stderr:
+        assert "readbacks=1 presented=15" in mixed.stderr, mixed.stderr
+    rep = subprocess.run(
+        [PEN_GOOSE, "desktop", *common, "--fps", "60", "--replay", rec, "--mute"],
+        env=env, capture_output=True, text=True, timeout=30, check=True,
+    )
+    if "surface=1 " in rep.stderr:
+        assert "readbacks=0 presented=45" in rep.stderr, rep.stderr
+    fb_cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "20", "--mute"]
+    with subprocess.Popen(fb_cmd, env=dict(env, PEN_GPU_SURFACE="0"), stderr=subprocess.PIPE, text=True) as proc:
+        seen_fb = False
+        deadline = time.monotonic() + 15
+        while proc.poll() is None and time.monotonic() < deadline:
+            screen = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+            x, y = (screen.width - 259) // 2, (screen.height - 171) // 2
+            if screen.crop((x, y, x + 259, y + 171)).tobytes() == expected.tobytes():
+                seen_fb = True
+                break
+            time.sleep(0.03)
+        _, fb_log = proc.communicate(timeout=10)
+        assert seen_fb and proc.returncode == 0 and "surface=0 " in fb_log and "presented=0" in fb_log, fb_log
     print("[PASS] device-local GPU picture matches offscreen pixels during overlapped play")
 
 

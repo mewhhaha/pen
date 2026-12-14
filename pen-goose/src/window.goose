@@ -37,6 +37,8 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyTexture(texture: u64);
     fn SDL_DestroyRenderer(renderer: u64);
     fn SDL_DestroyWindow(window: u64);
+    fn SDL_GetWindowSize(window: u64, w: i32&, h: i32&);
+    fn SDL_GetWindowWMInfo(window: u64, info: u8&) -> i32;
     fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
     fn SDL_ShowCursor(visible: i32) -> i32;
     fn SDL_StartTextInput();
@@ -104,8 +106,47 @@ fn read_pads(dev: Controllers&, events: EventRecord[>..]&) {
     pad_finish(dev.pads,events);
 }
 
+struct WindowSurface {
+    window: u64 = 0,
+    renderer: u64 = 0,
+    texture: u64 = 0,
+    flags: u32 = 0,
+    w: i32 = 0,
+    h: i32 = 0,
+}
+
+fn ensure_sdl_surface(s: WindowSurface&) {
+    if s.renderer != 0 { return; }
+    var renderer = SDL_CreateRenderer(s.window,-1,s.flags);
+    if renderer == 0 && s.flags != 0 { renderer = SDL_CreateRenderer(s.window,-1,0); }
+    if renderer == 0 { device_error("SDL_CreateRenderer"); }
+    if SDL_RenderSetLogicalSize(renderer,s.w,s.h) != 0 { device_error("SDL_RenderSetLogicalSize"); }
+    let texture = SDL_CreateTexture(renderer,0x16762004,1,s.w,s.h);
+    if texture == 0 { device_error("SDL_CreateTexture"); }
+    s.renderer = renderer;
+    s.texture = texture;
+}
+
+fn logical_viewport(window: u64, w: i32, h: i32) -> f64, f64, f64, f64 {
+    var win_w: i32 = w;
+    var win_h: i32 = h;
+    SDL_GetWindowSize(window,win_w,win_h);
+    if win_w <= 0 || win_h <= 0 || (win_w == w && win_h == h) {
+        return 0.0, 0.0, w as f64, h as f64;
+    }
+    let sx = (win_w as f64)/(w as f64);
+    let sy = (win_h as f64)/(h as f64);
+    let sc = min(sx,sy);
+    let vw = (w as f64)*sc;
+    let vh = (h as f64)*sc;
+    return ((win_w as f64)-vw)*0.5, ((win_h as f64)-vh)*0.5, vw, vh;
+}
+
 struct InputMethod {
-    renderer: u64,
+    window: u64 = 0,
+    renderer: u64 = 0,
+    w: i32 = 0,
+    h: i32 = 0,
     field: TextField = TextField {},
     composing: bool = false,
 }
@@ -114,8 +155,18 @@ fn locate_field(ime: const InputMethod&) {
     let box = ime.field;
     if !box.active { return; }
     var rect: i32[4] = [0;4];
-    SDL_RenderLogicalToWindow(ime.renderer,box.x,box.y,rect[0],rect[1]);
-    SDL_RenderLogicalToWindow(ime.renderer,box.x+box.width,box.y+box.height,rect[2],rect[3]);
+    if ime.renderer != 0 {
+        SDL_RenderLogicalToWindow(ime.renderer,box.x,box.y,rect[0],rect[1]);
+        SDL_RenderLogicalToWindow(ime.renderer,box.x+box.width,box.y+box.height,rect[2],rect[3]);
+    } else {
+        let vx,vy,vw,vh = logical_viewport(ime.window,ime.w,ime.h);
+        let sx = vw/(ime.w as f64);
+        let sy = vh/(ime.h as f64);
+        rect[0] = (vx + (box.x as f64)*sx) as! i32;
+        rect[1] = (vy + (box.y as f64)*sy) as! i32;
+        rect[2] = (vx + ((box.x+box.width) as f64)*sx) as! i32;
+        rect[3] = (vy + ((box.y+box.height) as f64)*sy) as! i32;
+    }
     rect[2] = max(rect[2]-rect[0],1);
     rect[3] = max(rect[3]-rect[1],1);
     SDL_SetTextInputRect(rect[0]);
@@ -171,7 +222,16 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, tou
                 if mouse.locked {
                     mouse_motion(mouse,integer(raw,28) as f32,integer(raw,32) as f32,1.0,1.0,events);
                 } else {
-                    mouse_position(mouse,integer(raw,20) as f32,integer(raw,24) as f32,events);
+                    var mx = integer(raw,20) as f32;
+                    var my = integer(raw,24) as f32;
+                    if ime.renderer == 0 {
+                        let vx,vy,vw,vh = logical_viewport(ime.window,w,h);
+                        if vw > 0.0 && vh > 0.0 {
+                            mx = ((((mx as f64)-vx)*(w as f64))/vw) as! f32;
+                            my = ((((my as f64)-vy)*(h as f64))/vh) as! f32;
+                        }
+                    }
+                    mouse_position(mouse,mx,my,events);
                 }
             } else if kind == 0x403 {
                 // SDL 2.0.18 added fractional wheel steps. Positive Y
@@ -276,7 +336,23 @@ fn renderer_flags() -> u32 {
     return 0;
 }
 
+const WIN_EV_SETUP: i64 = 1;
+const WIN_EV_GPU: i64 = 2;
+const WIN_EV_GPU_LOCAL: i64 = 3;
+const WIN_EV_SHOW: i64 = 4;
+const WIN_EV_SHOW_LOCAL: i64 = 5;
+const WIN_EV_CLOSE: i64 = 6;
+const WIN_EV_NEEDS_SDL: i64 = 7;
+
 fn window_loop<Render>() {
+    window_run(false) { action,bytes,surf,picture =>
+        if action == WIN_EV_GPU || action == WIN_EV_GPU_LOCAL {
+            Render(bytes,surf.texture,surf.w,surf.h,action == WIN_EV_GPU_LOCAL)
+        } else { false }
+    };
+}
+
+fn window_run<OnEvent>(defer_renderer: bool) {
     let flags = renderer_flags();
     var bytes: u8[>..] = [];
     if !read_exact(bytes,8) { exit(1); }
@@ -303,12 +379,10 @@ fn window_loop<Render>() {
     let title: u8[4] = ['P','e','n',0];
     let window = SDL_CreateWindow(title[0],0x2fff0000,0x2fff0000,w,h,32);
     if window == 0 { device_error("SDL_CreateWindow"); }
-    var renderer = SDL_CreateRenderer(window,-1,flags);
-    if renderer == 0 && flags != 0 { renderer = SDL_CreateRenderer(window,-1,0); }
-    if renderer == 0 { device_error("SDL_CreateRenderer"); }
-    if SDL_RenderSetLogicalSize(renderer,w,h) != 0 { device_error("SDL_RenderSetLogicalSize"); }
-    let texture = SDL_CreateTexture(renderer,0x16762004,1,w,h);
-    if texture == 0 { device_error("SDL_CreateTexture"); }
+    var surf = WindowSurface { window: window, flags: flags, w: w, h: h };
+    if !defer_renderer { ensure_sdl_surface(surf); }
+    var picture: u8[>..] = [];
+    let _ = OnEvent(WIN_EV_SETUP,bytes,surf,picture);
     SDL_StartTextInput();
     var opus = OpusDevice {};
     let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
@@ -319,8 +393,7 @@ fn window_loop<Render>() {
     var controllers = Controllers {};
     var touches = TouchState {};
     var mouse = MouseState {};
-    var ime = InputMethod { renderer: renderer };
-    var picture: u8[>..] = [];
+    var ime = InputMethod { window: window, renderer: surf.renderer, w: w, h: h };
     var uploaded = false;
     var demand = AudioDemand {};
     var finished = false;
@@ -329,6 +402,7 @@ fn window_loop<Render>() {
         let kind = header & 65535;
         if kind == 0 { finished = true; break; }
         if kind == WINDOW_POLL {
+            ime.renderer = surf.renderer;
             let requested = request_audio(demand,audio_id,samples,header>>16);
             if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop,requested) { send_word(WINDOW_CLOSE); }
         } else if kind == WINDOW_CURSOR {
@@ -336,6 +410,7 @@ fn window_loop<Render>() {
             let _ = SDL_ShowCursor(if binary::u32le(bytes,0) != 0 { 1 } else { 0 });
         } else if kind == WINDOW_TEXT_FIELD {
             if !read_exact(bytes,20) { break; }
+            ime.renderer = surf.renderer;
             ime.field = TextField { active: binary::u32le(bytes,0) != 0,
                 x: binary::f32_of_bits(binary::u32le(bytes,4)), y: binary::f32_of_bits(binary::u32le(bytes,8)),
                 width: binary::f32_of_bits(binary::u32le(bytes,12)), height: binary::f32_of_bits(binary::u32le(bytes,16)) };
@@ -373,33 +448,45 @@ fn window_loop<Render>() {
             if !opus_request(opus,kind,bytes) { break; }
         } else if kind == WINDOW_GPU || kind == WINDOW_GPU_LOCAL {
             let local = kind == WINDOW_GPU_LOCAL;
-            if !Render(bytes,texture,w,h,local) { break; }
+            if local && surf.renderer == 0 && OnEvent(WIN_EV_NEEDS_SDL,bytes,surf,picture) {
+                ensure_sdl_surface(surf);
+            }
+            let ev = if local { WIN_EV_GPU_LOCAL } else { WIN_EV_GPU };
+            if !OnEvent(ev,bytes,surf,picture) { break; }
             if local { uploaded = true; }
         } else if kind == WINDOW_SHOW || kind == WINDOW_SHOW_LOCAL {
-            if kind == WINDOW_SHOW {
+            let local = kind == WINDOW_SHOW_LOCAL;
+            if !local {
                 if !read_exact(picture,(w as i64)*h*4) { break; }
-                if SDL_UpdateTexture(texture,0,picture[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
-                picture.clear();
             } else if !uploaded { break; }
             uploaded = false;
-            if SDL_RenderClear(renderer) != 0 { device_error("SDL_RenderClear"); }
-            if SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
             let frames = (header>>16) as i64;
             if frames > 0 {
                 if audio_id == 0 || !read_exact(bytes,frames*8) { break; }
                 if SDL_QueueAudio(audio_id,bytes[0],bytes.len as u32) != 0 { device_error("SDL_QueueAudio"); }
             }
-            SDL_RenderPresent(renderer);
+            let ev = if local { WIN_EV_SHOW_LOCAL } else { WIN_EV_SHOW };
+            if !OnEvent(ev,bytes,surf,picture) {
+                ensure_sdl_surface(surf);
+                if !local {
+                    if SDL_UpdateTexture(surf.texture,0,picture[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
+                }
+                if SDL_RenderClear(surf.renderer) != 0 { device_error("SDL_RenderClear"); }
+                if SDL_RenderCopy(surf.renderer,surf.texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
+                SDL_RenderPresent(surf.renderer);
+            }
+            picture.clear();
         } else { break; }
     }
+    let _ = OnEvent(WIN_EV_CLOSE,bytes,surf,picture);
     for controller in controllers.handles {
         if controller != 0 { SDL_GameControllerClose(controller); }
     }
     steam_shutdown(steam,workshop);
     close_tracks(opus);
     if audio_id != 0 { SDL_CloseAudioDevice(audio_id); }
-    SDL_DestroyTexture(texture);
-    SDL_DestroyRenderer(renderer);
+    if surf.texture != 0 { SDL_DestroyTexture(surf.texture); }
+    if surf.renderer != 0 { SDL_DestroyRenderer(surf.renderer); }
     SDL_DestroyWindow(window);
     SDL_Quit();
     if !finished { exit(1); }

@@ -10,6 +10,75 @@ extern "libSDL2-2.0.so.0" {
     fn upload_mapped(texture: u64, rect: u64, address: u64, pitch: i32) -> i32 = "SDL_UpdateTexture";
 }
 
+fn handle_gpu_event(device: GpuDevice&, pixels: u8[>..]&, action: i64, bytes: u8[>..]&,
+                    surf: const WindowSurface&, picture: const u8[:]) -> bool {
+    if action == WIN_EV_SETUP {
+        var wm: u8[72] = [0; 72];
+        wm[0] = 2;
+        if SDL_GetWindowWMInfo(surf.window,wm[0]) != 0 {
+            let sub = binary::u32le(wm,4);
+            let disp = binary::u64le(wm,8);
+            let handle = binary::u64le(wm,16);
+            gpu_attach_window(device,sub,disp,handle,surf.w as u32,surf.h as u32);
+        }
+        return true;
+    }
+    if action == WIN_EV_NEEDS_SDL {
+        return device.surface == 0;
+    }
+    if action == WIN_EV_GPU {
+        return gpu_exchange(device,bytes,pixels);
+    }
+    if action == WIN_EV_GPU_LOCAL {
+        var ok = false;
+        // The adapter query precedes the first live frame. Fail the
+        // device on a bad submission so the player cannot retry a tick.
+        if device.device != 0 && read_exact(bytes,4) {
+            let header = binary::u32le(bytes,0);
+            if device.surface != 0 {
+                // Direct WebGPU swapchain mode: submit without CPU pixel readback.
+                // Present on WINDOW_SHOW_LOCAL when the matching audio arrives.
+                ok = gpu_receive_present(device,bytes,header,surf.w as u32,surf.h as u32);
+            } else {
+                // Fallback when Vulkan WSI cannot present on this display.
+                var uploaded = false;
+                ok = gpu_receive_rows(device,bytes,header) { address,width,height,bpp,pitch =>
+                    uploaded = width == surf.w as u32 && height == surf.h as u32 && bpp == 4 &&
+                               upload_mapped(surf.texture,0,address,pitch as i32) == 0;
+                    uploaded
+                };
+                ok = ok && uploaded;
+            }
+        }
+        if !ok { write_stderr("WebGPU window submission failed\n"); }
+        return ok;
+    }
+    if action == WIN_EV_SHOW || action == WIN_EV_SHOW_LOCAL {
+        if device.surface == 0 { return false; }
+        var win_w: i32 = surf.w;
+        var win_h: i32 = surf.h;
+        SDL_GetWindowSize(surf.window,win_w,win_h);
+        if win_w > 0 && win_h > 0 {
+            let ok = if action == WIN_EV_SHOW_LOCAL {
+                gpu_surface_present_id(device,surf.w as u32,surf.h as u32,win_w as u32,win_h as u32)
+            } else {
+                gpu_surface_present_rgba(device,picture,surf.w as u32,surf.h as u32,win_w as u32,win_h as u32)
+            };
+            if !ok {
+                write_stderr("WebGPU surface presentation failed\n");
+                exit(1);
+            }
+        }
+        return true;
+    }
+    if action == WIN_EV_CLOSE {
+        // Release the WGPUSurface and device before SDL_DestroyWindow destroys the X11/Wayland handle.
+        if device.callbacks != 0 { gpu_device_close(device); }
+        return true;
+    }
+    return false;
+}
+
 fn main() {
     if arg_count() == 2 {
         var mode: u8[>..] = [];
@@ -19,26 +88,7 @@ fn main() {
     }
     var device = GpuDevice {};
     var pixels: u8[>..] = [];
-    window_loop() { bytes,texture,w,h,local =>
-        var ok = false;
-        if local {
-            // The adapter query precedes the first live frame. Fail the
-            // device on a bad submission so the player cannot retry a tick.
-            if device.device != 0 && read_exact(bytes,4) {
-                let header = binary::u32le(bytes,0);
-                // SDL copies each row with its original WebGPU pitch.
-                // Present only when the matching audio packet arrives.
-                var uploaded = false;
-                ok = gpu_receive_rows(device,bytes,header) { address,width,height,bpp,pitch =>
-                    uploaded = width == w as u32 && height == h as u32 && bpp == 4 &&
-                               upload_mapped(texture,0,address,pitch as i32) == 0;
-                    uploaded
-                };
-                ok = ok && uploaded;
-            }
-            if !ok { write_stderr("WebGPU window submission failed\n"); }
-        } else { ok = gpu_exchange(device,bytes,pixels); }
-        ok
+    window_run(true) { action,bytes,surf,picture =>
+        handle_gpu_event(device,pixels,action,bytes,surf,picture)
     };
-    if device.callbacks != 0 { gpu_device_close(device); }
 }

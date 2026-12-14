@@ -1910,9 +1910,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
-            graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting &&
-                (!pictured || overlay) && !sc.has_shot && !picture_due && !tool_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
-                svcs.simulate < 0 && svcs.pref_color_filter == 0;
+            let need_cpu_pixels = making_movie || thumbnail >= 0 || graphics.timing.enabled || profile.active ||
+                sc.has_shot || tool_shot || audit_due || opts.shot_file.len > 0 || opts.overlay_file.len > 0 ||
+                svcs.simulate >= 0 || svcs.pref_color_filter != 0;
+            graphics.local_picture = (desktop || opts.browser) && opts.gpu && presenting &&
+                (!pictured || overlay) && !need_cpu_pixels;
             // Consume exactly one poll per tick. The copied events let the
             // next tick start while SDL presents or the GPU completes. A
             // close still lets this tick finish before leaving the loop.
@@ -1934,9 +1936,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // Captures, history and audits consume the clean frame. Only
             // render both targets when both are needed. Neither pass calls
             // the guest again, including while inspecting a paused frame.
+            if graphics.local_picture { fb.rgba.clear(); }
             let clean = !inspect || opts.headless || making_movie || thumbnail >= 0 || audit_due ||
                         (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
-            if clean && !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
+            let need_clean = !pictured || (!graphics.local_picture && fb.rgba.len == 0);
+            if clean && need_clean && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                               graphics,gpu_scene,replacement,events,active.cat) { return 1; }
             if inspect {
                 gpu_scene.inspector.showing = true;

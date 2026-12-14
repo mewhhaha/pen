@@ -1056,3 +1056,7 @@ Goose now writes Brotli and gzip copies. Node and Python decoded all
 retained copies in the 64-file Gdev site ZIP. Chromium loaded the compact
 Brotli player (789,149 bytes) then replayed offline. The encoder uses a
 32 KiB search window and does not target quality-11 output sizes.
+
+GPU extension 65006 now draws 3D and 2D strokes. Six Vulkan line captures
+matched the PR base Rust host exactly at 1× and 4× MSAA. Chromium was
+within one RGB level of native. See pen-goose/QUALIFICATION.md.

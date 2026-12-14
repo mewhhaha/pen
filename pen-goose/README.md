@@ -364,13 +364,17 @@ The Goose exporter writes deterministic gzip and Brotli copies for files of at l
 
 Add `--zip dist/game.zip` to package the site for upload. Keep the ZIP outside the site directory. The exporter streams large game bundles in 1 MiB chunks and warns about itch.io upload limits. The archive uses ZIP32.
 
-For a software-rendered game, add `--web-compact` to leave the WebGPU code and shaders out of the player. The pinned compiler produced a 3,075,007-byte compact player and a 4,984,855-byte full player (757,330 and 1,233,809 bytes with gzip level 6). Only the selected player ships as `player.wasm`. Per-game GPU feature selection remains open.
+For a software-rendered game, add `--web-compact` to leave the WebGPU code and shaders out of the player. Before the debug-line pass, the pinned compiler produced a 3,075,007-byte compact player and a 4,984,855-byte full player (757,330 and 1,233,809 bytes with gzip level 6). Only the selected player ships as `player.wasm`. Per-game GPU feature selection remains open.
 
 Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser reads the final frame back for color filters and WebGL presentation. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
 
 The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
+
+## Debug lines
+
+With `--gpu`, extension 65006 draws world-space strokes after translucent geometry and screen-space strokes after sprites and insets. It supports depth testing, X-ray color and opacity, on-top lines, anti-aliasing and connected dashes. The width and dash period use pixels. Clipping a world-space segment at the near plane changes how much it advances the dash pattern.
 
 ## Particles and ribbons
 

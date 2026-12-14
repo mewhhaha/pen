@@ -1341,3 +1341,41 @@ def check_diffusion(tmp, run):
             assert all(abs(v-e) <= 1 for v, e in zip(a[i:i+3], expected))
             assert list(b[i:i+3]) == [0, 0, 0]
     print("[PASS] subsurface diffusion along both axes and material changes at 1× and 4× MSAA")
+
+
+def line_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    scene = scene_packet(picture, samples)
+    # The quad at z=.5 hides the back line and attenuates the X-ray.
+    def stroke(y, z, layer):
+        return [-.8, y, z, 10, .8, y, z, 0, 0, 0, 1, 1, 0, 1, layer, 0]
+
+    world = [.4, .25, *stroke(.7, .8, 0), *stroke(.4, .8, 1),
+             *stroke(.1, .8, 2), *stroke(-.2, .2, 0)]
+    # The second segment continues the first dash period around a corner.
+    overlay = [.4, .25, 16, 200, 0, 8, 96, 200, 0, 12, 1, 0, 0, 1, 12, 1, 0, 1,
+               96, 200, 0, 8, 96, 230, 0, 12, 1, 0, 0, 1, 12, 1, 0, 3]
+    lines = scene + [5260632, 2, 65006, len(world), *world, 65006, len(overlay), *overlay]
+    make_frames(game, lines, scene, lines, startup=lines, save_clock=True)
+
+
+def check_lines(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"lines-{samples}"
+        line_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert a == c
+
+        def pixel(image, x, y):
+            i = 4*(y*320+x)
+            return list(image[i:i+3])
+
+        assert pixel(a, 160, 36) == pixel(b, 160, 36)
+        assert 60 < pixel(a, 160, 72)[2] < 100
+        assert pixel(a, 160, 108) == pixel(a, 160, 144)
+        assert pixel(a, 160, 144)[2] > 220
+        # The corner is 8 px into a dash. A restarted path would paint y=210.
+        assert pixel(a, 96, 202) == pixel(a, 96, 220) == [255, 0, 0]
+        assert pixel(a, 96, 210) == pixel(b, 96, 210)
+    print("[PASS] depth-tested, X-ray, on-top and connected dashed screen lines at 1× and 4× MSAA")

@@ -20,6 +20,7 @@ import gpu_effects;
 import gpu_environment;
 import gpu_reflections;
 import gpu_particles;
+import gpu_lines;
 import ray_scene;
 import gpu_ddgi;
 import gpu_volume;
@@ -78,6 +79,7 @@ root struct GpuScene {
     indirect: IndirectLight = IndirectLight {},
     rays: RayPool = RayPool {},
     objects: RayObject[>..] = [],
+    lines: LinePass = LinePass {},
     particles: ParticlePass = ParticlePass {},
     reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
@@ -229,6 +231,9 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
     if s.samples != samples {
         for pl in s.pipelines { g_words(g,[G_DROP,pl.id]); g.unused_ids.push(pl.id); }
         s.pipelines.clear();
+        for &id in s.lines.pipelines[..3] {
+            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
+        }
         for &id in s.particles.pipelines {
             if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
         }
@@ -499,6 +504,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.rays = RayPool {};
     s.objects.clear();
     s.particles = ParticlePass {};
+    s.lines = LinePass {};
     s.decals = DecalLayer {};
     s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
@@ -1029,6 +1035,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         }
         if pass == 2 { particle_draw(g,s.particles,trails); }
     }
+    for layer in 3 { line_draw(g,s.lines,layer); }
     g_words(g,[G_END]);
 }
 
@@ -1095,7 +1102,8 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     let sharp = post_sharpness(p);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
-    let scene_needed = temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
+    let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
+    let scene_needed = world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
                        p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
                        lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
@@ -1116,7 +1124,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         if !s.tracing.active { s.tracing.remembered = false; }
         var trails: TrailDraw[>..] = [];
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
-        if trails.len > 0 {
+        if trails.len > 0 || world_lines {
             s.translucent = true;
             s.oit.fallback = true;
         }
@@ -1216,6 +1224,11 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     }
     g.sized = false;
     mesh_overlay(g,s,p,lay,assets);
+    if s.lines.count[3] != 0 {
+        g_words(g,[G_BEGIN,1,g.target,0,1,0,0,0,0,0]);
+        line_draw(g,s.lines,3);
+        g_words(g,[G_END]);
+    }
     g_words(g,[G_READ,g.target,g.width,g.height]);
     return true;
 }

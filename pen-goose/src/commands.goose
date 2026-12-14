@@ -26,6 +26,7 @@ import wasm_dec;
 import wasm_vm;
 import guest;
 import system_trace;
+import system_types;
 import report_queue;
 import semantic_history;
 import assets;
@@ -496,9 +497,10 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
 }
 
 fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool) -> i64 {
+    var capture = SystemCapture {};
+    if !systems_file(capture) { return 1; }
     var session_a = PenSession {};
-    session_a.systems.requested = opts.checkout || opts.dev_dir.len > 0;
-    if !systems_file(session_a,opts.aot) { return 1; }
+    if opts.checkout || opts.dev_dir.len > 0 || capture.path.len > 0 { session_a.capture .= capture; }
     var metrics = ReportTimings {};
     if opts.packaged && !opts.checkout && !opts.browser && opts.replay_file.len == 0 &&
        opts.spectator.len == 0 && !driven {
@@ -519,7 +521,7 @@ fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonit
             report_stopped(metrics,session_a.err,false);
         }
     }
-    if !system_close(session_a) { write_stderr("cannot finish system trace\n"); return 1; }
+    if !system_close(capture) { write_stderr("cannot finish system trace\n"); return 1; }
     return status;
 }
 
@@ -546,7 +548,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         session_a.turn_seconds = if developing { 5 } else { 60 };
         session_b.turn_seconds = session_a.turn_seconds;
     }
-    session_b.systems.requested = opts.checkout || developing;
+    session_b.capture .= session_a.capture;
     if opts.browser { session_a.web_slot = 1; session_b.web_slot = 2; }
     if opts.aot {
         session_a.aot_slot = 1;
@@ -671,7 +673,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     let open_tools = opts.overlay || tool_environment();
     var asked = open_tools || opts.overlay_file.len != 0;
+    var script_history = false;
     for step in sc.steps {
+        if step.kind == STEP_REWIND || step.kind == STEP_REPORT { script_history = true; }
         if step.kind == STEP_OVERLAY || (step.kind == STEP_SHOT && step.a != 0.0) { asked = true; }
     }
     var tools = ToolsGuest {layout:empty_layout()};
@@ -849,7 +853,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     // Keep an initial moment only for sessions that retain inputs.
     let keep_inputs = opts.history || !opts.headless || developing || debugging || networking ||
-        streaming || recording_active || has_script || driven;
+        streaming || recording_active || script_history || driven;
     if replay_mode {
         if start_display {
             retained_clear(active.scene);
@@ -1533,17 +1537,19 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 var state: f32[>..] = [];
                 if read_saved(sc.load_path,active.sess.schema,state) &&
                    apply_load<Display>(active,spare,edits,replacement,false,state) {
-                    var snapshot: f32[>..] = [];
-                    if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
-                    let at = history.frames.len;
-                    if at == 0 {
-                        history.start_state.clear();
-                        history.start_state.append(snapshot);
-                        history.scene_header.clear();
-                        write_edits(edits,history.scene_header);
-                    } else { rec_push_load(history,state,0); }
-                    if tl.moments[tl.moments.len-1].frame_idx == at { timeline_truncate(tl,tl.moments.len-1); }
-                    timeline_push_moment(tl,edits,at,snapshot,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    if keep_inputs {
+                        var snapshot: f32[>..] = [];
+                        if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
+                        let at = history.frames.len;
+                        if at == 0 {
+                            history.start_state.clear();
+                            history.start_state.append(snapshot);
+                            history.scene_header.clear();
+                            write_edits(edits,history.scene_header);
+                        } else { rec_push_load(history,state,0); }
+                        if tl.moments[tl.moments.len-1].frame_idx == at { timeline_truncate(tl,tl.moments.len-1); }
+                        timeline_push_moment(tl,edits,at,snapshot,gpu_scene.post.effects.frame,gpu_scene.elapsed);
+                    }
                     last_pkt.clear();
                     last_pkt.append(replacement.packet);
                     last_lay = replacement.layout;

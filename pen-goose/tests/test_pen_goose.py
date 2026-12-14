@@ -528,6 +528,8 @@ def main():
         check_tree(PEN_GOOSE, Path(tmp))
         check_sparse_mesh(PEN_GOOSE, Path(tmp))
         check_systems(PEN_GOOSE, tmp)
+        if Path(PEN_GOOSE).resolve().with_name("pen-guest").is_file():
+            check_systems(PEN_GOOSE, tmp, "--aot")
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_relay(PEN_GOOSE)
             check_spectate(PEN_GOOSE, bundle_dir, tmp)
@@ -540,6 +542,7 @@ def main():
             check_semantic(PEN_GOOSE, tmp)
             check_probe(PEN_GOOSE, Path(tmp) / "probe")
             if Path(PEN_GOOSE).resolve().with_name("pen-guest").is_file():
+                check_system_pages(PEN_GOOSE, tmp, "--aot")
                 check_probe(PEN_GOOSE, Path(tmp) / "probe-aot", "--aot")
             check_materials(PEN_GOOSE, Path(tmp))
             check_slots(PEN_GOOSE, tmp)

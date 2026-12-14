@@ -5,6 +5,7 @@ import binary;
 import aot_sites;
 import os;
 import aot_wire;
+import aot_meter;
 import wasm_vm;
 
 extern "./guest.so" {
@@ -28,12 +29,13 @@ extern "libpen-aot-callback.so" {
     fn exit_callback() = "goose_exit";
 }
 
-fn invoke(handle: u64, name: const u8[:], bits: u64, sites: bool = false) -> bool {
+fn invoke(handle: u64, name: const u8[:], bits: u64, sites: bool = false, metered: bool = false) -> bool {
     if sites { let _ = aot_site(handle,true); }
     var value: u64 = 0;
     var trap: u8 = 0;
     let status = wtime_aot_call_export(handle,name[0],name.len,bits,value,trap);
     if status != 0 {
+        if metered { let _ = trace_counters(handle,AOT_YIELDED,false); }
         if sites && status == 1 {
             let site = aot_site(handle,false);
             if site != 0 {
@@ -60,7 +62,8 @@ fn play(handle: u64, flags: i64, state: AotExchange&) -> bool {
     if owned && !invoke(handle,"squid:ownership_enter",0) { return false; }
     if !reset(handle,flags) { return false; }
     if (flags & AOT_SQUID) != 0 {
-        if !invoke(handle,"main",state.capability,(flags&AOT_TRAPS) != 0) { return false; }
+        let entry = if state.tracing { "main_trace" } else { "main" };
+        if !invoke(handle,entry,state.capability,(flags&AOT_TRAPS) != 0,state.metered) { return false; }
     } else if !invoke(handle,"pen:main",0) { return false; }
     if state.stopped == 0 || state.busy != 0 { return false; }
     if owned && !invoke(handle,"squid:ownership_leave",0) { return false; }
@@ -82,6 +85,8 @@ fn main() {
     let callback = dlsym(lib,"pen_guest_exchange\0"[0]);
     if callback == 0 { exit(2); }
     var state = AotExchange { capability: 0, imports: wtime_aot_import_count(), seconds: (flags >> 8) as u32 };
+    state.tracing = (flags&AOT_SYSTEMS) != 0;
+    state.metered = (flags&AOT_METERED) != 0;
     let _ = alarm(state.seconds);
     if (flags & AOT_SQUID) != 0 { state.capability = 1; }
     var trap: u8 = 0;

@@ -6,6 +6,15 @@ const AOT_FINISH: i64 = 4;
 const AOT_RESET: i64 = 8;
 const AOT_PEN_RESET: i64 = 16;
 const AOT_TRAPS: i64 = 32;
+const AOT_SYSTEMS: i64 = 64;
+const AOT_METERED: i64 = 128;
+const TRACE_BYTES: const u8[:] = "pen:trace_bytes";
+const TRACE_ALLOCATIONS: const u8[:] = "pen:trace_allocations";
+// Private tracing messages precede a normal guest reply. The resume
+// message excludes the host's reply array from the span being opened.
+const AOT_RESUMED: u32 = 0xfffffff9;
+const AOT_YIELDED: u32 = 0xfffffffa;
+const AOT_CANCEL: u32 = 0xfffffffb;
 // The high bits of the launch flags carry the per-turn deadline.
 const AOT_DEADLINE: u32 = 0xfffffffc;
 // Optional (tag, site ID) before the launcher's ordinary failure word.
@@ -19,6 +28,8 @@ struct AotExchange {
     capability: u64,
     imports: u32,
     seconds: u32 = 0,
+    tracing: bool = false,
+    metered: bool = false,
     busy: u32 = 0,
     stopped: u32 = 0,
 }

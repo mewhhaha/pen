@@ -5,6 +5,8 @@ import std;
 import binary;
 import os;
 import aot_wire;
+import trace_module;
+import system_trace;
 import session_state;
 import asset_cache;
 import sha256;
@@ -107,6 +109,10 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
     c.aot_entry.clear();
     let stamp = str(dir,"/module.sha256");
     if file_exists(stamp) {
+        if trace_metered(c) {
+            err.append("allocation tracing needs a development build of the guest");
+            return false;
+        }
         var digest: u8[>..] = [];
         var expected: u8[>..] = [];
         let sha = sha256_bytes(wasm);
@@ -122,12 +128,20 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
     if !aot_module(wasm,m,module_bytes) {
         err.append("invalid_abi: cannot bind guest allocator"); return false;
     }
-    if !write_file(str(dir,"/",c.aot_slot,"/game.wasm"),module_bytes) {
+    var traced: u8[>..] = [];
+    if trace_metered(c) {
+        if !trace_module(module_bytes,m,traced) {
+            err.append("system tracing needs a guest with squid:allocation and unused trace counter names");
+            return false;
+        }
+    }
+    let staged = if traced.len > 0 { traced[..] } else { module_bytes[..] };
+    if !write_file(str(dir,"/",c.aot_slot,"/game.wasm"),staged) {
         err.append("cannot stage Wasm for wtime-aot"); return false;
     }
     // Tiny guests (including the Rust example) compile faster than the
     // cost of identifying the native toolchain and verifying a cache hit.
-    c.aot_fresh = !(c.aot_cache && module_bytes.len >= 128*1024 && aot_cached(c,dir));
+    c.aot_fresh = !(c.aot_cache && staged.len >= 128*1024 && aot_cached(c,dir));
     return true;
 }
 
@@ -138,10 +152,21 @@ fn aot_ack(c: PenSession&) -> bool {
     return true;
 }
 
-fn aot_reply(c: PenSession&, m: const WasmModule&, response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
+fn aot_reply(c: PenSession&, m: const WasmModule&, vm: WasmVm&, response: f32[>..]&,
+             stop: bool, begin: bool, err: u8[>..]&) -> bool {
     response.clear();
     if !read_exact(c.aot_bytes,4) { err.append("guest worker disconnected"); return false; }
-    let size = binary::u32le(c.aot_bytes,0);
+    var size = binary::u32le(c.aot_bytes,0);
+    while size == AOT_RESUMED || size == AOT_YIELDED {
+        if !trace_metered(c) || !read_exact(c.aot_bytes,16) {
+            err.append("invalid guest trace counts"); return false;
+        }
+        vm.trace_bytes = binary::u64le(c.aot_bytes,0) as! i64;
+        vm.trace_allocations = binary::u64le(c.aot_bytes,8) as! i64;
+        if size == AOT_RESUMED && begin && c.trace_stack.len != 0 { system_resume(c,vm); }
+        if !read_exact(c.aot_bytes,4) { err.append("guest worker disconnected"); return false; }
+        size = binary::u32le(c.aot_bytes,0);
+    }
     if size == AOT_DEADLINE {
         c.timed_out = true;
         err.append("execution deadline exceeded");
@@ -210,9 +235,11 @@ fn aot_build(c: PenSession&, cpu: const u8[:], machine: u16) -> bool {
 }
 
 fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
-            digest: u8[>..]&, response: f32[>..]&, err: u8[>..]&) -> bool {
+            digest: u8[>..]&, vm: WasmVm&, err: u8[>..]&) -> bool {
     var flags = c.turn_seconds << 8;
     if m.abi_kind == ABI_SQUID { flags |= AOT_SQUID; }
+    if c.systems.active { flags |= AOT_SYSTEMS; }
+    if trace_metered(c) { flags |= AOT_METERED; }
     if guest_trap_sites(m) { flags |= AOT_TRAPS; }
     if m.abi_version == 3 { flags |= AOT_OWNERSHIP; }
     if finish >= 0 { flags |= AOT_FINISH; }
@@ -226,7 +253,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
     if !write_file(c.aot_pipe,str("reuse ",flags,"\n")) {
         err.append("cannot start guest worker"); return false;
     }
-    return aot_reply(c,m,response,false,err);
+    return aot_receive(c,m,vm,false,false);
 }
 
 // Publish only after the guest's first exchange passed the protocol checks.
@@ -239,10 +266,39 @@ fn aot_publish(c: PenSession&, digest: const u8[:]) {
     }
 }
 
-fn aot_exchange(c: PenSession&, m: const WasmModule&, request: const f32[:], response: f32[>..]&, stop: bool, err: u8[>..]&) -> bool {
+fn aot_exchange(c: PenSession&, m: const WasmModule&, vm: WasmVm&, request: const f32[:], stop: bool) -> bool {
     c.aot_bytes.clear();
     binary::write_u32le(c.aot_bytes,request.len as! u32);
     c.aot_bytes.append(bytes_of(request));
-    if !write_file(c.aot_pipe,c.aot_bytes) { err.append("guest worker write failed"); return false; }
-    return aot_reply(c,m,response,stop,err);
+    if !write_file(c.aot_pipe,c.aot_bytes) { c.err.append("guest worker write failed"); return false; }
+    return aot_receive(c,m,vm,stop,true);
+}
+
+// Markers suspend the same invocation as ordinary guest responses.
+// Acknowledge them with an empty array, never a simulation command.
+fn aot_receive(c: PenSession&, m: const WasmModule&, vm: WasmVm&, stop: bool, begin: bool) -> bool {
+    var starting = begin;
+    loop {
+        if !aot_reply(c,m,vm,c.raw_resp,stop,starting,c.err) { break; }
+        if !c.systems.active { return true; }
+        let now = clock_ns();
+        if c.raw_resp.len == 0 || c.raw_resp[0] != SYSTEM_MAGIC {
+            if system_finish(c,vm,now,false) { return true; }
+        } else if system_marker(c,vm,now) {
+            starting = c.raw_resp[1] == 1.0;
+            if starting && !trace_metered(c) { system_resume(c,vm); }
+            if !write_file(c.aot_pipe,bytes_of([0 as u32])) {
+                c.err.append("guest trace acknowledgement failed"); break;
+            }
+            continue;
+        }
+        // Leave the worker slot ready for a replacement after a bad marker.
+        var discard: u8[>..] = [];
+        if write_file(c.aot_pipe,bytes_of([AOT_CANCEL])) {
+            let _ = aot_reply(c,m,vm,c.raw_resp,true,false,discard);
+        }
+        break;
+    }
+    if c.systems.active { let _ = system_finish(c,vm,clock_ns(),true); }
+    return false;
 }

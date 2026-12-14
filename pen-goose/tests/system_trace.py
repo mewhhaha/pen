@@ -75,12 +75,12 @@ def trace_guest(game, *, fault="", systems=1):
         out.write(bytes([0, len(abi)]) + abi + b"\0\x12\x10squid:invocation\x01")
 
 
-def check_systems(pen, scratch):
-    game = Path(scratch) / "trace-systems"
+def check_systems(pen, scratch, *mode):
+    game = Path(scratch) / ("trace-systems" + "".join(mode))
     trace_guest(game)
     target = game / "events.json"
     summary = game / "events.summary.json"
-    cmd = [pen, "run", "--game", game, "--headless", "--size", "320x240", "--frames", "3"]
+    cmd = [pen, "run", "--game", game, "--headless", "--size", "320x240", "--frames", "3", *mode]
     env = dict(os.environ, PEN_TRACE_SYSTEMS=str(target), PEN_TRACE_LIMIT="8")
     proc = subprocess.run(cmd, check=False, env=env, text=True, capture_output=True, timeout=20)
     assert proc.returncode == 0, proc
@@ -99,14 +99,53 @@ def check_systems(pen, scratch):
         ("Guest", "Frame", 4, 384, 20),
         ("Update", "Étape", 4, 352, 12),
     ]
-    bad = Path(scratch) / "trace-mismatch"
+    # One capture must include the newly restored instance and preserve
+    # earlier rows. Only the explicit save needs a snapshot in this script.
+    save = game / "state.save"
+    script = f"wait=2 save={save} wait=1 load={save} wait=4"
+    restore = cmd.copy()
+    restore[restore.index("--frames") + 1] = "12"
+    subprocess.run(
+        [*restore, "--script", script],
+        check=True,
+        env=dict(env, PEN_TRACE_LIMIT="100"),
+        text=True,
+        capture_output=True,
+        timeout=20,
+    )
+    rows = json.loads(summary.read_text())["systems"]
+    assert {row["name"]: row["calls"] for row in rows} == {
+        "Create": 1,
+        "Frame": 14,
+        "Restore": 1,
+        "Snapshot": 1,
+        "system 1": 14,
+        "Étape": 14,
+    }, rows
+    data = json.loads(target.read_text())["traceEvents"]
+    frames = [(event["tid"], event["args"]["frame"]) for event in data if event["name"] == "Frame"]
+    assert frames == [(1, i) for i in range(1, 7)] + [(2, i) for i in range(1, 9)], frames
+    assert next(row for row in rows if row["name"] == "Étape")["allocated_bytes"] == 14 * 88
+    bad = Path(scratch) / ("trace-mismatch" + "".join(mode))
     trace_guest(bad, fault="(call $marker (local.get $host) (i32.const 2200))")
     cmd[3] = bad
     proc = subprocess.run(cmd, check=False, env=env, text=True, capture_output=True, timeout=20)
     assert proc.returncode and "mismatched system trace" in proc.stderr, proc
     aborted = [e["name"] for e in json.loads(target.read_text())["traceEvents"] if e["args"]["aborted"]]
     assert aborted == ["system 1", "Étape", "Frame"], aborted
-    print("[PASS] nested guest system trace, event cap, allocation totals and aborted spans")
+    # A direct trap after an allocation has no final exchange callback.
+    trap = Path(scratch) / ("trace-trap" + "".join(mode))
+    trace_guest(trap, fault="unreachable")
+    cmd[3] = trap
+    proc = subprocess.run(cmd, check=False, env=env, text=True, capture_output=True, timeout=20)
+    assert proc.returncode, proc
+    rows = json.loads(summary.read_text())["systems"]
+    assert {row["name"]: (row["allocated_bytes"], row["allocations"]) for row in rows if row["aborted"]} == {
+        "system 1": (80, 1),
+        "Étape": (84, 2),
+        "Frame": (88, 3),
+    }, rows
+    print("[PASS] nested guest system trace, event cap, allocation totals, restore and aborted spans", *mode)
 
 
 def read_systems(answer):
@@ -122,14 +161,14 @@ def read_systems(answer):
     return rows
 
 
-def check_system_pages(pen, scratch):
+def check_system_pages(pen, scratch, *mode):
     from unittest.mock import patch
 
-    game = Path(scratch) / "trace-pages"
+    game = Path(scratch) / ("trace-pages" + "".join(mode))
     trace_guest(game, systems=65)
     with (
         patch.dict(os.environ, PEN_TRACE_SYSTEMS=str(game / "events.json"), PEN_TRACE_LIMIT="5"),
-        paused_game(pen, game) as query,
+        paused_game(pen, game, *mode) as query,
     ):
         assert query("systems", 2, fail=True) == "failed"
         first = read_systems(query("systems", 1))
@@ -142,4 +181,4 @@ def check_system_pages(pen, scratch):
         assert rows[-1] == (4, 8, "Étape", 1, 65 * 88, 65 * 3), rows[-1]
         assert read_systems(query("systems", 1)) == first
         assert query("systems", 0) == "ok 0"
-    print("[PASS] live system timing, allocation counts, frozen pagination and reset")
+    print("[PASS] live system timing, allocation counts, frozen pagination and reset", *mode)

@@ -1769,3 +1769,17 @@ pointer events differ. A zero scene scale now renders at 1×1 with
 full-size UI. The five camera modes and invalid inputs in Rust's
 picker test matched in the isolated Goose AOT harness
 3a2098a49ad9bacffa02dc1188610d2ef2d9c0474697a14fafc67ef1d9c2edc3.
+
+Native system tracing. CLI
+c4eda7032194bc2b371f197ed694ee5ffbdbd298c7a577659f5d381224db77fc
+and the ARM64 build under QEMU matched Rust cb01e4dc on trace events
+and summaries excluding time, including mismatched markers and a direct
+trap. Both x64 execution modes retained all 14 frames across a restore
+and paged 66 live rows. SHA-256 for the normal, paged, mismatched and
+trapping guests respectively
+```
+336991aa62fcc44602d1120ff3ea32335fb40de26c7b34ecec2c2442f05c6daf
+6a36f9721a83ec2dc81b7ae78733ccfc442169588b11f5fb8c17d1a2f63a34cf
+bf3bdd2539fd08d49848a28f611e0081e13c5e066528cbb958a60f6b1bd4a394
+25a3464497571ddf07e516b20ec614ee2edaa2ffc9f36ac085209a193686e501
+```

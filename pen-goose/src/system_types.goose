@@ -27,13 +27,22 @@ struct SystemSpan {
 }
 
 struct SystemClock {
-    requested: bool = false,
     active: bool = false,
+    frame: i64 = 0,
+    guest: i64 = 0,
+}
+
+// The session owns one capture across restores and code reloads. Each
+// guest still has a private stack, frame counter and allocator totals.
+root struct SystemCapture {
     enabled: bool = false,
     origin: i64 = 0,
     limit: i64 = 1000000,
     written: i64 = 0,
     dropped: i64 = 0,
-    frame: i64 = 0,
-    guest: i64 = 0,
+    guests: i64 = 0,
+    rows: SystemRow[>..] = [],
+    page: SystemRow[>..] = [],
+    names: u8[>..] = [],
+    path: u8[>..] = [],
 }

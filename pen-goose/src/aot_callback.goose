@@ -2,9 +2,9 @@
 // The only data crossing the process boundary are copied numeric packets.
 // No address into guest memory is retained across an allocation or return.
 import aot_wire;
+import aot_meter;
 
 extern "./guest.so" {
-    fn wtime_aot_active_get_global(call: u64, name: const u8&, len: i64, value: u64&, kind: u8&) -> i32;
     fn wtime_aot_active_mem_data(call: u64, address: u64&, size: u64&);
     fn wtime_aot_active_allocate(call: u64, bytes: u32, result: u32&, trap: u8&) -> i32;
 }
@@ -13,7 +13,6 @@ extern "libc.so.6" {
     fn copy_from_guest(dst: u32&, src: u64, n: u64) -> u64 = "memcpy";
     fn copy_to_guest(dst: u64, src: const u32&, n: u64) -> u64 = "memcpy";
     fn read_name(fd: i32, dst: u8&, n: u64) -> i64 = "read";
-    fn write_words(fd: i32, src: const u32&, n: u64) -> i64 = "write";
     fn read_size(fd: i32, out: u32&, n: u64) -> i64 = "read";
     fn alarm(seconds: u32) -> u32;
     fn copy_body(dst: u64, src: const u8&, n: u64) -> u64 = "memcpy";
@@ -53,7 +52,8 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
     while count == AOT_PROBE {
         if !probe_values(call,fd,capacity_before) || read_size(fd,count,4) != 4 { return false; }
     }
-    if count < 2 || count > 0x03ffffff { return false; }
+    if count == AOT_CANCEL { return false; }
+    if (count < 2 && !(state.tracing && count == 0)) || count > 0x03ffffff { return false; }
     // Consume the entire request before running the guest allocator.
     // Even if it times out, the launcher can read the next command.
     let bytes = (count+1)*4;
@@ -75,10 +75,13 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
     if base == 0 || ptr < 4 || ptr%4 != 0 || (ptr as u64)+(bytes as u64) > capacity { return false; }
     let address = base+(ptr as u64);
     let _ = copy_to_guest(address,count,4);
-    let _ = copy_body(address+4,body[0],body.len as u64);
-    var op: u32 = 0;
-    let _ = copy_from_guest(op,address+8,4);
-    if op == 0 { state.stopped = 1; }
+    if count > 0 {
+        let _ = copy_body(address+4,body[0],body.len as u64);
+        var op: u32 = 0;
+        let _ = copy_from_guest(op,address+8,4);
+        if op == 0 { state.stopped = 1; }
+    }
+    if state.metered && !trace_counters(call,AOT_RESUMED,true) { return false; }
     out = ptr as u64;
     return true;
 }
@@ -96,6 +99,7 @@ export fn pen_guest_exchange(state: AotExchange&, call: u64, index: u32, cap: u6
     let _ = copy_from_guest(count,base+arg,4);
     let bytes = 4+4*(count as u64);
     if arg+bytes > capacity || count == 0 { return 1; }
+    if state.metered && !trace_counters(call,AOT_YIELDED,true) { return 1; }
     var at: u64 = 0;
     while at < bytes {
         let n = write_packet(1,base+arg+at,bytes-at);

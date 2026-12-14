@@ -104,7 +104,7 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bo
 
     // External engines compile the function bodies themselves. Only a
     // local kernel batch needs interpreter code in such a session.
-    let external = sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.systems.requested);
+    let external = sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.capture);
     if !decode_with_code(wasm_bytes,m,[],[],external) {
         sess.err.append("wasm decode failed: ");
         sess.err.append(m.err);
@@ -188,7 +188,7 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
     }
     var digest: u8[>..] = [];
     if sess.aot_slot > 0 {
-        if !aot_open(sess,m,sess.reset_func,sess.finish_func,digest,sess.raw_resp,sess.err) { return false; }
+        if !aot_open(sess,m,sess.reset_func,sess.finish_func,digest,vm,sess.err) { return false; }
     } else if !open_interpreter(sess,m,vm) { return false; }
     if accept_handshake(sess) {
         if digest.len > 0 { aot_publish(sess,digest); }
@@ -198,7 +198,7 @@ fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
         // A worker that reached the first exchange is waiting for a
         // command, even when the handshake itself is malformed.
         var stop: f32[2] = [0.0,0.0];
-        let _ = aot_exchange(sess,m,stop,sess.raw_resp,true,sess.err);
+        let _ = aot_exchange(sess,m,vm,stop,true);
     }
     return false;
 }
@@ -367,7 +367,8 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
         }
     }
     if sess.aot_slot > 0 {
-        if !aot_exchange(sess,m,sess.req_buf,sess.raw_resp,op == OP_STOP,sess.err) {
+        if sess.systems.active && !system_command(sess,vm,op) { return false; }
+        if !aot_exchange(sess,m,vm,sess.req_buf,op == OP_STOP) {
             sess.alive = false;
             return false;
         }

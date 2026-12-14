@@ -35,6 +35,7 @@ def witness(entries, reset=False, moved=False):
     # Decoding turns -0 into integer zero for flags and references.
     zero = 0 if reset else -0.0
     header[68] = zero
+    header[69] = 0  # Keep the original render scale of the Rust hash fixture.
     draw = [zero, zero, *IDENTITY, 4, 1, 0, 0, 0, 1]
     inset = [0, 0, 100, 100, *IDENTITY, *IDENTITY, *([0] * 9), 1, 1, 0]
     field = [0, 1, 1, 0, 0, 1, 1, 0.5]

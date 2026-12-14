@@ -587,6 +587,16 @@ Use the backquote key in a window, `--overlay` or `PEN_OVERLAY=1` to open the co
 
 The console gets window events and the answers to its own developer service requests. Focused UI nodes take keyboard input, and dialogs take pointer input except during a game drag. Console frames continue during a pause. The console uses an independent VM or, with `--aot`, its own worker. This path supports live local play. Replay and network sessions do not run the console. The separate F8 inspection overlay and some developer service operations remain open.
 
+### Accessibility reports
+
+```sh
+PEN_A11Y_AUDIT=out/accessibility.txt pen-goose/out/pen run --project DIR --gpu --frames 60 --screenshot out/game.png
+```
+
+The native host checks the game’s visible UI tree and the corresponding clean frame. It checks accessible names, duplicate and hidden focus, modal dialogs, offscreen controls, target sizes and text contrast. It writes the frame number and findings only when they change. With the environment variable set, a change to the UI triggers a fresh measurement. The pixel measurement estimates the background from the median border luminance and uses the 95th percentile of interior contrast.
+
+Use the `audit` developer operation for an on-demand check. Before the first capture it returns tree findings alone. Each request also schedules a clean capture so the next answer includes pixel measurements. The console itself stays out of these measurements.
+
 ### Remote control
 
 Build the socket device with `just pen-goose --http`. Run the game in one terminal and the client in another. The listener accepts unauthenticated control messages, so use loopback or a trusted network.

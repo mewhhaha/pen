@@ -13,6 +13,7 @@ import edits;
 import ink_restore;
 import debug_state;
 import debug_packets;
+import ui_audit;
 import retained_scene;
 import socket_stream;
 import pending_frames;
@@ -164,7 +165,7 @@ fn remote_state(game: LiveGame&,state: const f32[:],key: i64,offset: i64,reply: 
     return false;
 }
 
-fn remote_answer(h: RemoteHost&,trace: PacketTrace&,id: i64,sc: ScriptRunner&,game: LiveGame&,
+fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: ScriptRunner&,game: LiveGame&,
                  history: const RecordingData&,tl: const Timeline&,request: const f32[:],reply: f32[>..]&) -> bool {
     if request.len < 8 || request[7] != (request.len-8) as f32 { return false; }
     let _,valid = whole_nonneg(request[0]);
@@ -195,6 +196,11 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,id: i64,sc: ScriptRunner&,ga
         if a != 1.0 || !ran {
             for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_PACKET+1 { reply[4+i] = -1.0; }
         }
+    } else if op == DEVTOOLS_OP_AUDIT {
+        // Report the last completed capture and request the next clean frame.
+        audit.wanted = true;
+        reply[2] = audit.count as f32;
+        reply.append(audit.answer);
     } else if op == DEVTOOLS_OP_LOG {
         // The returned serial lets a persistent client follow new lines.
         let skip = h.serial-index;
@@ -276,7 +282,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,id: i64,sc: ScriptRunner&,ga
     return true;
 }
 
-fn remote_poll(h: RemoteHost&,trace: PacketTrace&,pending: PendingFrames&,sc: ScriptRunner&,game: LiveGame&,
+fn remote_poll(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,pending: PendingFrames&,sc: ScriptRunner&,game: LiveGame&,
                history: const RecordingData&,tl: const Timeline&) -> bool {
     h.peak = max(h.peak,game.vm.mem.len);
     if !stream_tick(h.pipe,h.wire,h.events,false) { return false; }
@@ -308,7 +314,7 @@ fn remote_poll(h: RemoteHost&,trace: PacketTrace&,pending: PendingFrames&,sc: Sc
             if pos+4+4*count > data.len { break; }
             request.clear();
             let _,read = rec_read_lanes(data,pos,MAX_SERVICE_DATA+8,request);
-            if !read || !remote_answer(h,trace,id,sc,game,history,tl,request,reply) { valid = false; break; }
+            if !read || !remote_answer(h,trace,audit,id,sc,game,history,tl,request,reply) { valid = false; break; }
             stream_control(id,STREAM_OPEN,h.wire);
             stream_control(id,(4+reply.len*4) as u32,h.wire);
             rec_put_lanes(h.wire,reply);

@@ -22,6 +22,7 @@ from spectate import check_spectate
 from netplay import check_netplay
 from transfer import check_push
 from remote_tools import check_overlay, check_remote
+from ui_audit import check_audit
 from gltf import check_scene_import
 from loudness import check_loudness
 from packed import check_packed, check_baked_meshlets
@@ -385,6 +386,7 @@ def main():
 
         check_visual(PEN_GOOSE, bundle_dir, tmp)
         check_overlay(PEN_GOOSE, tmp)
+        check_audit(PEN_GOOSE, tmp)
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_relay(PEN_GOOSE)
             check_spectate(PEN_GOOSE, bundle_dir, tmp)

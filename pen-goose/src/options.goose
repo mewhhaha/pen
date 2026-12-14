@@ -116,8 +116,8 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         arg(i + 1, opts.shots_dir);
         return 2;
     }
-    if str_eq(cur, "--shot") {
-        if i + 1 >= argc { write_stderr("error: missing value for --shot\n"); return -1; }
+    if cur == "--shot" || cur == "--screenshot" {
+        if i + 1 >= argc { write_stderr(str("error: missing value for ",cur,"\n")); return -1; }
         opts.shot_file.clear();
         arg(i + 1, opts.shot_file);
         return 2;

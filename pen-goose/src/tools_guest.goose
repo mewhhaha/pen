@@ -15,6 +15,7 @@ import script;
 import recording;
 import remote_host;
 import debug_packets;
+import ui_audit;
 import socket_stream;
 
 fn tool_environment() -> bool {
@@ -174,7 +175,7 @@ fn tools_reload(t: ToolsGuest&,program: LiveGame&,cat: const Catalog&,root_dir: 
 }
 
 fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,dt: f64,
-              events: EventRecord[>..]&,host: RemoteHost&,trace: PacketTrace&,sc: ScriptRunner&,
+              events: EventRecord[>..]&,host: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,sc: ScriptRunner&,
               history: const RecordingData&,tl: const Timeline&) -> bool {
     tools_route(t,events);
     if t.opening {
@@ -195,7 +196,7 @@ fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,dt
     for _ in t.layout.services_count {
         let r = service_request(t.packet,cur);
         let end = r.vals_start+r.vals_len;
-        if !remote_answer(host,trace,STREAM_CLIENTS,sc,game,history,tl,t.packet[cur..end],reply) { return false; }
+        if !remote_answer(host,trace,audit,STREAM_CLIENTS,sc,game,history,tl,t.packet[cur..end],reply) { return false; }
         push_service_answer_events(r.request_id,reply[1] as! i64,reply[2],reply[4..],t.events);
         cur = end;
     }

@@ -20,7 +20,7 @@ while (($#)); do
       --game|--dev-session|--replay)
         echo "dev uses a live checkout, use --project DIR" >&2; exit 2 ;;
       --help|-h|-V|--version) exec "$dir/pen" "$1" ;;
-      --data|--mod|--frames|--size|--script|--script-file|--shot|--shots|--overlay-shot|--record-input)
+      --data|--mod|--frames|--size|--script|--script-file|--shot|--screenshot|--shots|--overlay-shot|--record-input)
         if (($# < 2)); then echo "missing value for $1" >&2; exit 2; fi
         args+=("$1" "$2")
         shift 2 ;;

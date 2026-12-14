@@ -20,6 +20,7 @@ import spectate;
 import broadcast;
 import remote_host;
 import tools_guest;
+import ui_audit;
 import debug_packets;
 import pending_frames;
 import net_link;
@@ -447,9 +448,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
     replacement.assets.append(assets_dir);
     if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
+    var audit = UiAudit {};
+    if !opts.browser && !audit_open(audit) { return 1; }
     var fb = Framebuffer {};
     var graphics = GpuFrame {};
-    var need_render = !opts.headless || driven || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    var need_render = !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -725,17 +728,24 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         if debugging {
             if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
+            if !audit.captured && last_lay.valid {
+                let ui = last_pkt[last_lay.ui_start..last_lay.services_start];
+                if ui != audit.previous[..] {
+                    var empty: u8[>..] = [];
+                    audit_read(audit,ui,empty,0,0,0);
+                }
+            }
             if running && !tools_tick(tools,program,active,opts.width,opts.height,if turn == 0 { 0.0 } else { 1.0/opts.fps },
-                                     events,debug,packet_trace,sc,history,tl) {
+                                     events,debug,packet_trace,audit,sc,history,tl) {
                 write_stderr(str("devtools: stopped ",tools.err,tools_session.err,"\n"));
                 let _ = session_stop(program.sess,program.code,program.vm);
                 if asked && !developing { return 1; }
                 running = false;
             }
-            if listening && !remote_poll(debug,packet_trace,fragments,sc,active,history,tl) { return 1; }
+            if listening && !remote_poll(debug,packet_trace,audit,fragments,sc,active,history,tl) { return 1; }
             if debug.seek < 0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
-                if sc.paused && !sc.advancing && !running && !has_script {
+                if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted {
                     if !opts.headless { sleep_ms(8); }
                     continue;
                 }
@@ -1098,10 +1108,16 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         }
         let presenting = !opts.headless && active.sess.published && (running || sought || !sc.paused || sc.advancing);
         let overlay = running && (presenting || sc.overlay_shot);
-        if last_lay.valid && (presenting || sc.has_shot) {
+        let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
+            (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
+        if last_lay.valid && (presenting || sc.has_shot || audit_due) {
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             pictured = true;
+            if audit_due {
+                audit_read(audit,last_pkt[last_lay.ui_start..last_lay.services_start],fb.rgba,fb.width,fb.height,turn);
+                audit.wanted = false;
+            }
             if overlay && !draw_tools(composite,fb,tools,graphics,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
             if presenting {
                 var image: Framebuffer& = fb;

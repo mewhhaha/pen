@@ -23,11 +23,19 @@ export async function openSession(module, bytes) {
     goose: {
       write: trace, newline: () => debug('\n'), print_bool: debug,
       print_i64: debug, print_u64: debug, print_f32: debug, print_f64: debug,
+      format_f64(p, value) {
+        const text = new TextEncoder().encode(String(value));
+        view(p, text.length).set(text);
+        return text.length;
+      },
       exit: code => error(`Goose exited with status ${code}`),
       abort(p, n, line) { trace(p, n); error(`Goose aborted on line ${line}`); },
     },
     env: {
       gs_os_clock_ns: () => BigInt(Math.floor(performance.now() * 1e6)),
+      // The shared guest module includes optional developer tracing.
+      // This transport grants no filesystem access.
+      gs_os_append_file: () => 0,
       gs_os_arg_count: () => 1n,
       gs_os_read_stdin_max(control, limit) {
         const n = Math.min(input.length - cursor, Number(limit));

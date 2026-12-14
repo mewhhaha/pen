@@ -6,13 +6,20 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openSession } from '../web/guest.mjs';
 
-const [game, packets] = process.argv.slice(2);
+const [game, packets, scene] = process.argv.slice(2);
 const worker = fileURLToPath(new URL('../out/session-bin', import.meta.url));
 const module = await WebAssembly.compile(readFileSync(new URL('../out/session.wasm', import.meta.url)));
 const wasm = readFileSync(game);
 const floats = values => Buffer.from(Float32Array.from(values).buffer);
 const lanes = bytes => new Float32Array(Uint8Array.from(bytes).buffer);
 const requests = [wasm, floats([1, 1])];
+// The packet dumper loads the bundle's scene before its first frame.
+if (scene) {
+  const saved = readFileSync(scene);
+  assert.equal(saved.toString('ascii', 0, 8), 'GDEVSAVE');
+  requests.push(Buffer.concat([floats([1, 6]), saved.subarray(20)]));
+}
+const firstFrame = requests.length;
 const expected = [];
 for (const name of readdirSync(packets + '/input').filter(n => n.endsWith('.f32')).sort()) {
   requests.push(Buffer.concat([floats([1, 2]), readFileSync(packets + '/input/' + name)]));
@@ -52,7 +59,7 @@ for (const [i, reply] of received.entries()) {
   at += 8;
   const bytes = Buffer.from(reply.buffer, reply.byteOffset, reply.byteLength);
   assert.deepEqual(native.stdout.subarray(at, at + length), bytes);
-  if (i >= 2) assert.deepEqual(bytes, expected[i - 2]);
+  if (i >= firstFrame) assert.deepEqual(bytes, expected[i - firstFrame]);
   at += length;
 }
 assert.equal(at, native.stdout.length);

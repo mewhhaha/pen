@@ -4,6 +4,8 @@ These SHA-256 digests identify the tested executables for the current checkpoint
 
 ```text
 50c2dfa672d41c1e4f838587a68040db04d4bc2b582d04f63871615506bb0751  pen-bin
+3970d0f13bf7016a76a05e4811dc4ff3e15428ebfdc496f7f060d9f8c1da5c3c  session-bin
+f1eda9949ff78a9b39533da4b816036202b3750a4fb6d0f25a89f307fd12d8e1  session.wasm
 8c6b72f6bf758cb7e56c6440f7693f05caa0de7bc945fe9f3aa5a049717108e9  pen-socket
 7453ac7a82071a0e9a7ecd6f82ce8853be97c4adfc4224a1e94cb7990a90ab6a  pen-audio
 5beb94817a969c5dc9c8cecac931d1c6d121e3c316f04df399a25feaaf794568  player-bin

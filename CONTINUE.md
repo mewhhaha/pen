@@ -1579,3 +1579,10 @@ local WABT harness used test-guest to run 24,327 SIMD, 13,588 scalar
 and 1,271 control-flow return and trap assertions from core tests at
 cc535ada1aa21cfaa3cabf3ac73b89acef78a0a0. These are execution samples.
 They exclude module validation, linking and exhaustion checks.
+
+Browser mixer. Headless Chromium passed 53 checks with sound.js
+4935d7ff29e3aa4875a4d63f76268a42dc06c3992e92021565c02bbe910cc70e and
+speaker.js 9067a1719d26c29ab296196abf762b386cb410640e0902e29ee1eff4ffccb476.
+During 250 and 600 ms page stalls, silent output on an already playing
+WAV fell from 248 and 581 ms to zero. This measures the Web Audio output
+graph. Loading assets and decoding Opus still require the page.

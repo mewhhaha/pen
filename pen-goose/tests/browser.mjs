@@ -263,6 +263,79 @@ async function staticConsole(page, url, errors) {
   console.log('[PASS] static plugin console, recording, save, screenshot, preferences and action bindings');
 }
 
+// Listen after the real worklet. Hold the game on the first audio packet,
+// then compare the independently rendered samples with the desktop mixer.
+async function checkSpeaker(browser, url, expected, mode) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const resume = AudioContext.prototype.resume;
+    AudioContext.prototype.resume = async function () {
+      await resume.call(this);
+      const code = `
+        class Tap extends AudioWorkletProcessor {
+          process([[left, right]]) {
+            if (right) this.port.postMessage([currentFrame, left, right]);
+            return true;
+          }
+        }
+        registerProcessor('tap', Tap);`;
+      await this.audioWorklet.addModule(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+      const tap = new AudioWorkletNode(this, 'tap');
+      tap.connect(this.destination);
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (node, ...args) {
+        if (node === this.context.destination && this instanceof AudioWorkletNode) connect.call(this, tap);
+        return connect.call(this, node, ...args);
+      };
+      window.pcm = [];
+      window.active = [];
+      tap.port.onmessage = ({data: [frame, left, right]}) => {
+        const playing = left.some(x => Math.abs(x) > 0.00001);
+        if (!playing && !pcm.length) return;
+        active.push([frame, playing]);
+        // The 50 ms pre-roll ends partway through a render quantum.
+        const first = pcm.length ? 0 : 2400 % left.length;
+        for (let i = first; i < left.length && pcm.length < 4800; i++) pcm.push(left[i], right[i]);
+      };
+    };
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (msg, ...args) {
+      if (msg.packet) window.requestAnimationFrame = () => 0;
+      return send.call(this, msg, ...args);
+    };
+  });
+  await page.goto(url);
+  await page.click('button');
+  await page.waitForFunction(() => window.pcm?.length === 4800 ||
+    !['', 'Loading…'].includes(document.querySelector('output').textContent), null, {timeout: 20000, polling: 20});
+  const pcm = await fs.readFile(expected);
+  const samples = await page.evaluate(() => window.pcm);
+  assert.equal(samples.length, pcm.length / 4, errors.join('\n'));
+  for (let i = 0; i < samples.length; i++) {
+    const want = pcm.readFloatLE(i * 4);
+    assert.ok(Math.abs(samples[i] - want) < 0.000002, `speaker sample ${i} in ${mode} got ${samples[i]}, expected ${want}`);
+  }
+  if (mode === 'mix') {
+    // A held repaint still permits timers to run. Block the page itself for
+    // longer than the entire output queue and sample the sustained synth.
+    const start = await page.evaluate(() => {
+      const first = active.at(-1)[0];
+      const until = performance.now() + 300;
+      while (performance.now() < until) {}
+      return first;
+    });
+    await page.waitForFunction(n => active.at(-1)[0] >= n + 12000, start, {timeout: 5000, polling: 20});
+    const rendered = await page.evaluate(n =>
+      active.filter(([frame, signal]) => frame >= n && frame < n + 12000 && signal).length, start);
+    assert.ok(rendered >= 75, `only ${rendered} active quanta during a stalled page`);
+  }
+  assert.deepEqual(errors, []);
+  console.log(`[PASS] browser speaker ${mode} matched ${samples.length} desktop audio samples`);
+  await page.close();
+}
+
 async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
@@ -373,6 +446,8 @@ async function exercise() {
           super(options);
           clock.hint = options.latencyHint;
         }
+        // Exercise the scheduled-buffer fallback on the controlled clock.
+        get audioWorklet() { return undefined; }
         get currentTime() { return clock.time; }
       };
     }
@@ -538,7 +613,7 @@ async function exercise() {
     await page.mouse.up({button: 'right'});
     await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
-      const resources = ['index.html', 'index.js', 'engine.js', 'storage.js', 'sound.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
+      const resources = ['index.html', 'index.js', 'engine.js', 'storage.js', 'sound.js', 'speaker.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
       return navigator.serviceWorker.controller &&
         (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
     });
@@ -674,6 +749,10 @@ async function exercise() {
 
 try {
   await exercise();
+  if (['audio', 'mix', 'stream'].includes(mode)) {
+    const reference = expected.slice(0, -4) + (mode === 'stream' ? '.f32' : '.solo.f32');
+    await checkSpeaker(browser, 'http://127.0.0.1:' + server.address().port, reference, mode);
+  }
 } finally {
   await browser.close();
   server.close();

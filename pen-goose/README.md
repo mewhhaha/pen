@@ -575,7 +575,7 @@ In static exports the browser compiles supported game modules directly. Goose ch
 
 WebGPU starts at most one render pipeline per repaint, with up to three compiling at once. The first draw that needs a pending pipeline waits for it. Once two pictures are outstanding, Goose waits for the GPU before polling the next input. This keeps the queue bounded. It can increase startup time on software WebGPU devices. The browser tests delay both compilation and queue completion to verify that backpressure stops and resumes presentation.
 
-The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. The player advances one simulation step per browser frame. Audio follows the Web Audio clock. When a game first needs sound, a second instance of the same compiled Goose module receives copies of the sound commands. It mixes 48 kHz stereo in 800-sample blocks and keeps about 50–67 ms of output queued. Delayed repaints no longer interrupt mixing on their own. A long task that blocks the page beyond the queued audio can still cause a gap.
+The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. The player advances one simulation step per browser frame. Audio follows the Web Audio clock. When a game first needs sound, a second instance of the same compiled Goose module receives copies of the sound commands. It mixes 48 kHz stereo in 800-sample blocks and keeps about 50–67 ms of output queued. On secure origins with AudioWorklet, a worker runs the Goose mixer and sends copied stereo blocks directly to the audio thread. It can keep playing loaded clips and synths while the page is busy. File reads and Opus decoding still use the page. Where the worker or AudioWorklet is unavailable, the mixer schedules Web Audio buffers on the page and long tasks can interrupt playback.
 
 Set `?audio-latency=interactive`, `balanced`, `playback` or a duration in seconds to request a browser latency hint. The development console reports the browser's base and output latency in milliseconds, separately from the mixer queue. It also exposes live bus levels, underruns, mute and solo.
 
@@ -705,7 +705,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_post.goose`, `gpu_bloom.goose`, `gpu_effects.goose` | Metering, exposure adaptation, bloom, sharpening and display-space post-processing |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
 | `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
-| `browser_sound.goose`, `web/sound.js` | Browser mixer instance, clock, meter exchange and Web Audio output |
+| `browser_sound.goose`, `web/sound.js`, `web/speaker.js` | Browser mixer instance, clock, meter exchange and Web Audio output |
 | `mixer.goose`, `recipe.goose`, `resample.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
 | `audio_source.goose`, `opus_device.goose`, `ogg.goose` | On-demand WAV and Opus decoding, independent stream cursors and Ogg page ranges |
 | `audio_dsp.goose`, `synth.goose` | Bus routing, filters, dynamics and procedural voices |

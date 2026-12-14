@@ -344,6 +344,9 @@ def compare(tmp, game, mode, script):
     if mode in ("mix", "audio"):
         raw = b"".join(struct.pack("<1600f", *chunk) for chunk in audio_blocks(game, 3))
         expected.with_suffix(".f32").write_bytes(raw)
+        # One accepted picture, then let the audio thread run for three blocks.
+        solo = next(audio_blocks(game, 1, sizes=[2400]))
+        expected.with_suffix(".solo.f32").write_bytes(struct.pack("<4800f", *solo))
     subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, mode], check=True)
 
 

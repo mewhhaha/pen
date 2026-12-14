@@ -108,6 +108,16 @@ def check_dev(pen, tmp, window=False, gpu=False):
                 wait_for("watching for changes", 2)
                 if live_recipe:
                     wait_for("pipeline: watching 1 recipes")
+                # Neither a game nor a console rebuild with identical Wasm
+                # should disturb the active slots, recording or output files.
+                for item, name in [(source, "game"), (tools, "devtools")]:
+                    module = project / ".pen/runtime" / (name + ".wasm")
+                    before = module.stat()
+                    count = log.read_text().count("watching for changes")
+                    item.touch()
+                    wait_for("watching for changes", count + 1)
+                    after = module.stat()
+                    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns), log.read_text()
                 source.write_bytes(b"?")
                 wait_for("build rejected")
                 source.write_bytes(counter(tmp, schema=2))
@@ -138,6 +148,7 @@ def check_dev(pen, tmp, window=False, gpu=False):
         report = log.read_text()
         activated = list(map(int, re.findall(r"game reloaded at frame (\d+)", report)))
         assert len(activated) == 2 and activated[1] > activated[0] > 0, report
+        assert report.count("devtools: reloaded") == 1, report
         # The old guest advanced exactly once per real frame, plus startup
         # and two accepted validation frames. No rejected candidate leaked.
         assert struct.unpack_from("<If", rec.read_bytes(), 16) == (1, activated[1]+3), report

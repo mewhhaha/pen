@@ -735,16 +735,23 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], path: 
     let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics,empty,-1);
     if !close_compiler(vm,m,handle as u64) || !built { return false; }
     if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
-    return publish_module(path,wasm);
+    let ok,_ = publish_module(path,wasm);
+    return ok;
 }
 
-fn publish_module(path: const u8[:], wasm: const u8[:]) -> bool {
+// Validate even when an existing output has the same bytes. Only replace
+// the file and signal a live reload when the program actually changed.
+fn publish_module(path: const u8[:], wasm: const u8[:]) -> bool,bool {
     var game = WasmModule {};
-    if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)); }
-    if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"); }
-    if !ensure_directory(path_dir(path)) || !write_file_atomic(path,wasm) { return plugin_error(str("cannot publish ", path)); }
-    write_stderr(str("compiled ",path," (",wasm.len," bytes)\n"));
-    return true;
+    if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)),false; }
+    if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"),false; }
+    var old: u8[>..] = [];
+    let same = read_file(path,old) && old[..] == wasm;
+    if !same && (!ensure_directory(path_dir(path)) || !write_file_atomic(path,wasm)) {
+        return plugin_error(str("cannot publish ",path)),false;
+    }
+    write_stderr(str("compiled ",path," (",wasm.len," bytes",if same { ", unchanged" } else { "" },")\n"));
+    return true,!same;
 }
 
 const WATCHED_SESSION: const u8[:] = "pen:plugin/compiler@0.4.0#[method]session.watched";
@@ -835,12 +842,16 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
         if diagnostics.len > 0 {
             write_stderr(diagnostics);
             write_stderr("build rejected, keeping previous game\n");
-        } else if !publish_module(path,wasm) {
-            write_stderr("build rejected, keeping previous game\n");
-        } else if live {
-            build_revision += 1;
-            let marker_path = if compiler.tools_only { "/tools" } else { "/build" };
-            if !write_file_atomic(str(dev,marker_path),str(build_revision)) { return plugin_error("cannot notify player"); }
+        } else {
+            let ok,published = publish_module(path,wasm);
+            if !ok {
+                write_stderr("build rejected, keeping previous game\n");
+            } else if live && (published || build_revision == 0) {
+                // Initial readiness is required even with a warm checkout.
+                build_revision += 1;
+                let marker_path = if compiler.tools_only { "/tools" } else { "/build" };
+                if !write_file_atomic(str(dev,marker_path),str(build_revision)) { return plugin_error("cannot notify player"); }
+            }
         }
         if compiler.tools_only && live && build_revision == 0 && !write_file_atomic(str(dev,"/tools"),"0") {
             return plugin_error("cannot notify player of developer build failure");

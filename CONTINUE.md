@@ -1599,3 +1599,8 @@ matched the formatted Rust blocks for unknown value, unexpected character,
 syntax, delimiter and type errors in the split Squid starter above.
 The independent identity plugin also checked generated source, test
 overlays, related locations, UTF-8 columns and optional WIT fields.
+
+Live compilation. CLI 7d3523b417c8c368d6ca89335128926fb3b1e826ca4bfecd506f817d8ae4a8b8
+kept both output files and live instances unchanged on source touches.
+The VM and AOT each accepted two game replacements and one console edit
+and replayed the recording. Chromium also passed live WebGPU reload.

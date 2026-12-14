@@ -714,7 +714,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
     let t_start = clock_ns();
 
-    var debug = RemoteHost {recording: recording_active,can_record: !replay_mode && !networking && !streaming};
+    var debug = RemoteHost {recording: recording_active,live_local: !replay_mode && !networking && !streaming};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
@@ -912,6 +912,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             if debug.seek < 0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
+                if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
+                if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
                 if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted && debug.shots.len == 0 {
                     if !opts.headless { sleep_ms(8); }
                     continue;
@@ -1230,6 +1232,11 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
             frames_run += 1;
             exit_requested = lay.valid && lay.exit_requested;
+            if debug.save_exports.len > 0 { remote_exports(debug,active); }
+            if debug.save_imports.len > 0 && (past || replay_mode) {
+                remote_log(debug,"import requires a local, live game",true);
+                debug.save_imports.clear();
+            }
             replacement.changed = false;
             if lay.valid && !follow_edits<Display>(active,spare,edits,lay,replacement) {
                 write_stderr("error: could not follow scene edit\n"); return 1;
@@ -1252,6 +1259,15 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     var bytes: u8[>..] = [];
                     encode_save_file(active.sess.schema,snapshot,bytes);
                     if !write_file(sc.save_path,bytes) { write_stderr("error: save write failed\n"); return 1; }
+                }
+                if debug.save_imports.len > 0 {
+                    for path in split(debug.save_imports,0) {
+                        if path.len == 0 { continue; }
+                        if load_player_file<Display>(active,spare,edits,replacement,history,path,false) {
+                            remote_log(debug,str("loaded ",path),false);
+                        } else { remote_log(debug,str("could not load ",path),true); }
+                    }
+                    debug.save_imports.clear();
                 }
                 if sc.has_load {
                     let _ = load_player_file<Display>(active,spare,edits,replacement,history,sc.load_path,false);

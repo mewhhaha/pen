@@ -1122,4 +1122,6 @@ range clamps, failed loads and ordered tune events after seeking.
 Goose developer shot and record matched the Rust paused image and the
 324-byte seven-tick recording. The 260-byte clip after a rewind matched
 too. VM and AOT passed the capture checks on software and Vulkan.
-Next compare the console's live export and import with a recorded load.
+The live console export and paused import matched the Rust save and
+392-byte four-frame recording. Replay passed with the export removed.
+Next qualify repeated --mod directories and capability checks.

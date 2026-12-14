@@ -54,8 +54,11 @@ fn capture_path(project: const u8[:], recording: bool, values: const f32[:], out
         return out.len > 0 && !is_dir(out) && ensure_directory(path_dir(out));
     }
     let dir = str(project,if recording { "/.pen/recordings" } else { "/.pen/shots" });
+    return automatic_path(dir,if recording { ".penrec" } else { ".png" },out);
+}
+
+fn automatic_path(dir: const u8[:], suffix: const u8[:], out: u8[>..]&) -> bool {
     if !ensure_directory(dir) { return false; }
-    let suffix = if recording { ".penrec" } else { ".png" };
     let stamp = capture_stamp(max(0,time_ns()/1000000));
     format(out,dir,"/",stamp,suffix);
     var n: i64 = 1;

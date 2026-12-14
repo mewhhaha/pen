@@ -162,6 +162,8 @@ def check_capture(pen, scratch, mode=()):
 
     game = Path(scratch) / "paused captures"
     counter_guest(game)
+    # Captures and exported files do not require a language state adapter.
+    (game / "assets/saved.json").unlink()
     shots = game / ".pen/shots"
     shots.mkdir(parents=True)
     (shots / "title.png").write_bytes(b"named")
@@ -191,17 +193,27 @@ def check_capture(pen, scratch, mode=()):
         request("pause")
         step(3)
         start = int(status()["position"])
-        old = int(request("state", "20").split()[-1])
+        def export(name):
+            result = request("export", "--text", name)
+            destination = game / ".pen/exports" / f"{name}.save"
+            text = "".join(chr(int(c)) for c in result.split(": ")[1].split())
+            assert text == f"export requested for {destination}", text
+            status()  # Wait for the boundary at which the export is written.
+            data = destination.read_bytes()
+            assert data[:8] == b"GDEVSAVE"
+            return int(struct.unpack_from("<f", data, 48)[0])
+
+        old = export("original")
         request("shot")
         assert request("record") == "ok 0"
         assert int(status()["recording"]) == start
-        assert request("state", "20") == f"ok 1: {old}"
+        assert export("after record") == old
         assert not (shots / "0000.png").exists() and (shots / "title.png").read_bytes() == b"named"
         shot, = shots.glob("????????-??????-???.png")
         assert shot_pixels(shot)[0] == old
         step(38)
         assert request("seek", str(start+3)) == "ok 0"
-        assert request("state", "20") == f"ok 1: {old+3}"
+        assert export("rewound") == old+3
         step(2)
         assert request("record") == "ok 0"
         assert status()["recording"] == "-1"
@@ -224,6 +236,19 @@ def check_capture(pen, scratch, mode=()):
         assert request("seek", str(start)) == "ok 0"
         assert status()["recording"] == "-1"
         assert len(list(recorded_events(named))) == 2
+        step(38)
+        assert request("record", "--text", str(named)) == "ok 0"
+        assert request("import", "--text", "original.save").startswith("ok 0:")
+        assert int(status()["position"]) == start+39
+        assert export("loaded") == old+1
+        step(3)
+        assert request("record") == "ok 0"
+        assert export("after step") == old+4
+        # The load belongs to the recording even after removing the file.
+        (game / ".pen/exports/original.save").unlink()
+        report = subprocess.check_output([pen, "diverge", named, "--game", game, *guest], text=True, timeout=30)
+        assert "IDENTICAL across all 4 frames" in report
+        print("[PASS] opaque exports, paused import and self-contained load replay", *mode)
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)

@@ -12,6 +12,7 @@ import reload;
 import edits;
 import ink_restore;
 import debug_state;
+import edits;
 import developer_tuning;
 import capture_paths;
 import assets;
@@ -44,7 +45,7 @@ root struct RemoteHost {
     base: i64 = 0,
     keep: bool = false,
     recording: bool = false,
-    can_record: bool = false,
+    live_local: bool = false,
     record_path: u8[>..] = [],
     record_pending: bool = false,
     record_default: bool = false,
@@ -53,6 +54,9 @@ root struct RemoteHost {
     record_edits: u8[>..] = [],
     shots: u8[>..] = [],
     prune_shots: bool = false,
+    save_exports: u8[>..] = [],
+    save_imports: u8[>..] = [],
+    prune_exports: bool = false,
     capture: bool = false,
     summaries: f32[>..] = [],
     queued: EventRecord[>..] = [],
@@ -174,6 +178,58 @@ fn remote_finish_record(h: RemoteHost&, history: const RecordingData&) -> bool {
     return true;
 }
 
+// Console saves are addressed by file name inside the project. Exports
+// snapshot the guest at a frame boundary. Imports become ordinary recorded
+// loads after a live input, even when requested while paused.
+fn remote_save_request(h: RemoteHost&, writing: bool, values: const f32[:], reply: f32[>..]&) -> bool {
+    let dir = str(h.project,"/.pen/exports");
+    var path: u8[>..] = [];
+    if values.len == 0 {
+        if !writing || !automatic_path(dir,".save",path) { return false; }
+        h.prune_exports = true;
+    } else {
+        var name: u8[>..] = [];
+        codepoints_to_utf8(values,name);
+        if name.len == 0 || name.len > 255 || name[..] == "." || name[..] == ".." ||
+           contains(name,'/') || contains(name,'\\') || contains(name,0) { return false; }
+        path_join(dir,name,path);
+        if !contains(name[1..],'.') { path.append(".save"); }
+    }
+    if writing {
+        if h.save_exports.len >= 65536 || !ensure_directory(dir) || is_dir(path) { return false; }
+        h.save_exports.append(path);
+        h.save_exports.push(0);
+        utf8_to_codepoints(str("export requested for ",path),reply);
+    } else {
+        if !h.live_local || h.save_imports.len >= 65536 || !file_exists(path) { return false; }
+        h.save_imports.append(path);
+        h.save_imports.push(0);
+        utf8_to_codepoints(str("import requested for ",path),reply);
+    }
+    return true;
+}
+
+fn remote_exports(h: RemoteHost&, game: LiveGame&) {
+    var state: f32[>..] = [];
+    var bytes: u8[>..] = [];
+    // Export works for opaque state too. A pending renderer rejection
+    // must reach the next simulation request before any snapshot request.
+    if game.sess.published && session_state_lanes(game,OP_SNAPSHOT,state) {
+        encode_save_file(game.sess.schema,state,bytes);
+    }
+    for path in split(h.save_exports,0) {
+        if path.len == 0 { continue; }
+        if bytes.len > 0 && write_file_atomic(path,bytes) {
+            remote_log(h,str("saved ",path),false);
+        } else { remote_log(h,str("could not save ",path),true); }
+    }
+    h.save_exports.clear();
+    if h.prune_exports {
+        capture_prune(str(h.project,"/.pen/exports"),".save");
+        h.prune_exports = false;
+    }
+}
+
 fn remote_before(h: const RemoteHost&,history: const RecordingData&,seconds: f32) -> i64 {
     return history_before(history,remote_cursor(h,history),seconds);
 }
@@ -216,8 +272,14 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_EXPORT || op == DEVTOOLS_OP_IMPORT {
+        if !remote_save_request(h,op == DEVTOOLS_OP_EXPORT,request[8..],reply) {
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+            remote_log(h,if op == DEVTOOLS_OP_EXPORT { "export: give a save name without directories" }
+                       else { "import: give an existing save name in a live game" },true);
+        }
     } else if op == DEVTOOLS_OP_RECORD {
-        if !h.can_record { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        if !h.live_local || (!h.recording && !game.sess.published) { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
         else if h.record_pending { reply[1] = SERVICE_STATUS_FAILED as f32; }
         else if h.recording {
             if !remote_finish_record(h,history) { reply[1] = SERVICE_STATUS_FAILED as f32; }

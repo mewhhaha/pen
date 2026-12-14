@@ -6,6 +6,7 @@ import gpu_scene;
 import browser_player;
 
 fn run_webgpu<Record>() {
+    if run_browser_device() { return; }
     let enabled = file_exists("webgpu");
     let families: u32 = if enabled { web_open() } else { 0 };
     var gpu_device = WebDevice {};

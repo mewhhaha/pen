@@ -549,7 +549,9 @@ In static exports the browser compiles supported game modules directly. Goose ch
 
 WebGPU starts at most one render pipeline per repaint, with up to three compiling at once. The first draw that needs a pending pipeline waits for it. Once two pictures are outstanding, Goose waits for the GPU before polling the next input. This keeps the queue bounded. It can increase startup time on software WebGPU devices. The browser tests delay both compilation and queue completion to verify that backpressure stops and resumes presentation.
 
-The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. Goose reads keyboard, text and mouse events and mixes audio. Web Audio decodes compressed clips and queues stereo samples. The player advances one fixed simulation step per browser frame.
+The default uses the same Goose software renderer as the desktop player. The browser build uses `goosew`’s `stdlib-web` and JavaScript host for the canvas, virtual files, input and sound. The player advances one simulation step per browser frame. Audio follows the Web Audio clock. When a game first needs sound, a second instance of the same compiled Goose module receives copies of the sound commands. It mixes 48 kHz stereo in 800-sample blocks and keeps about 50–67 ms of output queued. Delayed repaints no longer interrupt mixing on their own. A long task that blocks the page beyond the queued audio can still cause a gap.
+
+Set `?audio-latency=interactive`, `balanced`, `playback` or a duration in seconds to request a browser latency hint. The development console reports the browser's base and output latency in milliseconds, separately from the mixer queue. It also exposes live bus levels, underruns, mute and solo.
 
 After building both targets, run `python3 pen-goose/tests/test_browser.py` with the desktop device built, the native test prerequisites below, Playwright and a compatible Chromium. Set `PLAYWRIGHT_MODULE` to an absolute module path and `PEN_WEB_EXECUTABLE` to the browser binary when using external installations. The test compares WebGL pixels with native captures after a key press, compares 4,800 interleaved audio samples per sound fixture with the Linux player and verifies that preferences reach local storage while game files stay in memory. Add `--gpu` after building the Linux GPU device to exercise skinned geometry, split texture uploads, a compute atlas and scene filters on Chromium’s software adapter.
 
@@ -649,7 +651,7 @@ Desktop and web use the same 48 kHz Goose mixer. One-shots and persistent voices
 
 Spatial sources use the listener or camera, distance and directional gain, Doppler shift, occlusion, optional binaural filtering and reverb zones. A partitioned stereo convolver handles generated rooms and the game's optional early reflection taps in extension `65004`. Six synth modes support envelopes, retriggers and a resonant filter. The granular mode mixes seeded, overlapping grains.
 
-The player reads mono or stereo integer and float WAV, evaluates bounded `.sound` recipes and supports Ogg Opus up to 64 MiB per file. It decodes short clips once on first use. For WAV and Opus longer than 12 seconds it keeps the encoded data and reads up to eight independent streams in windows of 16,384 source frames. Linux uses libopusfile for seeking. For Web Audio, Goose splits logical Ogg streams and assembles self-contained ranges with decoder history. Slow frames can interrupt audio because each tick supplies 800 samples per channel.
+The player reads mono or stereo integer and float WAV, evaluates bounded `.sound` recipes and supports Ogg Opus up to 64 MiB per file. It decodes short clips once on first use. For WAV and Opus longer than 12 seconds it keeps the encoded data and reads up to eight independent streams in windows of 16,384 source frames. Linux uses libopusfile for seeking. For Web Audio, Goose splits logical Ogg streams and assembles self-contained ranges with decoder history. When several voices reuse a short clip at a different sample rate, the mixer caches converted blocks as it reads them. This cache is limited to 8 MiB per session and resets on asset reload.
 
 ## Regenerating the Goose protocol
 
@@ -677,6 +679,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_post.goose`, `gpu_bloom.goose`, `gpu_effects.goose` | Metering, exposure adaptation, bloom, sharpening and display-space post-processing |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
 | `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
+| `browser_sound.goose`, `web/sound.js` | Browser mixer instance, clock, meter exchange and Web Audio output |
 | `mixer.goose`, `recipe.goose`, `resample.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
 | `audio_source.goose`, `opus_device.goose`, `ogg.goose` | On-demand WAV and Opus decoding, independent stream cursors and Ogg page ranges |
 | `audio_dsp.goose`, `synth.goose` | Bus routing, filters, dynamics and procedural voices |

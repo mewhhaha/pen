@@ -18,6 +18,7 @@ struct SoundClip {
     source_frames: i64 = 0,
     ratio: f64 = 1.0,
     kernel: i64 = 0,
+    converted: i64 = -1,
     // Short sounds use the session sample pool. A longer file stores
     // either a device track number or a span in the encoded audio.
     opus: i64 = -1, ogg_size: i64 = 0,

@@ -157,8 +157,28 @@ async function exercise() {
         return dispatch.apply(this, args);
       };
     }
+    if (['audio', 'mix', 'stream'].includes(mode)) {
+      // Feed the reference sequence at exactly 60 Hz. After comparing
+      // three blocks, hold all repaints and advance only the audio device.
+      history.replaceState(null, '', '?audio-latency=balanced');
+      const raf = window.requestAnimationFrame.bind(window);
+      const clock = window.audioClock = {time: 0, held: false, starts: []};
+      window.requestAnimationFrame = callback => raf(timestamp => {
+        if (clock.held) return;
+        clock.time = clock.starts.length / 60;
+        callback(timestamp);
+      });
+      window.AudioContext = class extends AudioContext {
+        constructor(options) {
+          super(options);
+          clock.hint = options.latencyHint;
+        }
+        get currentTime() { return clock.time; }
+      };
+    }
     const play = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (...args) {
+      if (window.audioClock) audioClock.starts.push(args[0]);
       if (this.buffer && window.samples.length < 4800) {
         const l = this.buffer.getChannelData(0);
         const r = this.buffer.getChannelData(1);
@@ -368,6 +388,24 @@ async function exercise() {
     for (let i = 0; i < samples.length; i++) {
       const want = pcm.readFloatLE(i * 4);
       assert.ok(Math.abs(samples[i] - want) < 0.000002, `sample ${i} in ${mode} got ${samples[i]}, expected ${want}`);
+    }
+    // With no new game frames, the mix must continue at device speed
+    // and stop filling once it has enough audio queued.
+    const before = await page.evaluate(() => {
+      audioClock.held = true;
+      return { hint: audioClock.hint, draws, count: audioClock.starts.length };
+    });
+    assert.equal(before.hint, 'balanced');
+    for (let i = 1; i <= 4; i++) {
+      await page.evaluate(() => { audioClock.time += 2 / 60; });
+      await page.waitForFunction(n => audioClock.starts.length >= n, before.count + 2 * i,
+                                 { polling: 20, timeout: 5000 });
+    }
+    const after = await page.evaluate(() => ({ draws, starts: audioClock.starts }));
+    assert.equal(after.draws, before.draws);
+    assert.equal(after.starts.length, before.count + 8);
+    for (let i = 1; i < after.starts.length; i++) {
+      assert.ok(Math.abs(after.starts[i] - after.starts[i-1] - 1 / 60) < 1e-6);
     }
     console.log(`[PASS] browser ${mode} matched ${samples.length} desktop audio samples`);
   }

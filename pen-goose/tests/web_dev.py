@@ -9,6 +9,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from audio import frame, tone
 from dev import counter
 from remote_tools import counter_guest
 from images import VERTEX
@@ -26,7 +27,10 @@ def check_web_dev(pen, tmp, gpu=False):
     manifest["compiler"]["devtools"] = "src/tools.bin"
     config.write_text(json.dumps(manifest))
     src = project / "src"
-    program = counter(tmp, sprite=True)
+    picture = frame(synths=[tone(2, 1)])
+    picture[8] = 1
+    picture[266:266] = [0, 0, 960, 640, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]
+    program = counter(tmp, picture=picture)
     assets = src / "assets"
     atlas = tmp / "preview"
     atlas_game(atlas)
@@ -54,6 +58,9 @@ def check_web_dev(pen, tmp, gpu=False):
             picture[159:161] = [1, len(button)]
             picture.extend(button)
         picture.extend([9, 5, operation, int(operation == 1), 0, 0, 0, 0])
+        if operation == 1:
+            picture[161:163] = [2, 16]
+            picture.extend([17, 5, 34, 0, 0, 0, 0, 0])
         return counter(tmp, picture=picture)
 
     tools = overlay([0, 0, 1], 1)

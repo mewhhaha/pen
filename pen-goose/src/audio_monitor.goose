@@ -13,6 +13,8 @@ struct BusMeter {
 
 struct AudioMonitor {
     buffer: i64 = 0,
+    latency: f32 = -1.0,
+    epoch: i64 = 0,
     voices: i64 = 0,
     streams: i64 = 0,
     underruns: i64 = 0,
@@ -49,8 +51,8 @@ fn meter_bus(m: BusMeter&, output: const f32[:]) {
 fn audio_answer(m: AudioMonitor&, reply: f32[>..]&) {
     let base = reply.len;
     reply.resize(base+DEVTOOLS_AUDIO_COUNT+MAX_BUSES*DEVTOOLS_BUS_COUNT,0.0);
-    // SDL queue mode doesn't provide a hardware playback timestamp.
-    reply[base+DEVTOOLS_AUDIO_LATENCY] = -1.0;
+    m.epoch += 1;
+    reply[base+DEVTOOLS_AUDIO_LATENCY] = m.latency;
     reply[base+DEVTOOLS_AUDIO_RATE] = MIX_RATE as f32;
     reply[base+DEVTOOLS_AUDIO_BUFFER] = m.buffer as f32;
     reply[base+DEVTOOLS_AUDIO_VOICES] = m.voices as f32;

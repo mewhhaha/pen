@@ -266,7 +266,7 @@ if [[ "$entry" == browser ]]; then
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
   done
-  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$dest/"
+  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
 fi

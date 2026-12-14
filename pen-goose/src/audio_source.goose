@@ -115,7 +115,7 @@ fn opus_clip<Decode>(web: bool, raw: u8[>..]&, samples: f32[>..]&, encoded: u8[>
 }
 
 struct AudioSource {
-    samples: const f32[:], kernels: const f32[:],
+    samples: f32[:], kernels: const f32[:],
     encoded: const u8[:], windows: f32[:],
 }
 
@@ -165,7 +165,24 @@ fn fill_window<Decode>(v: AudioStream&, clip: const SoundClip&, src: AudioSource
 }
 
 fn stream_sample<Decode>(v: AudioStream&, clip: const SoundClip&, src: AudioSource&, index: i64) -> Stereo {
-    if v.slot < 0 { return sample_at(clip,src.samples,src.kernels,index); }
+    if v.slot < 0 {
+        if clip.converted < 0 { return sample_at(clip,src.samples,src.kernels,index); }
+        // Each cached block has one presence flag followed by stereo PCM.
+        // Fill only the blocks that a playhead actually visits.
+        let chunk_index = index/MIX_QUANTUM;
+        let at = clip.converted+chunk_index*(MIX_STEREO+1);
+        let first = chunk_index*MIX_QUANTUM;
+        if src.samples[at] == 0.0 {
+            for i in min(MIX_QUANTUM,clip.frames-first) {
+                let s = sample_at(clip,src.samples,src.kernels,first+i);
+                src.samples[at+1+2*i] = s.l;
+                src.samples[at+2+2*i] = s.r;
+            }
+            src.samples[at] = 1.0;
+        }
+        let pos = at+1+2*(index-first);
+        return Stereo { src.samples[pos],src.samples[pos+1] };
+    }
     if v.failed { return Stereo {}; }
     let center = floor(index*clip.ratio) as! i64;
     let radius = if clip.ratio == 1.0 { 0 } else { SINC_TAPS/2 };

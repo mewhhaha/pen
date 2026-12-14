@@ -102,6 +102,15 @@ try {
   };
   const upload = name => file => fs.copyFile(path.join(tmp, name), file);
   assert.deepEqual(await color(48, 48), [0, 0, 255]);
+  // Read the guest-visible monitor report, including actual bus samples.
+  await page.waitForFunction(() => window.answers.some(a => a.id === 17 && a.data[7] > 0));
+  const audio = await page.evaluate(() => window.answers.find(a => a.id === 17 && a.data[7] > 0));
+  assert.equal(audio.status, 0);
+  assert.ok(audio.data[0] >= 0);
+  assert.deepEqual(audio.data.slice(1, 5), [48000, -1, 1, 0]);
+  assert.equal(audio.data[6], 16);
+  assert.ok(audio.data[7] >= audio.data[9] && audio.data[9] > 0);
+  assert.equal(audio.data[11], 1);
   const toolsButton = page.locator('#pen-ui-51[aria-label="Tools"]');
   assert.equal(await toolsButton.count(), 1);
   await toolsButton.dispatchEvent('click');

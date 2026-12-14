@@ -55,6 +55,7 @@ root struct Mixer {
     missing_codec: bool = false,
     clips: SoundClip[>..] = [],
     samples: f32[>..] = [],
+    cached_lanes: i64 = 0,
     encoded: u8[>..] = [],
     windows: f32[>..] = [],
     claimed: bool[STREAM_SLOTS] = [false; STREAM_SLOTS],
@@ -69,6 +70,7 @@ root struct Mixer {
 }
 
 fn load_sound<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i64) -> bool {
+    if id < 0 || id >= m.clips.len { return false; }
     if m.clips[id].rate == 0 {
         let file = catalog_str(cat,cat.sounds[id]);
         var raw: u8[>..] = [];
@@ -89,6 +91,18 @@ fn load_sound<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, id: i
         }
         prepare_rate(m.clips[id],m.kernels);
         if m.clips[id].rate < 0 { write_stderr(str("cannot decode sound ",file,"\n")); }
+    } else {
+        // Repeated plays can share the expensive sinc interpolation.
+        // Limit the session cache to 8 MiB and never expand a stream.
+        let clip = m.clips[id];
+        if clip.rate > 0 && clip.ratio != 1.0 && clip.converted < 0 && clip.sample_width == 0 && clip.frames <= STREAM_THRESHOLD {
+            let lanes = ((clip.frames+MIX_QUANTUM-1)/MIX_QUANTUM)*(MIX_STEREO+1);
+            if m.cached_lanes+lanes <= 2097152 {
+                m.clips[id].converted = m.samples.len;
+                m.samples.resize(m.samples.len+lanes,0.0);
+                m.cached_lanes += lanes;
+            }
+        }
     }
     return m.clips[id].rate > 0;
 }
@@ -307,6 +321,7 @@ fn mix_schedule<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: 
         m.encoded.clear();
         m.clips.clear();
         m.samples.clear();
+        m.cached_lanes = 0;
         m.kernels.clear();
         m.playing.clear();
     }

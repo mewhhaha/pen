@@ -1462,3 +1462,12 @@ With PEN_TEST_COMPONENT 3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e726
 and PEN_TEST_SQUID_DIR compiler 674950e13b9b2276725747aa6ed4e9ce1fccbcd65b352b6ef3f0e17056d9db66
 the native run passed 135 checks including the fresh starter's three tests
 and a teardown trap before publication. Use a matching plugin and compiler.
+
+Browser audio. Full player e43a1a4002233a2400eea43bf5817402cdb474aba6731341d48766f23bc5fe30
+and sound.js 9fc15620b120dd56312b1fc478592e27a39e9fe75ee5dfbbf95a5f8cbff32a5d
+passed all 45 browser checks. Chromium scheduled an overlapping 22,050 Hz
+one-second WAV on every picture. For 4, 16 and 65 ms repaint delays,
+scheduled gaps in roughly 1.5 s dropped from 959, 1048 and 1317 ms to
+zero. These measure source schedules, not speaker output. The mixer uses
+a second instance on the page thread, so a long task can still underrun.
+The two Linux targets passed the native suite and desktop PCM references.

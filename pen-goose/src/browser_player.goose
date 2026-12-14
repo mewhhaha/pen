@@ -5,7 +5,8 @@ import os;
 import commands;
 import worker_package;
 import gfx;
-import mixer;
+import browser_sound;
+import audio_monitor;
 import gpu_scene;
 import window_wire;
 import vec;
@@ -13,8 +14,6 @@ import protocol;
 import packets;
 import devices;
 import services;
-
-extern fn browser_opus(data: const u8[:], skip: i64, pcm: f32[:]) -> bool = "pen_decode_opus";
 
 // The browser copies one observation per connected device. The protocol
 // numbering, filtering, disconnects and haptic routing live in Goose.
@@ -165,15 +164,21 @@ fn page_game<Display>(opts: const RunOpts&, monitor: AudioMonitor&) -> i64 {
     return page_session<Display>(opts,monitor) { game,events,packet,layout,fb,pictured,tick,ended => DRIVE_TICK };
 }
 
-fn run_browser<Render>(use_gpu: bool) {
+// Dispatch non-visual instances before probing the presentation device.
+fn run_browser_device() -> bool {
     if arg_count() == 3 {
         var mode: u8[>..] = [];
         arg(1,mode);
+        if mode[..] == "--sound-device" { sound_device(); return true; }
         if mode[..] == "--kernel-worker" {
             if kernel_worker() != 0 { abort("kernel worker failed"); }
-            return;
+            return true;
         }
     }
+    return false;
+}
+
+fn run_browser<Render>(use_gpu: bool) {
     var opts = RunOpts {};
     opts.game_dir.append("game");
     opts.data_dir.append("data");
@@ -199,9 +204,10 @@ fn run_browser<Render>(use_gpu: bool) {
     var pads = Gamepads {};
     var touches = TouchState {};
     var mouse = MouseState {};
-    var mix = Mixer { web: true };
-    var pcm: u8[>..] = [];
-    let status = page_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
+    var monitor = AudioMonitor {};
+    if opts.dev_dir.len > 0 { monitor.buffer = -1; monitor.latency = page_latency(); }
+    var sound: f32[>..] = [];
+    let status = page_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
             running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
@@ -212,10 +218,7 @@ fn run_browser<Render>(use_gpu: bool) {
                 each_haptic(packet,layout) { slot,low,high,ms =>
                     if pads.slots[slot].connected { browser_rumble(pads.keys[slot],low,high,ms); }
                 };
-                mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
-                    browser_opus(raw,start,dst)
-                };
-                write_stdout(pcm);
+                publish_sound(monitor,catalog.revision,packet,layout,sound);
             }
             if use_gpu {
                 if !graphics.local_picture { browser_pixels(rgba); }
@@ -231,6 +234,7 @@ fn run_browser<Render>(use_gpu: bool) {
             if use_gpu { browser_pace(2); }
             running = gfx::frame();
             if start != 0 { graphics.timing.poll_ns = clock_ns()-start; }
+            if monitor.buffer != 0 { read_meters(monitor); }
             if running { running = read_window(pads,mouse,touches,events); }
         }
         running

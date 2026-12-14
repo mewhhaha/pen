@@ -36,6 +36,7 @@ await Promise.race([
   enableOffline().catch(error => console.warn('Offline play unavailable', error)),
   new Promise(resolve => setTimeout(resolve, 3000)),
 ]);
+const {openSound, soundDevice} = await import('./sound.js');
 const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
 const { webGPU } = await import('./webgpu.js');
 const { gameEngine } = await import('./engine.js');
@@ -55,11 +56,11 @@ button.addEventListener('click', async () => {
   button.hidden = true;
   canvas.focus();
   message.textContent = 'Loading…';
-  let player, audioContext, gpu, kernels;
+  let player, audioContext, gpu, kernels, sound;
   const listeners = new AbortController();
   try {
     if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
-    audioContext = new AudioContext({ sampleRate: 48000 });
+    audioContext = openSound();
     await audioContext.resume();
     const index = await (await asset('files.json')).json();
     let bundle, development;
@@ -72,25 +73,6 @@ button.addEventListener('click', async () => {
       development = await connect(index, asset);
       bundle = development();
     }
-    // Decode the self-contained Opus segment requested by the Goose mixer.
-    const decodeOpus = new WebAssembly.Suspending(async (ptr, size, skip, out, lanes) => {
-      try {
-        const memory = player.instance.exports.memory;
-        const segment = new Uint8Array(memory.buffer, Number(ptr), Number(size)).slice();
-        const clip = await audioContext.decodeAudioData(segment.buffer);
-        const offset = Number(skip);
-        if (offset + Number(lanes) / 2 > clip.length) return 0;
-        const pcm = new Float32Array(memory.buffer, Number(out), Number(lanes));
-        for (let ch = 0; ch < 2; ch++) {
-          const samples = clip.getChannelData(Math.min(ch, clip.numberOfChannels - 1));
-          for (let i = 0; i < pcm.length / 2; i++) pcm[i * 2 + ch] = samples[offset + i];
-        }
-        return 1;
-      } catch (error) {
-        console.warn(error);
-        return 0;
-      }
-    });
     // The browser persists writes only. Never copy the bundle into localStorage.
     class PlayerFS extends LocalStorageFS {
       readFile(...args) { return bundle.readFile(...args) ?? super.readFile(...args); }
@@ -100,25 +82,7 @@ button.addEventListener('click', async () => {
     }
     const fs = new PlayerFS({ prefix: new URL('.', location.href).pathname });
     kernels = kernelDevices(fs, () => player.module);
-    // The Goose player writes a block of interleaved stereo floats per
-    // published frame. Bound the queue if the display runs ahead of audio.
-    let next = 0;
-    function playPCM(bytes) {
-      const now = audioContext.currentTime;
-      if (next > now + 0.1) return;
-      const pcm = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
-      const buffer = audioContext.createBuffer(2, pcm.length / 2, 48000);
-      for (let channel = 0; channel < 2; channel++) {
-        const samples = buffer.getChannelData(channel);
-        for (let i = 0; i < samples.length; i++) samples[i] = pcm[2 * i + channel];
-      }
-      const node = audioContext.createBufferSource();
-      node.buffer = buffer;
-      node.connect(audioContext.destination);
-      next = Math.max(now, next);
-      node.start(next);
-      next += buffer.duration;
-    }
+    sound = soundDevice(audioContext, fs, () => player);
     // Pass device events to Goose in DOM order. The browser requires
     // the lock request itself to run inside the user gesture.
     const input = [];
@@ -333,7 +297,7 @@ button.addEventListener('click', async () => {
       } catch { /* Optional, including when disabled by the embedding page. */ }
     }
     gpu = webGPU(() => player.instance.exports.memory, canvas);
-    // Standard output streams audio. Keep only the last diagnostics
+    // Keep only the last diagnostics
     // since the most recent frame for a failed startup or session.
     let diagnostic = '';
     player = await loadGoose('./player.wasm', {
@@ -343,9 +307,9 @@ button.addEventListener('click', async () => {
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
-        pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
+        pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
-      captureOutput: false, onStdout: playPCM,
+      captureOutput: false,
       env: { LANG: navigator.language, ...kernels.env },
       onStderr: (_, text) => {
         diagnostic = (diagnostic + text).slice(-4096);
@@ -367,6 +331,7 @@ button.addEventListener('click', async () => {
   } finally {
     listeners.abort();
     kernels?.stop();
+    await sound?.stop();
     gpu?.dispose();
     await player?.dispose();
     await audioContext?.close();

@@ -336,8 +336,18 @@ async function checkSpeaker(browser, url, expected, mode) {
       };
     };
     const send = Worker.prototype.postMessage;
+    window.pageAudioHops = 0;
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', ({data}) => {
+          if (data && (data.path || data.segment)) window.pageAudioHops++;
+        });
+      }
+    };
     Worker.prototype.postMessage = function (msg, ...args) {
-      if (msg.packet) window.requestAnimationFrame = () => 0;
+      if (msg?.packet) window.requestAnimationFrame = () => 0;
       return send.call(this, msg, ...args);
     };
   });
@@ -352,9 +362,12 @@ async function checkSpeaker(browser, url, expected, mode) {
     const want = pcm.readFloatLE(i * 4);
     assert.ok(Math.abs(samples[i] - want) < 0.000002, `speaker sample ${i} in ${mode} got ${samples[i]}, expected ${want}`);
   }
-  if (mode === 'mix') {
+  assert.equal(await page.evaluate(() => window.pageAudioHops), 0,
+    `unexpected page-thread file or Opus hop in speaker ${mode}`);
+  if (mode === 'mix' || mode === 'stream') {
     // A held repaint still permits timers to run. Block the page itself for
-    // longer than the entire output queue and sample the sustained synth.
+    // longer than the entire output queue and sample the sustained synth or
+    // streaming Ogg Opus track.
     const start = await page.evaluate(() => {
       const first = active.at(-1)[0];
       const until = performance.now() + 300;
@@ -364,7 +377,9 @@ async function checkSpeaker(browser, url, expected, mode) {
     await page.waitForFunction(n => active.at(-1)[0] >= n + 12000, start, {timeout: 5000, polling: 20});
     const rendered = await page.evaluate(n =>
       active.filter(([frame, signal]) => frame >= n && frame < n + 12000 && signal).length, start);
-    assert.ok(rendered >= 75, `only ${rendered} active quanta during a stalled page`);
+    assert.ok(rendered >= 75, `only ${rendered} active quanta during a stalled page in ${mode}`);
+    assert.equal(await page.evaluate(() => window.pageAudioHops), 0,
+      `page-thread file or Opus hop during stalled ${mode}`);
   }
   assert.deepEqual(errors, []);
   console.log(`[PASS] browser speaker ${mode} matched ${samples.length} desktop audio samples`);
@@ -480,16 +495,26 @@ async function exercise() {
         if (WebAssembly.Suspending) clock.time = clock.starts.length / 60;
         callback(timestamp);
       });
-      // A worker can take several tasks to return from a repaint. Advance
-      // the simulated device when that frame's sound packet reaches it.
-      if (!WebAssembly.Suspending) {
-        window.Worker = class extends Worker {
-          constructor(...args) {
-            super(...args);
-            this.addEventListener('message', ({data}) => {
-              if (data.name === 'pen_audio_publish') clock.time = clock.published++ / 60;
-            });
-          }
+      // A worker can take several tasks to return from a repaint or mix a
+      // block. Keep the controlled 60 Hz clock synchronized with each packet.
+      window.pageAudioHops = 0;
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener('message', ({data}) => {
+            if (data && (data.path || data.segment)) window.pageAudioHops++;
+            if (!WebAssembly.Suspending && data?.name === 'pen_audio_publish') {
+              clock.time = clock.published++ / 60;
+            }
+          });
+        }
+      };
+      if (WebAssembly.Suspending) {
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (msg, ...args) {
+          if (msg?.packet) clock.published++;
+          return send.call(this, msg, ...args);
         };
       }
       window.AudioContext = class extends AudioContext {
@@ -767,6 +792,9 @@ async function exercise() {
     for (let i = 1; i < after.starts.length; i++) {
       assert.ok(Math.abs(after.starts[i] - after.starts[i-1] - 1 / 60) < 1e-6);
     }
+    assert.ok(workers.has('/sound.js'), `scheduled-buffer fallback did not run in /sound.js worker for ${mode}`);
+    assert.equal(await page.evaluate(() => window.pageAudioHops), 0,
+      `unexpected page-thread file or Opus hop in scheduled ${mode}`);
     console.log(`[PASS] browser ${mode} matched ${samples.length} desktop audio samples`);
   }
   if (mode === 'audio') {

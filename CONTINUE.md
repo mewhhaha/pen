@@ -1831,3 +1831,16 @@ for 45-frame live and replay runs, `readbacks=1` with one mid-run shot,
 exact X11 pixel equality) plus full `test_desktop.py` (GPU and SDL),
 `test_gpu.py`, `test_pen_goose.py --sessions`, `test_aarch64.py --gpu
 --aot`, Chromium JSPI/no-JSPI replay, `codegen --check`, and `cargo fmt`.
+
+Browser audio worker offloads. `browser/sound.js`
+be8b08b885717095128286fd49ca618d5f9c239c9deed639bfbd42a244680e35 mirrors
+`dev/build`, `catalog.json` and catalog sound assets into a worker-local
+`MemoryFS` (synced on dev asset revisions), demuxes and decodes
+mono/stereo Ogg Opus inside `pen-mixer` via WebCodecs `AudioDecoder`
+(falling back to page `decodeAudioData` when unavailable), and runs the
+Goose mixer in `pen-mixer` even for the scheduled-buffer fallback.
+Verified across full `test_browser.py` (including JSPI and no-JSPI WAV,
+mix, and streaming Opus with 0 page-thread file/Opus hops and continuous
+Opus streaming across a 300 ms page stall) plus an explicit non-WebCodecs
+fallback run (`segmentHops=4, fileHops=0`, matching all 4,800 desktop
+samples).

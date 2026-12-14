@@ -40,3 +40,15 @@
                  if max_pages > cap { max_pages = cap; }
              }
              if init_pages > ((0xffffffffffffffff as u64)-131072)>>shift {
+@@ -1612,7 +1612,10 @@
+     x64_mov_ri32(a, RAX, 9);
+     x64_xor_rr(a, false, RDI, RDI);
+     x64_mov_ri32(a, RDX, if guards { 0 } else { 3 });
+-    x64_mov_ri32(a, R10, if private_host { 0x4022 } else { 0x22 }); // MAP_NORESERVE for sparse host regions
++    // Standalone Goose programs also place sparse regions far apart.
++    // Reserve virtual addresses without charging every intervening page.
++    let sparse = !library && m.memories.len > 0 && m.memories[0].index_type == wtype::IndexType.I64;
++    x64_mov_ri32(a, R10, if private_host || sparse { 0x4022 } else { 0x22 });
+     x64_mov_ri64(a, R8, 0xFFFFFFFFFFFFFFFF);
+     x64_xor_rr(a, false, R9, R9);
+     x64_syscall(a);

@@ -262,6 +262,30 @@ def regroup_codegen(component, source, exposed):
             + section(11, b"\x01\0" + api + bytes([5, 3, 0])))
 
 
+def project_clock(component, source, exposed, target):
+    """Regroup a host method under a private name before passing it to a child."""
+    def string(name):
+        return leb(len(name)) + name.encode()
+
+    prefix = component[:8]
+    for tag, start, end in core_sections(component):
+        if tag not in (7, 10):
+            break
+        prefix += section(tag, component[start:end])
+    clock = string("wasi:clocks/monotonic-clock@0.2.0")
+    api = string("pen:plugin/codegen@0.4.0")
+    # Keep the exported interface and all inner code unchanged. Only rename
+    # the child's imported function in its type and first function alias.
+    child = component.replace(string(source), string(exposed), 2)
+    assert len(child) == len(component)
+    return (prefix + section(4, child)
+            + section(6, bytes([1, 1, 0, 0]) + string(source))
+            + section(5, bytes([1, 1, 1, 0]) + string(target) + bytes([1, 0]))
+            + section(5, bytes([1, 0, 0, 1]) + clock + bytes([5, 1]))
+            + section(6, bytes([1, 5, 0, 2]) + api)
+            + section(11, bytes([1, 0]) + api + bytes([5, 3, 0])))
+
+
 def check_plugins(pen, tmp):
     root = Path(tmp) / "language"
     plugins = root / "plugins"
@@ -383,6 +407,15 @@ def check_plugins(pen, tmp):
     core = wasm.read_bytes()
     wasm.write_bytes(lifted_codegen(core))
     invoke("--check")
+    projected = project_clock(lifted_codegen(core), "resolution", "clock-rate", "clock-rate")
+    wasm.write_bytes(projected)
+    invoke("--check")
+    wasm.write_bytes(project_clock(projected, "resolution", "tick-width", "tick-width"))
+    invoke("--check")
+    # A missing binding cannot fall through to a public method of the same name.
+    wasm.write_bytes(project_clock(lifted_codegen(core), "resolution", "resolution", "clock-rate"))
+    invoke(failure="missing forwarded method")
+    print("[PASS] host method projection, nested renaming and omitted clock binding")
     hidden = regroup_codegen(lifted_codegen(core, regroup=True), "generate", "emit")
     wasm.write_bytes(hidden)
     invoke("--check", failure="missing export pen:plugin/codegen@0.4.0#generate")

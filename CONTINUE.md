@@ -1883,3 +1883,16 @@ passed. QEMU passed cross-packaging, replay, Vulkan, guest AOT, Opus,
 loopback and AT-SPI. The x64 AOT guest comparison used PEN_KERNELS=0
 at 160x128 for three frames. Input recordings and packet traces matched
 Rust cb01e4dc on Wchair 4bf3d562 and Gdev 04ccbc1d.
+
+Both CI jobs on 7b3cf9c trapped at --version. The x64 CLI charged
+64 GiB at startup. Guard pages alone still charged more than 25 GiB
+during Wchair startup. Use MAP_NORESERVE for standalone memory64,
+matching the sparse private host. /proc showed nr instead of ac for
+the 64 GiB mapping. The previous CLI passed all 163 local host and
+session checks on the larger machine.
+
+Nested component imports. Six validated Squid wrappers for files,
+random seed and environment passed Rust codegen checks. Goose went
+from zero to six after resolving each host method through its original
+interface. Both hosts passed three starter tests and produced c580d222
+with the nested file wrapper a91ec791. General component linking is open.

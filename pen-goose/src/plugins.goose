@@ -92,8 +92,18 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             for i in m.imports.len {
                 let name = mod_str(m,m.imports[i].mod_span);
                 if name == "[export]pen:plugin/compiler@0.4.0" { continue; }
-                let host = forwarded_name(data,route,name);
-                if host.len == 0 { return plugin_error("missing forwarded import"); }
+                let arg = forwarded_import(data,route,name);
+                if !arg.imported { return plugin_error("missing forwarded import"); }
+                if arg.method_count != 0 {
+                    let key = mod_str(m,m.imports[i].name_span);
+                    let start = arg.method_start;
+                    let method = forwarded_method(data,route.groups[start..start+arg.method_count],key);
+                    if method.owner < 0 { return plugin_error("missing forwarded method"); }
+                    let binding = method.inner;
+                    let field = mod_push_str(m,data[binding.start..binding.start+binding.len]);
+                    m.imports[i].name_span = field;
+                }
+                let host = arg.host;
                 let label = mod_push_str(m,data[host.start..host.start+host.len]);
                 m.imports[i].mod_span = label;
             }

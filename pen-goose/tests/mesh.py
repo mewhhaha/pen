@@ -470,8 +470,14 @@ def check_lighting_layers(tmp, run):
     header[3] = 2
     near = draw(1, -0.2, [1, 0, 0, 0.5])
     far = draw(1, 0.2, [0, 0, 1, 0.5])
-    for rgb in render(header+near+far, header+far+near):
-        assert all(abs(v-e) <= 1 for v, e in zip(rgb, [128, 0, 64])), rgb
+    # Change packet order at constant count. The previous frame's depth
+    # order is invalid even though every material and mesh ID is the same.
+    for count in (2, 64):
+        header[3] = count
+        clear = draw(1, 0.1, [0, 0, 0, 0]) * (count - 2)
+        for rgb in render(header+near+clear+far, header+far+clear+near):
+            assert all(abs(v-e) <= 1 for v, e in zip(rgb, [128, 0, 64])), rgb
+    header[3] = 2
     solid = draw(0, 0, [0, 0.5, 0, 1])
     hidden = draw(2, 0.2, [0, 0, 1, 1])
     visible = draw(2, -0.2, [0, 0, 1, 1])

@@ -169,6 +169,8 @@ root struct GpuScene {
     field_values: u16[>..] = [],
     pipelines: MeshPipeline[>..] = [],
     draws: MeshDraw[>..] = [],
+    main_order: i64[>..] = [],
+    ordered: MeshDraw[>..] = [],
     uniforms: f32[>..] = [],
     packer: AtlasPacker = AtlasPacker {},
     atlases: SurfaceAtlas[>..] = [],
@@ -842,6 +844,29 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
     return a.offset < b.offset;
 }
 
+// The previous permutation is a hint only. Check it against the current
+// material flags, view depths and packet slots before applying it.
+fn mesh_order(s: GpuScene&) {
+    let n = s.draws.len;
+    if n < 32 {
+        sort(s.draws) { a,b => mesh_draw_before(a,b) };
+        return;
+    }
+    if n != s.main_order.len {
+        s.main_order.clear();
+        for i in n { s.main_order.push(i); }
+    }
+    for i in 1..n {
+        if mesh_draw_before(s.draws[s.main_order[i]],s.draws[s.main_order[i-1]]) {
+            sort(s.main_order) { a,b => mesh_draw_before(s.draws[a],s.draws[b]) };
+            break;
+        }
+    }
+    s.ordered.clear();
+    for index in s.main_order { s.ordered.push(s.draws[index]); }
+    copy_from(s.draws[..],s.ordered[..]);
+}
+
 fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
                 lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
     if s.solid_revision != assets.solid_revision {
@@ -912,7 +937,7 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
                               view.m[10]*(s.uniforms[at+2] as f64) + view.m[14];
         }
     }
-    sort(s.draws) { a,b => mesh_draw_before(a,b) };
+    mesh_order(s);
     s.main_count = s.draws.len;
     if lay.insets_count > 0 {
         if s.inset_renderer.pipeline == 0 {

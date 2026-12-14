@@ -1955,3 +1955,13 @@ QEMU desktop, GPU, AOT and both Chromium replay modes passed. Full
 candidate digests are in pen-goose/QUALIFICATION.md.
 The native and session suite reported 159 passes with the repository
 Squid component, file grants, test discovery and destructor checks.
+
+GPU draw order. x64 4e954e07 and ARM64 2d55bc92 sort indices and
+validate the previous order each frame. At 1280x720, 45 Wchair frames
+in old/new/new/old order took 10.60/10.46/10.44/11.28 ms (medians
+for frames 11–45). Item preparation took 2.85/2.54/2.66/3.05 ms.
+The captures differed by at most one RGB level, including on reruns
+of the same binary. Rust traces and recordings still matched on both
+games. The GPU, desktop and focused browser checks reported 59 passes,
+including 64 translucent draws reversing order. QEMU passed all four
+ARM64 checks. No change to the wtime pin.

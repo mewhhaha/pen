@@ -72,3 +72,39 @@ fn visual_file(name: const u8[:]) -> bool {
     return name.len > 4 && visual_component(name) && ends_with(name,".png") &&
            !ends_with(name,".golden.png") && !ends_with(name,".diff.png");
 }
+
+fn json_line(out: u8[>..]&, depth: i64) {
+    out.push('\n');
+    for _ in depth { out.append("  "); }
+}
+
+// Preserve object order for both compact pipeline hashes and checkout edits.
+recursive fn write_json_value(node: json::Node?, out: u8[>..]&, depth: i64, pretty: bool) -> bool {
+    if depth > 128 { return false; }
+    if !node { out.append("null"); return true; }
+    var obj = false;
+    match node.val {
+        Null => { out.append("null"); return true; },
+        Bool v => { json::format_bool(out,v.v); return true; },
+        Int v => { json::format_int(out,v.v); return true; },
+        Num v => { json::format_number(out,v.v); return true; },
+        Str v => { json::format_string(out,v.s); return true; },
+        Arr => {},
+        Obj => { obj = true; },
+    }
+    out.push(if obj { '{' } else { '[' });
+    var child .= node.first;
+    while child {
+        if pretty { json_line(out,depth+1); }
+        if obj {
+            json::format_key(out,child.key);
+            if pretty { out.push(' '); }
+        }
+        if !write_json_value(child,out,depth+1,pretty) { return false; }
+        child .= child.next;
+        if child { out.push(','); }
+    }
+    if pretty && node.first { json_line(out,depth); }
+    out.push(if obj { '}' } else { ']' });
+    return true;
+}

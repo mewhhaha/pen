@@ -1143,5 +1143,8 @@ error from 1.345 to 0.186/255. Six Rust filter captures and the Chromium
 six frames each in rust-guest, Gdev and Wchair. The two Wchair recordings
 replayed identically across hosts but differently from their live runs.
 Goose batches deferred asset events on tick two with --no-settle.
-See pen-goose/QUALIFICATION.md for hashes. Next compare the live asset
-and material developer controls.
+See pen-goose/QUALIFICATION.md for hashes. The remote and checkout consoles now share
+asset enumeration, swaps, material inspection and atomic writes.
+Nine paused and stepped Vulkan pictures, including invalid edits and
+recovery, matched Rust in both the VM and AOT. Next qualify the
+developer timeline atlas and mesh/material previews.

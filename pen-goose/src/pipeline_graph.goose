@@ -58,42 +58,6 @@ fn pipeline_list(g: AssetPipeline&, node: json::Node?, paths: bool) -> StrSpan {
     return StrSpan {first,g.items.len-first};
 }
 
-// Pen builds serde_json with preserve_order. Keep each object in source
-// order and omit insignificant whitespace before hashing the options.
-recursive fn step_options(node: json::Node?, out: u8[>..]&, depth: i64) -> bool {
-    if depth > 128 { return false; }
-    if !node { out.append("null"); return true; }
-    match node.val {
-        Null => { out.append("null"); },
-        Bool v => { json::format_bool(out,v.v); },
-        Int v => { json::format_int(out,v.v); },
-        Num v => { json::format_number(out,v.v); },
-        Str v => { json::format_string(out,v.s); },
-        Arr => {
-            out.push('[');
-            var child .= node.first;
-            while child {
-                if !step_options(child,out,depth+1) { return false; }
-                child .= child.next;
-                if child { out.push(','); }
-            }
-            out.push(']');
-        },
-        Obj => {
-            out.push('{');
-            var child .= node.first;
-            while child {
-                json::format_key(out,child.key);
-                if !step_options(child,out,depth+1) { return false; }
-                child .= child.next;
-                if child { out.push(','); }
-            }
-            out.push('}');
-        },
-    }
-    return true;
-}
-
 fn parse_steps(g: AssetPipeline&, raw: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
@@ -123,7 +87,7 @@ fn parse_steps(g: AssetPipeline&, raw: const u8[:]) -> bool {
             return pipeline_error(str("step ",name," requires relative paths and lists of strings"));
         }
         let start = g.text.len;
-        if !step_options(json::member(item,"options"),g.text,0) { return pipeline_error("invalid step options"); }
+        if !write_json_value(json::member(item,"options"),g.text,0,false) { return pipeline_error("invalid step options"); }
         g.steps.push(AssetStep {id,reads,writes,needs,StrSpan {start,g.text.len-start},is_name});
         item .= item.next;
     }

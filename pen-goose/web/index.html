@@ -116,7 +116,8 @@ button.addEventListener('click', async () => {
     }
     gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
-      imports: { env: { ...gpu.imports, pen_decode_opus: decodeOpus } },
+      // A browser bundle has no native checkout for the material editor.
+      imports: { env: { ...gpu.imports, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),

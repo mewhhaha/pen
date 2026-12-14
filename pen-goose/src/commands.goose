@@ -20,6 +20,7 @@ import recording;
 import spectate;
 import broadcast;
 import remote_host;
+import developer_assets;
 import capture_paths;
 import tools_guest;
 import ui_audit;
@@ -241,6 +242,18 @@ fn replay_prepare(game: LiveGame&, frame: RecFrameSpan, width: i64, height: i64)
 
 // Keep independent builders separate from all borrowed slices so that the
 // device can clear its upload and readback buffers between pictures.
+fn reload_picture(graphics: GpuFrame&, renderer: GpuScene&, cat: const Catalog&,
+                  packet: const f32[:], layout: const PacketLayout&, keep_time: bool) {
+    let elapsed = renderer.elapsed;
+    let frame = renderer.post.effects.frame;
+    mesh_reset(graphics,renderer,cat.materials.len);
+    if layout.valid { mesh_updates(renderer,packet,layout,0.0); }
+    if keep_time {
+        renderer.elapsed = elapsed;
+        renderer.post.effects.frame = frame;
+    }
+}
+
 fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const PacketLayout&, assets: AssetStore&,
                            retained: const RetainedScene&, services: const HostServices&, dir: const u8[:],
                            graphics: GpuFrame&, renderer: GpuScene&, opts: const RunOpts&, events: EventRecord[>..]&,
@@ -727,7 +740,8 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
     let t_start = clock_ns();
 
-    var debug = RemoteHost {recording: recording_active,live_local: !replay_mode && !networking && !streaming};
+    var editor = DeveloperAssets {};
+    var debug = RemoteHost {assets:editor,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || replay_mode;
     for step in sc.steps {
@@ -741,6 +755,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     }
     if debugging {
         debug.project.append(target_dir);
+        editor.dir.append(assets_dir);
         if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
         if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
@@ -832,19 +847,12 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 } else { write_stderr(str("asset reload rejected: ",why,"\n")); }
             }
             if reloaded || refreshed {
+                editor.originals.clear();
+                editor.versions.clear();
                 pictured = false;
                 load_assets(assets_dir,active.cat,asset_store);
                 services_reload_text(svcs,assets_dir);
-                if opts.gpu {
-                    let elapsed = gpu_scene.elapsed;
-                    let display_frame = gpu_scene.post.effects.frame;
-                    mesh_reset(graphics,gpu_scene,active.cat.materials.len);
-                    if last_lay.valid { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
-                    if refreshed {
-                        gpu_scene.elapsed = elapsed;
-                        gpu_scene.post.effects.frame = display_frame;
-                    }
-                }
+                if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,refreshed); }
             }
         }
         events.clear();
@@ -888,6 +896,14 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 running = false;
             }
             if listening && !remote_poll(debug,packet_trace,audit,fragments,sc,active,history,tl) { return 1; }
+            if editor.rebound || editor.changed {
+                pictured = false;
+                if editor.rebound {
+                    load_assets(assets_dir,active.cat,asset_store);
+                    if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,true); }
+                }
+                editor_apply(editor,active.cat,asset_store);
+            }
             if debug.record_pending {
                 // Both playback and this live branch start by validating
                 // the displayed checkpoint, then restoring it again. The

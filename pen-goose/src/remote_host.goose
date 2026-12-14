@@ -12,7 +12,7 @@ import reload;
 import edits;
 import ink_restore;
 import debug_state;
-import edits;
+import developer_assets;
 import developer_tuning;
 import capture_paths;
 import assets;
@@ -30,6 +30,7 @@ struct RemotePeer {
 }
 
 root struct RemoteHost {
+    assets: DeveloperAssets&,
     pipe: u8[>..] = [],
     adapter: u8[>..] = [],
     project: u8[>..] = [],
@@ -274,6 +275,15 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_ASSETS || op == DEVTOOLS_OP_SWAP ||
+              op == DEVTOOLS_OP_MATERIAL || op == DEVTOOLS_OP_MATERIAL_SET {
+        var message: u8[>..] = [];
+        let ok = editor_request(h.assets,game.cat,op,request,reply,message);
+        if !ok {
+            reply.resize(4,0.0);
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+        }
+        if message.len > 0 { log_line(h,if ok { 3.0 } else { 0.0 },message,!ok); }
     } else if op == DEVTOOLS_OP_EXPORT || op == DEVTOOLS_OP_IMPORT {
         if !remote_save_request(h,op == DEVTOOLS_OP_EXPORT,request[8..],reply) {
             reply[1] = SERVICE_STATUS_FAILED as f32;

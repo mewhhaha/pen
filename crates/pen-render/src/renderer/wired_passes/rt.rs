@@ -450,9 +450,10 @@ impl WiredPasses {
     }
 }
 
-fn rt_grid_size(size: (u32, u32), binding_bytes: u64) -> (u32, u32) {
+fn rt_grid_size(size: (u32, u32), binding_bytes: u64, tier: u32) -> (u32, u32) {
     let max_pixels = (binding_bytes / crate::restir_specular::RESERVOIR_STRIDE).max(1);
-    let mut divisor = if size.0 > 128 || size.1 > 128 { 2 } else { 1 };
+    // Ultra traces at the internal scene resolution whenever the largest reservoir fits.
+    let mut divisor = if tier >= 3 || (size.0 <= 128 && size.1 <= 128) { 1 } else { 2 };
     loop {
         let grid = (size.0.div_ceil(divisor), size.1.div_ceil(divisor));
         if u64::from(grid.0) * u64::from(grid.1) <= max_pixels {
@@ -480,7 +481,7 @@ impl State {
             ])
     }
 
-    /// Runs half-resolution `TlasRayTracer` (`quality.ray_tracing >= 1`) fed directly by the
+    /// Runs adaptive-resolution `TlasRayTracer` (`quality.ray_tracing >= 1`) fed directly by the
     /// rasterized Thin G-Buffer (zero primary TLAS material-lookup rays, exact skinned/instanced/sheared
     /// normals & per-instance material overrides), optional Tier-3 `RestirRenderer` ReSTIR GI
     /// (spatiotemporal Jacobian Pairwise MIS + thin-wall visibility validation + demodulated SVGF
@@ -510,7 +511,9 @@ impl State {
         let depth_clear = depth_mode.clear_value();
         let depth_r32f = wired.resolve_msaa_depth(device, built_ins, encoder, depth_only, scene_size, samples);
         let limits = device.limits();
-        let rt_size = rt_grid_size(scene_size, limits.max_storage_buffer_binding_size.min(limits.max_buffer_size));
+        let tier = frame.quality.ray_tracing;
+        let rt_size =
+            rt_grid_size(scene_size, limits.max_storage_buffer_binding_size.min(limits.max_buffer_size), tier);
         let active_vp = multiply(active_proj, &frame.view);
         let inv_vp = invert(&active_vp);
         let eye = invert(&frame.view);
@@ -526,7 +529,6 @@ impl State {
         let (sky_zenith, sky_horizon) = resolve_rt_sky_colors(frame);
         let local_lights = pack_rt_local_lights(frame);
 
-        let tier = frame.quality.ray_tracing;
         // A disabled or resized RT pass cannot reuse buffers from an earlier lighting mode.
         let previous = wired.rt_history.svgf_rt.as_ref().and_then(|state| {
             state.previous.as_ref().filter(|previous| {
@@ -543,6 +545,8 @@ impl State {
         // Let diffuse light integrate more samples there while disocclusions and
         // sudden lighting changes still invalidate history per pixel.
         let stable_grid = samples > 1 && previous.is_some_and(|old| old.view_projection == active_vp);
+        // Accumulate more direct light and reflection samples on a stationary Ultra grid.
+        // Keep the response fast when moving so highlights do not trail the camera.
         let diffuse_alpha = if stable_grid { 0.025 } else { 0.05 };
         // An abrupt change to the sun or sky invalidates accumulated diffuse light even
         // where depth and normals still match. Small daylight changes retain history.
@@ -884,7 +888,7 @@ impl State {
             let di_ch = if tier >= 2 {
                 raw_di.as_ref().map(|dv| SvgfMultiChannel {
                     noisy_signal: dv,
-                    min_alpha: 0.12,
+                    min_alpha: if tier >= 3 { if stable_grid { 0.045 } else { 0.10 } } else { 0.12 },
                     phi_color: 4.0,
                     atrous_iterations: 2,
                     reset_history: !has_prev,
@@ -925,7 +929,7 @@ impl State {
                 && let Some(rv) = raw_refl.as_ref()
             {
                 let refl_params = SvgfParams {
-                    min_alpha: 0.12,
+                    min_alpha: if tier >= 3 && stable_grid { 0.065 } else { 0.12 },
                     depth_threshold: 0.015,
                     phi_color: 4.0,
                     atrous_iterations: 3,
@@ -986,11 +990,19 @@ mod tests {
     use super::rt_grid_size;
 
     #[test]
+    fn rt_grid_respects_quality_and_small_targets() {
+        let limit = 128 * 1024 * 1024;
+        assert_eq!(rt_grid_size((1920, 1080), limit, 3), (1920, 1080));
+        assert_eq!(rt_grid_size((1920, 1080), limit, 2), (960, 540));
+        assert_eq!(rt_grid_size((128, 128), limit, 1), (128, 128));
+    }
+
+    #[test]
     fn restir_grid_fits_4k_and_larger_devices() {
         let limit = 128 * 1024 * 1024;
-        assert_eq!(rt_grid_size((3840, 2160), limit), (1920, 1080));
-        assert_eq!(rt_grid_size((4096, 2160), limit), (1366, 720));
-        let (width, height) = rt_grid_size((7680, 4320), 16 * 1024 * 1024);
+        assert_eq!(rt_grid_size((3840, 2160), limit, 3), (1920, 1080));
+        assert_eq!(rt_grid_size((4096, 2160), limit, 3), (1366, 720));
+        let (width, height) = rt_grid_size((7680, 4320), 16 * 1024 * 1024, 3);
         assert!(u64::from(width) * u64::from(height) * 64 <= 16 * 1024 * 1024);
     }
 }

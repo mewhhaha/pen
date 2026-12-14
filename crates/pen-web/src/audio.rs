@@ -587,12 +587,7 @@ impl Audio {
                 if path.ends_with(".sound") {
                     #[cfg(feature = "sound-recipes")]
                     {
-                        let recipe = pen_runtime::sound_recipe::Recipe::parse(&bytes)?;
-                        let samples = recipe.render()?;
-                        let buffer = context
-                            .create_buffer(1, u32::try_from(samples.len())?, recipe.rate as f32)
-                            .map_err(error)?;
-                        buffer.copy_to_channel(&samples, 0).map_err(error)?;
+                        let buffer = crate::sound_buffer(&context, &bytes).await?;
                         clips.borrow_mut().insert(id, Loaded::Buffer(buffer));
                         return Ok(());
                     }

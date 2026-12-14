@@ -113,15 +113,44 @@ impl Recipe {
     }
 
     pub fn render(&self) -> Result<Vec<f32>> {
-        let mut values = vec![0.0f64; self.nodes.len()];
-        let mut state = values.clone();
+        self.synthesis().finish()
+    }
+
+    pub fn synthesis(&self) -> Synthesis<'_> {
+        Synthesis {
+            recipe: self,
+            state: vec![0.0; self.nodes.len()],
+            values: vec![0.0; self.nodes.len()],
+            seed: self.seed,
+            samples: Vec::with_capacity((self.frames + self.crossfade) as usize),
+        }
+    }
+}
+
+/// A partially rendered loop. Splitting work must preserve the random
+/// sequence, filter history and crossfade tail across chunk boundaries.
+pub struct Synthesis<'a> {
+    recipe: &'a Recipe,
+    state: Vec<f64>,
+    values: Vec<f64>,
+    seed: u32,
+    samples: Vec<f64>,
+}
+
+impl Synthesis<'_> {
+    /// Evaluate roughly this many graph nodes, stopping at a whole sample.
+    /// Returns true if there is more work.
+    pub fn advance(&mut self, budget: usize) -> Result<bool> {
+        let recipe = self.recipe;
+        let (values, state, samples) = (&mut self.values, &mut self.state, &mut self.samples);
         let mut seed = self.seed;
-        let mut samples = Vec::with_capacity((self.frames + self.crossfade) as usize);
-        for frame in 0..self.frames + self.crossfade {
-            for (index, node) in self.nodes.iter().enumerate() {
+        let total = (recipe.frames + recipe.crossfade) as usize;
+        let end = total.min(samples.len().saturating_add((budget / recipe.nodes.len()).max(1)));
+        for frame in samples.len()..end {
+            for (index, node) in recipe.nodes.iter().enumerate() {
                 let value = match *node {
                     Node::Constant { value } => value,
-                    Node::Time => f64::from(frame) / f64::from(self.frames),
+                    Node::Time => f64::from(frame as u32) / f64::from(recipe.frames),
                     Node::Noise => {
                         seed ^= seed << 13;
                         seed ^= seed >> 17;
@@ -144,13 +173,21 @@ impl Recipe {
             }
             samples.push(*values.last().unwrap());
         }
-        for frame in 0..self.crossfade as usize {
-            let phase = std::f64::consts::FRAC_PI_2 * frame as f64 / f64::from(self.crossfade);
-            samples[frame] = samples[frame] * phase.sin() + samples[self.frames as usize + frame] * phase.cos();
+        self.seed = seed;
+        Ok(end < total)
+    }
+
+    pub fn finish(mut self) -> Result<Vec<f32>> {
+        self.advance(usize::MAX)?;
+        let recipe = self.recipe;
+        let mut samples = self.samples;
+        for frame in 0..recipe.crossfade as usize {
+            let phase = std::f64::consts::FRAC_PI_2 * frame as f64 / f64::from(recipe.crossfade);
+            samples[frame] = samples[frame] * phase.sin() + samples[recipe.frames as usize + frame] * phase.cos();
         }
-        samples.truncate(self.frames as usize);
+        samples.truncate(recipe.frames as usize);
         let peak = samples.iter().fold(1e-9f64, |peak, value| peak.max(value.abs()));
-        Ok(samples.into_iter().map(|sample| (sample * (self.peak / peak)) as f32).collect())
+        Ok(samples.into_iter().map(|sample| (sample * (recipe.peak / peak)) as f32).collect())
     }
 }
 
@@ -170,6 +207,13 @@ mod tests {
         let recipe = Recipe::parse(&serde_json::to_vec(&fixture()).unwrap()).unwrap();
         let a = recipe.render().unwrap();
         assert_eq!(a, recipe.render().unwrap());
+        let mut chunks = recipe.synthesis();
+        let mut count = 0;
+        while chunks.advance(379).unwrap() {
+            count += 1;
+        }
+        assert_eq!(count, 66);
+        assert_eq!(a, chunks.finish().unwrap());
         assert_eq!(a.len(), 8000);
         assert!((a.iter().fold(0f32, |v, x| v.max(x.abs())) - 0.7).abs() < 1e-6);
         assert!((a[0] - a[a.len() - 1]).abs() < 0.1);

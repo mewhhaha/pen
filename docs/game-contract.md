@@ -114,6 +114,18 @@ encoder takes over (`own`) and returns. Keys arrive as codes: `pen/protocol.sq`
 names the named ones (`key_arrow_left`, `key_f1`...), and a key that types a
 character carries its code point (a letter, its capital's).
 
+The render encoder passes a zero-based index to the UI, service, bus and
+probe projections. Each of these collections needs only a `length`.
+Keep borrowed pools in the projection context. This lets a projection read
+parallel spans or address consecutive request pools without copying rows.
+Sizing uses the same indices for UI and services.
+
+The UI projection supplies the header lengths and a `text` value.
+`project.append_ui_text text (own encoded)` must append exactly
+`text_length` lanes in name, description and value order and return the
+buffer. The sizing projection supplies `text.length` for the same clipped
+text. Borrowed ranges stay local to the call.
+
 ## Assets
 
 A catalog lists paths under `src/assets`. A mesh is JSON (`positions`,

@@ -491,64 +491,64 @@ fn clustered_area_lights_surface(
       continue;
     }
 
-    var diff_form = 0.0;
-    var spec_form = 0.0;
-    var coat_form = 0.0;
-
-    if (kind == 0u) {
-      let ex = right * right_ext.w;
-      let ey = up * up_ext.w;
-      let q0 = (center - ex - ey) - world;
-      let q1 = (center + ex - ey) - world;
-      let q2 = (center + ex + ey) - world;
-      let q3 = (center - ex + ey) - world;
-      diff_form = area_eval_quad(basis * q0, basis * q1, basis * q2, basis * q3);
-      spec_form = area_eval_quad(spec_xf * q0, spec_xf * q1, spec_xf * q2, spec_xf * q3);
-      if (coat_weight > 0.0) {
-        coat_form = area_eval_quad(coat_xf * q0, coat_xf * q1, coat_xf * q2, coat_xf * q3);
-      }
-    } else if (kind == 1u) {
+    // A disk is an octagon split into three quads. Rectangles and the
+    // view-facing tube use one. Keep one clipping loop across every shape
+    // and lobe so drivers need not inline the polygon integrator 15 times.
+    var ex = right * right_ext.w;
+    var ey = up * up_ext.w;
+    if (kind == 1u) {
       let rad = max(right_ext.w, 1e-4) * area_octagon_scale;
-      let d = rad * 0.70710678;
-      let c0 = center + right * rad - world;
-      let c1 = center + right * d + up * d - world;
-      let c2 = center + up * rad - world;
-      let c3 = center - right * d + up * d - world;
-      let c4 = center - right * rad - world;
-      let c5 = center - right * d - up * d - world;
-      let c6 = center - up * rad - world;
-      let c7 = center + right * d - up * d - world;
-      diff_form = area_eval_quad(basis * c0, basis * c1, basis * c2, basis * c3)
-        + area_eval_quad(basis * c4, basis * c5, basis * c6, basis * c7)
-        + area_eval_quad(basis * c0, basis * c3, basis * c4, basis * c7);
-      spec_form = area_eval_quad(spec_xf * c0, spec_xf * c1, spec_xf * c2, spec_xf * c3)
-        + area_eval_quad(spec_xf * c4, spec_xf * c5, spec_xf * c6, spec_xf * c7)
-        + area_eval_quad(spec_xf * c0, spec_xf * c3, spec_xf * c4, spec_xf * c7);
-      if (coat_weight > 0.0) {
-        coat_form = area_eval_quad(coat_xf * c0, coat_xf * c1, coat_xf * c2, coat_xf * c3)
-          + area_eval_quad(coat_xf * c4, coat_xf * c5, coat_xf * c6, coat_xf * c7)
-          + area_eval_quad(coat_xf * c0, coat_xf * c3, coat_xf * c4, coat_xf * c7);
-      }
-    } else {
-      let half_len = max(right_ext.w, 1e-4);
-      let tube_r = max(up_ext.w, 0.01);
+      ex = right * rad;
+      ey = up * rad;
+    } else if (kind == 2u) {
       let to_p = world - center;
       let perp_raw = to_p - right * dot(to_p, right);
       let perp_dir = select(up, normalize(perp_raw), dot(perp_raw, perp_raw) > 1e-6);
-      let side = normalize(cross(right, perp_dir));
-      let ex = right * half_len;
-      let ey = side * tube_r;
-      let q0 = (center - ex - ey) - world;
-      let q1 = (center + ex - ey) - world;
-      let q2 = (center + ex + ey) - world;
-      let q3 = (center - ex + ey) - world;
-      diff_form = area_eval_quad(basis * q0, basis * q1, basis * q2, basis * q3);
-      spec_form = area_eval_quad(spec_xf * q0, spec_xf * q1, spec_xf * q2, spec_xf * q3);
-      if (coat_weight > 0.0) {
-        coat_form = area_eval_quad(coat_xf * q0, coat_xf * q1, coat_xf * q2, coat_xf * q3);
+      ex = right * max(right_ext.w, 1e-4);
+      ey = normalize(cross(right, perp_dir)) * max(up_ext.w, 0.01);
+    }
+    let parts = select(1u, 3u, kind == 1u);
+    let lobes = select(2u, 3u, coat_weight > 0.0);
+    var forms = vec3f(0.0);
+    for (var part = 0u; part < parts; part++) {
+      var q0 = center - ex - ey - world;
+      var q1 = center + ex - ey - world;
+      var q2 = center + ex + ey - world;
+      var q3 = center - ex + ey - world;
+      if (kind == 1u) {
+        let d = max(right_ext.w, 1e-4) * area_octagon_scale * 0.70710678;
+        let dx = right * d;
+        let dy = up * d;
+        if (part == 0u) {
+          q0 = center + ex - world;
+          q1 = center + dx + dy - world;
+          q2 = center + ey - world;
+          q3 = center - dx + dy - world;
+        } else if (part == 1u) {
+          q0 = center - ex - world;
+          q1 = center - dx - dy - world;
+          q2 = center - ey - world;
+          q3 = center + dx - dy - world;
+        } else {
+          q0 = center + ex - world;
+          q1 = center - dx + dy - world;
+          q2 = center - ex - world;
+          q3 = center + dx - dy - world;
+        }
+      }
+      for (var lobe = 0u; lobe < lobes; lobe++) {
+        var xf = basis;
+        if (lobe == 1u) {
+          xf = spec_xf;
+        } else if (lobe == 2u) {
+          xf = coat_xf;
+        }
+        forms[lobe] += area_eval_quad(xf * q0, xf * q1, xf * q2, xf * q3);
       }
     }
-
+    let diff_form = forms.x;
+    let spec_form = forms.y;
+    let coat_form = forms.z;
     var contrib = diff_albedo * diff_form + spec_fresnel * (spec_form * spec_scale);
     if (has_sheen) {
       contrib += sheen_tint * diff_form;

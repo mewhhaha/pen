@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use crate::asset_store::{AssetKind, Material, parse_material, parse_mesh, validate_asset_key};
+use crate::asset_store::{AssetKind, Material, load_mesh, parse_material, validate_asset_key};
 use crate::built_in::BuiltIn;
 use crate::compressed::{self, LevelReader};
 use crate::mesh_cache::{MeshCache, PreparedMesh, prepare_mesh_deferred};
@@ -436,13 +436,14 @@ impl Worker {
             }
             Job::Shadow { slot, revision, module, stage } => {
                 let clock = platform::Clock::new();
-                let result = shader::checked(device, || shader::shadow_pipeline(&self.context, &module, stage)).await;
+                let result =
+                    shader::checked_pipeline(device, || shader::shadow_pipeline(&self.context, &module, stage)).await;
                 log::debug!("shadow pipeline: slot {slot}, {stage:?}, {:.2} ms", clock.now() * 1000.0);
                 self.send(Message::Shadow { slot, revision, stage, result });
             }
             Job::BuiltIn(which, depth_mode) => {
                 let context = self.context.with_depth_mode(depth_mode);
-                let result = shader::checked(device, || which.compile(&context)).await;
+                let result = shader::checked_pipeline(device, || which.compile(&context)).await;
                 self.send(Message::BuiltIn { which, depth_mode, result });
             }
             Job::Culling => {
@@ -473,7 +474,7 @@ impl Worker {
         variants: Variants,
     ) -> Result<Pipelines, String> {
         let clock = platform::Clock::new();
-        let result = shader::checked(&context.device, || {
+        let result = shader::checked_pipeline(&context.device, || {
             shader::pipelines(context, module, instancing, skinning, persistent, samples, variants)
         })
         .await;
@@ -571,18 +572,19 @@ impl Worker {
         };
         let device = &self.context.device;
         match kind {
-            AssetKind::Mesh => {
-                self.send(loaded(parse_mesh(&bytes).map(|mesh| Loaded::Mesh(Box::new(prepare_mesh_deferred(mesh))))))
-            }
+            AssetKind::Mesh => self
+                .send(loaded(load_mesh(&bytes).await.map(|mesh| Loaded::Mesh(Box::new(prepare_mesh_deferred(mesh)))))),
             AssetKind::Material => {
                 let material = self.material(key, parse_material(&bytes));
                 self.send(loaded(material.map(|m| Loaded::Material(Box::new(m)))));
             }
             AssetKind::SpriteShader => {
                 let pipeline = match shader::compile_shader(device, &bytes).await {
-                    Ok((module, _)) => shader::checked(device, || shader::sprite_pipeline(&self.context, &module))
-                        .await
-                        .map_err(anyhow::Error::msg),
+                    Ok((module, _)) => {
+                        shader::checked_pipeline(device, || shader::sprite_pipeline(&self.context, &module))
+                            .await
+                            .map_err(anyhow::Error::msg)
+                    }
                     Err(error) => Err(error),
                 };
                 self.send(loaded(pipeline.map(Loaded::SpriteShader)));

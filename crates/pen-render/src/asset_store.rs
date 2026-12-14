@@ -641,7 +641,46 @@ pub(crate) fn parse_mesh(bytes: &[u8]) -> Result<Mesh> {
 
 #[cfg(feature = "mesh-json")]
 fn parse_mesh_json(bytes: &[u8]) -> Result<Mesh> {
-    let arrays: MeshArrays = serde_json::from_slice(bytes).map_err(|error| anyhow!("mesh JSON: {error}"))?;
+    mesh_from_arrays(serde_json::from_slice(bytes).map_err(|error| anyhow!("mesh JSON: {error}"))?)
+}
+
+/// The browser loader shares a thread with input and painting. Release it
+/// between decompression, parsing and short batches of instance generation.
+pub(crate) async fn load_mesh(bytes: &[u8]) -> Result<Mesh> {
+    #[cfg(all(target_arch = "wasm32", feature = "mesh-json"))]
+    if !bytes.starts_with(MESH_MAGIC) {
+        use crate::platform::{Clock, yield_now};
+        let decoded;
+        let json = if bytes.starts_with(b"PMRP") {
+            decoded = packed::decode_recipe(bytes)?;
+            yield_now().await;
+            decoded.as_slice()
+        } else {
+            bytes
+        };
+        let mut arrays: MeshArrays = serde_json::from_slice(json).map_err(|error| anyhow!("mesh JSON: {error}"))?;
+        if let Some(instances) = &mut arrays.instances
+            && let Some(recipe) = instances.recipe.take()
+        {
+            instances.check_recipe_input()?;
+            yield_now().await;
+            let mut state = recipe.start()?;
+            let mut clock = Clock::new();
+            while !recipe.advance(&mut state)? {
+                if clock.now() >= 0.003 {
+                    yield_now().await;
+                    clock = Clock::new();
+                }
+            }
+            instances.data = state.output;
+        }
+        return mesh_from_arrays(arrays);
+    }
+    parse_mesh(bytes)
+}
+
+#[cfg(feature = "mesh-json")]
+fn mesh_from_arrays(arrays: MeshArrays) -> Result<Mesh> {
     let MeshArrays {
         precision,
         positions,

@@ -1715,3 +1715,50 @@ def check_cluster(tmp, run):
         assert a[4*(96*320+130)] == 0 and b[4*(96*320+130)] > 90
         assert a[4*(144*320+190)] > 120
     print("[PASS] packed meshlet hierarchy, screen-error thresholds and flat cluster draws")
+
+def check_loose_clusters(tmp, pen):
+    """Compare ordinary draws, flat clusters and a later perspective cut."""
+    import os
+    import re
+    game = tmp / "loose"
+    picture = scale_fixture(game)
+    n = 24
+    positions, indices = [], []
+    for y in range(n+1):
+        for x in range(n+1):
+            u,v = 2*x/n-1, 2*y/n-1
+            positions.extend([u,v,-2+0.2*u*v])
+            if x*y:
+                z = y*(n+1)+x
+                indices.extend([z-n-2, z-n-1, z, z, z-1, z-n-2])
+    vertices = (n+1)**2
+    quad = dict(positions=positions, normals=[0,0,1]*vertices, uvs=[0,0]*vertices, indices=indices, lods=[])
+    (game / "assets/quad.mesh.json").write_text(json.dumps(quad))
+
+    def packet(mode):
+        base = scene_packet(picture, 1)
+        base[36:52] = [1,0,0,0, 0,1,0,0, 0,0,-1.01,-1, 0,0,-.101,0]
+        return base + [5260632, 1, 65010, 2, mode, 16]
+
+    make_frames(game, packet(0), packet(1), packet(2), startup=packet(0), save_clock=True)
+    cache = tmp / "renderer-cache"
+
+    def render():
+        result = subprocess.run(
+            [pen, "run", str(game), "--gpu", "--size", "320x240",
+             "--script", "shot=a shot=b shot=c", "--shots", str(game)],
+            env=dict(os.environ, XDG_CACHE_HOME=str(cache), PEN_GPU_TIMES="1"),
+            text=True, capture_output=True, check=True,
+        )
+        draws = [int(x) for x in re.findall(r"gpu at \d+: draws (\d+)", result.stderr)]
+        assert len(draws) >= 3 and draws[-3] == 1 and draws[-1] > draws[-2] > 1, result.stderr
+        a,b,c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert a == b and a[4*(120*320+160)] > 90 and c[4*(120*320+160)] > 90
+        return draws, c
+
+    cold = render()
+    files = list((cache / "pen/meshlets").glob("*/*"))
+    assert len(files) == 2
+    stamps = [item.stat().st_mtime_ns for item in files]
+    assert render() == cold and stamps == [item.stat().st_mtime_ns for item in files]
+    print("[PASS] loose mesh draws, flat-to-hierarchy transition and warm geometry cache")

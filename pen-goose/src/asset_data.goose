@@ -9,6 +9,7 @@ struct ClusterRange {
 }
 
 struct MeshRec {
+    tried_flat: bool = false, tried_dag: bool = false,
     clusters: ClusterRange[2] = [ClusterRange {};2],
     pos_start: i64,
     vert_count: i64,

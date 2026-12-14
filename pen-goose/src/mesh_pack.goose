@@ -100,19 +100,18 @@ fn bake_hierarchy(tree: Hierarchy&, points: const f32[:], indices: const u32[:],
     return build_hierarchy(tree,points,leaves,tris);
 }
 
-fn mesh_bake(points: const f32[:], indices: const u32[:], out: u8[>..]&) {
+fn mesh_bake(points: const f32[:], indices: const u32[:], flags: u8, want_dag: bool, out: u8[>..]&) {
     var descriptors: u8[>..] = [];
     var packed: u32[>..] = [];
     build_meshlets(points,indices,descriptors,packed);
     if descriptors.len <= 64 { return; }
     var tree = Hierarchy {};
-    let dag = bake_hierarchy(tree,points,indices,descriptors,packed);
-    out[5] |= MESH_MESHLETS;
+    let dag = want_dag && bake_hierarchy(tree,points,indices,descriptors,packed);
     binary::write_u32le(out,if dag { 3 } else { 1 });
     binary::write_u32le(out,(descriptors.len/64) as u32);
     binary::write_u32le(out,packed.len as u32);
     out.append(descriptors);
-    mesh_write_indices(packed,out[5],out);
+    mesh_write_indices(packed,flags,out);
     if dag {
         binary::write_u32le(out,tree.nodes.len as u32);
         binary::write_u32le(out,tree.indices.len as u32);
@@ -120,7 +119,7 @@ fn mesh_bake(points: const f32[:], indices: const u32[:], out: u8[>..]&) {
         binary::write_u32le(out,tree.leaves);
         binary::write_u32le(out,tree.roots);
         out.append(bytes_of(tree.nodes[..]));
-        mesh_write_indices(tree.indices,out[5],out);
+        mesh_write_indices(tree.indices,flags,out);
     }
 }
 
@@ -216,7 +215,9 @@ fn mesh_pack(source: const u8[:], packed: u8[>..]&) -> bool {
     mesh_raw(store,rec,raw);
     if rec.joints < 0 && rec.targets == 0 && rec.instance_count == 0 && rec.idx_count >= 384 &&
        extent > 0.0 {
-        mesh_bake(store.positions,store.indices[..rec.idx_count],raw);
+        let start = raw.len;
+        mesh_bake(store.positions,store.indices[..rec.idx_count],raw[5],true,raw);
+        if raw.len > start { raw[5] |= MESH_MESHLETS; }
     }
     if raw.len > MESH_LIMIT { packed.append(raw); return true; }
     let layout = mesh_layout(raw);

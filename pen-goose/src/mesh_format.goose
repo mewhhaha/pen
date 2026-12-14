@@ -96,33 +96,37 @@ fn mesh_layout(raw: const u8[:]) -> MeshLayout {
         cursor += 28;
         if !mesh_block(cursor,raw.len,n,80,m.instances) { return bad; }
     }
-    if (flags&MESH_MESHLETS) != 0 {
-        if cursor+4 > raw.len { return bad; }
-        let modes = binary::u32le(raw,cursor);
-        if modes == 0 || modes > 3 { return bad; }
-        cursor += 4;
-        if (modes&1) != 0 {
-            if cursor+8 > raw.len { return bad; }
-            let n = binary::u32le(raw,cursor) as i64;
-            let k = binary::u32le(raw,cursor+4) as i64;
-            if n < 2 { return bad; }
-            cursor += 8;
-            if !mesh_block(cursor,raw.len,n,64,m.clusters) || !mesh_block(cursor,raw.len,k,width,m.cluster_indices) { return bad; }
-        }
-        if (modes&2) != 0 {
-            if cursor+20 > raw.len { return bad; }
-            let n = binary::u32le(raw,cursor) as i64;
-            let k = binary::u32le(raw,cursor+4) as i64;
-            let levels = binary::u32le(raw,cursor+8);
-            let leaves = binary::u32le(raw,cursor+12) as i64;
-            let roots = binary::u32le(raw,cursor+16) as i64;
-            if levels < 2 || n < 2 || leaves < 1 || leaves > n || roots < 1 || roots > n { return bad; }
-            cursor += 20;
-            if !mesh_block(cursor,raw.len,n,112,m.dag) || !mesh_block(cursor,raw.len,k,width,m.dag_indices) { return bad; }
-        }
-    }
+    if (flags&MESH_MESHLETS) != 0 && !mesh_cluster_layout(raw,cursor,width,m) { return bad; }
     m.valid = cursor == raw.len;
     return m;
+}
+
+// The native renderer caches the same block with 32-bit indices.
+fn mesh_cluster_layout(raw: const u8[:], cursor: i64&, width: i64, m: MeshLayout&) -> bool {
+    if cursor+4 > raw.len { return false; }
+    let modes = binary::u32le(raw,cursor);
+    if modes == 0 || modes > 3 { return false; }
+    cursor += 4;
+    if (modes&1) != 0 {
+        if cursor+8 > raw.len { return false; }
+        let n = binary::u32le(raw,cursor) as i64;
+        let k = binary::u32le(raw,cursor+4) as i64;
+        if n < 2 { return false; }
+        cursor += 8;
+        if !mesh_block(cursor,raw.len,n,64,m.clusters) || !mesh_block(cursor,raw.len,k,width,m.cluster_indices) { return false; }
+    }
+    if (modes&2) != 0 {
+        if cursor+20 > raw.len { return false; }
+        let n = binary::u32le(raw,cursor) as i64;
+        let k = binary::u32le(raw,cursor+4) as i64;
+        let levels = binary::u32le(raw,cursor+8);
+        let leaves = binary::u32le(raw,cursor+12) as i64;
+        let roots = binary::u32le(raw,cursor+16) as i64;
+        if levels < 2 || n < 2 || leaves < 1 || leaves > n || roots < 1 || roots > n { return false; }
+        cursor += 20;
+        if !mesh_block(cursor,raw.len,n,112,m.dag) || !mesh_block(cursor,raw.len,k,width,m.dag_indices) { return false; }
+    }
+    return true;
 }
 
 fn mesh_transpose_block(raw: u8[:], part: MeshBlock, inverse: bool) {

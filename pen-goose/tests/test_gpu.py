@@ -11,7 +11,7 @@ import zlib
 import subprocess
 import tempfile
 
-from mesh import check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
+from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import recorded_events
 from mesh import particle_fixture, world_fixture
 from images import VERTEX, check_images, shot_pixels
@@ -202,6 +202,7 @@ if __name__ == "__main__":
         check_swarm(tmp, draw_scene)
         check_detail(tmp, draw_scene)
         check_cluster(tmp, draw_scene)
+        check_loose_clusters(tmp, PEN_GOOSE)
         check_diffusion(tmp, draw_scene)
         check_lighting_layers(tmp, draw_scene)
         check_outdoors(tmp, draw_scene)

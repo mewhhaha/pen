@@ -1241,3 +1241,10 @@ Goose packaging. With --no-optimize on the Gdev 04ccbc1d fixture,
 84f0c14 took 111 s. Indexed face updates took 85 s cold, 8.5 s warm.
 All 657 asset files matched and both new archives were identical.
 Bump meshlets/packed-v1 if the packed output rules change.
+
+Native loose meshes. Choose transform batches before meshlet culling.
+The flat and hierarchy caches share PMSH validation. The 105-frame Gdev
+capture matched 84f0c14 byte for byte in RGB. Both differed from the same
+Rust cb01e4dc image by 0.00942/255 mean, 34 peak. Rust captures varied.
+Wchair's opening mean was 0.08587, peak 17. The native GPU tests and all
+browser profiles passed. Two-phase depth culling remains open.

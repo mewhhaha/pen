@@ -23,6 +23,7 @@ import gpu_particles;
 import gpu_swarm;
 import gpu_detail;
 import gpu_clusters;
+import mesh_runtime;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -1215,7 +1216,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     }
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
     if g.timing.active { gpu_resolution(g.timing); }
-    let ok = gpu_record(g,s,dir,assets,p,lay,retained,width,height) { commands =>
+    let ok = gpu_record_native(g,s,dir,assets,p,lay,retained,width,height) { commands =>
         g_chunk(commands,true);
     };
     if !ok {
@@ -1343,7 +1344,15 @@ fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     return gpu_overlay<Flush>(g,s,dir,assets,p,lay);
 }
 
-fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+fn gpu_record_native<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                     width: i64, height: i64) -> bool {
+    return gpu_record<Flush>(g,s,dir,assets,original,lay,retained,width,height) { store,mesh,dag =>
+        prepare_loose(store,mesh,dag);
+    };
+}
+
+fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                      original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                      width: i64, height: i64) -> bool {
     var moved: f32[>..] = [];
@@ -1374,10 +1383,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         var targets: u32[>..] = [];
         let outline = outline_targets(p,lay,targets);
         g_stamp(g,G_SCENE_MS);
-        cluster_prepare<Flush>(g,s.clusters,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
         for i in s.main_count {
             let draw = s.draws[i];
-            if draw.batch_shader == 0 || draw.indirect != 0 || draw.vertex != s.meshes[draw.mesh].vertex { continue; }
+            if draw.batch_shader == 0 || draw.vertex != s.meshes[draw.mesh].vertex { continue; }
             if targets.len > 0 && (draw.source < lay.retained_after || draw.source >= lay.retained_after+retained.order.len) {
                 let index = packet_draw(draw.source,lay,retained);
                 if index >= 0 && index < targets.len && targets[index] != 0 { continue; }
@@ -1389,6 +1397,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                 s.draws[i].batch_depth = depth;
             }
         }
+        cluster_prepare<Prepare,Flush>(g,s.clusters,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
         var records: LocalShadow[>..] = [];
         records.resize(lay.lights_count,LocalShadow {});
         var faces: LightFace[>..] = [];

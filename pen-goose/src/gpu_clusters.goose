@@ -1,4 +1,4 @@
-// Static PMSH clusters. Submit a flat meshlet list or a screen-error cut
+// Static mesh clusters. Submit a flat meshlet list or a screen-error cut
 // of the baked hierarchy. Ordinary indexed geometry remains available to
 // shadow maps, motion, reflection captures and outlined draws.
 import std;
@@ -109,10 +109,9 @@ fn cluster_planes(values: f32[:], offset: i64, frustum: const Frustum&) {
     }
 }
 
-fn cluster_prepare<Flush>(g: GpuFrame&, pass: ClusterPass&, assets: const AssetStore&, p: const f32[:],
+fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, assets: AssetStore&, p: const f32[:],
                            lay: const PacketLayout&, retained: const RetainedScene&, targets: const u32[:],
                            draws: MeshDraw[:], meshes: MeshBuffers[:], uniforms: const f32[:]) {
-    if assets.clusters.len == 0 { return; }
     let mode,error = cluster_settings(p,lay);
     if mode == 0 { return; }
     let view = mat4_from_f32(p,HDR_VIEW);
@@ -128,15 +127,21 @@ fn cluster_prepare<Flush>(g: GpuFrame&, pass: ClusterPass&, assets: const AssetS
     }
     var cursor: i64 = 0;
     for &draw in draws {
-        if draw.hidden || draw.translucent || draw.first != 0 { continue; }
-        let rec = assets.meshes[draw.mesh];
-        let kind: i64 = if near > 1.0e-5 && rec.clusters[1].count > 1 { 1 } else { 0 };
-        let c = rec.clusters[kind];
-        if c.count <= 1 || g.programs[assets.materials[draw.material].shader_id].stages.margin > 0.0 { continue; }
+        // A transform batch owns its instance ranges and culling. Only
+        // standalone mesh draws can use a separate cluster index stream.
+        if draw.hidden || draw.translucent || draw.solid || draw.batch != 0 || draw.first != 0 { continue; }
+        let geometry = assets.meshes[draw.mesh];
+        if geometry.joints >= 0 || geometry.targets > 0 || geometry.instance_count > 0 ||
+           g.programs[assets.materials[draw.material].shader_id].stages.margin > 0.0 { continue; }
         if targets.len > 0 && (draw.source < lay.retained_after || draw.source >= lay.retained_after+retained.order.len) {
             let index = packet_draw(draw.source,lay,retained);
             if index >= 0 && index < targets.len && targets[index] != 0 { continue; }
         }
+        Prepare(assets,draw.mesh,near > 1.0e-5);
+        let rec = assets.meshes[draw.mesh];
+        let kind: i64 = if near > 1.0e-5 && rec.clusters[1].count > 1 { 1 } else { 0 };
+        let c = rec.clusters[kind];
+        if c.count <= 1 { continue; }
         let dag = kind == 1;
         if pass.layout[kind] == 0 { cluster_init(g,pass,kind); }
         var mesh = meshes[draw.mesh].clusters[kind];

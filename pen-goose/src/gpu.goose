@@ -82,6 +82,7 @@ struct DrawStats {
 
 root struct GpuFrame {
     stats: DrawStats = DrawStats {},
+    report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,
     loading_assets: bool = false,

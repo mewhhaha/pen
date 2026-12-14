@@ -30,6 +30,9 @@ struct MeshDraw {
     batch_shader: u32 = 0,
     batch: u32 = 0,
     batch_depth: u32 = 0,
+    gpu_batch: bool = false,
+    // The first item of a compute batch owns its indirect ranges.
+    gpu_count: i64 = 0, gpu_levels: i64 = 0, gpu_output: i64 = 0, gpu_command: i64 = 0,
     vertex: u32,
     vertex_offset: u32 = 0,
     mesh: i64,

@@ -34,6 +34,7 @@ import gpu_atlas;
 import gpu_insets;
 import gpu_depth;
 import gpu_instances;
+import gpu_culling;
 import gpu_opaque;
 import gpu_outdoors;
 import gpu_decals;
@@ -80,6 +81,11 @@ struct MeshPipeline {
 
 root struct GpuScene {
     views: InstanceViews = InstanceViews {},
+    cull: CullPass = CullPass {},
+    cull_params: u8[>..] = [],
+    cull_batches: u8[>..] = [],
+    cull_commands: u8[>..] = [],
+    cull_input: u8[>..] = [],
     scene_layout: u32 = 0,
     material_layout: u32 = 0,
     lights_layout: u32 = 0,
@@ -369,15 +375,12 @@ fn mesh_camera(g: GpuFrame&, s: const GpuScene&, scene: u32, sky: u32) -> u32 {
 
 // One cluster covering the view keeps the same ordered lights and exact
 // per-fragment range/cone tests. Subdivision only affects work per pixel.
-fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&) {
+fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&,
+                 records: const LocalShadow[:], faces: const LightFace[:]) {
     let n = lay.lights_count;
     g_words(g,[G_UPLOAD,s.grid,0,48,1,1,1,n as u32,0,0,0,0,0]);
     g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
     if n == 0 { return; }
-    var records: LocalShadow[>..] = [];
-    records.resize(n,LocalShadow {});
-    var faces: LightFace[>..] = [];
-    local_lights(p,lay,MAX_LOCAL_FACES,records,faces);
     if faces.len > 0 {
         let size = p[HDR_SHADOW_LOCAL_TEXELS] as! u32;
         if depth_maps(g,s.local,size,size,faces.len) {
@@ -398,7 +401,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
             write_matrix(buf,32,face.vp);
             depth_uniform(g,layer,p,buf[0..16],buf[16..32]);
             g_upload(g,s.local_matrices,(i*64) as u32,bytes_of(buf[32..48]));
-            depth_pass(g,s,layer,false,clipping_planes(face.vp));
+            depth_pass(g,s,layer,1+s.cull.cascades+i,clipping_planes(face.vp));
         }
     }
     g_words(g,[G_UPLOAD,s.light_ranges,0,8,0,n as u32]);
@@ -517,6 +520,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.images.clear();
     s.scene_layout = 0;
     s.views = InstanceViews {};
+    s.cull = CullPass {};
     s.scene_group = 0;
     s.temporal = TemporalView {};
     s.opaque = OpaqueScene {};
@@ -927,21 +931,22 @@ fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
     g_words(g,[G_DRAW_INDEXED,draw.count,count,draw.first,0,0]);
 }
 
-fn depth_pass(g: GpuFrame&, s: GpuScene&, layer: const DepthLayer&, camera: bool, frustum: Frustum) {
+fn depth_pass(g: GpuFrame&, s: GpuScene&, layer: const DepthLayer&, view: i64, frustum: Frustum) {
     var ranges: InstanceRange[>..] = [];
-    let buffer = instance_ranges(g,s.views,s.draws[..s.main_count],s.uniforms,true,camera,frustum,ranges);
+    let buffer = instance_ranges(g,s.views,s.draws[..s.main_count],s.uniforms,true,view == 0,frustum,ranges);
     g_words(g,[G_BEGIN,0,layer.view,2,0x3f800000,0]);
     var pipeline: u32 = 0;
     for draw,i in s.draws[0..s.main_count] {
         let r = ranges[i];
         if r.skip { continue; }
-        let target = if r.count == 0 { draw.depth_pipeline } else { draw.batch_depth };
+        let target = if r.count == 0 && !draw.gpu_batch { draw.depth_pipeline } else { draw.batch_depth };
         if pipeline != target {
             pipeline = target;
             g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,layer.camera,0,G_SET_GROUP,2,s.empty_lights,0]);
         }
         g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
-        if r.count != 0 { instance_draw(g,s.meshes[draw.mesh],draw,buffer,r); }
+        if draw.gpu_batch { cull_draw(g,s.cull,s.meshes[draw.mesh],draw,view); }
+        else if r.count != 0 { instance_draw(g,s.meshes[draw.mesh],draw,buffer,r); }
         else { mesh_indexed(g,s.meshes[draw.mesh],draw); }
     }
     g_words(g,[G_END]);
@@ -977,7 +982,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
             let projection = mat4_from_f32(p,at);
             let view = mat4_from_f32(p,HDR_SHADOW_VIEW);
             let vp = mat4_mul(projection,view);
-            depth_pass(g,s,layer,false,clipping_planes(vp));
+            depth_pass(g,s,layer,1+i,clipping_planes(vp));
         }
         far = s.sun.layers[count-1].view;
         sun = s.sun.array;
@@ -998,7 +1003,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
             s.contact.layers[index] = layer;
         }
         depth_uniform(g,layer,p,p[HDR_VIEW..HDR_VIEW+16],p[HDR_PROJECTION..HDR_PROJECTION+16]);
-        depth_pass(g,s,layer,true,Frustum {});
+        depth_pass(g,s,layer,0,Frustum {});
         z = layer.view;
         screen = s.contact.array;
     } else { s.temporal.contacts = 0; }
@@ -1083,7 +1088,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             let r = ranges[i];
             if r.skip || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
                ((pass >= 3) != (draw.visible != 0)) { continue; }
-            let target = if r.count != 0 { draw.batch } else if pass == 4 { draw.visible } else { draw.pipeline };
+            let target = if r.count != 0 || draw.gpu_batch { draw.batch } else if pass == 4 { draw.visible } else { draw.pipeline };
             if marks != draw.marks {
                 marks = draw.marks;
                 g_words(g,[G_STENCIL_REFERENCE,marks]);
@@ -1094,7 +1099,11 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             }
             g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
             let mesh = s.meshes[draw.mesh];
-            if r.count != 0 {
+            if draw.gpu_batch {
+                g.stats.calls += draw.gpu_levels;
+                g.stats.instanced += draw.gpu_levels;
+                cull_draw(g,s.cull,mesh,draw,0);
+            } else if r.count != 0 {
                 g.stats.calls += 1;
                 g.stats.instanced += 1;
                 g.stats.instances += r.count as i64;
@@ -1174,7 +1183,9 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
             let d = g.stats;
             write_stderr(str("gpu at ",g.timing.frames,": draws ",d.calls," instanced ",d.instanced,
                              " instances ",d.instances," triangles ",d.triangles," shadow_faces ",d.shadow_faces,
-                             " culled ",d.culled," shadow_culled ",d.shadow_culled," render_scale ",g.timing.scale,
+                             " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",s.cull.entries,
+                             " cull_input ",s.cull.bytes," cull_upload ",s.cull.uploaded,
+                             " instance_upload ",s.cull.transforms," render_scale ",g.timing.scale,
                              " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
                              " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
         }
@@ -1187,6 +1198,10 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                      width: i64, height: i64) -> bool {
     g.stats = DrawStats {};
     s.views.used = 0;
+    s.cull.entries = 0;
+    s.cull.bytes = 0;
+    s.cull.transforms = 0;
+    s.cull.uploaded = 0;
     g.bytes.clear();
     while g.discard_before > 1 {
         g.discard_before -= 1;
@@ -1248,13 +1263,19 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                 s.draws[i].batch_depth = depth;
             }
         }
+        var records: LocalShadow[>..] = [];
+        records.resize(lay.lights_count,LocalShadow {});
+        var faces: LightFace[>..] = [];
+        if lay.lights_count > 0 { local_lights(p,lay,MAX_LOCAL_FACES,records,faces); }
+        cull_dispatch(g,s.cull,assets,p,lay,faces,s.draws[..s.main_count],s.meshes,s.uniforms,
+                      s.cull_params,s.cull_batches,s.cull_commands,s.cull_input);
         g_stamp(g,G_CULL_MS);
         if trails.len > 0 || world_lines || outline > 0 {
             s.translucent = true;
             s.oit.fallback = true;
         }
         area_upload<Flush>(g,s.area,dir,assets,p,lay);
-        mesh_lighting(g,s,p,lay);
+        mesh_lighting(g,s,p,lay,records,faces);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
         if p[HDR_QUALITY_UPSCALE] > 0.0 && g.scene_w < g.width {

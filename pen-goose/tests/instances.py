@@ -55,8 +55,14 @@ def instance_fixture(game, count=3):
 
 
 def check_frame_batches(tmp, pen):
-    game = Path(tmp) / "frame-batches"
-    instance_fixture(game)
+    for count in (3, 35):
+        game = Path(tmp) / f"frame-batches-{count}"
+        instance_fixture(game, count)
+        check_counts(game, pen, count)
+    print("[PASS] direct and indirect batches, independent shadow culling and resident transforms")
+
+
+def check_counts(game, pen, count):
     result = subprocess.run(
         [
             pen,
@@ -69,20 +75,27 @@ def check_frame_batches(tmp, pen):
             "--shots",
             game,
             "--script",
-            "shot=a shot=b",
+            "shot=a shot=b shot=c shot=d",
         ],
         text=True,
         capture_output=True,
         env=dict(os.environ, PEN_GPU_TIMES="1"),
         check=True,
     )
-    matches = re.findall(
-        r"draws 1 instanced 1 instances 2 triangles 4 shadow_faces 0 culled 1 shadow_culled 2 ", result.stderr
-    )
-    assert len(matches) >= 2, result.stderr
-    for name, red, green in [("a", 80, 240), ("b", 240, 80)]:
+    if count == 3:
+        matches = re.findall(
+            r"draws 1 instanced 1 instances 2 triangles 4 shadow_faces 0 culled 1 shadow_culled 2 ",
+            result.stderr,
+        )
+        assert len(matches) >= 4, result.stderr
+    else:
+        uploads = re.findall(
+            r"gpu_instances 35 cull_input 2536 cull_upload (\d+) instance_upload (\d+)", result.stderr
+        )
+        assert len(uploads) >= 4 and uploads[-1] == ("0", "0"), result.stderr
+        assert any(int(values[1]) > 0 for values in uploads)
+    for name, red, green in [("a", 80, 240), ("b", 240, 80), ("c", 80, 240), ("d", 80, 240)]:
         data = shot_pixels(game / (name + ".png"))
         for x, channel in [(red, 0), (green, 1)]:
             start = (120 * 320 + x) * 4
             assert data[start + channel] > 150 and data[start + 1 - channel] < 10, data[start : start + 4]
-    print("[PASS] frame transform batches, independent shadow culling and draw counts")

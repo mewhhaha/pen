@@ -38,6 +38,19 @@ fn instance_ranges(g: GpuFrame&, views: InstanceViews&, draws: const MeshDraw[:]
     ranges.resize(draws.len,InstanceRange {});
     for draw,i in draws {
         if depth && (draw.depth_pipeline == 0 || (!camera && !draw.casts)) { ranges[i].skip = true; continue; }
+        if draw.gpu_batch {
+            ranges[i].skip = draw.gpu_count == 0;
+            // Console reports use the same bounds as the shader. Timing-only
+            // runs skip the per-instance counts, as in the native renderer.
+            if g.report_visibility {
+                if !depth && !draw.hidden {
+                    g.stats.instances += 1;
+                    g.stats.triangles += (draw.count as i64)/3;
+                }
+                if !camera && !intersects(frustum,draw.center,draw.radius) { g.stats.shadow_culled += 1; }
+            }
+            continue;
+        }
         if camera {
             if draw.hidden { ranges[i].skip = true; continue; }
         } else if draw.radius >= 0.0 && !intersects(frustum,draw.center,draw.radius) {

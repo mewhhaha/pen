@@ -1131,5 +1131,10 @@ Both Xvfb modes and a two-run bench passed.
 Goose GPU transform batches reduced Wchair frame six from 86 main draws
 to 35 at 640x480. Gdev matched Rust at 7 draws and 76,178 instances.
 Both kept identical before/after PNGs. The remote frame report matched
-the three-object fixture including camera and shadow culls. Next qualify
-indirect GPU culling for large instance batches.
+the three-object fixture including camera and shadow culls.
+
+Large GPU batches and keeping merged solids in every view brought
+Wchair to the Rust 38 draws, 21 instanced, 49 CPU-counted instances,
+67,143 triangles and 468 of 2,864 culling bytes uploaded on frame six.
+All three PNGs stayed identical. Chromium matched Vulkan on 35 instances.
+Investigate startup settling and Wchair's temporal image difference.

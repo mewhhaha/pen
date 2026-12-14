@@ -64,7 +64,7 @@ fn mesh_detail(g: const GpuFrame&, assets: const AssetStore&, p: const f32[:], d
     let pixels = abs_f64(proj.m[5])*(g.scene_h as f64)*0.5;
     for &draw in draws {
         let buffers = meshes[draw.mesh];
-        if buffers.instances != 0 || draw.skin_group != 0 || draw.vertex != buffers.vertex { continue; }
+        if draw.solid || buffers.instances != 0 || draw.skin_group != 0 || draw.vertex != buffers.vertex { continue; }
         let shader = assets.materials[draw.material].shader_id;
         let margin = g.programs[shader].stages.margin;
         if margin < 0.0 { continue; }

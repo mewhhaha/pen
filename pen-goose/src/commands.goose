@@ -553,6 +553,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         graphics.timing.budget = opts.frame_budget;
         graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
     }
+    graphics.report_visibility = debugging;
     var need_render = graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};

@@ -312,6 +312,15 @@ Use `PEN_GPU_TIMES=1` or the developer console's `frame 1` command to see
 draw calls, instanced draws, instances, triangles and culling counts.
 These count the main scene, excluding depth and inset passes.
 
+At 32 instances or more, batches with declared bounds share a compute
+dispatch. The renderer compacts visible transforms by view and detail
+level, then submits indexed indirect draws. It retains GPU buffers and
+uploads changed ranges. Batches that would exceed the WebGPU storage
+binding limit stay on the CPU. As in Pen, timing-only logs omit indirect
+instance and triangle totals. During a developer session Goose calculates
+these totals from the visible bounds on the host. The `gpu_instances`
+field counts inputs to the compute pass, including offscreen geometry.
+
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
 ```sh

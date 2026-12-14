@@ -44,7 +44,7 @@ try {
         return begin.apply(this, args);
       };
     }
-    if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster'].includes(mode)) {
+    if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) {
       const dispatch = GPUComputePassEncoder.prototype.dispatchWorkgroups;
       GPUComputePassEncoder.prototype.dispatchWorkgroups = function (...args) {
         window.dispatches++;
@@ -102,7 +102,7 @@ try {
   if (mode === 'temporal') assert.ok(await page.evaluate(() => window.layers >= 2), 'missing temporal history');
   if (mode === 'weighted') assert.ok(await page.evaluate(() => window.layers > 0), 'no weighted pass');
   if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');
-  if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
+  if (['webgpu', 'animation', 'particles', 'indirect', 'rays', 'reservoirs', 'outline', 'radiance', 'swarm', 'cluster', 'batches'].includes(mode)) assert.ok(await page.evaluate(() => window.dispatches > 0), 'no WebGPU compute pass');
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const pcm = await fs.readFile(expected.slice(0, -4) + '.f32');
     const samples = await page.evaluate(() => window.samples);

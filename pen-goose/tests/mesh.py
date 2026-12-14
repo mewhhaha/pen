@@ -1443,3 +1443,48 @@ def check_outlines(tmp, run):
         if animated:
             assert color(a, 90, 72)[0] > 220 and color(a, 90, 85)[0] < 140
     print("[PASS] jump-flood styles, hidden fill, explicit radius, skin and morph targets")
+
+
+def shape_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    material = assets / "filter.material.json"
+    material.write_text(json.dumps({**json.loads(material.read_text()), "scene_filter": False}))
+    (assets / "filter.wgsl").write_text(VERTEX + """
+        @fragment fn fragment(c: Corner) -> @location(0) vec4f { return vec4f(0,0,1,1); }
+    """)
+    scene = scene_packet(picture, samples)
+    if samples == 1:
+        scene = scene[:266]
+        scene[3] = 0
+    scene[8] = 1
+    scene.extend([90, 8, 24, 210, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0])
+
+    def shape(rect, kind, gradient, clip=(0, 0, 0, 0)):
+        return [*rect, 18, 12, 4, 0, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1,
+                0, 0, .6, .75, kind, 3, gradient, 0, 5, 6, 3, 10, *clip]
+
+    base = shape([20, 20, 160, 60], 0, 1)
+    top = shape([20, 90, 160, 64], 17, 2) + shape([20, 170, 190, 36], 18, 0, (30, 170, 110, 30))
+    layers = scene + [5260632, 2, 65008, len(top), *top, 65008, len(base), *base]
+    make_frames(game, layers, scene, layers, startup=layers, save_clock=True)
+
+
+def check_shapes(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"shapes-{samples}"
+        shape_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert a == c
+
+        def pixel(x, y, image=a):
+            i = 4*(y*320+x)
+            return list(image[i:i+3])
+
+        assert pixel(100, 44) == pixel(100, 122, b) == [0, 0, 255]
+        assert pixel(40, 44)[0] > 210 and pixel(162, 44)[1] > 210
+        assert pixel(56, 21) == [255]*3
+        assert pixel(100, 122)[0] > 245 and 120 < pixel(60, 122)[0] < 155
+        assert pixel(100, 180) == [255, 0, 0] and pixel(146, 180) == pixel(146, 180, b)
+    print("[PASS] 2D shapes, gradients, borders, rounded clipping and sprite layering")

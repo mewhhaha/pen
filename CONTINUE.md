@@ -1044,24 +1044,15 @@ Packet inspection matched Rust pen-runtime after retained scene updates on
 120 Gdev and 10 Wchair packets, including 260 comparisons. Repeating Gdev
 six times exercised capture buffer rotation. See pen-goose/QUALIFICATION.md.
 
-The compact software web player is 3,075,007 bytes. Chromium checked
-keyboard input and WebGPU undo after routing scene replacement through
-the active display. Both players are identified in pen-goose/QUALIFICATION.md.
+Static web export (b4d5d93) streamed a 32,218,112-byte game.tar. Node
+and Python verified all 64 Gdev ZIP files and decoded the Brotli and
+gzip copies. Chromium played the 789,149-byte compact Brotli player
+offline and checked WebGPU undo in the full player. The 32 KiB match
+window yields different sizes from quality-11 Brotli.
 
-Static export now reuses the Pen service worker. Chromium offline play
-matched the live keyboard frame. The Gdev site ZIP passed both Python and
-unzip checks, including streamed game.tar (32,218,112 bytes).
-
-Goose now writes Brotli and gzip copies. Node and Python decoded all
-retained copies in the 64-file Gdev site ZIP. Chromium loaded the compact
-Brotli player (789,149 bytes) then replayed offline. The encoder uses a
-32 KiB search window and does not target quality-11 output sizes.
-
-GPU extension 65006 now draws 3D and 2D strokes. Six Vulkan line captures
-matched the PR base Rust host exactly at 1× and 4× MSAA. Chromium was
-within one RGB level of native. See pen-goose/QUALIFICATION.md.
-
-GPU selection outlines (65007) matched all 12 static and animated Vulkan
-references from the PR base Rust host, including occluded fill, clipping
-the radius and removing the selection. Chromium differed by at most one
-RGB level from native Goose.
+GPU extensions 65006–65008 matched 24 Vulkan captures from PR base Rust
+at 1× and 4× MSAA, including animated selection and layered shapes.
+Chromium differed from native by at most one RGB level for lines and
+outlines. Four antialiased shape corner pixels differed by more than ten
+levels (peak 64, mean 0.00125 across the frame). Current candidate hashes
+are in pen-goose/QUALIFICATION.md.

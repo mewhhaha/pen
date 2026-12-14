@@ -144,11 +144,15 @@ try {
       return {peak, mean: sum / (a.length * 0.75)};
     }
     return a.findIndex((v,i) => i % 4 !== 3 && Math.abs(v - b[i]) > tolerance);
-  }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance, ['particles', 'rays', 'reservoirs'].includes(mode)]);
+  }, ['data:image/png;base64,' + (await fs.readFile(expected)).toString('base64'), tolerance, ['particles', 'rays', 'reservoirs', 'shapes'].includes(mode)]);
   if (mode === 'rays' || mode === 'reservoirs') {
     // GPU arithmetic changes the random directions sampled at a shadow edge.
     assert.ok(difference.peak <= 18 && difference.mean < 0.06, JSON.stringify(difference));
     console.log('[PASS] browser', mode, 'vs native Goose RGB', difference);
+  } else if (mode === 'shapes') {
+    // fwidth changes coverage at a few corners between GPU backends.
+    assert.ok(difference.peak <= 70 && difference.mean < 0.005, JSON.stringify(difference));
+    console.log('[PASS] browser shape layers vs native Goose RGB', difference);
   } else if (mode === 'particles') {
     assert.ok(difference.peak <= 64 && difference.mean < 0.08, JSON.stringify(difference));
     console.log('[PASS] browser particles vs native Goose RGB', difference);

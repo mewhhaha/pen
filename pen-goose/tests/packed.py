@@ -137,7 +137,7 @@ def check_baked_meshlets(tmp, run, pen):
     import tarfile
     game = Path(tmp) / "meshlets"
     prepare_mesh(game)
-    n = 16
+    n = 24
     positions, indices = [], []
     for y in range(n+1):
         for x in range(n+1):
@@ -157,7 +157,7 @@ def check_baked_meshlets(tmp, run, pen):
     raw = zlib.decompress(packed[16:]) if packed[4] == 2 else packed
     at = 16+vertices*32+len(indices)*2
     mode, count, size = struct.unpack_from("<3I", raw, at)
-    assert mode == 1 and count >= 2 and size == len(indices)
+    assert mode == 3 and count >= 2 and size == len(indices)
     at += 12
 
     def records(offset, stride, count):
@@ -175,6 +175,19 @@ def check_baked_meshlets(tmp, run, pen):
         assert len(set(group)) == unique <= 64
         triangles.extend(tuple(group[i:i+3]) for i in range(0, length, 3))
     assert sorted(triangles) == sorted(tuple(indices[i:i+3]) for i in range(0, len(indices), 3))
+    at += 64*count+2*size
+    nodes, index_count, levels, leaves, roots = struct.unpack_from("<5I", raw, at)
+    assert levels > 1 and nodes > leaves == count and roots > 0
+    hierarchy = records(at+20, 112, nodes)
+    assert at+20+112*nodes+index_count*2 == len(raw)
+    for i, node in enumerate(hierarchy):
+        parent = struct.unpack_from("<I", node, 100)[0]
+        if parent == 0xffffffff:
+            continue
+        assert i < parent < nodes
+        # Both sides of a replacement must switch at the same projected error.
+        assert node[48:64] == hierarchy[parent][32:48]
+        assert node[68:72] == hierarchy[parent][64:68]
     path.write_bytes(packed)
     run([pen, "check", str(game)])
     print("[PASS] packaged meshlets preserve all oriented triangles and respect cluster limits")

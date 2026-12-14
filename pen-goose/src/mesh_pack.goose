@@ -6,6 +6,8 @@ import asset_data;
 import geometry;
 import mesh_format;
 import meshlets;
+import mesh_hierarchy;
+import mesh_collapse;
 import math_ext;
 import deflate;
 
@@ -77,17 +79,48 @@ fn mesh_extent(points: const f32[:]) -> f32 {
     return largest;
 }
 
+fn bake_hierarchy(tree: Hierarchy&, points: const f32[:], indices: const u32[:],
+                  descriptors: const u8[:], packed: const u32[:]) -> bool {
+    if indices.len < 768*3 { return false; }
+    var clean: u32[>..] = [];
+    var filtered = false;
+    for i in indices.len/3 {
+        let t = indices[i*3..i*3+3];
+        let normal = face_normal(points,t[0],t[1],t[2]);
+        if normal.x == 0.0 && normal.y == 0.0 && normal.z == 0.0 {
+            if !filtered { clean.append(indices[..i*3]); filtered = true; }
+        } else if filtered { clean.append(t); }
+    }
+    if !filtered { return build_hierarchy(tree,points,descriptors,packed); }
+    if clean.len < 768*3 { return false; }
+    var leaves: u8[>..] = [];
+    var tris: u32[>..] = [];
+    build_meshlets(points,clean,leaves,tris);
+    return build_hierarchy(tree,points,leaves,tris);
+}
+
 fn mesh_bake(points: const f32[:], indices: const u32[:], out: u8[>..]&) {
     var descriptors: u8[>..] = [];
     var packed: u32[>..] = [];
     build_meshlets(points,indices,descriptors,packed);
     if descriptors.len <= 64 { return; }
+    var tree = Hierarchy {};
+    let dag = bake_hierarchy(tree,points,indices,descriptors,packed);
     out[5] |= MESH_MESHLETS;
-    binary::write_u32le(out,1);
+    binary::write_u32le(out,if dag { 3 } else { 1 });
     binary::write_u32le(out,(descriptors.len/64) as u32);
     binary::write_u32le(out,packed.len as u32);
     out.append(descriptors);
     mesh_write_indices(packed,out[5],out);
+    if dag {
+        binary::write_u32le(out,tree.nodes.len as u32);
+        binary::write_u32le(out,tree.indices.len as u32);
+        binary::write_u32le(out,tree.levels);
+        binary::write_u32le(out,tree.leaves);
+        binary::write_u32le(out,tree.roots);
+        out.append(bytes_of(tree.nodes[..]));
+        mesh_write_indices(tree.indices,out[5],out);
+    }
 }
 
 fn mesh_raw(store: const AssetStore&, rec: const MeshRec&, out: u8[>..]&) {

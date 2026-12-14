@@ -3,7 +3,7 @@
 These SHA-256 digests identify the tested executables for the current checkpoint.
 
 ```text
-78cde49a75f93827ad695ab888ff9585faddfcf1acf6cd527d9dd59d81995671  pen-bin
+b663973420b40f519d9b0c0d1858f48a77c98b0fb705b0dd3c553ba21b400d9a  pen-bin
 8c6b72f6bf758cb7e56c6440f7693f05caa0de7bc945fe9f3aa5a049717108e9  pen-socket
 61833665822d8161a2c401e30753d1978403df72f74c908146b5988d41bc5e3a  pen-audio
 6b99cc5dfaaebd6635cc8867cb6a8deb81d2b0e5c728a5a533626346a880e9ff  player-bin

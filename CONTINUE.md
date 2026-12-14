@@ -1067,7 +1067,9 @@ Skipped readbacks preserved motion. Chromium matched native exactly.
 Authored LOD selection matched all six native Rust captures at three
 camera scales. Chromium differed by at most one RGB level.
 GPU extension 65010 baked cluster selection matched all six native
-Rust captures. Chromium matched within one level. Hierarchy generation
-and two-phase depth culling remain open.
+Rust captures. Chromium matched within one level. Two-phase depth
+culling remains open.
 Flat meshlet baking matched Rust descriptors and reordered indices on
 15 meshes (257,751 triangles), including six Gdev and Wchair samples.
+Baked hierarchies matched the PR base Rust packer byte for byte for
+all eight eligible cases, with six matching native grid captures.

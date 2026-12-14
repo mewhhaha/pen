@@ -488,17 +488,21 @@ fn g_atlas(g: GpuFrame&, atlas: const ToolAtlas&) {
 
 // Compose over the completed game image. Keep the clean color target intact
 // for ordinary shots and for new developer frames while the game is paused.
-fn g_console(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets: const AssetStore&,p: const f32[:],
-             lay: const PacketLayout&,pixels: u8[>..]&) -> bool {
+fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets: const AssetStore&,p: const f32[:],
+             lay: const PacketLayout&) -> bool {
     if g.target == 0 { return false; }
     g.bytes.clear();
+    if lay.sprites_count == 0 {
+        g_words(g,[G_READ,g.target,g.width,g.height]);
+        return true;
+    }
     if g.console_target == 0 {
         g.console_target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD);
     }
     let clean = g.target;
     g.target = g.console_target;
     g_words(g,[G_COPY,clean,g.target,g.width,g.height,0,0]);
-    let ready = g_prepare_sprites(g,dir,assets,p,lay) { chunk => g_chunk(chunk,true); };
+    let ready = g_prepare_sprites<Flush>(g,dir,assets,p,lay);
     if ready {
         // Only the console sees the atlas. Restore the game's original
         // sprite binding before the next presentation.
@@ -515,10 +519,6 @@ fn g_console(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets: const
         g_words(g,[G_READ,g.target,g.width,g.height]);
     }
     g.target = clean;
-    if !ready {
-        g.bytes.clear();
-        if g.streaming { let _ = g_finish(g,g.width,g.height,pixels); }
-        return false;
-    }
-    return g_finish(g,g.width,g.height,pixels);
+    if !ready { g.bytes.clear(); }
+    return ready;
 }

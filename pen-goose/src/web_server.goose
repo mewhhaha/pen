@@ -50,14 +50,15 @@ fn web_translations(source: const u8[:], index: u8[>..]&, names: u8[>..]&) {
 
 // A code-only rebuild needs just the new Wasm. Keep assets uncompressed
 // during development so material edits don't trigger a shipping build.
-fn development_index(source: const u8[:], build: i64, art: i64, gpu: bool) {
+fn development_index(source: const u8[:], build: i64, art: i64, tools: i64, gpu: bool) {
     var files = AssetPaths {};
     if !asset_files(str(source,"/assets"),files) {
         http_text("500 Internal Server Error","cannot read assets");
         return;
     }
-    var index = str("{\"build\":",build,",\"assets\":",art,",\"gpu\":",if gpu {1} else {0},",\"files\":[");
+    var index = str("{\"build\":",build,",\"assets\":",art,",\"tools\":",tools,",\"gpu\":",if gpu {1} else {0},",\"files\":[");
     web_entry(index,"game/.pen/runtime/game.wasm","game.wasm");
+    if tools > 0 { web_entry(index,"game/.pen/runtime/devtools.wasm","devtools.wasm"); }
     for i in files.keys.len {
         let name = asset_key(files,i);
         web_entry(index,str("game/src/assets/",name),str("assets/",name));
@@ -100,8 +101,9 @@ fn web_route(req: const LocalRequest&, root: const u8[:], host: const u8[:], wor
     if path == "__pen/revision" || path == "files.json" {
         let build = dev_revision(work,"build");
         let art = dev_revision(work,"assets");
-        if path == "__pen/revision" { http_text("200 OK",str(build+art)); }
-        else { development_index(source,build,art,gpu); }
+        let tools = dev_revision(work,"tools");
+        if path == "__pen/revision" { http_text("200 OK",str(build+art+tools)); }
+        else { development_index(source,build,art,tools,gpu); }
     } else if path.len == 0 || path == "index.html" {
         http_file(host,"index.html","text/html; charset=utf-8");
     } else if path == "development.js" {
@@ -110,6 +112,8 @@ fn web_route(req: const LocalRequest&, root: const u8[:], host: const u8[:], wor
         http_file(host,path,web_mime(path));
     } else if path == "game.wasm" {
         http_file(root,".pen/runtime/game.wasm",web_mime(path));
+    } else if path == "devtools.wasm" && dev_revision(work,"tools") > 0 {
+        http_file(root,".pen/runtime/devtools.wasm",web_mime(path));
     } else if path == "catalog.json" {
         http_file(source,"assets/catalog.json","application/json");
     } else if path == "scene.bin" {

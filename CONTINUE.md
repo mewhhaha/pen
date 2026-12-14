@@ -1368,3 +1368,10 @@ from 408 to 99 ms and Gdev from 412 to 72 ms. The Rust example took
 Against the 1ef2542 browser player, SwiftShader finished Wchair's
 first picture in 42.6 s vs 72.6 s and the mesh in 3.84 s vs 3.81 s.
 Wchair's longest repaint gap was still 29.1 s in this sample.
+
+Browser development. The compiler plugin can supply devtools.wasm
+alongside game.wasm. The two guests reload independently. The
+Chromium test checks pause, step, back, replay, rejection and recovery
+on software and WebGPU. The WebGPU overlay test requires zero ordinary
+readbacks and one for the isolated 256×160 preview. Static pages
+leave the keyboard shortcuts and developer guest disabled.

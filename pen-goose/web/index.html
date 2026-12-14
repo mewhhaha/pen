@@ -236,10 +236,25 @@ button.addEventListener('click', async () => {
       }
       if (!composing) field.value = '';
     }, {signal});
+    const held = new Set(), shortcuts = [];
+    const codes = new Map([['KeyP', 80], ['Period', 46], ['Comma', 44], ['KeyR', 82]]);
+    function transport(frame, paused, replaying) {
+      canvas.dataset.frame = String(frame);
+      canvas.dataset.paused = String(Boolean(paused));
+      canvas.dataset.replaying = String(Boolean(replaying));
+    }
     for (const target of [canvas, field]) {
       for (const name of ['keydown', 'keyup']) {
         target.addEventListener(name, event => {
           if (event.isComposing || event.key === 'Process') return;
+          if (development && name === 'keyup' && held.delete(event.code)) return;
+          if (development && name === 'keydown' && event.ctrlKey && event.shiftKey &&
+              !event.altKey && !event.metaKey && codes.has(event.code)) {
+            event.preventDefault();
+            held.add(event.code);
+            if (shortcuts.length < 64) shortcuts.push(codes.get(event.code));
+            return;
+          }
           if (['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '`'].includes(event.key) ||
               (!typing && event.key === ' ')) event.preventDefault();
           enqueueText(name === 'keydown' ? 6 : 7, event.key, +event.repeat,
@@ -247,7 +262,7 @@ button.addEventListener('click', async () => {
         }, {signal});
       }
     }
-    window.addEventListener('blur', () => enqueue(10), {signal});
+    window.addEventListener('blur', () => { held.clear(); enqueue(10); }, {signal});
     function readInput(ptr, len, bytes, size) {
       const n = input.length;
       if (!n) return 0;
@@ -320,6 +335,7 @@ button.addEventListener('click', async () => {
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
+        pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
         pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,

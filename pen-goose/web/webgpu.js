@@ -102,14 +102,16 @@ export function webGPU(memory, canvas) {
     wgpu_trial_end: new WebAssembly.Suspending(async () => {
       await Promise.all(live.jobs);
       const failed = live.failed;
+      // Reading a preview already finished the encoder and checked its scope.
+      const validating = Boolean(encoder);
       if (pass) pass.end();
-      encoder.finish();
+      encoder?.finish();
       encoder = pass = null;
       stack.length = 0;
       for (const resource of resources.values()) resource.destroy?.();
       ({ resources, views } = live);
       live = undefined;
-      const error = await device.popErrorScope();
+      const error = validating && await device.popErrorScope();
       if (error) console.warn(error.message);
       return error || failed ? 0 : 1;
     }),
@@ -178,6 +180,10 @@ export function webGPU(memory, canvas) {
       device.queue.submit([encoder.finish()]);
       encoder = null;
       const error = await device.popErrorScope();
+      if (error && live) {
+        console.warn(error.message);
+        return 0;
+      }
       if (error) throw Error(error.message);
       await staging.mapAsync(GPUMapMode.READ);
       try {

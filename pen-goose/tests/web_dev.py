@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import re
 import select
+import shutil
 import subprocess
 import time
 from urllib.error import HTTPError
@@ -10,6 +11,7 @@ from urllib.request import Request, urlopen
 
 from dev import counter
 from images import VERTEX
+from tool_pictures import atlas_game
 
 
 def check_web_dev(pen, tmp, gpu=False):
@@ -20,17 +22,46 @@ def check_web_dev(pen, tmp, gpu=False):
     config = project / "pen.json"
     manifest = json.loads(config.read_text())
     manifest["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    manifest["compiler"]["devtools"] = "src/tools.bin"
     config.write_text(json.dumps(manifest))
     src = project / "src"
     program = counter(tmp, sprite=True)
     assets = src / "assets"
-    (assets / "catalog.json").write_text(json.dumps({
-        "meshes": [], "materials": ["fill.material.json"], "sounds": []}))
+    atlas = tmp / "preview"
+    atlas_game(atlas)
+    shutil.copytree(atlas / "assets", assets, dirs_exist_ok=True)
+    catalog = json.loads((assets / "catalog.json").read_text())
+    catalog["materials"] = ["fill.material.json", "console.json", "atlas.material.json", "mesh.material.json"]
+    (assets / "catalog.json").write_text(json.dumps(catalog))
     (assets / "fill.material.json").write_text(json.dumps({
         "shader": "fill.wgsl", "lighting": "unlit", "color": [1]*4}))
     (assets / "fill.wgsl").write_text(VERTEX +
         "@fragment fn fragment(c: Corner) -> @location(0) vec4f { return vec4f(1,0,0,1); }")
 
+    (assets / "console.json").write_text(json.dumps({
+        "shader": "console.wgsl", "lighting": "unlit", "color": [1]*4}))
+    (assets / "console.wgsl").write_text(VERTEX +
+        "@fragment fn fragment(c: Corner) -> @location(0) vec4f { return c.color; }")
+    def overlay(rgb, operation):
+        picture = [4670534, 1] + [0]*264
+        picture[8] = 1
+        picture[161:163] = [1, 8]
+        picture.extend([0, 0, 96, 96, 0, 0, 1, 1, *rgb, 1, 1, 0, 0, 0, 0])
+        picture.extend([9, 5, operation, 0, 0, 0, 0, 0])
+        return counter(tmp, picture=picture)
+
+    tools = overlay([0, 0, 1], 1)
+    (src / "tools.bin").write_bytes(tools)
+    (tmp / "bad-tools.wasm").write_bytes(counter(tmp, schema=2))
+    (tmp / "pause.wasm").write_bytes(overlay([1, 1, 0], 4))
+    (tmp / "play.wasm").write_bytes(overlay([0, 1, 1], 5))
+    # Ask for the mesh preview in slot 16 and sample only that tile.
+    picture = [4670534, 1] + [0]*264
+    picture[8] = 1
+    picture[161:163] = [2, 16]
+    picture.extend([0, 0, 96, 96, 0, .25, .125, .375, 1, 1, 1, 1, 2, 0, 0, 0, 0])
+    picture.extend([9, 5, 19, 0, 2, 0, 0, 0, 10, 5, 29, 0, 0, 3, 16, 0])
+    (tmp / "preview.wasm").write_bytes(counter(tmp, picture=picture))
     (src / "input.bin").write_bytes(program)
     (tmp / "next.wasm").write_bytes(counter(tmp, version=2, sprite=True))
     (tmp / "refuse.wasm").write_bytes(counter(tmp, version=3, refuse=True, sprite=True))
@@ -57,7 +88,8 @@ def check_web_dev(pen, tmp, gpu=False):
             with urlopen(url + path, timeout=15) as result:
                 return result.read()
 
-        assert int(read("__pen/revision")) == 1
+        assert int(read("__pen/revision")) == 2
+        assert read("devtools.wasm") == tools
         assert read("game.wasm") == program
         assert read("catalog.json") == (src / "assets/catalog.json").read_bytes()
         assert read("assets/a%20b.png") == b"fixture"

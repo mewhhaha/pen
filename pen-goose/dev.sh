@@ -59,10 +59,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 PEN_DEV_WORK="$work" "$dir/pen" compile --watch --project "$game" &
 watcher=$!
-if [[ $player != web ]]; then
-    PEN_DEV_WORK="$work" "$dir/pen" compile --watch --devtools --project "$game" &
-    tools=$!
-fi
+PEN_DEV_WORK="$work" "$dir/pen" compile --watch --devtools --project "$game" &
+tools=$!
 # A previous build may be present even if the checkout no longer builds.
 # Wait until this session has compiled and published the current source.
 while :; do

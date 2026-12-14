@@ -201,18 +201,20 @@ fn run_browser<Render>(use_gpu: bool) {
     var pcm: u8[>..] = [];
     let status = page_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
-        if kind == WINDOW_GPU {
-            running = Render(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
-        } else if kind == WINDOW_SHOW {
+        if kind == WINDOW_GPU || kind == WINDOW_OVERLAY_MORE || kind == WINDOW_OVERLAY_END {
+            running = Render(kind,graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
+        } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
             let field = focused_field(packet,layout);
             browser_field(if field.active { 1 } else { 0 },field.x,field.y,field.width,field.height);
-            each_haptic(packet,layout) { slot,low,high,ms =>
-                if pads.slots[slot].connected { browser_rumble(pads.keys[slot],low,high,ms); }
-            };
-            mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
-                browser_opus(raw,start,dst)
-            };
-            write_stdout(pcm);
+            if kind == WINDOW_SHOW {
+                each_haptic(packet,layout) { slot,low,high,ms =>
+                    if pads.slots[slot].connected { browser_rumble(pads.keys[slot],low,high,ms); }
+                };
+                mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
+                    browser_opus(raw,start,dst)
+                };
+                write_stdout(pcm);
+            }
             if use_gpu {
                 if !graphics.local_picture { browser_pixels(rgba); }
             } else {

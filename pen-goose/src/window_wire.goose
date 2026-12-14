@@ -33,6 +33,9 @@ const WINDOW_OPUS: u32 = 3;
 const WINDOW_COPY: u32 = 4;
 const WINDOW_PASTE: u32 = 5;
 const WINDOW_GPU: u32 = 6;
+// Browser-only submissions of an already recorded developer overlay.
+const WINDOW_OVERLAY_MORE: u32 = 20;
+const WINDOW_OVERLAY_END: u32 = 21;
 const WINDOW_OPUS_READ: u32 = 7;
 const WINDOW_OPUS_RESET: u32 = 8;
 const WINDOW_CLIPBOARD_FAILED: u32 = 0xffffffff;

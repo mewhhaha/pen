@@ -13,7 +13,9 @@ export async function connect(index, asset) {
   let current, bundle, pending, busy = false, next = 0;
   async function load(info) {
     const update = current && current.assets === info.assets;
-    const queue = info.files.filter(([, path]) => !update || path === 'game.wasm');
+    const queue = info.files.filter(([, path]) => !update ||
+      (path === 'game.wasm' && info.build !== current.build) ||
+      (path === 'devtools.wasm' && info.tools !== current.tools));
     const files = new Map();
     await Promise.all(Array.from({ length: Math.min(queue.length, 6) }, async () => {
       while (queue.length) {
@@ -21,16 +23,17 @@ export async function connect(index, asset) {
         files.set(name, await fetchFile(path));
       }
     }));
-    if (await revision() !== info.build + info.assets) return false;
+    if (await revision() !== info.build + info.assets + info.tools) return false;
     files.set('dev/build', encode(info.build));
     files.set('dev/assets', encode(info.assets));
+    if (info.tools) files.set('dev/tools', encode(info.tools));
     if (info.gpu) files.set('webgpu', encode(1));
     pending = { info, files, update };
     return true;
   }
   async function refresh() {
     try {
-      if (await revision() !== current.build + current.assets) await load(await manifest());
+      if (await revision() !== current.build + current.assets + current.tools) await load(await manifest());
     } catch (error) {
       console.warn('Pen development update failed', error);
     } finally { busy = false; }

@@ -4,5 +4,5 @@ import engine from "../platform/web";
 import browser_player;
 
 fn main() {
-    run_browser(false) { graphics,renderer,assets,store,packet,layout,retained,width,height,rgba => false };
+    run_browser(false) { kind,graphics,renderer,assets,store,packet,layout,retained,width,height,rgba => false };
 }

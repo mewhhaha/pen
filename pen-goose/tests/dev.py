@@ -11,7 +11,7 @@ import time
 from services import packet
 
 
-def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False):
+def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None):
     """The state counts all frame calls, including accepted validation frames."""
     header = [4670534, schema] + [0] * 264
     header[19] = int(finish)
@@ -20,6 +20,8 @@ def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=Fals
     if sprite:
         header[8] = 1
         header.extend([0, 0, 960, 640, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0])
+    if picture:
+        header = picture
     frame = [2, *header, 5260632, 1, 123, 2, version, 0]
     source = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))

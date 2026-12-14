@@ -1,5 +1,6 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
+import engine;
 import asset_data;
 import std;
 import mods;
@@ -279,16 +280,32 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
     return true;
 }
 
-fn draw_tools(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,atlas: const ToolAtlas&,
-              dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,gpu: bool) -> bool {
+fn draw_tools<Display>(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,atlas: const ToolAtlas&,
+              dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,opts: const RunOpts&,
+              game: LiveGame&,renderer: GpuScene&) -> bool {
     dst.width = clean.width;
     dst.height = clean.height;
-    if gpu && tools.layout.sprites_count > 0 {
-        if !g_console(g,atlas,dir,assets,tools.packet,tools.layout,dst.rgba) {
+    if opts.gpu && (tools.layout.sprites_count > 0 || g.local_picture) {
+        var empty: EventRecord[>..] = [];
+        var ready = g_console(g,atlas,dir,assets,tools.packet,tools.layout) { chunk =>
+            if opts.browser {
+                if !Display(WINDOW_OVERLAY_MORE,empty,dst.rgba,game.cat,tools.packet,tools.layout,
+                            dir,chunk,renderer,assets,game.scene) { abort("WebGPU overlay upload failed"); }
+                chunk.bytes.clear();
+                chunk.streaming = true;
+            } else { g_chunk(chunk,true); }
+        };
+        if opts.browser {
+            if !g.local_picture { dst.rgba.resize(clean.width*clean.height*4,0); }
+            ready = ready && Display(WINDOW_OVERLAY_END,empty,dst.rgba,game.cat,tools.packet,tools.layout,
+                                     dir,g,renderer,assets,game.scene);
+            g.streaming = false;
+        } else if ready || g.streaming { ready = g_finish(g,g.width,g.height,dst.rgba) && ready; }
+        if !ready {
             write_stderr("error: could not draw developer tools\n");
             return false;
         }
-        display_filter(dst,svcs);
+        if !g.local_picture { display_filter(dst,svcs); }
     } else {
         dst.rgba.clear();
         dst.rgba.append(clean.rgba);
@@ -315,6 +332,28 @@ fn finish_device() -> bool {
     send_word(0);
     var ack: u8[>..] = [];
     return read_exact(ack,4) && binary::u32le(ack,0) == 0;
+}
+
+// Only a development page can send keyboard transport controls.
+extern fn browser_shortcut() -> i32 = "pen_shortcut";
+extern fn browser_transport(frame: i64, paused: bool, replaying: bool) = "pen_transport";
+
+fn page_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const RecordingData&, tl: const Timeline&) {
+    loop {
+        let key = browser_shortcut();
+        if key == 0 { break; }
+        debug.replaying = false;
+        debug.step = 0;
+        if key == 'P' { sc.paused = !sc.paused; }
+        else if key == '.' { sc.paused = true; debug.step = 1; }
+        else if (key == ',' || key == 'R') && history.frames.len > 0 && tl.moments.len > 0 {
+            let at = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history) };
+            debug.replaying = key == 'R';
+            let target = if debug.replaying { remote_before(debug,history,5.0) } else { at-1 };
+            debug.seek = max(tl.moments[0].frame_idx,target);
+            sc.paused = true;
+        }
+    }
 }
 
 fn cmd_run(opts: const RunOpts&) -> i64 {
@@ -564,6 +603,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var tools_code = WasmModule {};
     var tools_vm = WasmVm {};
     var tools_session = PenSession {};
+    if opts.browser { tools_session.web_slot = 3; }
     if opts.aot { tools_session.aot_slot = 3; tools_session.aot_cache = !opts.no_wasm_cache; }
     var tools_bytes: u8[>..] = [];
     var tools_catalog = Catalog {};
@@ -572,7 +612,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
     var composite = Framebuffer {};
     let local = !networking && !watching && !replay_mode && !streaming;
-    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven && !opts.browser &&
+    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven && (!opts.browser || developing) &&
         (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
     if available && !local {
         write_stderr("error: the developer console needs a local live session\n"); return 2;
@@ -584,7 +624,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if asked && !developing { return 1; }
         running = false;
     }
-    let debugging = listening || running || (developing && local && file_exists(str(opts.dev_dir,"/tools")));
+    let debugging = listening || running || (developing && local && (opts.browser || file_exists(str(opts.dev_dir,"/tools"))));
     let max_frames: i64 = if watching {
         if opts.frames > 0 { opts.frames } else { 2147483647 }
     } else if replay_mode {
@@ -967,6 +1007,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if debugging {
             if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
+            const if WEB_GUEST {
+                if developing { page_shortcuts(debug,sc,history,tl); }
+            }
             if !audit.captured && last_lay.valid {
                 let ui = last_pkt[last_lay.ui_start..last_lay.services_start];
                 if ui != audit.previous[..] {
@@ -1034,7 +1077,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
                 if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
                 if sc.paused && !sc.advancing && !running && !has_script && !audit.wanted && debug.shots.len == 0 {
-                    if !opts.headless { sleep_ms(8); }
+                    const if WEB_GUEST {
+                        if developing { browser_transport(debug.base+remote_cursor(debug,history),true,false); }
+                    }
+                    if !opts.headless && !opts.browser { sleep_ms(8); }
                     continue;
                 }
             }
@@ -1330,7 +1376,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     let pos = debug.base+remote_cursor(debug,history)+1;
                     if pos%MOMENT_INTERVAL == 0 { thumbnail = pos; }
                 }
-                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu) || thumbnail >= 0;
+                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu && !opts.browser) || thumbnail >= 0;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = startup_loading || (covered && !loading);
                 loading = covered;
@@ -1460,6 +1506,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if debug.cursor < 0 { debug.replaying = false; }
         }
         let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { remote_cursor(debug,history) };
+        const if WEB_GUEST {
+            if developing { browser_transport(debug.base+final_end,sc.paused,debug.replaying); }
+        }
         if streaming && !broadcast_advance(stream,history,tl,final_end,false) {
             write_stderr("error: failed to stream frame\n"); return 1;
         }
@@ -1483,8 +1532,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
-            graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting && !pictured && !picture_due &&
-                !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
+            graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting &&
+                (!pictured || overlay) && !picture_due && !tool_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
                 svcs.simulate < 0 && svcs.pref_color_filter == 0;
             // Consume exactly one poll per tick. The copied events let the
             // next tick start while SDL presents or the GPU completes. A
@@ -1500,6 +1549,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             graphics.timing.skip_pixels = graphics.timing.enabled && picture_due && !making_movie &&
                 opts.headless && !driven && !debugging && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
+            // The overlay submission presents the final texture. Preserve the
+            // clean target on the GPU so pausing need not re-run the game.
+            if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             graphics.timing.skip_pixels = false;
@@ -1526,7 +1578,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 audit.wanted = false;
             }
             if thumbnail >= 0 { atlas_capture(atlas,thumbnail,fb); }
-            if overlay && !draw_tools(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if overlay && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene) { return 1; }
             if tool_shot {
                 if overlay { remote_shots(debug,composite); }
                 else { remote_shots(debug,fb); }
@@ -1615,7 +1667,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             shots_written += 1;
         }
         if opts.overlay_file.len > 0 {
-            if running && !draw_tools(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts.gpu) { return 1; }
+            if running && !draw_tools<Display>(composite,fb,tools,graphics,atlas,assets_dir,asset_store,svcs,opts,active,gpu_scene) { return 1; }
             let saved = if running { save_fb_png(composite,opts.overlay_file) } else { save_fb_png(fb,opts.overlay_file) };
             if !saved { write_stderr(str("cannot write ",opts.overlay_file,"\n")); return 1; }
             shots_written += 1;

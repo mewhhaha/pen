@@ -151,6 +151,10 @@ pen-goose/out/pen web --project "$CHECKOUT" --port 8000 --gpu
 
 Open the printed loopback address and choose Play. Omit `--gpu` for the software renderer. The server serves the current Wasm, scene, assets and translations. A code edit downloads the new module. An asset edit refreshes the browser's in-memory files. The Goose session checks the candidate and restores the current state before switching. WebGPU validates new resources separately so an invalid shader leaves the previous picture running.
 
+If the compiler plugin declares a `devtools` entry, Pen runs the console as a separate Wasm guest. You can edit it while the game runs. The browser keeps the last working console if a reload fails. WebGPU draws the overlay on a separate target and reads back a mesh preview only when requested.
+
+During development, hold Ctrl+Shift and press P to pause or play, period to step, comma to go back one frame or R to replay the last five seconds. These controls also work without a console guest.
+
 The development endpoint `POST /__pen/bake` accepts a JSON array of tunable ID and value pairs from the local page. Pen checks each range and replaces only the selected default numbers in `src/tunables.json`. Static exports run independently of the server.
 
 Use `pen clean` to remove Pen's ten platform cache categories under `$XDG_CACHE_HOME/pen` or `~/.cache/pen`. This leaves other directories, per-project package stores, custom asset stores outside those categories and game data in place.

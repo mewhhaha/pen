@@ -41,7 +41,7 @@ from pipeline import check_pipeline
 from patches import check_patches
 from aot import check_game_aot
 from traps import check_traps
-from dev import check_dev, check_recovery
+from dev import check_deadline, check_dev, check_recovery
 from retained import check_retained
 from packets import check_packet_errors, check_packets_and_bench
 from services import check_services, check_worker_package, check_worker_slots, fnv, recorded_events
@@ -744,6 +744,7 @@ def main():
         check_scenarios(PEN_GOOSE, tmp)
         check_dev(PEN_GOOSE, tmp)
         check_recovery(PEN_GOOSE, tmp)
+        check_deadline(PEN_GOOSE, tmp)
         check_player(tmp, bundle_dir)
         check_optimization(PEN_GOOSE, tmp)
 

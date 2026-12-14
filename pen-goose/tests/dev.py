@@ -11,7 +11,7 @@ import time
 from services import frame_header, packet, recorded_events
 
 
-def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None, reject_at=None):
+def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None, reject_at=None, stall_after=None):
     """The state counts all frame calls, including accepted validation frames."""
     header = frame_header(schema)
     header[19] = int(finish)
@@ -23,6 +23,9 @@ def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=Fals
     if picture:
         header = picture
     reject = ""
+    if stall_after is not None:
+        reject = f"""(if (f32.ge (local.get $count) (f32.const {stall_after}))
+            (then (loop $spin (br $spin))))"""
     if reject_at is not None:
         # Count calls in this instance independently of restored live state.
         reject = f"""(local.set $calls (i32.add (local.get $calls) (i32.const 1)))
@@ -217,6 +220,48 @@ def check_recovery(pen, tmp):
         frames = list(recorded_events(rec))
         assert len(frames) == 1 and any(e[0] == 7 for e in frames[0]), frames
         print("[PASS] rejected live frame pauses until successful replacement, state and trace preserved", *mode)
+
+
+def check_deadline(pen, scratch):
+    """Stop a stalled call, restore from the last accepted input and reload."""
+    cases = [([], 1), ([], 2)]
+    if Path(pen).with_name("pen-guest").exists():
+        cases.append((["--aot"], 2))
+    for mode, ticks in cases:
+        project = Path(scratch) / ("slow-aot" if mode else f"slow-{ticks}")
+        assets = project / "src/assets"
+        assets.mkdir(parents=True)
+        (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+        (project / "pen.json").write_text('{"name":"test","title":"Test"}')
+        work = project / "work"
+        work.mkdir()
+        (work / "build").write_text("1")
+        (work / "tools").write_text("0")
+        wasm = project / ".pen/runtime/game.wasm"
+        wasm.parent.mkdir(parents=True)
+        wasm.write_bytes(counter(project, stall_after=ticks))
+        good = counter(project, version=2, finish=True)
+        log, rec, trace = (project / name for name in ("session.log", "resumed.penrec", "frames.trace"))
+        args = [pen, "run", "--game", project, "--dev-session", work, "--headless", "--record-input", rec,
+                "--trace", trace, *mode]
+        with log.open("wb") as stream, subprocess.Popen(args, stdout=stream, stderr=stream, start_new_session=True) as proc:
+            try:
+                deadline = time.monotonic() + 14
+                while "game paused" not in log.read_text():
+                    assert proc.poll() is None and time.monotonic() < deadline, log.read_text()
+                    time.sleep(.05)
+                wasm.write_bytes(good)
+                (work / "build").write_text("2")
+                assert proc.wait(timeout=12) == 0, log.read_text()
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+        text = log.read_text()
+        assert "deadline exceeded" in text and f"frames={ticks} " in text and "rejected=1" in text, text
+        # The timed-out guest was discarded. Restore only accepted ticks and validate once.
+        assert struct.unpack_from("<If", rec.read_bytes(), 16) == (1, ticks + 1), text
+        assert len(trace.read_text().splitlines()) == ticks, text
+        print(f"[PASS] timed-out tick {ticks} restores the last accepted state for live reload", *mode)
 
 
 def check_dev_shaders(pen, tmp, bundle):

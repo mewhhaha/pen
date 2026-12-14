@@ -6,6 +6,8 @@ const AOT_FINISH: i64 = 4;
 const AOT_RESET: i64 = 8;
 const AOT_PEN_RESET: i64 = 16;
 const AOT_TRAPS: i64 = 32;
+// The high bits of the launch flags carry the per-turn deadline.
+const AOT_DEADLINE: u32 = 0xfffffffc;
 // Optional (tag, site ID) before the launcher's ordinary failure word.
 const AOT_TRAP_SITE: u32 = 0xfffffffd;
 // Outside the valid packet length range. Ask the suspended callback for
@@ -15,6 +17,7 @@ const AOT_FAILED: u32 = 0xffffffff;
 
 struct AotExchange {
     capability: u64,
+    seconds: u32 = 0,
     busy: u32 = 0,
     stopped: u32 = 0,
 }

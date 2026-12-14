@@ -43,7 +43,9 @@ root struct WasmVm {
     yield_args: u64[>..] = [],
     // Accounting
     steps: u64 = 0,
-    // Plugins and isolated guest tests arm the monotonic deadline.
+    // A session budget is renewed on entry to guest code. Other callers
+    // can set one absolute deadline for the whole test or plugin session.
+    turn_ns: i64 = 0,
     deadline_ns: i64 = 0,
     next_poll: u64 = 0,
     trace_allocator: i64 = -1,
@@ -1269,6 +1271,10 @@ fn vm_instantiate(vm: WasmVm&, m: const WasmModule&, initial_slots: i64 = 65536)
 
 // Executes bytecode until frames.len == stop_depth, a host import call yields, or a trap occurs.
 fn vm_run(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
+    if vm.turn_ns > 0 {
+        vm.deadline_ns = clock_ns()+vm.turn_ns;
+        vm.next_poll = vm.steps+1;
+    }
     if !vm.sampling.active { return vm_execute(vm,m,stop_depth); }
     vm.sampling.due = clock_ns()+vm.sampling.remaining;
     vm.next_poll = vm.steps+1;

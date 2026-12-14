@@ -17,6 +17,7 @@ extern "./guest.so" {
 }
 
 extern "libc.so.6" {
+    fn alarm(seconds: u32) -> u32;
     fn dlopen(name: const u8&, mode: i32) -> u64;
     fn dlsym(lib: u64, name: const u8&) -> u64;
     fn dlclose(lib: u64) -> i32;
@@ -80,7 +81,8 @@ fn main() {
     if lib == 0 { exit(2); }
     let callback = dlsym(lib,"pen_guest_exchange\0"[0]);
     if callback == 0 { exit(2); }
-    var state = AotExchange { capability: 0 };
+    var state = AotExchange { capability: 0, seconds: (flags >> 8) as u32 };
+    let _ = alarm(state.seconds);
     if (flags & AOT_SQUID) != 0 { state.capability = 1; }
     var trap: u8 = 0;
     let handle = wtime_aot_new(state,callback,MAX_MEM_PAGES as u64,trap);

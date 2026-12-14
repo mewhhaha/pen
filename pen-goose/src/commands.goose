@@ -536,6 +536,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     vm_a.deadline_ns = opts.deadline_ns;
     vm_b.deadline_ns = opts.deadline_ns;
     var session_b = PenSession {};
+    if !opts.browser && opts.deadline_ns == 0 {
+        // Development engines interrupt after five seconds in guest
+        // code. Other native players allow a minute for a reply.
+        session_a.turn_seconds = if developing { 5 } else { 60 };
+        session_b.turn_seconds = session_a.turn_seconds;
+    }
     session_b.systems.requested = opts.checkout || developing;
     if opts.browser { session_a.web_slot = 1; session_b.web_slot = 2; }
     if opts.aot {
@@ -670,6 +676,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var tools_code = WasmModule {};
     var tools_vm = WasmVm {};
     var tools_session = PenSession {};
+    tools_session.turn_seconds = session_a.turn_seconds;
     if opts.browser { tools_session.web_slot = 3; }
     if opts.aot { tools_session.aot_slot = 3; tools_session.aot_cache = !opts.no_wasm_cache; }
     var tools_bytes: u8[>..] = [];
@@ -1006,7 +1013,18 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         var reloaded = false;
         var refreshed = false;
-        if developing {
+        // An interrupted invocation is gone. Reconstruct the accepted
+        // cursor before a build, tool or script asks for live state.
+        let recovering = dev.restore;
+        if recovering {
+            debug.seek = remote_cursor(debug,history);
+            sc.has_shot = false;
+            sc.has_save = false;
+            sc.has_load = false;
+            sc.has_report = false;
+            sc.rewind_frames = 0;
+            dev.restore = false;
+        } else if developing {
             if opts.headless { dev_pace(dev); }
             let last_tools = dev.tools;
             let changed,art = dev_poll(dev,opts.dev_dir);
@@ -1122,7 +1140,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         var timing = FrameClock {};
         if profile.active || debug.measuring { timing.start = clock_ns(); }
         var past = false;
-        if debugging || opts.browser {
+        if !recovering && (debugging || opts.browser) {
             if listening && opts.headless && !developing { dev_pace(dev); }
             sc.advancing = false;
             const if WEB_GUEST {
@@ -1285,7 +1303,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
         }
-        if has_script && !replay_mode {
+        if has_script && !replay_mode && !recovering {
             let stepping = debugging && sc.advancing;
             script_tick(sc, replacement.width, events);
             if stepping { sc.advancing = true; }
@@ -1346,16 +1364,18 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     set_paused(sc,true);
                 }
             }
-            if (sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0 {
+            if recovering || ((sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0) {
                 var target = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history)-sc.rewind_frames };
                 if target < 0 { target = 0; }
                 if debug.recording && target < debug.record_first && !remote_finish_record(debug,history) {
                     write_stderr("could not finish input recording before rewind\n"); return 1;
                 }
-                // Restore strictly before the target so its last visible frame is redrawn.
+                // A rewind redraws the last frame before the target. An
+                // interrupted guest still has the accepted picture there.
                 var m_idx: i64 = 0;
                 for mi in tl.moments.len {
-                    if tl.moments[mi].frame_idx < target { m_idx = mi; }
+                    let at = tl.moments[mi].frame_idx;
+                    if at < target || (recovering && at == target) { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
                 if !read_edits(edits,tl.histories[mom.edits.start..mom.edits.start+mom.edits.len]) ||
@@ -1368,17 +1388,26 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 // without replaying the player's preferences.
                 svcs.replay_preferences = false;
                 kernel_fence(kh);
-                retained_clear(active.scene);
-                if opts.gpu {
-                    mesh_forget(gpu_scene);
-                    gpu_scene.elapsed = mom.elapsed;
-                    gpu_scene.post.effects.frame = mom.display_frame;
+                let exact = recovering && mom.frame_idx == target;
+                if exact {
+                    // In particular, do not replay a stalled first tick as
+                    // a zero-time validation of the initial checkpoint.
+                    active.scene.started = false;
+                    mesh_cut(gpu_scene);
+                } else {
+                    retained_clear(active.scene);
+                    if opts.gpu {
+                        mesh_forget(gpu_scene);
+                        gpu_scene.elapsed = mom.elapsed;
+                        gpu_scene.post.effects.frame = mom.display_frame;
+                    }
+                    last_lay = empty_layout();
+                    pictured = false;
+                    last_pkt.clear();
                 }
-                last_lay = empty_layout();
-                pictured = false;
-                last_pkt.clear();
                 if mom.frame_idx < history.frames.len { history.frames[mom.frame_idx].restored = true; }
-                if mom.frame_idx == target {
+                else { restored_next = true; }
+                if mom.frame_idx == target && !exact {
                     let state = tl.states_pool[mom.state_start..mom.state_start+mom.state_len];
                     if !validate_checkpoint(active,state,replacement.width,replacement.height,last_pkt) {
                         write_stderr("error: could not validate rewind checkpoint\n"); return 1;
@@ -1428,7 +1457,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         render_pkt .= previous;
                         last_lay = rlay;
                     }
-                    if !trace_tick(trace,opts.trace_file,inp,last_pkt,rlay,active.scene) { return 1; }
+                    if recovering {
+                        trace.position += 1;
+                    } else if !trace_tick(trace,opts.trace_file,inp,last_pkt,rlay,active.scene) { return 1; }
                     replacement.changed = false;
                     if (rlay.valid && !follow_edits<Display>(active,spare,edits,rlay,replacement)) ||
                        !replay_loads<Display>(active,spare,edits,replacement,history,idx) {
@@ -1452,7 +1483,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if debug.seek >= 0 {
                     remote_log(debug,str("at frame ",debug.base+target," (",history.frames.len-target," recorded frames ahead)"),false);
                 }
-                set_paused(sc,true);
+                if !recovering { set_paused(sc,true); }
             }
 
             if (sc.has_save && sc.paused && !sc.advancing) || sc.has_report {
@@ -1575,15 +1606,19 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 timing.received = timing.sent;
             }
             if !session_request_at(active.sess,active.code,active.vm,OP_FRAME,input_pkt,render_pkt,timing.received) {
-                write_stderr("error: frame "); write_stderr(active.sess.err); write_stderr("\n");
-                return 1;
+                if !developing || !active.sess.timed_out || tl.moments.len == 0 {
+                    write_stderr("error: frame "); write_stderr(active.sess.err); write_stderr("\n");
+                    return 1;
+                }
+                dev.restore = true;
+                verr.append(active.sess.err);
             }
             if timing.sent != 0 { timing.decoded = clock_ns(); }
             if deferred {
                 load_assets(assets_dir,active.cat,asset_store);
                 deferred = false;
             }
-            lay = validate_scene(active.scene,render_pkt, active.sess.schema, active.cat, verr);
+            if !dev.restore { lay = validate_scene(active.scene,render_pkt,active.sess.schema,active.cat,verr); }
             if timing.sent != 0 && lay.valid { timing.checked = clock_ns(); }
             else if debugging {
                 // A later query must not return timings from a previous tick.

@@ -2,6 +2,8 @@ import wasm_dec;
 import system_types;
 
 root struct PenSession {
+    turn_seconds: i64 = 0,
+    timed_out: bool = false,
     web_slot: i64 = 0,
     web_compiled: bool = false,
     aot_slot: i64 = 0,

@@ -1637,3 +1637,10 @@ kept the host at one accepted frame instead of 43. WebGL and WebGPU
 stepped backward and forward across a reload. A remote session changed
 the counter increment and verified that seeking from an older checkpoint
 invalidates the subsequent checkpoints. See pen-goose/QUALIFICATION.md for device and web identities.
+
+Guest timeouts. CLI aa1717ca5028357629d2b16704a97933dd4f2613cfc33db800ca5aed60f7873b
+passed 150 native checks plus the QEMU package test. A stalled development
+tick now pauses after five seconds. The interpreter and AOT worker recovered
+the last accepted state and stepped after a six-second manual pause.
+The same stall in production returned status 1 at 60.01 s and 60.02 s,
+respectively. Browser JSPI remains synchronous inside each guest call.

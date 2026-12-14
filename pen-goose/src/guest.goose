@@ -169,6 +169,8 @@ fn bind_game_exports(sess: PenSession&, m: const WasmModule&) -> bool {
 
 // Reuse the compiled module, with fresh globals and linear memory on restore.
 fn session_open(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> bool {
+    sess.timed_out = false;
+    vm.turn_ns = sess.turn_seconds*1000000000;
     if !bind_game_exports(sess,m) || !systems_bind(sess,m,vm) { return false; }
     const if WEB_GUEST {
         if sess.web_compiled {
@@ -320,6 +322,7 @@ fn session_request_at(
     sess.req_buf.append(payload);
     sess.published = false;
 
+    sess.timed_out = false;
     let exchanged = session_exchange(sess,m,vm,op);
     if received != 0 { received = clock_ns(); }
     // The guest runs a single entry call suspended across all frame exchanges.
@@ -364,7 +367,11 @@ fn session_exchange(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i6
         if op == OP_STOP { sess.alive = false; return true; }
         return valid_response(sess,op);
     }
-    return exchange_interpreted(sess,m,vm,op);
+    let done = exchange_interpreted(sess,m,vm,op);
+    if !done && !sess.alive && starts_with(vm.trap_msg,"execution deadline exceeded") {
+        sess.timed_out = true;
+    }
+    return done;
 }
 
 fn exchange_interpreted(sess: PenSession&, m: const WasmModule&, vm: WasmVm&, op: i64) -> bool {

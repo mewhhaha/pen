@@ -141,6 +141,8 @@ A replacement starts in a separate guest instance. Pen checks the state schema, 
 
 When the running guest sends an invalid picture, development pauses on the last good picture. Pen keeps the mutation that the guest already made. The rejected input stays out of the timeline, recording and trace. The next live tick receives a focus-loss event. Use Play to retry, or let a valid replacement resume play. A production run stops at the error and reports the failing field.
 
+On Linux a guest can run for five seconds at a time during development and for 60 seconds during normal play. The interpreter checks elapsed time and the AOT worker arms a timer while the guest runs. Waiting for input or a paused console uses no guest time. If a development tick times out, Pen discards that instance and restores the last accepted state from a checkpoint and any subsequent accepted inputs. The watcher stays open for a corrected build. Browser execution uses the browser's Wasm engine and has no such timer.
+
 A successful replacement keeps your position in the timeline. Rewind to play earlier input on the new build. When you restore a checkpoint from an older build, Pen discards later checkpoints and rebuilds them during replay. An explicit pause or step keeps the game paused across a reload. If recording is active, Pen starts a new recording at the restored state so every exported frame belongs to one executable. Use `run --replay` for playback. Stop development with Ctrl+C.
 
 ### Browser development

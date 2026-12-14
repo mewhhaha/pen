@@ -90,6 +90,9 @@ aot_serve() {
     fi
     if "$dir/pen-guest" "$flags"; then
       printf '\0\0\0\0'
+    elif [[ $? == 142 ]]; then
+      # SIGALRM terminated only this invocation. Keep the slot for restore.
+      printf '\374\377\377\377'
     else
       printf '\377\377\377\377'
     fi

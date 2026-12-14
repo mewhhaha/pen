@@ -38,6 +38,7 @@ struct Development {
     next_frame: i64 = 0,
     stopped: bool = false,
     rejected: bool = false,
+    restore: bool = false,
 }
 
 fn dev_revision(dir: const u8[:], file: const u8[:]) -> i64 {

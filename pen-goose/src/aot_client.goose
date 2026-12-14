@@ -154,6 +154,11 @@ fn aot_reply(c: PenSession&, m: const WasmModule&, response: f32[>..]&, stop: bo
     response.clear();
     if !read_exact(c.aot_bytes,4) { err.append("guest worker disconnected"); return false; }
     let size = binary::u32le(c.aot_bytes,0);
+    if size == AOT_DEADLINE {
+        c.timed_out = true;
+        err.append("execution deadline exceeded");
+        return false;
+    }
     if size == AOT_TRAP_SITE {
         // Consume the entire failure, including the launcher status, so a
         // rejected live replacement cannot poison the next device reply.
@@ -218,7 +223,7 @@ fn aot_build(c: PenSession&, cpu: const u8[:]) -> bool {
 
 fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
             digest: u8[>..]&, response: f32[>..]&, err: u8[>..]&) -> bool {
-    var flags: i64 = 0;
+    var flags = c.turn_seconds << 8;
     if m.abi_kind == ABI_SQUID { flags |= AOT_SQUID; }
     if guest_trap_sites(m) { flags |= AOT_TRAPS; }
     if m.abi_version == 3 { flags |= AOT_OWNERSHIP; }

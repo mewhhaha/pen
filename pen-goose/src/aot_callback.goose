@@ -15,7 +15,8 @@ extern "libc.so.6" {
     fn read_name(fd: i32, dst: u8&, n: u64) -> i64 = "read";
     fn write_words(fd: i32, src: const u32&, n: u64) -> i64 = "write";
     fn read_size(fd: i32, out: u32&, n: u64) -> i64 = "read";
-    fn read_body(fd: i32, dst: u64, n: u64) -> i64 = "read";
+    fn alarm(seconds: u32) -> u32;
+    fn copy_body(dst: u64, src: const u8&, n: u64) -> u64 = "memcpy";
     fn write_packet(fd: i32, src: u64, n: u64) -> i64 = "write";
 }
 
@@ -53,7 +54,18 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
         if !probe_values(call,fd,capacity_before) || read_size(fd,count,4) != 4 { return false; }
     }
     if count < 2 || count > 0x03ffffff { return false; }
+    // Consume the entire request before running the guest allocator.
+    // Even if it times out, the launcher can read the next command.
     let bytes = (count+1)*4;
+    var body: u8[>..] = [];
+    body.resize((bytes as i64)-4,0);
+    var at: i64 = 0;
+    while at < body.len {
+        let n = read_name(fd,body[at],(body.len-at) as u64);
+        if n <= 0 { return false; }
+        at += n;
+    }
+    let _ = alarm(state.seconds);
     var ptr: u32 = 0;
     var trap: u8 = 0;
     if wtime_aot_active_allocate(call,bytes,ptr,trap) != 0 { return false; }
@@ -63,12 +75,7 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
     if base == 0 || ptr < 4 || ptr%4 != 0 || (ptr as u64)+(bytes as u64) > capacity { return false; }
     let address = base+(ptr as u64);
     let _ = copy_to_guest(address,count,4);
-    var at: u64 = 4;
-    while at < bytes as u64 {
-        let n = read_body(fd,address+at,(bytes as u64)-at);
-        if n <= 0 { return false; }
-        at += n as! u64;
-    }
+    let _ = copy_body(address+4,body[0],body.len as u64);
     var op: u32 = 0;
     let _ = copy_from_guest(op,address+8,4);
     if op == 0 { state.stopped = 1; }
@@ -78,6 +85,8 @@ fn receive(call: u64, fd: i32, out: u64&, state: AotExchange&, capacity_before: 
 
 export fn pen_guest_exchange(state: AotExchange&, call: u64, index: u32, cap: u64, arg: u64, out: u64&) -> i32 {
     if index != 0 || cap != state.capability || state.busy != 0 || state.stopped != 0 { return 1; }
+    // Nothing in the host, including a paused console, consumes guest time.
+    let _ = alarm(0);
     state.busy = 1;
     var base: u64 = 0;
     var capacity: u64 = 0;

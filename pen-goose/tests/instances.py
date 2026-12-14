@@ -79,9 +79,18 @@ def check_counts(game, pen, count):
         ],
         text=True,
         capture_output=True,
-        env=dict(os.environ, PEN_GPU_TIMES="1"),
+        env=dict(os.environ, PEN_GPU_TIMES="1", PEN_FRAME_TIMES="1"),
         check=True,
     )
+    writes = re.findall(r"^frame \d+: .* ms uploads (\d+) (\d+) fields 0 0 0$", result.stderr, re.MULTILINE)
+    assert len(writes) >= 4 and any(int(size) and int(calls) for size, calls in writes), result.stderr
+    submissions = re.findall(
+        r"^submission (\d+): setup [\d.]+ batches [\d.]+ items [\d.]+ resources [\d.]+ "
+        r"encode ([\d.]+) finish ([\d.]+) submit ([\d.]+) ms shadow_reused 0 shadow_recorded 0$",
+        result.stderr, re.MULTILINE,
+    )
+    assert [row[0] for row in submissions] == [str(i + 1) for i in range(len(writes))], result.stderr
+    assert all(any(float(row[i]) > 0 for row in submissions) for i in (1, 2, 3)), result.stderr
     if count == 3:
         matches = re.findall(
             r"draws 1 instanced 1 instances 2 triangles 4 shadow_faces 0 culled 1 shadow_culled 2 ",

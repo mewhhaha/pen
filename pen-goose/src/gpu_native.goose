@@ -110,6 +110,8 @@ root struct GpuDevice {
     marks: i64 = 0,
     sections: u32[8] = [0;8],
     times: f32[6] = [0.0;6],
+    encoding: i64 = 0,
+    submission: f32[3] = [0.0;3],
     instance: u64 = 0,
     adapter: u64 = 0,
     texture_families: u32 = 0,
@@ -690,11 +692,18 @@ fn gpu_times(d: GpuDevice&, address: u64, elapsed: i64) {
 }
 
 fn gpu_submit(d: GpuDevice&) -> bool {
+    let start = if d.encoding != 0 { clock_ns() } else { 0 };
+    if start != 0 { d.submission[0] += ((start-d.encoding)/1000000.0) as f32; }
     let command = wgpuCommandEncoderFinish(d.encoder,0);
     wgpuCommandEncoderRelease(d.encoder);
     d.encoder = 0;
     if command == 0 { return false; }
+    let finished = if start != 0 { clock_ns() } else { 0 };
     if d.error == 0 { wgpuQueueSubmit(d.queue,1,command); }
+    if start != 0 {
+        d.submission[1] = ((finished-start)/1000000.0) as f32;
+        d.submission[2] = ((clock_ns()-finished)/1000000.0) as f32;
+    }
     wgpuCommandBufferRelease(command);
     return d.error == 0;
 }
@@ -764,9 +773,13 @@ fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
 fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
     var r = GpuReader { bytes: input };
     if d.encoder == 0 {
+        d.encoding = 0;
         d.marks = 0;
         d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
         if d.encoder == 0 { return false; }
+    } else if d.encoding != 0 {
+        // Exclude waiting for the host between upload chunks.
+        d.encoding = clock_ns();
     }
     while r.pos < input.len {
         let op = next_word(r);
@@ -798,6 +811,9 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
             dst.origin.x = next_word(r);
             dst.origin.y = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
+        } else if op == G_SUBMISSION {
+            d.submission = [0.0;3];
+            d.encoding = clock_ns();
         } else if op == G_STAMP {
             if !gpu_stamp(d,next_word(r)) { return false; }
         } else if op == G_SUBMIT && d.marks == 0 {
@@ -808,6 +824,7 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
         } else if !gpu_pass_op(d,r,op) { return false; }
         if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
     }
+    if d.encoding != 0 { d.submission[0] += ((clock_ns()-d.encoding)/1000000.0) as f32; }
     return !finish;
 }
 
@@ -925,6 +942,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if output.len == 0 { send_word(1); }
     else { send_word(output.len as u32); write_stdout(output); }
     if d.marks > 0 { write_stdout(bytes_of(d.times[..])); }
+    if d.encoding != 0 { write_stdout(bytes_of(d.submission[..])); }
     flush_stdout();
     return true;
 }

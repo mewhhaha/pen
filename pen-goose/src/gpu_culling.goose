@@ -195,6 +195,10 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     pass.uploaded += resident_upload(g,pass.batches,batch_cache,bytes_of(batches[..]),grow_batches);
     pass.uploaded += resident_upload(g,pass.commands,command_cache,bytes_of(commands[..]),grow_commands);
     pass.transforms = resident_upload(g,pass.input,input_cache,bytes_of(instances[..]),grow_input);
+    if pass.transforms > 0 {
+        g.stats.instance_bytes += pass.transforms;
+        g.stats.instance_writes += 1;
+    }
     // The compute shader changes only the instance counts in the
     // indirect table. Clear these on the device before every dispatch.
     for i in commands.len/5 { g_words(g,[G_CLEAR_BUFFER,pass.commands,(20*i+4) as u32,4]); }

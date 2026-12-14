@@ -633,6 +633,8 @@ fn mesh_fields(g: GpuFrame&, s: GpuScene&) {
         g_words(g,[G_TEXELS,field.image,0,0,field.left as u32,field.top as u32,
             (field.right-field.left) as u32,(field.bottom-field.top) as u32,(field.width*2) as u32]);
         g_blob(g,bytes_of(s.field_values[start..end]));
+        g.stats.field_bytes += (end-start)*2;
+        g.stats.field_writes += 1;
         field.left = MAX_FIELD;
         field.top = MAX_FIELD;
         field.right = 0;
@@ -1284,6 +1286,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         if g.streaming { g.bytes.clear(); let _ = g_finish(g,width,height,pixels); }
         return false;
     }
+    if g.stats.boundaries[0] != 0 { g.stats.boundaries[5] = clock_ns(); }
     if !g_finish(g,width,height,pixels) { return false; }
     if g.timing.active {
         var times: u8[>..] = [];
@@ -1301,6 +1304,11 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
                              " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
                              " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
         }
+    }
+    if g.stats.boundaries[0] != 0 {
+        var times: u8[>..] = [];
+        if !read_exact(times,12) { return false; }
+        for i in 3 { g.stats.device_ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
     }
     return true;
 }
@@ -1425,10 +1433,16 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
     let temporal = passes.temporal;
     let world_lines = passes.world_lines;
     if passes.scene {
+        let measure = g.timing.submission && !g.local_picture && !g.preview && !g.trial && !g.history_only;
+        if measure {
+            g.stats.boundaries[0] = clock_ns();
+            g_words(g,[G_SUBMISSION]);
+        }
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
         if s.color == 0 { scene_targets(g,s); }
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
+        if measure { g.stats.boundaries[1] = clock_ns(); }
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
         var live_probes = false;
         var edits: RayBox[>..] = [];
@@ -1443,6 +1457,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         var targets: u32[>..] = [];
         let outline = outline_targets(p,lay,targets);
+        if measure { g.stats.boundaries[2] = clock_ns(); }
         g_stamp(g,G_SCENE_MS);
         for i in s.main_count {
             let draw = s.draws[i];
@@ -1466,6 +1481,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         cull_dispatch(g,s.cull,s.pyramid,assets,p,lay,faces,s.draws[..s.main_count],s.meshes,s.uniforms,
                       s.cull_params,s.cull_batches,s.cull_commands,s.cull_input);
         g_stamp(g,G_CULL_MS);
+        if measure { g.stats.boundaries[3] = clock_ns(); }
         if trails.len > 0 || world_lines || outline > 0 {
             s.translucent = true;
             s.oit.fallback = true;
@@ -1488,6 +1504,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
             for &grid in s.indirect.grids { grid.rays = 0; }
         }
         g_stamp(g,G_SCENE_MS);
+        if measure { g.stats.boundaries[4] = clock_ns(); }
         shadow_passes(g,s,p,lay);
         g_stamp(g,G_SHADOW_MS);
         mesh_reflections(g,s,p,scene,sky);

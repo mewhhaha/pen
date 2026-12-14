@@ -279,6 +279,35 @@ def check_player(tmp, bundle):
     assert "frames=4" in live.stdout and "frames=4" in replay.stdout
     assert (dest / "live.png").read_bytes() == (dest / "replay.png").read_bytes()
     print("[PASS] standalone Linux player, archive contents, recording and replay")
+    # The profiler stops after one warm-up and three measured frames.
+    # A shorter smoke setting must not override an explicit frame count.
+    settings = dict(PEN_PROFILE_FRAMES="3", PEN_PROFILE_WARMUP="1", PEN_FRAME_TIMES="1",
+                    PEN_TRACE_OUT="profiles/clock.json", PEN_SMOKE_FRAMES="2")
+    argv = ["./pen", "--allow-files", "."]
+    for key in settings:
+        argv.extend(["--allow-env", key])
+    argv.extend(["--", "--data", "data", "--size", "320x240"])
+    profiled = subprocess.run([*argv, "--frames", "9", "--record-input", "profile.penrec"],
+                              cwd=dest, text=True, capture_output=True, env={**os.environ, **settings}, check=True)
+    assert "profile of 3 frames (medians, ms)" in profiled.stderr and "frames=4" in profiled.stdout
+    assert (dest / "live.penrec").read_bytes() == (dest / "profile.penrec").read_bytes()
+    lines = [line for line in profiled.stderr.splitlines() if line.startswith("frame ")]
+    assert len(lines) == 4 and lines[-1].startswith("frame 4: guest ")
+    trace = json.loads((dest / settings["PEN_TRACE_OUT"]).read_bytes())
+    events = trace["traceEvents"]
+    assert trace["displayTimeUnit"] == "ms" and len(events) == 33
+    names = "frame guest wait decode validate render acquire present pace housekeeping packet_bytes".split()
+    for i in range(3):
+        group = events[11*i:11*i+11]
+        assert [event["name"] for event in group] == names
+        assert group[0]["ts"] == group[1]["ts"] == group[2]["ts"] == group[-1]["ts"]
+        assert group[0]["ts"] > events[11*i-11]["ts"] if i else group[0]["ts"] == 0
+        assert all(e["ph"] == "X" and e["args"]["frame"] == i and e["dur"] >= 0 for e in group[:-1])
+        assert group[-1]["ph"] == "C" and group[-1]["args"]["bytes"] >= 266*4
+    smoke = subprocess.run(argv, cwd=dest, capture_output=True, text=True, check=True,
+                           env={**os.environ, "PEN_SMOKE_FRAMES": "2"})
+    assert "frames=2" in smoke.stdout
+    print("[PASS] packaged profile, trace intervals, unchanged recording and smoke frame limit")
 
 
 def main():

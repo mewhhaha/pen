@@ -91,6 +91,8 @@ fn instance_ranges(g: GpuFrame&, views: InstanceViews&, draws: const MeshDraw[:]
     g_grow_buffer(g,buffer.id,buffer.capacity,4*data.len,G_BUF_VERTEX);
     views.buffers[index] = buffer;
     g_upload(g,buffer.id,0,bytes_of(data[..]));
+    g.stats.instance_bytes += data.len*4;
+    g.stats.instance_writes += 1;
     return buffer.id;
 }
 

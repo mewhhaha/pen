@@ -434,6 +434,10 @@ Inside the extracted GPU package use `./play --gpu`. Without that flag the same 
 
 Use `--gpu --frame-budget 16.67` to target 16.67 ms of GPU work per frame. Pen adjusts scene resolution in sixteenths of the requested scale, down to half, with at least 30 pictures between changes. Window size, HUD resolution, recorded packets and simulation timing stay independent of this adjustment.
 
+On Linux, set `PEN_PROFILE_FRAMES=120` to print median phase durations and exit after 120 measured frames. The first 90 frames are excluded by default. Change that with `PEN_PROFILE_WARMUP` and add `PEN_TRACE_OUT=frames.json` for a Chrome or Perfetto trace with frame, guest, host and render tracks and packet sizes. `PEN_SMOKE_FRAMES` supplies a frame limit when `--frames` is absent.
+
+`PEN_FRAME_TIMES=1` prints host phase times, instance buffer writes and field updates on each completed frame. For native WebGPU scenes, the submission line measures scene preparation, command encoding, encoder finish and queue submission without GPU timestamp queries. Encoding adds the player's command generation time and the device's CPU time consuming commands. Shadow passes currently record draws directly, so both render bundle counters stay zero.
+
 Set `PEN_GPU_TIMES=1` for render scale and pass times in milliseconds. Vulkan devices with timestamp queries report shadow, cluster culling, scene, post, overlay and total times. On other devices the total measures queue completion and pass values are -1. Timed headless runs submit every accepted frame. Frames without a picture consumer can return just the timing data. The developer tools support `gpu` for the adapter name and `frame 1` to enable measurement.
 
 The physical sky path builds transmittance and scattering tables, then draws clouds against scene depth. Terrain heightmaps, water and foliage arrive through packet extensions 65001–65003. Automatic exposure meters the HDR image before the HUD. Headless runs that request pictures also submit intermediate frames when the meter or camera history needs them. These submissions stay on the GPU and do not read pixels back. Camera cuts reset adaptation.

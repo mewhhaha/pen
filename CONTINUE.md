@@ -1471,3 +1471,12 @@ scheduled gaps in roughly 1.5 s dropped from 959, 1048 and 1317 ms to
 zero. These measure source schedules, not speaker output. The mixer uses
 a second instance on the page thread, so a long task can still underrun.
 The two Linux targets passed the native suite and desktop PCM references.
+
+Frame profiling. CLI 30456de3ee7c718ba5ca083acfa2e169920ffb2be54093b3a67fe7f897d4522b
+and player e1868ebfdbf2d9418d12b5ec226a1bbc945669c040a9cf47412cdbd4aaed531b
+support PEN_FRAME_TIMES and PEN_PROFILE_FRAMES. With PEN_PROFILE_WARMUP=2,
+PEN_PROFILE_FRAMES=3 and PEN_TRACE_OUT, Gdev at 320×240 produced 33 events
+and the same recording as Rust, SHA-256
+833d0e1c53a4cfd18a7184a19dad3c22c18b67239f3a6be8a0942d912f4c3025.
+The native device times encoder finish and submission directly. Shadow
+passes use direct draws so there is no bundle reuse yet.

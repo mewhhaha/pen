@@ -86,7 +86,9 @@ else
         exec ./pen --allow-files . "${files[@]}" -- check-workers "${2:-.}"
     fi
     cd "$dir"
-    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)
+    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES
+            --allow-env PEN_FRAME_TIMES --allow-env PEN_PROFILE_WARMUP --allow-env PEN_PROFILE_FRAMES
+            --allow-env PEN_TRACE_OUT --allow-env PEN_SMOKE_FRAMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)
     if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
     fi

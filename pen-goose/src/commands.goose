@@ -1,6 +1,7 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
+import frame_profile;
 import browser_access;
 import developer_tuning;
 import asset_data;
@@ -633,13 +634,18 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         running = false;
     }
     let debugging = listening || running || (developing && local && (opts.browser || file_exists(str(opts.dev_dir,"/tools"))));
+    var profile = FrameProfile {};
+    const if !WEB_GUEST {
+        if !driven && !configure_profile(profile) { return 1; }
+    }
+    let limit = if opts.frames >= 0 { opts.frames } else { profile.smoke };
     let max_frames: i64 = if watching {
-        if opts.frames > 0 { opts.frames } else { 2147483647 }
+        if limit > 0 { limit } else { 2147483647 }
     } else if replay_mode {
         history.frames.len
-    } else if opts.frames >= 0 {
-        opts.frames
-    } else if !opts.headless || developing || listening {
+    } else if limit >= 0 {
+        limit
+    } else if !opts.headless || developing || listening || profile.wanted >= 0 {
         2147483647
     } else if has_script {
         1000000
@@ -680,7 +686,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
     }
     graphics.report_visibility = debugging;
-    var need_render = (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    var need_render = profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -870,6 +876,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
+    if profile.active && !debugging { debug.numbers.resize(DEVTOOLS_FRAME_COUNT,0.0); }
     if debugging && !listening { remote_setup(debug,opts.width,opts.height,recording_active); }
     if listening && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
@@ -1021,7 +1028,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
         }
         var timing = FrameClock {};
-        if debug.measuring { timing.start = clock_ns(); }
+        if profile.active || debug.measuring { timing.start = clock_ns(); }
         var past = false;
         if debugging {
             if listening && opts.headless && !developing { dev_pace(dev); }
@@ -1373,7 +1380,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         var picture_due = false;
         var thumbnail: i64 = -1;
         if !sc.paused || sc.advancing {
-            if debug.measuring {
+            if profile.active || debug.measuring {
                 timing.sent = clock_ns();
                 if timing.start == 0 { timing.start = timing.sent; }
                 timing.received = timing.sent;
@@ -1413,7 +1420,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     let pos = debug.base+remote_cursor(debug,history)+1;
                     if pos%MOMENT_INTERVAL == 0 { thumbnail = pos; }
                 }
-                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu && !opts.browser) || thumbnail >= 0;
+                picture_due = profile.active || making_movie || graphics.timing.enabled || (debugging && opts.gpu && !opts.browser) || thumbnail >= 0;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = startup_loading || (covered && !loading);
                 loading = covered;
@@ -1588,13 +1595,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 closed = !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                                   graphics,gpu_scene,asset_store,active.scene);
             }
-            graphics.timing.skip_pixels = graphics.timing.enabled && picture_due && !making_movie &&
+            graphics.timing.skip_pixels = (graphics.timing.enabled || profile.active) && picture_due && !making_movie &&
                 opts.headless && !driven && !debugging && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
+            graphics.timing.submission = profile.log && timing.checked != 0;
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
+            graphics.timing.submission = false;
             graphics.timing.skip_pixels = false;
             pictured = true;
             if debugging && opts.gpu {
@@ -1690,7 +1699,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 tree_dump(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,max(0,(if keep_inputs { debug.base+final_end } else { frames_run })-1));
             }
         }
-        if timing.checked != 0 { remote_completed(debug,timing,graphics.timing.poll_ns); }
+        if timing.checked != 0 {
+            remote_completed(debug,timing,graphics.timing.poll_ns);
+            const if !WEB_GUEST {
+                if profile.active && sample_frame(profile,frames_run,debug.numbers,last_pkt.len*4,
+                                                  opts.overlap && live_window,graphics.stats,last_lay) {
+                    exit_requested = true;
+                }
+            }
+        }
         if metrics.started > 0 {
             report_frame(metrics,clock_ns()-metrics.started);
             metrics.started = 0;

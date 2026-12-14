@@ -34,6 +34,7 @@ struct GpuProgram {
 // start a fresh average and allow targets to settle for 30 pictures.
 struct GpuTiming {
     poll_ns: i64 = 0,
+    submission: bool = false,
     enabled: bool = false,
     log: bool = false,
     active: bool = false,
@@ -73,6 +74,13 @@ fn gpu_resolution(t: GpuTiming&) {
 // Main scene submissions only. Depth, motion, reflection, and inset
 // passes reuse geometry without contributing more color draws.
 struct DrawStats {
+    // Scene setup, item collection, batching, resources, encoding.
+    boundaries: i64[6] = [0;6],
+    device_ms: f32[3] = [0.0;3],
+    instance_bytes: i64 = 0,
+    instance_writes: i64 = 0,
+    field_bytes: i64 = 0,
+    field_writes: i64 = 0,
     calls: i64 = 0,
     instanced: i64 = 0,
     instances: i64 = 0,

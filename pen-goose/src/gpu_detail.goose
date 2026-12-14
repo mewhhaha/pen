@@ -7,6 +7,7 @@ import packets;
 import asset_data;
 import gpu;
 import gpu_draw;
+import scene_data;
 import scene_lights;
 
 fn mesh_sphere(points: const f32[:], sphere: f32[:]) {
@@ -54,7 +55,7 @@ fn mesh_stretch(m: const Mat4&) -> f64 {
 }
 
 fn mesh_detail(g: const GpuFrame&, assets: const AssetStore&, p: const f32[:], draws: MeshDraw[:],
-               meshes: const MeshBuffers[:], uniforms: const f32[:]) {
+               meshes: const MeshBuffers[:], uniforms: const f32[:], keys: UniformKey[:]) {
     let view = mat4_from_f32(p,HDR_VIEW);
     let proj = mat4_from_f32(p,HDR_PROJECTION);
     let vp = mat4_mul(proj,view);
@@ -68,15 +69,24 @@ fn mesh_detail(g: const GpuFrame&, assets: const AssetStore&, p: const f32[:], d
         let shader = assets.materials[draw.material].shader_id;
         let margin = g.programs[shader].stages.margin;
         if margin < 0.0 { continue; }
-        let model = mat4_from_f32(uniforms,(draw.offset as i64)/4);
+        let at = (draw.offset as i64)/4;
+        let row_id = at/DRAW_STRIDE;
         let b = buffers.sphere;
-        let center = mat4_mul_point(model,v3(b[0],b[1],b[2]));
-        let stretch = mesh_stretch(model);
+        // A rewritten uniform resets the key. A mesh swap can also
+        // change its local sphere even when all uniforms stay the same.
+        if keys[row_id].mesh != draw.mesh {
+            let model = mat4_from_f32(uniforms,at);
+            keys[row_id].mesh = draw.mesh;
+            keys[row_id].center = mat4_mul_point(model,v3(b[0],b[1],b[2]));
+            keys[row_id].stretch = mesh_stretch(model);
+        }
+        let center = keys[row_id].center;
+        let stretch = keys[row_id].stretch;
         let radius = ((b[3]+margin) as f64)*stretch;
         draw.center = center;
         draw.radius = radius;
         draw.hidden = !intersects(planes,center,radius);
-        let mesh = assets.meshes[draw.mesh];
+        let mesh: const MeshRec& = assets.meshes[draw.mesh];
         if mesh.levels < 2 || margin > 0.0 || pixels <= 0.0 { continue; }
         let nearest = max(0.0001,v3_dot(row,center)+vp.m[15]-radius*reach);
         let scale = pixels*stretch/nearest;

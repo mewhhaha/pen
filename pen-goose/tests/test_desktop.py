@@ -165,8 +165,8 @@ def check_overlap(tmp):
         if mode == "gpu":
             args.append("--gpu")
             # Reply to the shipping diagnostics adapter query and the
-            # texture family query. No per-picture reply or pixels.
-            responses.insert(2, bytes(4))
+            # feature mask and storage budget. No per-picture reply or pixels.
+            responses.insert(2, struct.pack("<II", 0, 128 << 20))
             responses.insert(0, bytes(4))
         make_frames(game, valid, [0], valid)
         result = subprocess.run(args, input=b"".join(responses), capture_output=True, timeout=15)

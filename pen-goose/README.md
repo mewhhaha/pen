@@ -709,6 +709,8 @@ The GPU renderer detects forward and reversed depth from the perspective project
 
 On Linux, adapters with the WebGPU native `MultiDrawIndirectCount` feature can submit each set of meshlets in one indexed draw command. For a hierarchy, the GPU writes the number of selected clusters directly into the count buffer. Browsers and other adapters issue individual indirect draws. Set `PEN_GPU_MULTI_DRAW=0` to compare that fallback on Linux. With `PEN_GPU_TIMES=1`, `meshlet_slots` counts the available draw records across both passes, `multi_draw` reports the active device feature and `draws` includes the commands used to retest occluded geometry.
 
+GPU players reuse per-draw uniforms when the transform, material binding, parameters and extra shader inputs match the preceding frame. If a shader receives fewer extra inputs, unused lanes return to zero. The renderer combines adjacent changes into at most 32 buffer writes per scene and retests visibility against the current camera.
+
 The main camera builds a depth pyramid from the opaque pass for clusters and for forward-depth transform batches. Transform batches use the previous view when available, so an uncovered object can take one frame to appear. Flat meshlets and cluster hierarchies get a second check against current depth before decals. Camera cuts and changes to resolution or sample count discard the old depth. Shadow views cull independently.
 
 For source meshes of 64 KiB or more, `pen build` caches the packed result under `$XDG_CACHE_HOME/pen/meshlets/packed-v1` (default `~/.cache/pen/meshlets/packed-v1`). The key covers the entire source. A changed input, damaged entry or unavailable cache triggers a fresh build. `pen clean` clears the meshlet cache.

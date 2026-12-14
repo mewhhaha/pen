@@ -2031,3 +2031,11 @@ The sibling clock fixture returned 41 then 42 and agreed with Rust
 19 checks with the matched Squid pair. QEMU passed this fixture and
 both shared-storage fixtures. Wchair and Gdev traces and recordings
 still matched. Host-importing graphs retain the existing Pen linker.
+
+Mesh uniforms and bounds. x64 f327cf04, ARM64 08c4cdd6 and browser
+1c73d261 reuse static draws and clear stale shader inputs. Wchair
+1280x720 medians for frames 11–45 fell from 11.38 to 8.55 ms and
+10.65 to 8.98 ms. A separate run against 11402b7 measured 9.02 ms
+vs 2.92 ms for Rust. Traces and recordings matched for 45 Wchair
+and 14 Gdev frames. The desktop overlap fixture now replies with
+both the feature mask and storage budget.

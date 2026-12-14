@@ -18,6 +18,18 @@ struct MeshBuffers {
     sphere: f32[4] = [0.0;4],
 }
 
+// Keys follow uniform offsets in submission order, before material sorting.
+// Keep the full-precision model because it determines the normal matrix.
+struct UniformKey {
+    material: i64 = -1,
+    revision: i64 = 0,
+    model: f64[16] = [0.0;16],
+    extra: i64 = 0,
+    mesh: i64 = -1,
+    center: Vec3 = Vec3 {0.0,0.0,0.0},
+    stretch: f64 = 0.0,
+}
+
 struct MeshDraw {
     source: i64,
     cluster_kind: i64 = 0, indirect: u32 = 0, indirect_count: u32 = 0,

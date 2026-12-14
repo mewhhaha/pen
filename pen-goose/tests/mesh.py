@@ -212,6 +212,30 @@ def check_mesh(tmp, run):
     assert shot_pixels(game / "rejected.png") == shot_pixels(game / "a.png")
     print("[PASS] mesh, skinning, uniforms, compute atlas, field history and stacked scene filters")
 
+    # All three pictures reuse the same material and transform. An extra
+    # vector disappears, then only the parameter value changes.
+    game = tmp / "row-updates"
+    picture = scale_fixture(game)
+    (game / "assets/mesh.wgsl").write_text(MESH.split("@fragment")[0] + """
+        @fragment fn fragment() -> @location(0) vec4f {
+          return vec4f(draw.parameters.x,draw.extra[0].x,0.0,1.0);
+        }
+    """)
+    a = picture(1, 1, 0)
+    a[-6:] = [4, 1, 0, 0, 0, 1, 1, 0, 0, 0]
+    b = a[:-4]
+    b[-1] = 0
+    c = b.copy()
+    c[-5] = 0
+    make_frames(game, a, b, c)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+    center = (120*320+160)*4
+    red, green = shot_pixels(game / "a.png")[center:center+2]
+    assert red == green and red > 200
+    assert tuple(shot_pixels(game / "b.png")[center:center+2]) == (red, 0)
+    assert tuple(shot_pixels(game / "c.png")[center:center+2]) == (0, 0)
+    print("[PASS] shortened extras and a parameter-only edit on a reused uniform row")
+
 
 def check_depth_and_insets(tmp, run):
     game = tmp / "maps"

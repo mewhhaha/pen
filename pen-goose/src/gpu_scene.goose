@@ -53,6 +53,7 @@ import gpu_morph;
 import scene_lights;
 
 struct MeshMaterial {
+    revision: i64 = 0,
     group: u32 = 0,
     images: DrawTextures = DrawTextures {},
     field: u32 = 0,
@@ -172,6 +173,10 @@ root struct GpuScene {
     main_order: i64[>..] = [],
     ordered: MeshDraw[>..] = [],
     uniforms: f32[>..] = [],
+    uniform_keys: UniformKey[>..] = [],
+    dirty_start: i64 = 0,
+    dirty_end: i64 = 0,
+    row_uploads: i64 = 0,
     packer: AtlasPacker = AtlasPacker {},
     atlases: SurfaceAtlas[>..] = [],
     inset_renderer: InsetRenderer = InsetRenderer {},
@@ -578,6 +583,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.samples = 0;
     s.draws_buffer = 0;
     s.draws_capacity = 0;
+    s.uniform_keys.clear();
+    s.uniforms.clear();
     s.morphs = MorphPass {};
     s.skin = PaletteFrames {};
     s.tracing = RayLighting {};
@@ -699,6 +706,7 @@ fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     g_words(g,[G_GROUP,binding.group,s.material_layout,5,
         0,s.draws_buffer,0,(DRAW_LANES*4) as u32,1,maps.albedo,0,0,
         2,s.repeat,0,0,3,maps.normal,0,0,4,maps.layer,0,0]);
+    binding.revision += 1;
     binding.images = maps;
     binding.field = field;
     s.materials[id] = binding;
@@ -760,6 +768,37 @@ fn mesh_variant(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persiste
     return id;
 }
 
+fn upload_rows(g: GpuFrame&, s: GpuScene&) {
+    if s.dirty_start == s.dirty_end { return; }
+    let at = s.dirty_start*DRAW_STRIDE;
+    g_upload(g,s.draws_buffer,(at*4) as u32,bytes_of(s.uniforms[at..s.dirty_end*DRAW_STRIDE]));
+    s.dirty_start = s.dirty_end;
+    s.row_uploads += 1;
+}
+
+fn mesh_row(g: GpuFrame&, s: GpuScene&, mat: i64, m: const MaterialRec&, model: const Mat4&,
+            params: const f32[:], extra: const f32[:]) {
+    let i = s.draws.len;
+    let at = i*DRAW_STRIDE;
+    let revision = s.materials[mat].revision;
+    let values = if params.len == 4 { params } else { m.parameters[..] };
+    let old = s.uniform_keys[i].extra;
+    if s.uniform_keys[i].material == mat && s.uniform_keys[i].revision == revision &&
+       old == extra.len && bytes_of(s.uniform_keys[i].model[..]) == bytes_of(model.m[..]) &&
+       bytes_of(s.uniforms[at+40..at+44]) == bytes_of(values) &&
+       bytes_of(s.uniforms[at+44..at+44+old]) == bytes_of(extra) { return; }
+    // Merge adjacent rows. Preserve padding and clear values that a
+    // shorter extra list would otherwise leave visible to a custom shader.
+    // Bound queue writes even for an alternating static/animated scene.
+    if s.dirty_end != i && s.row_uploads < 31 { upload_rows(g,s); s.dirty_start = i; }
+    s.dirty_end = i+1;
+    if extra.len < old {
+        for j in extra.len..old { s.uniforms[at+44+j] = 0.0; }
+    }
+    mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
+    s.uniform_keys[i] = UniformKey {material:mat,revision:revision,model:model.m,extra:extra.len};
+}
+
 fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
             mesh: i64, mat: i64, model: const Mat4&, params: const f32[:], extra: const f32[:], bones: u32, inset_index: i64) -> bool {
     let inset = inset_index >= 0;
@@ -815,7 +854,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     let batchable = !inset && mesh < assets.solid_base && !persistent && !translucent &&
         bones == 0 && extra.len == 0 && g.programs[m.shader_id].stages.instanced;
     let at = s.draws.len*DRAW_STRIDE;
-    mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
+    mesh_row(g,s,mat,m,model,params,extra);
     s.draws.push(MeshDraw { source: source, count: assets.meshes[mesh].idx_count as u32,
         solid: mesh >= assets.solid_base, batch_shader: if batchable { shader } else { 0 },
         vertex: s.meshes[mesh].vertex, mesh: mesh, material: mat, pipeline: pipeline, depth_pipeline: depth, visible: visible, weighted: weighted != 0, filter: filter, casts: casts, marks: m.marks,
@@ -901,7 +940,10 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         // A group retains the old allocation until it is replaced.
         for &binding in s.materials { binding.field = 0xffffffff; }
     }
-    s.uniforms.clear();
+    s.row_uploads = 0;
+    s.dirty_start = 0;
+    s.dirty_end = 0;
+    s.uniform_keys.resize(n,UniformKey {});
     s.uniforms.resize(n*DRAW_STRIDE,0.0);
     s.draws.clear();
     s.translucent = false;
@@ -982,13 +1024,13 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         };
     }
     if !morph_pass(g,s.morphs,assets,p,lay,s.draws,s.meshes,retained.order.len) { return false; }
-    mesh_detail(g,assets,p,s.draws[..s.main_count],s.meshes,s.uniforms);
+    mesh_detail(g,assets,p,s.draws[..s.main_count],s.meshes,s.uniforms,s.uniform_keys);
     s.filters = 0;
     for draw in s.draws[..s.main_count] {
         if draw.hidden { g.stats.culled += 1; }
         else if draw.filter { s.filters += 1; }
     }
-    if n > 0 { g_upload(g,s.draws_buffer,0,bytes_of(s.uniforms[..])); }
+    upload_rows(g,s);
     return true;
 }
 

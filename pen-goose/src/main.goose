@@ -122,6 +122,7 @@ fn print_usage() {
     print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
     print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
     print("  --spectate ADDRESS            Watch a live WebSocket stream (requires --http)");
+    print("  --frame-budget MS             Adapt scene resolution to GPU time (requires --gpu)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
     print("  --headless                    Headless execution (default for run)");
     print("  --size WxH                    Viewport dimensions (default 960x640)");

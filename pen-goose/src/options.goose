@@ -100,6 +100,15 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         size_set = true;
         return 2;
     }
+    if cur == "--frame-budget" {
+        if i+1 < argc { arg(i+1,next_arg); }
+        let ms,ok = parse_flt(next_arg);
+        if !ok || !is_finite_f64(ms) || ms > 3.4028234663852886e38 || ms <= 0.0 || (ms as f32) <= 0.0 {
+            write_stderr("error: --frame-budget takes a positive number of milliseconds\n"); return -1;
+        }
+        opts.frame_budget = ms as f32;
+        return 2;
+    }
     if cur == "--fps" {
         if i+1 >= argc { write_stderr("error: missing --fps value\n"); return -1; }
         arg(i+1,next_arg);

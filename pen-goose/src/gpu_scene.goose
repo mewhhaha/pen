@@ -279,7 +279,9 @@ fn scaled_side(side: u32, scale: f64) -> u32 {
 }
 
 fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
-    let scale = bounded_scale(g,if p[HDR_QUALITY_SCALE] > 0.0 { p[HDR_QUALITY_SCALE] as f64 } else { 1.0 });
+    let requested = if p[HDR_QUALITY_SCALE] > 0.0 { p[HDR_QUALITY_SCALE] } else { 1.0 };
+    let scale = bounded_scale(g,(requested*g.timing.factor) as f64);
+    g.timing.scale = scale as f32;
     let w = scaled_side(g.width,scale);
     let h = scaled_side(g.height,scale);
     let samples: u32 = if p[HDR_QUALITY_MSAA] == 4.0 { 4 } else { 1 };
@@ -1107,6 +1109,8 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         if !read_exact(answer,4) { return false; }
         g.texture_families = binary::u32le(answer,0);
     }
+    g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
+    if g.timing.active { gpu_resolution(g.timing); }
     let ok = gpu_record(g,s,dir,assets,p,lay,retained,width,height) { commands =>
         g_chunk(commands,true);
     };
@@ -1116,7 +1120,20 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         if g.streaming { g.bytes.clear(); let _ = g_finish(g,width,height,pixels); }
         return false;
     }
-    return g_finish(g,width,height,pixels);
+    if !g_finish(g,width,height,pixels) { return false; }
+    if g.timing.active {
+        var times: u8[>..] = [];
+        if !read_exact(times,24) { return false; }
+        for i in 6 { g.timing.ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
+        g.timing.frames += 1;
+        if g.timing.log {
+            let t = g.timing.ms;
+            write_stderr(str("gpu at ",g.timing.frames,": render_scale ",g.timing.scale,
+                             " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
+                             " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
+        }
+    }
+    return true;
 }
 
 fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
@@ -1128,6 +1145,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_words(g,[G_DROP,g.discard_before]);
     }
     if g.target == 0 { g_init(g,width,height,assets); }
+    g_stamp(g,G_TOTAL_MS);
     scene_size(g,s,original);
     var moved: f32[>..] = [];
     if temporal_camera(s.temporal,original,g,moved) { s.post.meter.reset = true; }
@@ -1138,7 +1156,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         let mid = p[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
         if assets.materials[mid].scene_filter { filters = true; break; }
     }
-    let sharp = post_sharpness(p);
+    let sharp = post_sharpness(p,g.timing.scale);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
     let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
@@ -1166,7 +1184,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         var targets: u32[>..] = [];
         let outline = outline_targets(p,lay,targets);
+        g_stamp(g,G_SCENE_MS);
         cluster_prepare<Flush>(g,s.clusters,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
+        g_stamp(g,G_CULL_MS);
         if trails.len > 0 || world_lines || outline > 0 {
             s.translucent = true;
             s.oit.fallback = true;
@@ -1188,7 +1208,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         } else {
             for &grid in s.indirect.grids { grid.rays = 0; }
         }
+        g_stamp(g,G_SCENE_MS);
         shadow_passes(g,s,p,lay);
+        g_stamp(g,G_SHADOW_MS);
         mesh_reflections(g,s,p,scene,sky);
         if !s.tracing.active || p[HDR_QUALITY_RAY_TRACING] < 2.0 {
             screen_light(sky,s.temporal,p,s.post.effects.frame);
@@ -1241,6 +1263,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
             outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],
                          s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
         }
+        g_stamp(g,G_SCENE_MS);
         if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
             let opaque: u32 = if s.translucent { s.opaque.color } else { 0 };
@@ -1260,6 +1283,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         g_words(g,[G_BEGIN,1,g.target,0,2]);
         g_floats(g,[tone_clear(p[HDR_CLEAR]),tone_clear(p[HDR_CLEAR+1]),tone_clear(p[HDR_CLEAR+2]),1.0]);
         g_words(g,[0,G_END]);
+        g_stamp(g,G_SCENE_MS);
     }
     g.sized = false;
     if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
@@ -1275,6 +1299,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         effects_finish(g,s.post.effects,source,depth,p);
     }
     g.sized = false;
+    g_stamp(g,G_POST_MS);
     if lay.extensions_count > 0 && !world_draw<Flush>(g,s.world,s.world_groups,dir,assets,p,lay) {
         return false;
     }
@@ -1287,7 +1312,9 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         line_draw(g,s.lines,3);
         g_words(g,[G_END]);
     }
-    g_words(g,[G_READ,g.target,g.width,g.height]);
+    g_stamp(g,G_OVERLAY_MS);
+    if g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
+    else { g_words(g,[G_READ,g.target,g.width,g.height]); }
     return true;
 }
 

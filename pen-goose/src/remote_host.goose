@@ -27,6 +27,8 @@ struct RemotePeer {
 
 root struct RemoteHost {
     pipe: u8[>..] = [],
+    adapter: u8[>..] = [],
+    measuring: bool = false,
     peers: RemotePeer[>..] = [],
     events: u8[>..] = [],
     wire: u8[>..] = [],
@@ -175,7 +177,11 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_GPU {
+        if h.adapter.len == 0 { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else { utf8_to_codepoints(h.adapter,reply); }
     } else if op == DEVTOOLS_OP_FRAME {
+        h.measuring = a == 1.0;
         let now = clock_ns();
         let previous = h.peers[id].queried;
         let ran = h.peers[id].frame != position;

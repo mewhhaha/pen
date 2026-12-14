@@ -105,6 +105,7 @@ root struct RunOpts {
     height: i64 = 640,
     frames: i64 = -1,
     fps: f64 = 60.0,
+    frame_budget: f32 = 0.0,
     visual: bool = false,
     deadline_ns: i64 = 0,
     headless: bool = true,
@@ -232,7 +233,7 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
         write_stderr("error: WebGPU frame failed\n");
         return false;
     }
-    display_filter(fb,services);
+    if !graphics.timing.skip_pixels { display_filter(fb,services); }
     return true;
 }
 
@@ -348,6 +349,9 @@ fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
 }
 
 fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
+    if opts.frame_budget > 0.0 && !opts.gpu {
+        write_stderr("error: --frame-budget requires --gpu\n"); return 2;
+    }
     let developing = opts.dev_dir.len > 0;
     var dev = Development {};
     if developing {
@@ -539,7 +543,13 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
     var fb = Framebuffer {};
     var graphics = GpuFrame {};
     let making_movie = opts.movie_dir.len > 0;
-    var need_render = making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    if opts.gpu && !opts.browser {
+        var value: u8[>..] = [];
+        graphics.timing.log = env("PEN_GPU_TIMES",value);
+        graphics.timing.budget = opts.frame_budget;
+        graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
+    }
+    var need_render = graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -700,6 +710,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
     }
     if debugging {
+        if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
         if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
@@ -1097,7 +1108,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
             }
         }
 
-        var movie_due = false;
+        var picture_due = false;
         if !sc.paused || sc.advancing {
             let started = if debugging { clock_ns() } else { 0 };
             if !session_request(active.sess, active.code, active.vm, OP_FRAME, input_pkt, render_pkt) {
@@ -1121,7 +1132,9 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                     if !networking { kernel_submit(kh, active.code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
-                movie_due = making_movie;
+                graphics.timing.enabled = opts.gpu && !opts.browser &&
+                    (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
+                picture_due = making_movie || graphics.timing.enabled;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = covered && !loading;
                 loading = covered;
@@ -1246,11 +1259,18 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         let overlay = running && (presenting || sc.overlay_shot);
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
-        if last_lay.valid && (presenting || sc.has_shot || audit_due || movie_due) {
+        if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due) {
+            graphics.timing.skip_pixels = graphics.timing.enabled && picture_due && !making_movie &&
+                opts.headless && !driven && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
+            graphics.timing.skip_pixels = false;
             pictured = true;
-            if movie_due && !Display(WINDOW_MOVIE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+            if debugging && graphics.timing.enabled {
+                debug.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = graphics.timing.scale;
+                for i in 6 { debug.numbers[DEVTOOLS_FRAME_GPU_SHADOW+i] = graphics.timing.ms[i]; }
+            }
+            if picture_due && making_movie && !Display(WINDOW_MOVIE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                                      graphics,gpu_scene,asset_store,active.scene) {
                 write_stderr("error: could not record frame\n"); return 1;
             }

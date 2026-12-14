@@ -1107,4 +1107,10 @@ Goose --history retains checkpoints by simulation time. Rust and Goose
 matched traces, report states and recordings at 2 and 3.5 fps. A game
 with separate --assets and --scene paths matched all four reference
 ticks and saved scene bytes in VM and AOT. See pen-goose/QUALIFICATION.md
-for the tested binaries. Dynamic GPU resolution remains to qualify.
+for the tested binaries.
+Goose Vulkan --frame-budget matched all eight Rust final images and
+264 trace lines under two budgets at four scene scales. Hardware and
+forced queue timing both resized on picture 30. A direct AOT driver
+reproduced the five Rust pressure and recovery factors. The remote
+gpu and frame operations reported the adapter, half scale and timings.
+Per-pass counters and shadow culling still need qualification.

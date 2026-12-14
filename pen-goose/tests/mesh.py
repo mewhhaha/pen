@@ -845,6 +845,22 @@ def check_render_scale(tmp, run):
     check([(77, 77, 94), (128, 128, 0), (64, 64, 0)])
     print("[PASS] spatial and temporal upscaling, texture bias and changing scene targets")
 
+    # Timed headless frames without shots should still advance the budget.
+    # Sample frames 29 and 30 on either side of the hold interval, then
+    # compare the guest's trace with the same run under a generous budget.
+    fixed = picture(0.75, 1, 0)
+    make_frames(game, fixed, fixed, save_clock=True)
+    for budget, target in [("0.000001", 48), ("100000", 96)]:
+        run(game, "--frame-budget", budget, "--trace", str(game / budget),
+            "--script", "wait=28 shot=before shot=after", "--shots", str(game))
+        for shot, expected in [("before", 96), ("after", target)]:
+            data = shot_pixels(game / (shot + ".png"))
+            start = (120*320+160)*4
+            assert abs(data[start] - expected) <= 2, (budget, shot, data[start], expected)
+    tight = (game / "0.000001").read_bytes()
+    assert len(tight.splitlines()) == 30 and tight == (game / "100000").read_bytes()
+    print("[PASS] frame budget scales the scene after 30 pictures and preserves the guest trace")
+
 
 def animation_fixture(game):
     prepare_mesh(game)

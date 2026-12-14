@@ -138,6 +138,13 @@ if __name__ == "__main__":
         query = struct.pack("<III", 6, 0x3fffffff, 0)
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         families, closed = struct.unpack("<II", answer)
+        query = struct.pack("<III", 6, 0x3ffffffd, 0)
+        answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
+        length, = struct.unpack("<I", answer[:4])
+        assert length == len(answer)-8 and answer[4:-4].decode().endswith(" (Vulkan)"), answer
+        for invalid in ("0", "-1", "nan", "1e90"):
+            result = run([PEN_GOOSE, "run", str(bundle), "--gpu", "--frame-budget", invalid], check=False)
+            assert result.returncode and "positive number of milliseconds" in result.stderr, result
         assert not closed and not (families & ~7)
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
                      gpu=True, compression=bool(families), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))

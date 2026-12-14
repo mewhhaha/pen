@@ -51,7 +51,7 @@ else
         exec ./pen --allow-files . -- check-workers "${2:-.}"
     fi
     cd "$dir"
-    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER)
+    player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES)
     if [[ -n ${PEN_MOVIE_WORK:-} ]]; then
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
     fi

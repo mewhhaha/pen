@@ -23,9 +23,17 @@ extern "libwgpu_native.so" {
     fn wgpuCreateInstance(desc: u64) -> u64;
     fn wgpuInstanceRequestAdapter(ins: u64, opts: const WGPURequestAdapterOptions&, cb: WGPURequestAdapterCallbackInfo) -> WGPUFuture;
     fn wgpuAdapterHasFeature(adapter: u64, feature: u32) -> u32;
+    fn wgpuAdapterGetInfo(adapter: u64, info: WGPUAdapterInfo&) -> u32;
+    fn wgpuAdapterInfoFreeMembers(info: WGPUAdapterInfo);
     fn wgpuAdapterGetLimits(adapter: u64, limits: WGPULimits&) -> u32;
     fn wgpuAdapterRequestDevice(adapter: u64, desc: const WGPUDeviceDescriptor&, cb: WGPURequestDeviceCallbackInfo) -> WGPUFuture;
     fn wgpuDeviceGetQueue(device: u64) -> u64;
+    fn wgpuQueueGetTimestampPeriod(queue: u64) -> f32;
+    fn wgpuDeviceCreateQuerySet(device: u64, desc: const WGPUQuerySetDescriptor&) -> u64;
+    fn wgpuQuerySetRelease(queries: u64);
+    fn wgpuCommandEncoderWriteTimestamp(enc: u64, queries: u64, index: u32);
+    fn wgpuCommandEncoderResolveQuerySet(enc: u64, queries: u64, first: u32, count: u32, dest: u64, offset: u64);
+    fn wgpuCommandEncoderCopyBufferToBuffer(enc: u64, src: u64, start: u64, dst: u64, offset: u64, size: u64);
     fn wgpuQueueRelease(queue: u64);
     fn wgpuDeviceRelease(device: u64);
     fn wgpuAdapterRelease(adapter: u64);
@@ -96,6 +104,12 @@ struct DeviceResource {
 root struct GpuDevice {
     callbacks: u64 = 0,
     on_map: u64 = 0,
+    period: f32 = 0.0,
+    queries: u64 = 0,
+    resolved: u64 = 0,
+    marks: i64 = 0,
+    sections: u32[8] = [0;8],
+    times: f32[6] = [0.0;6],
     instance: u64 = 0,
     adapter: u64 = 0,
     texture_families: u32 = 0,
@@ -139,7 +153,7 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
     if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
     let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
                                WGPUFeatureName_TextureCompressionETC2];
-    var required: u32[3] = [0; 3];
+    var required: u32[5] = [0; 5];
     var count: i64 = 0;
     for feature,i in compression {
         if wgpuAdapterHasFeature(d.adapter,feature) != 0 {
@@ -147,6 +161,13 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
             required[count] = feature;
             count += 1;
         }
+    }
+    let timestamps = wgpuAdapterHasFeature(d.adapter,WGPUFeatureName_TimestampQuery) != 0 &&
+                     wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_TimestampQueryInsideEncoders) != 0;
+    if timestamps {
+        required[count] = WGPUFeatureName_TimestampQuery;
+        required[count+1] = WGPUNativeFeature_TimestampQueryInsideEncoders;
+        count += 2;
     }
     let desc = WGPUDeviceDescriptor {
         requiredFeatureCount: count as u64,
@@ -163,6 +184,7 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
     if result[0] != WGPURequestDeviceStatus_Success || result[1] == 0 { return false; }
     d.device = result[1];
     d.queue = wgpuDeviceGetQueue(d.device);
+    if timestamps && d.queue != 0 { d.period = wgpuQueueGetTimestampPeriod(d.queue); }
     d.objects.push(DeviceResource {});
     return d.queue != 0;
 }
@@ -185,6 +207,8 @@ fn gpu_device_close(d: GpuDevice&) {
     if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
     for obj in d.objects { release_resource(obj); }
     if d.readback != 0 { wgpuBufferRelease(d.readback); }
+    if d.queries != 0 { wgpuQuerySetRelease(d.queries); }
+    if d.resolved != 0 { wgpuBufferRelease(d.resolved); }
     if d.queue != 0 { wgpuQueueRelease(d.queue); }
     if d.device != 0 { wgpuDeviceRelease(d.device); }
     if d.adapter != 0 { wgpuAdapterRelease(d.adapter); }
@@ -623,6 +647,48 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     return true;
 }
 
+fn gpu_stamp(d: GpuDevice&, section: u32) -> bool {
+    if d.pass != 0 || d.marks >= d.sections.len || section > G_TOTAL_MS ||
+       (d.marks == 0) != (section == G_TOTAL_MS) { return false; }
+    if d.period > 0.0 {
+        if d.queries == 0 {
+            let desc = WGPUQuerySetDescriptor { type_: WGPUQueryType_Timestamp, count: d.sections.len as u32 };
+            d.queries = wgpuDeviceCreateQuerySet(d.device,desc);
+            let buf = WGPUBufferDescriptor {
+                usage: (WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc) as u64,
+                size: (8*d.sections.len) as u64,
+            };
+            d.resolved = wgpuDeviceCreateBuffer(d.device,buf);
+            if d.queries == 0 || d.resolved == 0 { return false; }
+        }
+        wgpuCommandEncoderWriteTimestamp(d.encoder,d.queries,d.marks as u32);
+    }
+    d.sections[d.marks] = section;
+    d.marks += 1;
+    return true;
+}
+
+// The timestamps follow the last padded row in the same readback. The
+// fallback measures queue completion before the CPU copies any pixels.
+fn gpu_times(d: GpuDevice&, address: u64, elapsed: i64) {
+    for i in d.times.len { d.times[i] = -1.0; }
+    d.times[5] = (elapsed/1000000.0) as f32;
+    if d.period <= 0.0 || d.marks < 2 { return; }
+    var ticks: u8[64] = [0;64];
+    let _ = copy_pixels(ticks[0],address,(d.marks*8) as u64);
+    var values: f32[6] = [0.0;6];
+    var last = binary::u64le(ticks,0);
+    for i in 1..d.marks {
+        let tick = binary::u64le(ticks,i*8);
+        if tick < last { return; }
+        let ms = ((tick-last) as f32)*d.period*0.000001;
+        values[d.sections[i]] += ms;
+        values[5] += ms;
+        last = tick;
+    }
+    d.times = values;
+}
+
 fn gpu_submit(d: GpuDevice&) -> bool {
     let command = wgpuCommandEncoderFinish(d.encoder,0);
     wgpuCommandEncoderRelease(d.encoder);
@@ -633,14 +699,32 @@ fn gpu_submit(d: GpuDevice&) -> bool {
     return d.error == 0;
 }
 
-fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, floats: bool) -> bool {
-    let id = gpu_handle(d,next_word(r),G_TEXTURE);
-    let width = next_word(r);
-    let height = next_word(r);
-    if width == 0 || height == 0 || width > 16384 || height > 16384 { return false; }
-    let bytes: u32 = if floats { 16 } else { 4 };
+// A headless frame can return only the timestamps, with no pixel copy.
+fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, op: u32) -> bool {
+    var id: u64 = 0;
+    var width: u32 = 0;
+    var height: u32 = 0;
+    if op != G_SUBMIT {
+        id = gpu_handle(d,next_word(r),G_TEXTURE);
+        width = next_word(r);
+        height = next_word(r);
+        if width == 0 || height == 0 || width > 16384 || height > 16384 { return false; }
+    }
+    let bytes: u32 = if op == G_READ_RGBA32F { 16 } else { 4 };
     let stride = (width*bytes + 255) & 0xffffff00;
-    let length = (stride as u64)*(height as u64);
+    let end = (stride as u64)*(height as u64);
+    let extra: u64 = if d.period > 0.0 { (d.marks*8) as u64 } else { 0 };
+    let length = end + extra;
+    if length == 0 {
+        let start = clock_ns();
+        if !gpu_submit(d) { return false; }
+        let _ = wgpuDevicePoll(d.device,1,0);
+        gpu_times(d,0,clock_ns()-start);
+        return d.error == 0;
+    }
+    if extra > 0 {
+        wgpuCommandEncoderResolveQuerySet(d.encoder,d.queries,0,d.marks as u32,d.resolved,0);
+    }
     if d.capacity < length {
         if d.readback != 0 { wgpuBufferRelease(d.readback); }
         let desc = WGPUBufferDescriptor { usage: (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst) as u64, size: length };
@@ -648,13 +732,17 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, floats: bool
         if d.readback == 0 { return false; }
         d.capacity = length;
     }
-    var src = WGPUTexelCopyTextureInfo { texture: id, aspect: WGPUTextureAspect_All };
-    if floats { src.origin.y = next_word(r); }
-    let dest = WGPUTexelCopyBufferInfo {
-        buffer: d.readback, layout: WGPUTexelCopyBufferLayout { bytesPerRow: stride, rowsPerImage: height },
-    };
-    let size = WGPUExtent3D { width: width, height: height, depthOrArrayLayers: 1 };
-    wgpuCommandEncoderCopyTextureToBuffer(d.encoder,src,dest,size);
+    if op != G_SUBMIT {
+        var src = WGPUTexelCopyTextureInfo { texture: id, aspect: WGPUTextureAspect_All };
+        if op == G_READ_RGBA32F { src.origin.y = next_word(r); }
+        let dest = WGPUTexelCopyBufferInfo {
+            buffer: d.readback, layout: WGPUTexelCopyBufferLayout { bytesPerRow: stride, rowsPerImage: height },
+        };
+        let size = WGPUExtent3D { width: width, height: height, depthOrArrayLayers: 1 };
+        wgpuCommandEncoderCopyTextureToBuffer(d.encoder,src,dest,size);
+    }
+    if extra > 0 { wgpuCommandEncoderCopyBufferToBuffer(d.encoder,d.resolved,0,d.readback,end,extra); }
+    let submitted = if d.marks > 0 { clock_ns() } else { 0 };
     if !gpu_submit(d) { return false; }
     var result: u64 = 0;
     let cb = WGPUBufferMapCallbackInfo {
@@ -665,11 +753,12 @@ fn gpu_read_picture(d: GpuDevice&, r: GpuReader&, pixels: u8[>..]&, floats: bool
     if result != WGPUMapAsyncStatus_Success { return false; }
     let address = wgpuBufferGetConstMappedRange(d.readback,0,length);
     let ok = address != 0;
-    if ok {
+    if ok && d.marks > 0 { gpu_times(d,address+end,clock_ns()-submitted); }
+    if ok && op != G_SUBMIT {
         let packed = (width*bytes) as i64;
         pixels.resize(packed*(height as i64),0);
         if width*bytes == stride {
-            let _ = copy_pixels(pixels[0],address,length);
+            let _ = copy_pixels(pixels[0],address,end);
         } else {
             for y in height as i64 {
                 let row = address + (y as u64)*(stride as u64);
@@ -685,6 +774,7 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
     pixels.clear();
     var r = GpuReader { bytes: input };
     if d.encoder == 0 {
+        d.marks = 0;
         d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
         if d.encoder == 0 { return false; }
     }
@@ -718,10 +808,12 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
             dst.origin.x = next_word(r);
             dst.origin.y = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
-        } else if op == G_SUBMIT {
+        } else if op == G_STAMP {
+            if !gpu_stamp(d,next_word(r)) { return false; }
+        } else if op == G_SUBMIT && d.marks == 0 {
             return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);
-        } else if op == G_READ || op == G_READ_RGBA32F {
-            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels,op == G_READ_RGBA32F) { return false; }
+        } else if op == G_READ || op == G_READ_RGBA32F || op == G_SUBMIT {
+            if !finish || d.pass != 0 || !gpu_read_picture(d,r,pixels,op) { return false; }
             return r.pos == input.len && d.error == 0;
         } else if !gpu_pass_op(d,r,op) { return false; }
         if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
@@ -767,6 +859,21 @@ fn gpu_trial(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, size: u32) -> boo
     return ok;
 }
 
+fn gpu_adapter(d: GpuDevice&, output: u8[>..]&) {
+    output.clear();
+    var info = WGPUAdapterInfo {};
+    if wgpuAdapterGetInfo(d.adapter,info) == WGPUStatus_Success {
+        if info.device.data != 0 && info.device.length > 0 && info.device.length <= 4096 {
+            output.resize(info.device.length as i64,0);
+            let _ = copy_pixels(output[0],info.device.data,info.device.length);
+            output.append(" (Vulkan)");
+        }
+        wgpuAdapterInfoFreeMembers(info);
+    }
+    send_word(output.len as u32);
+    if output.len > 0 { write_stdout(output); flush_stdout(); }
+}
+
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
     let size = binary::u32le(input,0);
@@ -787,6 +894,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(if valid { 1 } else { 0 });
         return true;
     }
+    if size == G_QUERY_ADAPTER { gpu_adapter(d,output); return true; }
     if size == G_QUERY_FAMILIES { send_word(d.texture_families); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
@@ -797,9 +905,9 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
-    if output.len == 0 { send_word(1); return true; }
-    send_word(output.len as u32);
-    write_stdout(output);
+    if output.len == 0 { send_word(1); }
+    else { send_word(output.len as u32); write_stdout(output); }
+    if d.marks > 0 { write_stdout(bytes_of(d.times[..])); }
     flush_stdout();
     return true;
 }

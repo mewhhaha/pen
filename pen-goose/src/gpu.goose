@@ -28,7 +28,48 @@ struct GpuProgram {
     stages: VertexStages = VertexStages {},
 }
 
+// Timing never changes the guest packet or output dimensions. A sample
+// belongs to the previous picture at the same scale. After resizing,
+// start a fresh average and allow targets to settle for 30 pictures.
+struct GpuTiming {
+    enabled: bool = false,
+    log: bool = false,
+    active: bool = false,
+    skip_pixels: bool = false,
+    budget: f32 = 0.0,
+    factor: f32 = 1.0,
+    scale: f32 = 1.0,
+    smoothed: f32 = -1.0,
+    held: i64 = 0,
+    frames: i64 = 0,
+    ms: f32[6] = [-1.0;6],
+}
+
+fn gpu_resolution(t: GpuTiming&) {
+    if t.budget <= 0.0 { return; }
+    let time = t.ms[5];
+    if time >= 0.0 {
+        if t.smoothed < 0.0 { t.smoothed = time; }
+        else { t.smoothed += (time-t.smoothed)*0.25; }
+    }
+    t.held += 1;
+    if t.held < 30 || t.smoothed < 0.0 { return; }
+    var next = t.factor;
+    if t.smoothed > t.budget {
+        let aimed = t.factor*sqrt(t.budget*0.9/t.smoothed);
+        next = max(0.5,floor(aimed*16.0)/16.0);
+    } else if t.smoothed < t.budget*0.7 {
+        next = min(1.0,t.factor+0.0625);
+    }
+    if next != t.factor {
+        t.factor = next;
+        t.held = 0;
+        t.smoothed = -1.0;
+    }
+}
+
 root struct GpuFrame {
+    timing: GpuTiming = GpuTiming {},
     history_only: bool = false,
     loading_assets: bool = false,
     bytes: u8[>..] = [],
@@ -70,6 +111,10 @@ fn g_id(g: GpuFrame&) -> u32 {
     else { g.next_id += 1; }
     if g.sized { g.resize_ids.push(id); }
     return id;
+}
+
+fn g_stamp(g: GpuFrame&, section: u32) {
+    if g.timing.active { g_words(g,[G_STAMP,section]); }
 }
 
 fn g_words(g: GpuFrame&, words: const u32[:]) { g.bytes.append(bytes_of(words)); }
@@ -356,6 +401,15 @@ fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:],
     g_words(g,[G_END]);
 }
 
+fn g_adapter(name: u8[>..]&) -> bool {
+    send_word(WINDOW_GPU);
+    send_word(G_QUERY_ADAPTER);
+    var header: u8[>..] = [];
+    if !read_exact(header,4) { return false; }
+    let size = binary::u32le(header,0) as i64;
+    return size <= 8192 && read_exact(name,size);
+}
+
 fn g_chunk(g: GpuFrame&, more: bool) {
     if !g.streaming { send_word(WINDOW_GPU); }
     let trial = if g.trial { G_TRIAL } else { 0 };
@@ -374,7 +428,7 @@ fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     flush_stdout();
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }
-    if g.trial || g.history_only { return binary::u32le(header,0) == 1; }
+    if g.trial || g.history_only || g.timing.skip_pixels { return binary::u32le(header,0) == 1; }
     if binary::u32le(header,0) as i64 != count { return false; }
     return read_exact(pixels,count);
 }

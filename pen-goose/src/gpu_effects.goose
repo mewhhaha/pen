@@ -27,10 +27,9 @@ struct GpuEffects {
     fx_blit: u32 = 0,
 }
 
-fn post_sharpness(p: const f32[:]) -> f32 {
+fn post_sharpness(p: const f32[:],scale: f32) -> f32 {
     if p[HDR_GRADE_SHARPNESS] > 0.0 { return min(p[HDR_GRADE_SHARPNESS],1.0); }
     if p[HDR_QUALITY_UPSCALE] == 0.0 { return 0.0; }
-    let scale = p[HDR_QUALITY_SCALE];
     if scale >= 0.9 { return 0.25; }
     if scale >= 0.625 { return 0.65; }
     if scale >= 0.54 { return 0.75; }

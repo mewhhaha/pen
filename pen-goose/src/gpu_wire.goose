@@ -10,6 +10,7 @@ const G_TRIAL: u32 = 0x80000000;
 // an instruction boundary. Only the last one submits and reads the frame.
 const G_MORE: u32 = 0x40000000;
 // Reserved control exchange before preparing the first GPU frame.
+const G_QUERY_ADAPTER: u32 = 0x3ffffffd;
 const G_CHECK_SHADER: u32 = 0x3ffffffe;
 const G_QUERY_FAMILIES: u32 = 0x3fffffff;
 const G_CHUNK: i64 = 8388608;
@@ -47,6 +48,16 @@ const G_READ_RGBA32F: u32 = 29;
 const G_DRAW_INDEXED_INDIRECT: u32 = 30;
 // Buffer, offset, byte count. Use this for the unused tail of a new seed.
 const G_CLEAR_BUFFER: u32 = 31;
+// Optional native frame timestamps. The first mark starts a frame. Each
+// subsequent mark closes the indicated interval in DevtoolsFrame order.
+// A timed read returns six f32 milliseconds after the usual pixel bytes.
+const G_STAMP: u32 = 32;
+const G_SHADOW_MS: u32 = 0;
+const G_CULL_MS: u32 = 1;
+const G_SCENE_MS: u32 = 2;
+const G_POST_MS: u32 = 3;
+const G_OVERLAY_MS: u32 = 4;
+const G_TOTAL_MS: u32 = 5;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;

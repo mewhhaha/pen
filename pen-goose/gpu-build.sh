@@ -26,14 +26,14 @@ import sys
 import zipfile
 
 with zipfile.ZipFile(sys.argv[1]) as archive:
-    for name in ("include/webgpu/webgpu.h", "lib/libwgpu_native.so"):
+    for name in ("include/webgpu/webgpu.h", "include/webgpu/wgpu.h", "lib/libwgpu_native.so"):
         Path(sys.argv[2], Path(name).name).write_bytes(archive.read(name))
 PY
 
 # Use a private import directory for the generated records. The regular
 # CLI, browser and software player never import the native FFI declarations.
 cp "$here"/src/*.goose "$src/"
-python3 "$here/tools/webgpu_abi.py" "$src/webgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
+python3 "$here/tools/webgpu_abi.py" "$src/wgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
 devices=(gpu_device)
 if [[ $desktop == 1 ]]; then devices+=(window_gpu); fi
 if [[ $check_only == 1 ]]; then

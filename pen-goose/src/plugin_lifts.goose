@@ -168,6 +168,17 @@ fn core_instance(src: const u8[:], r: Rdr&, t: LiftTable&, total: i64) -> bool {
     return !r.bad;
 }
 
+fn method_index(src: const u8[:], methods: const LinkName[:], name: const u8[:]) -> i64 {
+    var found: i64 = -1;
+    for method in methods {
+        let key = method.name;
+        if name != src[key.start..key.start+key.len] { continue; }
+        if found >= 0 { return -1; }
+        found = method.index;
+    }
+    return found;
+}
+
 fn link_alias(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
     let sort = r_u8(src,r);
     if sort == 0 {
@@ -187,7 +198,21 @@ fn link_alias(src: const u8[:], r: Rdr&, t: LiftTable&) -> bool {
     let from = link_index(src,r);
     let name = link_name(src,r);
     if r.bad || from >= t.groups.len { return false; }
-    if sort == 1 { t.lifts.push(PluginLift { interface_name: t.groups[from].import_name, member: name }); }
+    if sort == 1 {
+        let imported = t.groups[from].import_name;
+        if imported.len != 0 {
+            t.lifts.push(PluginLift { interface_name: imported, member: name });
+        } else {
+            // A local alias retains the lift's memory, encoding, allocator
+            // and post-return even if the group gives it a different name.
+            var group: LinkName[>..] = [];
+            if !group_methods(src,t,from,group) { return false; }
+            let index = method_index(src,group,src[name.start..name.start+name.len]);
+            if index < 0 || index >= t.lifts.len { return false; }
+            let lift = t.lifts[index];
+            t.lifts.push(lift);
+        }
+    }
     if sort == 3 { t.types.push(ResourceType { group: from, name: name }); }
     return sort == 1 || sort == 3;
 }
@@ -347,14 +372,7 @@ fn shim_methods(src: const u8[:], shim: ReactorModule, args: const LinkName[:], 
             if id == 10 {
                 if !link_type(src,r,sort) { return false; }
                 if sort == 1 {
-                    var found: i64 = -1;
-                    for arg in args {
-                        let key = arg.name;
-                        if src[name.start..name.start+name.len] == src[key.start..key.start+key.len] {
-                            if found >= 0 { return false; }
-                            found = arg.index;
-                        }
-                    }
+                    let found = method_index(src,args,src[name.start..name.start+name.len]);
                     if found < 0 { return false; }
                     funcs.push(found);
                 } else if sort != 3 { return false; }
@@ -596,12 +614,28 @@ fn bind_lowerings(src: const u8[:], t: const LiftTable&, owner: i64, m: WasmModu
     return true;
 }
 
-fn decode_lifted(src: const u8[:], iface: const u8[:], local: const u8[:], compiler_name: const u8[:],
+fn decode_lifted(data: const u8[:], base: i64, end: i64, route: const ForwardMethod[:],
+                 iface: const u8[:], local: const u8[:], compiler_name: const u8[:],
                  modules: const ReactorModule[:], m: WasmModule&) -> bool {
+    let src = data[base..end];
     var t = LiftTable {};
     if !read_lifts(src,local,compiler_name,modules.len,t) { return false; }
+    var inner: LinkName[>..] = [];
+    if !group_methods(src,t,t.selected,inner) || inner.len == 0 { return false; }
     var methods: LinkName[>..] = [];
-    if !group_methods(src,t,t.selected,methods) || methods.len == 0 { return false; }
+    if route.len == 0 {
+        for method in inner {
+            let label = StrSpan {base+method.name.start,method.name.len};
+            methods.push(LinkName { name:label, index:method.index });
+        }
+    } else {
+        for item in route {
+            let key = item.inner;
+            let index = method_index(src,inner,data[key.start..key.start+key.len]);
+            if index < 0 { return false; }
+            methods.push(LinkName { name:item.outer, index:index });
+        }
+    }
 
     // Restrict calls to the selected methods and their ABI helpers.
     var owner: i64 = -1;
@@ -623,7 +657,7 @@ fn decode_lifted(src: const u8[:], iface: const u8[:], local: const u8[:], compi
         }
         if owner != func.index || linked_export(src,m,mem,2) != 0 { return false; }
         let label = method.name;
-        let method_name = src[label.start..label.start+label.len];
+        let method_name = data[label.start..label.start+label.len];
         var allocator: i64 = -1;
         if lift.realloc >= 0 {
             let alloc = t.functions[lift.realloc];

@@ -1783,3 +1783,12 @@ trapping guests respectively
 bf3bdd2539fd08d49848a28f611e0081e13c5e066528cbb958a60f6b1bd4a394
 25a3464497571ddf07e516b20ec614ee2edaa2ffc9f36ac085209a193686e501
 ```
+
+Component method aliases. CLI
+fe482b42fab270bc0739fa461981fef0b215d3c1e995ef38457be45212ecd3bb
+matched Rust cb01e4dc on 143 generated files across 26 validated
+layouts. With the documented Squid pair, wrappers
+bf1c78da52fb5a98cbfc20ec11ee428db405b5f4baf395e75150baa39f5ea5d9
+and 5f5cb0db65040d4b21201230aa19d1c954c959549cf629fb6433fd95703c7ed4
+each passed 3/3 tests and built the same game
+c580d2229cf8df4c27341a047c4a1277a2ba6d22ae34e445d805f5861bd833e3.

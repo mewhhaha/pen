@@ -81,6 +81,8 @@ struct PluginInstance {
     component: i64 = -1,
     imported: bool = false,
     alias: bool = false,
+    method_start: i64 = 0,
+    method_count: i64 = 0,
     host: StrSpan = StrSpan {0,0},
     arg_start: i64 = 0,
     arg_count: i64 = 0,
@@ -88,7 +90,14 @@ struct PluginInstance {
     end: i64 = 0,
 }
 
+struct ForwardMethod {
+    owner: i64,
+    inner: StrSpan,
+    outer: StrSpan,
+}
+
 root struct ForwardRoute {
+    methods: ForwardMethod[>..] = [],
     args: PluginInstance[>..] = [],
     iface: StrSpan = StrSpan {0,0},
     compiler: StrSpan = StrSpan {0,0},
@@ -162,11 +171,53 @@ fn forwarding_arguments(src: const u8[:], child: ReactorModule, args: PluginInst
     return remaining == 0;
 }
 
+// A wrapper may alias individual functions and group them back into an
+// interface. Keep their source instance and both names, so an outer rename
+// never exposes a method omitted by an inner wrapper.
+fn forwarded_method(src: const u8[:], methods: const ForwardMethod[:], name: StrSpan) -> ForwardMethod {
+    let key = src[name.start..name.start+name.len];
+    for method in methods {
+        let outer = method.outer;
+        if key == src[outer.start..outer.start+outer.len] { return method; }
+    }
+    return ForwardMethod {-1,name,name};
+}
+
+fn forward_group(src: const u8[:], part: Rdr&, functions: const ForwardMethod[:],
+                 instances: PluginInstance[>..]&, methods: ForwardMethod[>..]&) -> bool {
+    let count = r_uleb(src,part);
+    if part.bad || count > (part.end-part.pos) as u64 { return false; }
+    let start = methods.len;
+    var owner: i64 = -1;
+    for _ in count as i64 {
+        if r_u8(src,part) > 1 { return false; }
+        let name = component_name(src,part);
+        let label = StrSpan {part.pos-name.len,name.len};
+        let sort = r_u8(src,part);
+        let index = r_uleb(src,part);
+        if part.bad { return false; }
+        if sort == 3 { continue; }
+        if sort != 1 || index >= functions.len as u64 { return false; }
+        let source = functions[index as i64];
+        if owner < 0 { owner = source.owner; }
+        if owner != source.owner { return false; }
+        methods.push(ForwardMethod {owner,source.inner,label});
+    }
+    if owner < 0 { return false; }
+    var group = instances[owner];
+    group.method_start = start;
+    group.method_count = methods.len-start;
+    instances.push(group);
+    return true;
+}
+
 fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8[:],
                         compiler_name: const u8[:], route: ForwardRoute&) -> i64,i64 {
     var modules: ReactorModule[>..] = [];
     var instances: PluginInstance[>..] = [];
     var bindings: PluginInstance[>..] = [];
+    var functions: ForwardMethod[>..] = [];
+    var methods: ForwardMethod[>..] = [];
     var selected = PluginInstance {};
     var compiler = PluginInstance {};
     var r = Rdr { pos: base+8, end: limit, bad: false };
@@ -197,7 +248,12 @@ fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8
                     }
                     instances.push(PluginInstance { imported: true, host: host });
                 } else if id == 5 {
-                    if r_u8(src,part) != 0 { return 0,0; }
+                    let kind = r_u8(src,part);
+                    if kind == 1 {
+                        if !forward_group(src,part,functions,instances,methods) { return 0,0; }
+                        continue;
+                    }
+                    if kind != 0 { return 0,0; }
                     let index = r_uleb(src,part);
                     let args = r_uleb(src,part);
                     if part.bad || index >= modules.len as u64 || args > n { return 0,0; }
@@ -226,6 +282,18 @@ fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8
                         instances.push(PluginInstance { component: source.component, alias: true,
                             arg_start: source.arg_start, arg_count: source.arg_count,
                             first: part.pos-name.len, end: part.pos });
+                    } else if sort == 1 {
+                        let group = instances[from as i64];
+                        if !group.alias { return 0,0; }
+                        let key = StrSpan {part.pos-name.len,name.len};
+                        if group.method_count == 0 {
+                            functions.push(ForwardMethod {from as i64,key,key});
+                        } else {
+                            let start = group.method_start;
+                            let method = forwarded_method(src,methods[start..start+group.method_count],key);
+                            if method.owner < 0 { return 0,0; }
+                            functions.push(method);
+                        }
                     } else if sort != 3 { return 0,0; }
                 } else {
                     let name,index,instance = component_instance_export(src,part);
@@ -250,6 +318,19 @@ fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8
     let target = modules[selected.component];
     let begin = selected.arg_start;
     if !forwarding_arguments(src,target,bindings[begin..begin+selected.arg_count]) { return 0,0; }
+    if selected.method_count != 0 {
+        let start = selected.method_start;
+        let group = methods[start..start+selected.method_count];
+        if route.methods.len == 0 {
+            route.methods.append(group);
+        } else {
+            for i in route.methods.len {
+                let method = forwarded_method(src,group,route.methods[i].inner);
+                if method.owner < 0 { return 0,0; }
+                route.methods[i].inner = method.inner;
+            }
+        }
+    }
     route.args.clear();
     route.args.append(bindings[begin..begin+selected.arg_count]);
     route.iface = StrSpan {selected.first,selected.end-selected.first};

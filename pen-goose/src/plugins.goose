@@ -83,7 +83,7 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&) -> bool 
             end = last;
             continue;
         }
-        if !decode_lifted(src,iface,local,compiler_name,modules,m) {
+        if !decode_lifted(data,base,end,route.methods,iface,local,compiler_name,modules,m) {
             return plugin_error(str("invalid or unsupported canonical bindings for ",iface));
         }
         // A private name is meaningful only in the innermost component.
@@ -419,6 +419,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         }
         return true;
     }
+    if mod_find_export(m,GENERATE,0) < 0 { return plugin_error(str("missing export ",GENERATE)); }
     if !start_reactor(vm,m,timeout) { return false; }
     var args: u64[>..] = [];
     let options = method_options(m,GENERATE);

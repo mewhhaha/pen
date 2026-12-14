@@ -83,7 +83,17 @@ def section(tag, data):
     return bytes([tag]) + leb(len(data)) + data
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None):
+def method_group(owner, first_type, method, source, exposed):
+    aliases = bytearray([3])
+    members = bytearray([1, 1, 3])
+    for kind, name, index in [(3, "generated-file", first_type), (3, "generation", first_type + 1), (1, source, method)]:
+        aliases += bytes([kind, 0, owner]) + leb(len(name)) + name.encode()
+        label = exposed if kind == 1 else name
+        members += b"\0" + leb(len(label)) + label.encode() + bytes([kind, index])
+    return section(6, aliases) + section(5, members)
+
+
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False):
     """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
@@ -140,8 +150,11 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
                    + section(2, actual) + section(6, methods))
         # Core function 3, memory 0, realloc 4, post-return 5.
         lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 4, 5, 5, 6])
-    return (b"\0asm\x0d\0\x01\0" + reactor + section(7, types) + section(8, lift) + section(5, api)
-            + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, 1) + b"\0"))
+    component = b"\0asm\x0d\0\x01\0" + reactor + section(7, types) + section(8, lift) + section(5, api)
+    if regroup:
+        component += method_group(1, 7, 2, "generate", "generate")
+    instance_id = 2 if regroup else 1
+    return component + section(11, b"\x01" + export("pen:plugin/codegen@0.4.0", 5, instance_id) + b"\0")
 
 
 def wide_codegen(source, encoding, malformed=False):
@@ -226,6 +239,27 @@ def private_wrapper(binary):
             out[start:end] = out[start:end].replace(b"pen:plugin/", b"lab:engine/")
     # An uninstantiated core definition has no effect on the selection.
     return out[:8] + section(1, b"\0asm\1\0\0\0") + out[8:]
+
+
+def regroup_codegen(component, source, exposed):
+    """Expose one method of lifted_codegen through an inline component instance."""
+    def string(name):
+        return leb(len(name)) + name.encode()
+
+    # Each wrapper imports just the clock and forwards it to the inner
+    # component. Share the public record types with the aliased function.
+    prefix = component[:8]
+    for tag, start, end in core_sections(component):
+        if tag not in (7, 10):
+            break
+        prefix += section(tag, component[start:end])
+    prefix += section(4, component)
+    args = string("wasi:clocks/monotonic-clock@0.2.0") + bytes([5, 0])
+    prefix += section(5, bytes([1, 0, 0, 1]) + args)
+    api = string("pen:plugin/codegen@0.4.0")
+    prefix += section(6, bytes([1, 5, 0, 1]) + api)
+    return (prefix + method_group(2, 1, 0, source, exposed)
+            + section(11, b"\x01\0" + api + bytes([5, 3, 0])))
 
 
 def check_plugins(pen, tmp):
@@ -349,6 +383,12 @@ def check_plugins(pen, tmp):
     core = wasm.read_bytes()
     wasm.write_bytes(lifted_codegen(core))
     invoke("--check")
+    hidden = regroup_codegen(lifted_codegen(core, regroup=True), "generate", "emit")
+    wasm.write_bytes(hidden)
+    invoke("--check", failure="missing export pen:plugin/codegen@0.4.0#generate")
+    wasm.write_bytes(regroup_codegen(hidden, "emit", "generate"))
+    invoke("--check")
+    print("[PASS] component method hidden and re-exported across two wrapper instances")
     wasm.write_bytes(lifted_codegen(core).replace(b"wasi:clocks/monotonic-clock@0.2.0",
                                                  b"wasi:clocks/monotonic-clock@0.3.0"))
     invoke(failure="failed or unsupported WASI call")

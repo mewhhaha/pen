@@ -134,7 +134,7 @@ run_cli() {
   if ((link || net)); then source "$dir/link.sh"; link_prepare "$work"; fi
   if ((aot)); then aot_prepare "$work"; fi
   if ((mods>1)); then source "$dir/mods.sh"; mods_prepare "$work" "$mods"; fi
-  coproc HOST { PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
+  coproc HOST { PEN_SHIP_WORK="$work" PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
     touch "$work/stop"
@@ -164,6 +164,22 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      wasm-version)
+        [[ $1 == build ]] || exit 1
+        if ! command -v wasm-opt >/dev/null; then reply 0
+        elif wasm-opt --version >"$work/data" 3<&- 4>&-; then send_bytes
+        else reply "$timed_out"; fi ;;
+      wasm-opt)
+        [[ $1 == build ]] || exit 1
+        maps=()
+        if [[ $id == 2 ]]; then
+          maps=(--input-source-map "$work/input.map" --output-source-map "$work/output.map"
+                --output-source-map-url pen-optimized.map)
+        fi
+        status=0
+        wasm-opt -O3 --all-features --debuginfo "$work/input.wasm" -o "$work/output.wasm" \
+          "${maps[@]}" 3<&- 4>&- >&2 || status=$?
+        reply "$status" ;;
       cargo)
         # A checkout-owned command, with the original standard streams.
         # It is separate from the compiler plugin's process grants.

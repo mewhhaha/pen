@@ -22,6 +22,7 @@ import session_state;
 import sha256;
 import package_manifest;
 import runtime_match;
+import shipping_wasm;
 import asset_cache;
 import wasm_dec;
 
@@ -33,6 +34,7 @@ fn package_error(s: const u8[:]) -> bool {
 // Keep at most a batch of files in the writer, regardless of the total
 // size of the game. Publish the temporary archive only after its trailer.
 root struct Package {
+    optimize: bool = false,
     runtime: u8[>..] = [],
     target: u8[>..] = [],
     temp: u8[>..] = [],
@@ -143,8 +145,9 @@ fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:]) -> bool {
 
 fn package_game(dir: const u8[:], output: const u8[:], web: bool, compact: bool, archive: const u8[:], desktop: bool, gpu: bool, aot: bool,
                 checkout: bool, loose: bool, store: const u8[:], deadlines: bool, network: bool,
-                runtime: const u8[:], target: const u8[:]) -> bool {
+                runtime: const u8[:], target: const u8[:], optimize: bool) -> bool {
     var out = Package { web: web, loose: loose, deadlines: deadlines, network: network };
+    out.optimize = optimize && !loose;
     out.runtime.append(runtime);
     out.target.append(target);
     if !web && !loose && ends_with(output,".tar") {
@@ -218,7 +221,12 @@ fn package_files(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu:
     var scene: u8[>..] = [];
     var err: u8[>..] = [];
     if !resolve_game_paths(dir,wasm,assets_dir,scene,err,checkout) { return package_error(err); }
-    return write_bundle(out,dir,web,desktop,gpu,aot,checkout,wasm,assets_dir,scene);
+    var selected: u8[>..] = [];
+    if out.optimize && !ship_optimize(wasm,selected) {
+        return package_error("could not optimize game.wasm, use --no-optimize to keep the compiler output");
+    }
+    let program = if selected.len > 0 { selected[..] } else { wasm[..] };
+    return write_bundle(out,dir,web,desktop,gpu,aot,checkout,program,assets_dir,scene);
 }
 
 fn write_bundle(out: Package&, dir: const u8[:], web: bool, desktop: bool, gpu: bool, aot: bool, checkout: bool,

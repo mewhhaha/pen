@@ -301,6 +301,8 @@ cd dist/game
 ./pen --allow-files . -- --data data --replay demo.penrec
 ```
 
+When Binaryen is installed, `build` optimizes the packaged copy of `game.wasm` with `wasm-opt -O3 --all-features --debuginfo`. The plugin output and loose `export` stay unchanged. Pen checks the guest ABI, keeps Squid metadata and remaps embedded base64 JSON source maps. A digest and tool version prevent a second optimization of the same bytes. Use `--no-optimize` to preserve the original bytes or ship an external source map. Without `wasm-opt`, the build warns and keeps the original module. CI uses Binaryen 133.
+
 To ship a separate player, use `build --runtime PATH` with a `player-bin` built from the same Goose sources and launcher scripts. The CLI checks a source fingerprint and the Linux ELF architecture before publishing. The fingerprint is a compatibility check. Use trusted builds. `--target x86_64-unknown-linux-gnu` checks the target without cross-compiling. Platform devices and launcher scripts come from the CLI installation.
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep private files out of the assets directory. The packager follows the catalog, nested JSON strings and WGSL includes. It also keeps files named in guest Wasm, `captions.json`, `saved.json` and files of unknown types. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.

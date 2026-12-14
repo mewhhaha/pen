@@ -1184,4 +1184,8 @@ Eleven material cases matched the Rust CLI on recordings and RGB,
 including missing fields, bad lighting, sprites, particles and ribbons.
 Native --runtime selection matched ten frames on -O0 and -O2. Pinned wtime-aot v0.10.0 rejected
 AArch64 player -O2 for liveness size and -O1 for gs_os_write_file_atomic.
-Next compare shipping Wasm optimization and --no-optimize.
+Binaryen 133 preserved the six-frame input recordings and packet hashes
+of Gdev and Wchair. The Rust guest matched on screenshots and recordings
+over ten frames with optimization enabled and disabled. Verified the pinned
+build with 117 headless and 78 browser, GPU and desktop checks.
+Next compare Steam and itch.io package generation with local test doubles.

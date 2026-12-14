@@ -41,6 +41,7 @@ from dev import check_dev
 from retained import check_retained
 from packets import check_packets_and_bench
 from services import check_services, check_worker_package, fnv, recorded_events
+from shipping import check_optimization
 from scenarios import check_scenarios
 from visual import check_visual
 from plugins import check_plugins, check_compiler, check_checkout_tool
@@ -661,6 +662,7 @@ def main():
         check_scenarios(PEN_GOOSE, tmp)
         check_dev(PEN_GOOSE, tmp)
         check_player(tmp, bundle_dir)
+        check_optimization(PEN_GOOSE, tmp)
 
         # 13. Host services & kernel metadata inspection
         gdev_wasm = os.path.join(os.path.dirname(REPO_ROOT), "gdev", ".pen", "runtime", "game.wasm")

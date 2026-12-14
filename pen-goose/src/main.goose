@@ -106,6 +106,7 @@ fn print_usage() {
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu|--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
+    print("    --no-optimize               Ship the original guest without wasm-opt");
     print("    --runtime EXE               Ship a matching Goose player from another build");
     print("    --target TRIPLE             Check the native player's Linux target");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
@@ -196,6 +197,7 @@ fn cli_main() -> i64 {
     var entry_arg: u8[>..] = [];
     var web = false;
     var compact = false;
+    var optimize = true;
     var runtime: u8[>..] = [];
     var target: u8[>..] = [];
     var archive: u8[>..] = [];
@@ -306,6 +308,7 @@ fn cli_main() -> i64 {
             i += 2;
             continue;
         }
+        if cmd[..] == "build" && cur[..] == "--no-optimize" { optimize = false; i += 1; continue; }
         if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target") {
             if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 2; }
             var value: u8[>..] = [];
@@ -695,7 +698,7 @@ fn cli_main() -> i64 {
         if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
-        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network,runtime,target);
+        let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network,runtime,target,optimize);
         finish_compilation();
         if !built { return 1; }
         print(if loose { "exported " } else { "built " },out_path);

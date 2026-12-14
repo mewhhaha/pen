@@ -367,9 +367,10 @@ def check_worker_package(pen, tmp):
     packed = package / "game/game.wasm"
     original = packed.read_bytes()
     # Truncate the manifest while preserving valid Wasm section framing.
-    short = original[:-len(section)-3] + bytes([0, ((len(section)-1)&127)|128, (len(section)-1)>>7]) + section[:-1]
+    manifest = bytes([0, (len(section)&127)|128, len(section)>>7]) + section
+    short = original.replace(manifest, bytes([0, ((len(section)-1)&127)|128, (len(section)-1)>>7]) + section[:-1], 1)
     for broken in (short, original.replace(b"double_fixed\5\5", b"double_fixed\5\6"),
-                   original + bytes([0, (len(section)&127)|128, len(section)>>7]) + section):
+                   original + manifest):
         assert original != broken
         packed.unlink()  # a package can use the content store
         packed.write_bytes(broken)

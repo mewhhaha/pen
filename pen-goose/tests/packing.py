@@ -44,7 +44,7 @@ def check_packing(tmp, run, pen):
         f.write(b"\x00\x0a\x09extra.png")
     dest = tmp / "shipped"
     archive = tmp / "player.tar"
-    run([pen, "build", "--game", str(game), "--out", str(archive)])
+    run([pen, "build", "--no-optimize", "--game", str(game), "--out", str(archive)])
     with tarfile.open(archive) as t:
         t.extractall(dest, filter="data")
     files = dest / "game/assets"
@@ -110,7 +110,7 @@ def check_publication(pen, project, compiled):
     assert json.loads((output / "presets.json").read_text()) == {"default": []}
     assert not (output / "src").exists() and not (output / "pen.json").exists()
     invoke("check", output)
-    invoke("build")
+    invoke("build", "--no-optimize")
     folder = project / ".pen/package"
     assert not (folder / "game/assets/unused.json").exists()
     assert (folder / "game/game.wasm").read_bytes() == compiled

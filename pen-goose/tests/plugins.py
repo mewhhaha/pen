@@ -191,7 +191,7 @@ def check_compiler(pen, tmp, game):
     assert output.read_bytes() == expected
     output.unlink()
     package = project / "fresh.tar"
-    subprocess.run([pen, "build", "--project", project, "--out", package],
+    subprocess.run([pen, "build", "--no-optimize", "--project", project, "--out", package],
                    check=True, timeout=15)
     with tarfile.open(package) as archive:
         assert archive.extractfile("game/game.wasm").read() == expected

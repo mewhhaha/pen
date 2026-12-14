@@ -58,6 +58,37 @@ def check_export(site, archive):
     """], cwd=site, check=True)
 
 
+def check_browser_gamepads(tmp):
+    game = tmp / "controller-game"
+    assets = game / "assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    # Check the protocol lanes inside the real guest. The first draw
+    # connects two devices and the second draw disconnects only slot 0.
+    ticks = {
+        3: [(15, 0, 1, 0, 0), (17, 0, 0, 1, 1), (18, 0, 0, 0.6, 0),
+            (18, 1, 0, 0.8, 0), (15, 1, 0, 0, 0), (17, 2, 1, 0.5, 1)],
+        4: [(17, 0, 0, 0, 0), (18, 0, 0, 0, 0), (18, 1, 0, 0, 0), (16, 0, 0, 0, 0)],
+        5: [(15, 0, 1, 0, 0)],
+    }
+    # The asset prefetch pass has no hardware. Start checking when a
+    # controller connects and require the subsequent disconnect/reuse.
+    checks = ["""(if (i32.and (i32.eq (local.get $frames) (i32.const 3))
+                   (f32.eq (f32.load (i32.const 32800)) (f32.const 15)))
+                   (then (i32.store (i32.const 8192) (i32.const 1))))
+                (if (i32.load (i32.const 8192)) (then"""]
+    for frame_number, rows in ticks.items():
+        checks.append(f"(if (i32.eq (local.get $frames) (i32.const {frame_number})) (then")
+        for i, row in enumerate(rows):
+            for j, value in enumerate(row):
+                addr = 32800 + 20*i + 4*j
+                checks.append(f"(if (f32.ne (f32.load (i32.const {addr})) (f32.const {value})) (then unreachable))")
+        checks.append("))")
+    checks.append("))")
+    make_guest(game, [], haptics=[(1, 1.5, 0.25, 0.001), (0, 0.5, -1, 0)], live_tick="\n".join(checks))
+    compare(tmp, game, "gamepads", "wait=1")
+
+
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
@@ -92,6 +123,7 @@ if __name__ == "__main__":
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
+        check_browser_gamepads(tmp)
         game = tmp / "sound"
         assets = game / "assets"
         assets.mkdir(parents=True)

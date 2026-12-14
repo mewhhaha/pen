@@ -14,6 +14,7 @@ fn distance(x: f32, y: f32) -> f32 {
 // The script controls one standard pad. Keep raw stick positions separate from
 // the last events so the radial dead zone and change threshold don't compound.
 struct ScriptPad {
+    slot: f32 = 0.0,
     connected: bool = false,
     buttons: f32[GAMEPAD_BUTTON_COUNT] = [0.0; GAMEPAD_BUTTON_COUNT],
     axes: f32[GAMEPAD_AXIS_COUNT] = [0.0; GAMEPAD_AXIS_COUNT],
@@ -29,7 +30,7 @@ fn pad_button(dev: ScriptPad&, index: i64, v: f32, events: EventRecord[>..]&) {
     if pad_changed(prev, v) || (v >= 0.5) != (prev >= 0.5) {
         dev.buttons[index] = v;
         let pressed: f32 = if v >= 0.5 { 1.0 } else { 0.0 };
-        events.push(ev_make(EV_GAMEPAD_BUTTON, index as f32, 0.0, v, pressed));
+        events.push(ev_make(EV_GAMEPAD_BUTTON, index as f32, dev.slot, v, pressed));
     }
 }
 
@@ -46,7 +47,7 @@ fn pad_stick(dev: ScriptPad&, start: i64, events: EventRecord[>..]&) {
         let v: f32 = if scaled > 0.0 { dev.axes[i] / len * scaled } else { 0.0 };
         if pad_changed(dev.sent[i], v) {
             dev.sent[i] = v;
-            events.push(ev_make(EV_GAMEPAD_AXIS, i as f32, 0.0, v, 0.0));
+            events.push(ev_make(EV_GAMEPAD_AXIS, i as f32, dev.slot, v, 0.0));
         }
     }
 }
@@ -58,7 +59,7 @@ fn pad_update(dev: ScriptPad&, tag: i64, index: i64, value: f32, events: EventRe
         for i in GAMEPAD_AXIS_COUNT { dev.axes[i] = 0.0; }
         pad_stick(dev, GAMEPAD_AXIS_LEFT_X, events);
         pad_stick(dev, GAMEPAD_AXIS_RIGHT_X, events);
-        events.push(ev_make(EV_GAMEPAD_DISCONNECTED, 0.0, 0.0, 0.0, 0.0));
+        events.push(ev_make(EV_GAMEPAD_DISCONNECTED, dev.slot, 0.0, 0.0, 0.0));
         dev.connected = false;
         return;
     }
@@ -70,6 +71,64 @@ fn pad_update(dev: ScriptPad&, tag: i64, index: i64, value: f32, events: EventRe
     if tag == EV_GAMEPAD_AXIS {
         dev.axes[index] = value;
         pad_stick(dev, index - index % 2, events);
+    }
+}
+
+// Device keys (browser indices or SDL handles) stay host-side. Games see
+// stable, dense slot numbers and releases before a disconnect.
+struct Gamepads {
+    slots: ScriptPad[MAX_GAMEPADS] = [ScriptPad {};MAX_GAMEPADS],
+    keys: u64[MAX_GAMEPADS] = [0;MAX_GAMEPADS],
+    seen: bool[MAX_GAMEPADS] = [false;MAX_GAMEPADS],
+}
+
+fn device_lane(v: f32, low: f32) -> f32 {
+    return if is_finite_f32(v) { clamp_f32(v,low,1.0) } else { 0.0 };
+}
+
+fn pad_sample(p: Gamepads&, key: u64, standard: bool, buttons: const f32[:], axes: const f32[:],
+              events: EventRecord[>..]&) {
+    var slot: i64 = -1;
+    for i in MAX_GAMEPADS {
+        if p.slots[i].connected {
+            if p.keys[i] == key { slot = i; break; }
+        } else if slot < 0 { slot = i; }
+    }
+    if slot < 0 { return; }
+    p.seen[slot] = true;
+    var state: ScriptPad& = p.slots[slot];
+    if !state.connected {
+        p.keys[slot] = key;
+        state.slot = slot as f32;
+        state.connected = true;
+        events.push(ev_make(EV_GAMEPAD_CONNECTED,state.slot,if standard { 1.0 } else { 0.0 },0.0,0.0));
+    }
+    for i in GAMEPAD_BUTTON_COUNT { pad_button(state,i,device_lane(buttons[i],0.0),events); }
+    // Both components must be from the same observation before applying
+    // the radial dead zone. A diagonal move must not emit a horizontal step.
+    for i in GAMEPAD_AXIS_COUNT { state.axes[i] = device_lane(axes[i],-1.0); }
+    pad_stick(state,GAMEPAD_AXIS_LEFT_X,events);
+    pad_stick(state,GAMEPAD_AXIS_RIGHT_X,events);
+}
+
+fn pad_finish(p: Gamepads&, events: EventRecord[>..]&) {
+    for i in MAX_GAMEPADS {
+        if p.slots[i].connected && !p.seen[i] {
+            pad_update(p.slots[i],EV_GAMEPAD_DISCONNECTED,0,0.0,events);
+        }
+        p.seen[i] = false;
+    }
+}
+
+fn each_haptic<Send>(packet: const f32[:], layout: const PacketLayout&) {
+    if !layout.valid || packet.len <= HDR_HAPTIC_COUNT { return; }
+    let count = packet[HDR_HAPTIC_COUNT] as i64;
+    let start = layout.reverb_start-count*HAPTIC_FLOATS;
+    for i in count {
+        let cmd = packet[start+i*HAPTIC_FLOATS..];
+        let seconds = cmd[LANE_HAPTIC_DURATION];
+        let ms: f32 = if is_finite_f32(seconds) && seconds > 0.0 { clamp_f32(seconds,0.016,10.0)*1000.0 } else { 50.0 };
+        Send(cmd[LANE_HAPTIC_PAD] as i64,device_lane(cmd[LANE_HAPTIC_LOW],0.0),device_lane(cmd[LANE_HAPTIC_HIGH],0.0),ms);
     }
 }
 

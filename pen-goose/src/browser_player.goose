@@ -11,10 +11,33 @@ import vec;
 import protocol;
 import packets;
 import window_keys;
+import devices;
 
 extern fn browser_opus(data: const u8[:], skip: i64, pcm: f32[:]) -> bool = "pen_decode_opus";
 
-fn read_window(events: EventRecord[>..]&) -> bool {
+// The browser copies one observation per connected device. The protocol
+// numbering, filtering, disconnects and haptic routing live in Goose.
+extern fn browser_gamepads(data: f64[:], buttons: i32, axes: i32) -> i32 = "pen_gamepads";
+extern fn browser_rumble(key: u64, low: f32, high: f32, ms: f32) = "pen_rumble";
+
+const PAD_READING: i64 = 2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT;
+
+fn poll_browser_pads(p: Gamepads&, events: EventRecord[>..]&) {
+    var data: f64[PAD_READING*MAX_GAMEPADS] = [0.0;PAD_READING*MAX_GAMEPADS];
+    let count = browser_gamepads(data,GAMEPAD_BUTTON_COUNT as i32,GAMEPAD_AXIS_COUNT as i32) as i64;
+    if count < 0 || count > MAX_GAMEPADS { return; }
+    for i in count {
+        let row = data[i*PAD_READING..];
+        var buttons: f32[GAMEPAD_BUTTON_COUNT] = [0.0;GAMEPAD_BUTTON_COUNT];
+        var axes: f32[GAMEPAD_AXIS_COUNT] = [0.0;GAMEPAD_AXIS_COUNT];
+        for j in GAMEPAD_BUTTON_COUNT { buttons[j] = row[2+j] as! f32; }
+        for j in GAMEPAD_AXIS_COUNT { axes[j] = row[2+GAMEPAD_BUTTON_COUNT+j] as! f32; }
+        pad_sample(p,row[0] as u64,row[1] != 0.0,buttons,axes,events);
+    }
+    pad_finish(p,events);
+}
+
+fn read_window(pads: Gamepads&, events: EventRecord[>..]&) -> bool {
     if !gfx::frame() { return false; }
     for ev in gfx::events() {
         let kind = ev.kind;
@@ -38,6 +61,7 @@ fn read_window(events: EventRecord[>..]&) -> bool {
             events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
         }
     }
+    poll_browser_pads(pads,events);
     return true;
 }
 
@@ -52,6 +76,7 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.frames = 2147483647;
     if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
     gfx::text_input(true);
+    var pads = Gamepads {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
     let image = gfx::texture2d(opts.width,opts.height);
@@ -63,6 +88,9 @@ fn run_browser<Render>(use_gpu: bool) {
         if kind == WINDOW_GPU {
             running = Render(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
         } else if kind == WINDOW_SHOW {
+            each_haptic(packet,layout) { slot,low,high,ms =>
+                if pads.slots[slot].connected { browser_rumble(pads.keys[slot],low,high,ms); }
+            };
             mix_using(mix,assets,catalog,packet,layout,pcm) { raw, start, dst =>
                 browser_opus(raw,start,dst)
             };
@@ -72,7 +100,7 @@ fn run_browser<Render>(use_gpu: bool) {
             gfx::bind_texture(gfx::FRAGMENT,0,image,filter);
             gfx::draw(3);
             gfx::end_pass();
-        } else { running = read_window(events); }
+        } else { running = read_window(pads,events); }
         running
     };
     gfx::close();

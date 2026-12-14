@@ -39,6 +39,7 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_GameControllerGetAttached(controller: u64) -> i32;
     fn SDL_GameControllerGetButton(controller: u64, index: i32) -> u8;
     fn SDL_GameControllerGetAxis(controller: u64, index: i32) -> i16;
+    fn SDL_GameControllerRumble(controller: u64, low: u16, high: u16, duration: u32) -> i32;
     fn SDL_GameControllerClose(controller: u64);
     fn SDL_OpenAudioDevice(name: u64, capture: i32, spec: const u8&, obtained: u64, changes: i32) -> u32;
     fn SDL_PauseAudioDevice(device: u32, pause_on: i32);
@@ -63,32 +64,43 @@ fn device_error(operation: const u8[:]) {
 
 fn integer(data: const u8[:], at: i64) -> i32 { binary::u32le(data,at) as! i32 }
 
-fn read_pad(controller: u64&, state: ScriptPad&, events: EventRecord[>..]&) {
-    if controller == 0 { return; }
-    if SDL_GameControllerGetAttached(controller) == 0 {
-        pad_update(state,EV_GAMEPAD_DISCONNECTED,0,0.0,events);
-        SDL_GameControllerClose(controller);
-        controller = 0;
-        return;
-    }
-    let buttons: i32[17] = [0,1,2,3,9,10,-1,-1,4,6,7,8,11,12,13,14,5];
-    for button,i in buttons {
-        let value = if button < 0 { SDL_GameControllerGetAxis(controller,(i-2) as i32) / 32767.0 }
-                    else { SDL_GameControllerGetButton(controller,button) as f64 };
-        pad_update(state,EV_GAMEPAD_BUTTON,i,value as! f32,events);
-    }
-    for i in 4 {
-        let value = SDL_GameControllerGetAxis(controller,i as i32);
-        let norm = if value < 0 { 32768.0 } else { 32767.0 };
-        pad_update(state,EV_GAMEPAD_AXIS,i,(value / norm) as! f32,events);
-    }
+struct Controllers {
+    handles: u64[MAX_GAMEPADS] = [0;MAX_GAMEPADS],
+    pads: Gamepads = Gamepads {},
 }
 
-fn poll_input(w: i32, h: i32, controller: u64&, state: ScriptPad&, touches: TouchState&) -> bool {
+fn read_pads(dev: Controllers&, events: EventRecord[>..]&) {
+    let order: i32[GAMEPAD_BUTTON_COUNT] = [0,1,2,3,9,10,-1,-1,4,6,7,8,11,12,13,14,5];
+    for slot in MAX_GAMEPADS {
+        let controller = dev.handles[slot];
+        if controller == 0 { continue; }
+        if SDL_GameControllerGetAttached(controller) == 0 {
+            SDL_GameControllerClose(controller);
+            dev.handles[slot] = 0;
+            continue;
+        }
+        var buttons: f32[GAMEPAD_BUTTON_COUNT] = [0.0;GAMEPAD_BUTTON_COUNT];
+        var axes: f32[GAMEPAD_AXIS_COUNT] = [0.0;GAMEPAD_AXIS_COUNT];
+        for button,i in order {
+            let value = if button < 0 { SDL_GameControllerGetAxis(controller,(i-2) as i32) / 32767.0 }
+                        else { SDL_GameControllerGetButton(controller,button) as f64 };
+            buttons[i] = value as! f32;
+        }
+        for i in GAMEPAD_AXIS_COUNT {
+            let value = SDL_GameControllerGetAxis(controller,i as i32);
+            let norm = if value < 0 { 32768.0 } else { 32767.0 };
+            axes[i] = (value / norm) as! f32;
+        }
+        pad_sample(dev.pads,controller,true,buttons,axes,events);
+    }
+    pad_finish(dev.pads,events);
+}
+
+fn poll_input(w: i32, h: i32, controllers: Controllers&, touches: TouchState&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
-    while events.len < WINDOW_EVENTS-128 && SDL_PollEvent(raw[0]) != 0 {
+    while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-8 && SDL_PollEvent(raw[0]) != 0 {
         let kind = integer(raw,0);
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
         if kind == 0x200 && raw[12] == 13 {
@@ -122,15 +134,20 @@ fn poll_input(w: i32, h: i32, controller: u64&, state: ScriptPad&, touches: Touc
                 let tag = if kind == 0x401 { EV_POINTER_DOWN } else { EV_POINTER_UP };
                 events.push(ev_make(tag,(raw[16]-1) as f32,x,y,0.0));
             }
-        } else if kind == 0x653 && controller == 0 {
-            controller = SDL_GameControllerOpen(integer(raw,8));
+        } else if kind == 0x653 {
+            for i in MAX_GAMEPADS {
+                if controllers.handles[i] == 0 {
+                    controllers.handles[i] = SDL_GameControllerOpen(integer(raw,8));
+                    break;
+                }
+            }
         } else if kind >= 0x700 && kind <= 0x702 {
             let x = binary::f32_of_bits(binary::u32le(raw,24));
             let y = binary::f32_of_bits(binary::u32le(raw,28));
             touch_update(touches,binary::u64le(raw,16),kind == 0x701,x*w,y*h,events);
         }
     }
-    read_pad(controller,state,events);
+    read_pads(controllers,events);
     var out: u8[>..] = [];
     binary::write_u32le(out,events.len as u32);
     for e in events {
@@ -206,8 +223,7 @@ fn window_loop<Render>() {
     var opus = OpusDevice {};
     let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
     if samples > 0 && audio_id == 0 { write_stderr("SDL2 audio device unavailable\n"); }
-    var controller: u64 = 0;
-    var state = ScriptPad {};
+    var controllers = Controllers {};
     var touches = TouchState {};
     var target = clock_ns();
     var finished = false;
@@ -219,7 +235,14 @@ fn window_loop<Render>() {
             if target > now { sleep_ms((target-now)/1000000); }
             if now > target+16666667 { target = now; }
             target += 16666667;
-            if !poll_input(w,h,controller,state,touches) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,touches) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_RUMBLE {
+            if !read_exact(bytes,12) { break; }
+            let slot = binary::u32le(bytes,0) as i64;
+            if slot < MAX_GAMEPADS && controllers.pads.slots[slot].connected {
+                let _ = SDL_GameControllerRumble(controllers.pads.keys[slot],binary::u16le(bytes,4),
+                                                 binary::u16le(bytes,6),binary::u32le(bytes,8));
+            }
         } else if kind == WINDOW_AUDIO {
             send_word(if audio_id != 0 { samples } else { 0 });
         } else if kind == WINDOW_COPY {
@@ -246,7 +269,9 @@ fn window_loop<Render>() {
             }
         } else { break; }
     }
-    if controller != 0 { SDL_GameControllerClose(controller); }
+    for controller in controllers.handles {
+        if controller != 0 { SDL_GameControllerClose(controller); }
+    }
     close_tracks(opus);
     if audio_id != 0 { SDL_CloseAudioDevice(audio_id); }
     SDL_DestroyTexture(texture);

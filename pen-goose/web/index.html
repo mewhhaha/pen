@@ -114,10 +114,35 @@ button.addEventListener('click', async () => {
       node.start(next);
       next += buffer.duration;
     }
+    function readGamepads(ptr, len, buttons, axes) {
+      if (!navigator.getGamepads) return 0;
+      let list;
+      try { list = navigator.getGamepads(); } catch { return -1; }
+      const data = new Float64Array(player.instance.exports.memory.buffer, Number(ptr), Number(len));
+      const stride = 2 + buttons + axes;
+      let pos = 0;
+      for (const device of list) {
+        if (!device?.connected) continue;
+        if (pos + stride > data.length) break;
+        data[pos++] = device.index;
+        data[pos++] = device.mapping === 'standard' ? 1 : 0;
+        for (let i = 0; i < buttons; i++) data[pos++] = device.buttons[i]?.value ?? 0;
+        for (let i = 0; i < axes; i++) data[pos++] = device.axes[i] ?? 0;
+      }
+      return pos / stride;
+    }
+    function rumble(key, strongMagnitude, weakMagnitude, duration) {
+      try {
+        const device = Array.from(navigator.getGamepads()).find(p => p?.connected && p.index === Number(key));
+        device?.vibrationActuator?.playEffect?.('dual-rumble', {
+          strongMagnitude, weakMagnitude, duration, startDelay: 0,
+        })?.catch(() => {});
+      } catch { /* Optional, including when disabled by the embedding page. */ }
+    }
     gpu = webGPU(() => player.instance.exports.memory);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
-      imports: { env: { ...gpu.imports, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
+      imports: { env: { ...gpu.imports, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false, onStdout: playPCM,
       env: { LANG: navigator.language }, onStderr: (_, text) => console.error(text),

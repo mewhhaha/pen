@@ -40,6 +40,7 @@
       (if (f32.eq (local.get $op) (f32.const 2))
         (then
           (local.set $frames (i32.add (local.get $frames) (i32.const 1)))
+          LIVE_TICK
           (if (i32.eq (local.get $frames) (i32.const 3)) (then SECOND_LIVE_FRAME))))
       br $next))
   (data (i32.const 4) "HANDSHAKE")

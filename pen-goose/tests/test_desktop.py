@@ -52,6 +52,24 @@ def check_mixer(tmp):
     print("[PASS] stereo device samples, voice continuity, looping, bus gain, rejection and seeded recipes")
 
 
+def check_rumble(tmp):
+    # Capture the commands before the SDL device. A silent frame still
+    # drives both motors, with the protocol slot and bounded duration.
+    game = tmp / "rumble"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    make_guest(game, [], haptics=[(1, 1.5, 0.25, 0.001), (0, 0.5, -1, 0), (3, 0, 0, 12)])
+    cmd = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
+           "--data", game / "data", "--size", "8x8", "--frames", "1"]
+    stream = subprocess.run(cmd, input=bytes(4), capture_output=True, timeout=15, check=True).stdout
+    assert struct.unpack_from("<3I", stream) == (8, 8, 1)
+    assert list(struct.iter_unpack("<IIHHI", stream[12:60])) == [
+        (12, 1, 65535, 16384, 16), (12, 0, 32768, 0, 50), (12, 3, 0, 0, 10000),
+    ]
+    assert struct.unpack_from("<I", stream, 60) == (2,)
+    print("[PASS] desktop controller slot, motor strengths, duration limits and stop")
+
+
 def check_clipboard(tmp):
     # Only called from the private Xvfb session. Copy before any paste.
     game = tmp / "clipboard"
@@ -180,6 +198,7 @@ if __name__ == "__main__":
             check_movies(PEN_GOOSE, Path(tmp), gpu)
             if not gpu:
                 check_mixer(Path(tmp))
+                check_rumble(Path(tmp))
                 check_monitor_pcm(Path(tmp))
                 check_audio_reference(Path(tmp))
                 check_pcm_streams(Path(tmp))

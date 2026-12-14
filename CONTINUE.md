@@ -1196,4 +1196,5 @@ and Squid plugin 3e7dc1f0bcb861f667f0d0d33802bf9c9df5a3461c28acbc5725e72643ca272
 The 64-call generator fixture fell from 190 to 20 ms median (six measured
 processes, one warm-up, 31,655-byte module). The x64 player and shipping AOT guest
 now default to x86-64-v2. Default, v2, v3, v4 and native matched over ten
-frames (Rust guest). Next verify gamepad input and haptics in the browser.
+frames (Rust guest). Virtual SDL2 and Chromium gamepads
+verified input and rumble on two controllers. Next qualify browser touch.

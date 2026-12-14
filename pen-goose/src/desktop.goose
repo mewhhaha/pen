@@ -4,6 +4,7 @@ import std;
 import os;
 import binary;
 import commands;
+import devices;
 import protocol;
 import window_wire;
 import mixer;
@@ -49,6 +50,16 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
                 bytes.append(capture.pcm);
                 capture.pcm.clear();
             } else { mix_frame(mix,assets,catalog,packet,layout,bytes); }
+            if kind == WINDOW_SHOW {
+                each_haptic(packet,layout) { slot,low,high,ms =>
+                    let a = (low*65535.0+0.5) as! u32;
+                    let b = (high*65535.0+0.5) as! u32;
+                    send_word(WINDOW_RUMBLE);
+                    send_word(slot as u32);
+                    send_word(a | (b<<16));
+                    send_word((ms+0.5) as! u32);
+                };
+            }
             send_word(WINDOW_SHOW);
             write_stdout(rgba);
             write_stdout(bytes);

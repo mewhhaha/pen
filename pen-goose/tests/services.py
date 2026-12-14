@@ -19,9 +19,10 @@ def packet(lanes):
 
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
-               second_frame=""):
+               second_frame="", haptics=(), live_tick=""):
     header = [4670534, 1] + [0] * 264
     header[7] = len(sounds)
+    header[249] = len(haptics)
     header[11] = len(preferences)
     header[163:165] = [len(buses), len(voices)]
     for flag in flags:
@@ -31,12 +32,14 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
         body.extend([rid, service, op, *numbers, len(values), *values])
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
+    source = source.replace("LIVE_TICK", live_tick)
     source = source.replace("FINISH", finish).replace("SECOND_LIVE_FRAME", second_frame)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
     source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
     clips = [lane for sound in sounds for lane in sound]
     mix = [lane for item in (*buses, *voices) for lane in item]
-    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *body, *mix]))
+    pulses = [lane for pulse in haptics for lane in pulse]
+    source = source.replace("FRAME", packet([2, *header, *clips, *preferences, *body, *mix, *pulses]))
     wat = game / "services.wat"
     wasm = game / "game.wasm"
     wat.write_text(source)

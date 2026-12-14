@@ -424,11 +424,13 @@ tar xf desktop.tar -C dist/desktop
 dist/desktop/play
 ```
 
-The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, one standard gamepad and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
+The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, up to 16 controllers and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
 
 Clipboard access is off by default. For a trusted game, pass `--clipboard` to `pen desktop GAME` or to the packaged `./play` launcher. The game can then read and replace desktop clipboard text. Pasted text appears in input recordings. Replay uses recorded replies without accessing the clipboard. Embedded NUL characters in copy requests produce a failed reply.
 
 Run `python3 pen-goose/tests/test_desktop.py` with FFmpeg, ffprobe, Xvfb, xauth, xdotool, Pillow with XCB, and the standalone test prerequisites. It starts an isolated X server and a dummy audio device, checks captured pixels, records live events, replays the packaged game and inspects the audio blocks sent by the player.
+
+Desktop and browser players assign gamepads stable slots. Both stick axes are sampled together before applying the radial dead zone. Disconnecting a controller releases held inputs before the slot is reused. Haptic requests target the connected controller in that slot. Rumble requires SDL2 force feedback on Linux or a browser with a dual-rumble actuator.
 
 ## Shipping a browser game
 
@@ -599,7 +601,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `asset_graph.goose`, `scene_assets.goose`, `mesh_pack.goose`, `deflate.goose` | Shipping dependencies, prefetch order, mesh encoding and bounded zlib compression |
 | `instance_recipe.goose`, `rig.goose` & `rig_json.goose` | Seeded instance graphs, skeleton and clip data |
 | `assets.goose` & `gltf.goose` | `catalog.json` loader, material loader, checkout linter (`pen check`), and glTF 2.0 / GLB importer (`pen gltf`, `pen import-scene`) |
-| `devices.goose` | Scripted gamepad buttons and sticks, radial dead zones, touch slots, pointer emulation, pan and pinch |
+| `devices.goose` | Gamepad slots, buttons and sticks, radial dead zones, haptic commands, touch slots, pointer emulation, pan and pinch |
 | `script.goose`, `recording.goose` & `edits.goose` | Scripted input parser/stepper (`wait`, `key`, `down`, `up`, `type`, `compose`, `commit`, `motion`, `pad`, `touch`, `lift`, `move`, `glide`, `click`, `drag`, `wheel`, `shot`, `save`, `load`, `rewind`, `pause`, `resume`, `tune`, `console`, `ui`, `game`, `quit`), `.penrec` v1 binary recording codec, and rewind timeline |
 | `codegen.goose` | Protocol code generator reading `protocol/schema.json` with `--check` freshness verification |
 | `math_ext.goose` & `sha256.goose` | Pure-Goose math/3D linear algebra (zero external `libm` imports) and SHA-256 / FNV-1a hashing |

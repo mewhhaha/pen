@@ -32,6 +32,24 @@ try {
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
+    if (mode === 'gamepads') {
+      window.rumbles = [];
+      const device = (index, mapping, values, axes) => ({
+        index, mapping, connected: true, axes,
+        buttons: values.map(value => ({ value })),
+        vibrationActuator: { playEffect(type, settings) {
+          window.rumbles.push([window.draws, index, type, settings]);
+          return Promise.resolve('complete');
+        } },
+      });
+      navigator.getGamepads = () => {
+        if (!window.draws) return [];
+        const held = device(9, '', [0, 0, 0.5], [0.05, 0]);
+        if (window.draws === 1) return [null, device(4, 'standard', [1], [0.6, 0.8]), held];
+        if (window.draws === 2) return [null, null, held];
+        return [null, device(7, 'standard', [], []), held];
+      };
+    }
     window.dispatches = 0;
     if (['decals', 'weighted', 'temporal'].includes(mode)) {
       window.receivers = 0;
@@ -71,7 +89,7 @@ try {
         this.canvas.dispatchEvent(new KeyboardEvent(window.draws === 2 ? 'keyup' : 'keydown',
           {code: 'ArrowRight', key: 'ArrowRight'}));
       }
-      if (window.draws === (mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'gamepads' ? 4 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + '/');
@@ -99,6 +117,15 @@ try {
     assert.match(errors.shift() || '', /undid an edit/);
   }
   assert.deepEqual(errors, []);
+  if (mode === 'gamepads') {
+    const strong = {strongMagnitude: 1, weakMagnitude: 0.25, duration: 16, startDelay: 0};
+    const weak = {strongMagnitude: 0.5, weakMagnitude: 0, duration: 50, startDelay: 0};
+    assert.deepEqual(await page.evaluate(() => window.rumbles.filter(([draw]) => draw < 4)), [
+      [1, 9, 'dual-rumble', strong], [1, 4, 'dual-rumble', weak],
+      [2, 9, 'dual-rumble', strong],
+      [3, 9, 'dual-rumble', strong], [3, 7, 'dual-rumble', weak],
+    ]);
+  }
   if (mode === 'temporal') assert.ok(await page.evaluate(() => window.layers >= 2), 'missing temporal history');
   if (mode === 'weighted') assert.ok(await page.evaluate(() => window.layers > 0), 'no weighted pass');
   if (mode === 'decals') assert.ok(await page.evaluate(() => window.receivers > 0), 'no decal pass');

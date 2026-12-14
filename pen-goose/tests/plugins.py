@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import struct
 import subprocess
@@ -10,6 +11,65 @@ import time
 
 from packing import check_publication
 from publish import check_stores
+
+
+def standard32(wat):
+    """Use the WIT Standard32 name mangling on a test reactor."""
+    def export(match):
+        post, interface, method = match.groups()
+        return f'"cm32p2|pen:plugin/{interface}@0.4|{method}{"_post" if post else ""}"'
+
+    wat = re.sub(r'"(cabi_post_)?pen:plugin/([a-z]+)@0\.4\.0#([^"]+)"', export, wat)
+    wat = re.sub(r'"pen:plugin/([a-z]+)@0\.4\.0"', r'"cm32p2|pen:plugin/\1@0.4"', wat)
+    return (wat.replace('"memory"', '"cm32p2_memory"')
+            .replace('"cabi_realloc"', '"cm32p2_realloc"')
+            .replace('"[resource-drop]child"', '"child_drop"'))
+
+
+def adapter_first(component):
+    """Exchange Squid's reactor and shim, preserving core instance references."""
+    binary = Path(component).read_bytes()
+
+    def leb(at):
+        value = shift = 0
+        while True:
+            byte = binary[at]
+            at += 1
+            value |= (byte & 127) << shift
+            if byte < 128:
+                return value, at
+            shift += 7
+
+    sections, modules = [], []
+    at = 8
+    while at < len(binary):
+        kind = binary[at]
+        size, start = leb(at + 1)
+        end = start + size
+        section = bytearray(binary[at:end])
+        if kind == 1:
+            modules.append(len(sections))
+        if kind == 2:
+            count, pos = leb(start)
+            for _ in range(count):
+                instantiate = binary[pos] == 0
+                pos += 1
+                if instantiate:
+                    index, after = leb(pos)
+                    if index < 2:
+                        assert after == pos + 1
+                        section[pos - at] = 1 - index
+                    pos = after
+                args, pos = leb(pos)
+                for _ in range(args):
+                    length, pos = leb(pos)
+                    _, pos = leb(pos + length + 1)
+            assert pos == end
+        sections.append(section)
+        at = end
+    first, second = modules[:2]
+    sections[first], sections[second] = sections[second], sections[first]
+    return binary[:8] + b"".join(sections)
 
 
 def check_plugins(pen, tmp):
@@ -54,6 +114,17 @@ def check_plugins(pen, tmp):
     assert not (output / "old").exists()
     invoke("--check")
     subprocess.run([pen, "codegen", "--check"], cwd=output, check=True, timeout=15)
+    # Initialization must happen once and before the first allocation.
+    init = """(global $ready (mut i32) (i32.const 0))
+      (func (export "cm32p2_initialize")
+        global.get $ready if unreachable end i32.const 1 global.set $ready)"""
+    standard = standard32(wat).replace("(module", "(module " + init)
+    compile_wat(standard.replace("global.get $next local.get 3",
+                                 "global.get $ready i32.eqz if unreachable end global.get $next local.get 3"))
+    invoke("--check")
+    compile_wat(standard.replace('generate_post") (param i32)', 'generate_post") (param i32) unreachable'))
+    invoke(failure="trapped")
+    print("[PASS] Standard32 initialization, generation and post-return")
     (output / "schema").write_bytes(b"keep")
     compile_wat(wat.replace("gen/settings", "../escape-me"))
     invoke(failure="invalid generated file path")
@@ -140,7 +211,11 @@ def check_plugins(pen, tmp):
         invoke()
         invoke("--check")
         assert (root / "pen/protocol.sq").stat().st_size > 1000
-        print("[PASS] repository Squid component via pen:plugin/codegen@0.4.0")
+        wasm.write_bytes(adapter_first(component))
+        project["plugins"]["sample"] = {"wasm": str(wasm.resolve())}
+        manifest.write_text(json.dumps(project))
+        invoke("--check")
+        print("[PASS] repository Squid component with application and adapter in either order")
 
 
 def check_compiler(pen, tmp, game):
@@ -167,6 +242,19 @@ def check_compiler(pen, tmp, game):
     invoke()
     output = project / ".pen/runtime/game.wasm"
     assert output.read_bytes() == expected
+    # Representation zero is valid, distinct from the host resource handle.
+    original = plugin.read_bytes()
+    standard = standard32(Path(__file__).with_name("compiler.wat").read_text())
+    standard = standard.replace("(module", """(module
+      (import "cm32p2|_ex_pen:plugin/compiler@0.4" "session_new" (func $new (param i32) (result i32)))""")
+    standard = standard.replace("i32.const 17 i32.store", "i32.const 0 call $new i32.store")
+    standard = standard.replace("local.get 0 i32.const 17 i32.ne", "local.get 0")
+    subprocess.run(["wat2wasm", "-", "-o", plugin], input=standard, text=True, check=True)
+    output.unlink()
+    invoke()
+    assert output.read_bytes() == expected
+    plugin.write_bytes(original)
+    print("[PASS] Standard32 compiler imports, zero-valued resource and private file reads")
     # An explicit checkout path wins over a working installed compiler.
     config = json.loads(manifest.read_text())
     config["plugins"] = {"sample": {"wasm": "custom.wasm"}}

@@ -70,7 +70,7 @@ Use `pen compile --watch --project DIR` to keep the compiler session open and re
 
 The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. Generated outputs are checked as relative paths. Keep the output tree free of symlinks.
 
-This implements the UTF-8 wasm32 reactor layout used by Pen’s wit-bindgen component and equivalent bare core modules. It calls the first core module directly. Arbitrary component composition and other string encodings are unsupported. The codegen plugin can log and call a generator but cannot read files or launch processes. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
+The plugin host accepts UTF-8 wasm32 reactors with wit-bindgen or Standard32 (`cm32p2`) names, either inside a component or as bare modules. For a component, it checks that the requested Pen interface is exported and finds the single instantiated core module implementing it. It calls that module directly, so an adapter may precede the implementation. Arbitrary component composition and other string encodings are unsupported. The codegen plugin can log and call a generator but cannot read files or launch processes. Plugin memory is capped at 256 MiB and the default deadline is 300 seconds. Set `PEN_TEST_COMPONENT` to the built Squid component to include it in the suite.
 
 ### Checkout tools
 

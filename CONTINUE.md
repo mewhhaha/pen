@@ -1202,5 +1202,7 @@ pinch and lift tests. Xvfb and headless Chromium verified right-button
 lock, raw deltas and release. Wheel units passed in packaged replay and a
 browser guest. Headless Chromium verified field bounds, Unicode
 composition and clearing on focus change. Xvfb recorded Azé, and synthetic
-SDL poll events covered composition. Next check Wasm component layout
-assumptions in the language plugin host.
+SDL poll events covered composition. Goose and Rust matched codegen for a
+Standard32 component (c20d6508fd345148fbcad2063f14610940d7c863f0ba1a25d3441636a6e11767)
+and the same component with its shim first. Reordered Squid matched
+eight files. Next qualify WASI imports used by plugins.

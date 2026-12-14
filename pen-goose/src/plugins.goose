@@ -11,6 +11,7 @@ import text_util;
 import protocol;
 import guest;
 import generator;
+import plugin_abi;
 
 import launcher;
 
@@ -29,8 +30,8 @@ fn plugin_version(name: const u8[:]) -> bool {
     return true;
 }
 
-// The WASIp2 toolchain embeds the application reactor as its first core
-// module. Require the selected interface to be exported by the component.
+// Accept one private reactor implementing the requested export. Fail
+// closed when several modules would need actual component linking.
 fn plugin_decode(src: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
     if src.len < 8 || mem_r32(src, 0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
@@ -38,18 +39,22 @@ fn plugin_decode(src: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
     if mem_r32(src, 4) == 0x1000d {
         var r = Rdr { pos: 8, end: src.len, bad: false };
         var exported = false;
+        var modules: ReactorModule[>..] = [];
         while r.pos < r.end {
             let id = r_u8(src, r);
             let n = r_uleb(src, r);
             if r.bad || n > (r.end - r.pos) as u64 { return plugin_error("truncated component"); }
             let next = r.pos + (n as i64);
-            if id == 1 && start == 0 { start = r.pos; end = next; }
+            if id == 1 { modules.push(ReactorModule { first: r.pos, end: next }); }
+            if id == 2 && !reactor_instances(src[r.pos..next],modules) {
+                return plugin_error("invalid or unsupported core instances");
+            }
             if id == 11 {
                 var ex = Rdr { pos: r.pos, end: next, bad: false };
                 let count = r_uleb(src, ex);
                 if ex.bad || count > n { return plugin_error("invalid component exports"); }
                 for _ in count as i64 {
-                    if r_u8(src, ex) != 0 { return plugin_error("unsupported component export"); }
+                    if r_u8(src, ex) > 1 { return plugin_error("unsupported component export"); }
                     let size = r_uleb(src, ex);
                     if ex.bad || size > (next - ex.pos) as u64 { return plugin_error("truncated export"); }
                     let name = src[ex.pos..ex.pos + (size as i64)];
@@ -57,16 +62,29 @@ fn plugin_decode(src: const u8[:], iface: const u8[:], m: WasmModule&) -> bool {
                     if !plugin_version(name) { return false; }
                     let kind = r_u8(src, ex);
                     let _ = r_uleb(src, ex);
-                    if r_u8(src, ex) != 0 || ex.bad { return plugin_error("unsupported typed component export"); }
+                    let typed = r_u8(src,ex);
+                    if typed == 1 && kind == 5 && r_u8(src,ex) == 5 {
+                        let _ = r_uleb(src,ex);
+                    } else if typed != 0 { return plugin_error("unsupported typed component export"); }
+                    if ex.bad { return plugin_error("truncated component export"); }
                     if kind == 5 && name == iface { exported = true; }
                 }
                 if ex.pos != next { return plugin_error("invalid component exports"); }
             }
             r.pos = next;
         }
-        if start == 0 || !exported { return plugin_error(str("component does not expose ", iface)); }
+        if !exported { return plugin_error(str("component does not expose ",iface)); }
+        for core in modules {
+            if core.instantiated && reactor_exports(src[core.first..core.end],iface) {
+                if start != 0 { return plugin_error(str("ambiguous component reactors for ",iface)); }
+                start = core.first;
+                end = core.end;
+            }
+        }
+        if start == 0 { return plugin_error(str("missing reactor for ",iface)); }
     }
     if !decode_wasm_module(src[start..end], m) { return plugin_error(m.err); }
+    if !normalize_reactor(m) { return plugin_error("conflicting plugin export names"); }
     for imp in m.imports {
         if !plugin_version(mod_str(m, imp.mod_span)) { return false; }
         if imp.kind != 0 { return plugin_error("expected a reactor with private memory and tables"); }
@@ -293,6 +311,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     }
     vm.deadline_ns = clock_ns() + timeout*1000000000;
     vm.next_poll = 1;
+    if mod_find_export(m,"cm32p2_initialize",0) >= 0 &&
+       plugin_call(vm,m,"cm32p2_initialize",[],0) != 0 { return false; }
     if compile {
         let choice = json::member(root,"compiler");
         let entry_node = json::member(choice,"entry");
@@ -367,6 +387,7 @@ root struct Compiler {
     root_paths: u8[>..] = [],
     timeout: i64 = 0,
     session: u64 = 0,
+    has_session: bool = false,
 }
 
 var compiler = Compiler {};
@@ -477,9 +498,11 @@ fn compiler_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: con
     if ns == "[export]pen:plugin/compiler@0.4.0" && a.len == 1 {
         if name == "[resource-new]session" {
             compiler.session = a[0];
+            compiler.has_session = true;
             vm_push(vm,1);
             return true;
         }
+        if name == "[resource-rep]session" && compiler.has_session && a[0] == 1 { vm_push(vm,compiler.session); return true; }
         if name == "[resource-drop]session" { return true; }
     }
     if starts_with(ns,"wasi:clocks/monotonic-clock@0.2.") && name == "now" && a.len == 0 {
@@ -578,7 +601,8 @@ fn plugin_success(mem: const u8[:], result: i64) -> bool {
 
 fn plugin_post(vm: WasmVm&, m: const WasmModule&, name: const u8[:], result: i64) -> bool {
     let post: u64[1] = [result as u64];
-    return plugin_call(vm,m,str("cabi_post_",name),post,0) == 0;
+    let cleanup = str("cabi_post_",name);
+    return mod_find_export(m,cleanup,0) < 0 || plugin_call(vm,m,cleanup,post,0) == 0;
 }
 
 fn build_result(mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
@@ -793,6 +817,7 @@ fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i6
     if !plugin_string(vm,m,compiler.root_dir,args) || !plugin_string(vm,m,compiler.entry,args) ||
        !plugin_string(vm,m,settings,args) { return -1; }
     begin_compiler_call(vm);
+    compiler.has_session = false;
     let opened = plugin_call(vm,m,OPEN_SESSION,args,1);
     if !plugin_success(vm.mem,opened) {
         if opened >= 0 { let _ = plugin_post(vm,m,OPEN_SESSION,opened); }
@@ -800,7 +825,7 @@ fn open_compiler(vm: WasmVm&, m: const WasmModule&, settings: const u8[:]) -> i6
     }
     let handle = mem_r32(vm.mem,opened+4);
     if !plugin_post(vm,m,OPEN_SESSION,opened) { return -1; }
-    return if compiler.session != 0 { compiler.session as i64 } else { handle as i64 };
+    return if compiler.has_session { compiler.session as i64 } else { handle as i64 };
 }
 
 fn build_module(vm: WasmVm&, m: const WasmModule&, rep: u64, overlays: i64, count: i64,

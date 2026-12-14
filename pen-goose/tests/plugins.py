@@ -93,7 +93,7 @@ def method_group(owner, first_type, method, source, exposed):
     return section(6, aliases) + section(5, members)
 
 
-def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False):
+def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False, project=False):
     """Exercise canonical ABI bindings without requiring a component assembler."""
     def string(name):
         return leb(len(name)) + name.encode()
@@ -127,19 +127,29 @@ def lifted_codegen(core, other_memory=False, module="system", field="query", enc
     lift = bytes([1, 0, 0, 3, 4, encoding, 3, 0, 4, 1, 5, 2, 6])
     api = bytes([1, 1, 3]) + export("generated-file", 3, 1) + export("generation", 3, 4) + export("generate", 1, 1)
     if providers:
-        # Keep the component function indices and public interface intact.
-        # Each helper receives the preceding instance, with no host imports.
+        # Pass each helper either the previous instance or a new instance
+        # exposing only its "next" function under the name "query".
         reactor = section(7, clock) + section(10, imports) + section(6, method)
+        source = -1
+        funcs = 0
         for i, provider in enumerate(providers):
-            args = b"\0" if i == 0 else b"\x01" + string(module) + bytes([0x12, i - 1])
+            if i and project:
+                reactor += section(6, b"\x01" + alias(0, source, "next"))
+                reactor += section(2, bindings[:-1] + bytes([funcs]))
+                source += 1
+                funcs += 1
+            args = b"\0" if i == 0 else b"\x01" + string(module) + bytes([0x12, source])
             reactor += section(1, provider) + section(2, bytes([1, 0, i]) + args)
-        source = len(providers) - 1
+            source += 1
         if alias_query:
             reactor += section(6, b"\x01" + alias(0, source, "next"))
-            reactor += section(2, bindings)
+            reactor += section(2, bindings[:-1] + bytes([funcs]))
             source += 1
-        else:
+            funcs += 1
+        if not funcs:
             reactor += section(8, lower)
+            funcs = 1
+        lift = bytes([1, 0, 0, funcs+2, 4, encoding, 3, 0, 4, funcs, 5, funcs+1, 6])
         instance = bytes([1, 0, len(providers), 1]) + string(module) + bytes([0x12, source])
         reactor += section(1, core) + section(2, instance)
         aliases = b"\x04" + alias(2, source + 1, "arena")
@@ -440,9 +450,10 @@ def check_plugins(pen, tmp):
     compile_wat("""(module (import "system" "query" (func $source (result i64)))
       (func (export "query") (export "next") (result i64) call $source))""")
     middle = wasm.read_bytes()
-    for chain in ((provider,), (provider, middle)):
+    for depth, project in ((1, False), (2, False), (2, True), (3, True)):
+        chain = (provider,) + (middle,) * (depth - 1)
         for alias in (False, True):
-            wasm.write_bytes(lifted_codegen(consumer, providers=chain, alias_query=alias))
+            wasm.write_bytes(lifted_codegen(consumer, providers=chain, alias_query=alias, project=project))
             invoke("--check")
     # A bad helper must fail before publication, including a start
     # function that consumes the deadline before the first exported call.

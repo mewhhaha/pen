@@ -1912,10 +1912,29 @@ Rust. QEMU ran the two-module aliased case. The nested files starter
 still produces c580d222 and passes three guest tests. The native
 suites passed 165 host/session and 75 device checks. On 14 frames at
 1280x720 with PEN_KERNELS=0 both game traces and recordings matched
-Rust cb01e4dc. Wchair still issues over 16k draws per frame.
+Rust cb01e4dc. That build issued over 16k draws per Wchair frame.
 
 Browser mixer. Do not reapply startup silence after underruns. Allow
 two extra queued blocks after a gap in game updates on AudioWorklet.
 With two CPUs, a 94 ms worker stall and 300 ms page stall, the Opus
 test went from 58 to 88 active quanta out of 94 in Chromium without
 JSPI. The scheduled fallback retains the original queue duration.
+
+Private function aliases now work between helpers. Four additional
+validated components with two or three helpers went from zero to four
+Rust matches. The nested files starter still produces c580d222 and
+passes 3/3 tests in both hosts. General sharing of reactor memory and
+component resources remains open.
+
+Linux meshlets. On the RTX 4080 SUPER, Wchair 4bf3d562 frame 14 went
+from 16,276 draw commands to 220 for the same 818,775 triangles. With
+1280x720, AOT, PEN_KERNELS=0 and no per-frame GPU timing readback, the
+two pairs measured 20.46 to 10.49 and 36.64 to 12.58 ms (median frames
+11 to 45). Rust cb01e4dc took 3.26 ms. All input recordings and packet
+traces matched. Load varied. Frame 18 differed by one RGB level at one
+pixel even with PEN_GPU_MULTI_DRAW=0. Inspect per-item preparation next.
+
+Final CLI 0c8f1d96 reproduced the Rust packet traces and recordings on
+45 Wchair frames (0ea5e86e, 44b3f4c0) and 14 Gdev frames (d8695230,
+f18d557a). Passed GPU, desktop GPU, browser depth and meshlet checks,
+ARM64 QEMU devices and the three-helper plugin on QEMU.

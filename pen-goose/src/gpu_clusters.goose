@@ -76,7 +76,7 @@ fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: 
     if slot.group == 0 {
         slot.group = g_id(g);
         slot.params = g_buffer(g,320,G_BUF_UNIFORM);
-        slot.stats = g_buffer(g,16,G_BUF_STORAGE);
+        slot.stats = g_buffer(g,16,G_BUF_STORAGE|G_BUF_INDIRECT);
         slot.selected = g_id(g);
         slot.draws = g_id(g);
         slot.deferred = g_id(g);
@@ -100,10 +100,10 @@ fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: 
         g_bind(g,slot.retry_group,layout,ids[..count]);
     }
     slot.count = mesh.count;
-    // A compacted cut may shrink from one view to the next. Clear the
-    // unused draw slots, as WebGPU has no draw-indirect-count command.
+    // A compacted cut may shrink between views. Only the fallback
+    // reads unused slots after the GPU-written count.
     g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16]);
-    if dag { g_words(g,[G_CLEAR_BUFFER,slot.draws,0,mesh.count*20]); }
+    if dag && !g.multi_draw { g_words(g,[G_CLEAR_BUFFER,slot.draws,0,mesh.count*20]); }
 }
 
 fn cluster_scale(model: const Mat4&) -> f32 {
@@ -215,6 +215,7 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
         g_upload(g,slot.params,0,bytes_of(values[..]));
         g_words(g,[G_DISPATCH,pass.pipeline[kind],1,slot.group,(mesh.count+63)/64,1,1]);
         draw.indirect = slot.draws;
+        draw.indirect_count = if dag { slot.stats } else { 0 };
         draw.cluster_kind = kind;
         if g.bytes.len >= G_CHUNK { Flush(g); }
     }
@@ -225,7 +226,8 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
 fn cluster_retry(g: GpuFrame&,pass: const ClusterPass&) {
     for slot in pass.slots[..pass.used] {
         if slot.kind == 1 {
-            g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16,G_CLEAR_BUFFER,slot.draws,0,slot.count*20]);
+            g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16]);
+            if !g.multi_draw { g_words(g,[G_CLEAR_BUFFER,slot.draws,0,slot.count*20]); }
         }
         g_words(g,[G_DISPATCH,pass.retry[slot.kind],1,slot.retry_group,(slot.count+63)/64,1,1]);
     }
@@ -235,5 +237,12 @@ fn cluster_draw(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&, s
     let c = mesh.clusters[draw.cluster_kind];
     g_words(g,[G_VERTEX,0,draw.vertex,draw.vertex_offset,size,G_VERTEX,1,mesh.vertex,size,size,
                G_INDEX,2,c.indices,0,c.bytes]);
-    for i in c.count { g_words(g,[G_DRAW_INDEXED_INDIRECT,draw.indirect,(i as u32)*20]); }
+    g.stats.meshlet_slots += c.count as i64;
+    if g.multi_draw {
+        g.stats.calls += 1;
+        g_words(g,[G_MULTI_INDEXED,draw.indirect,draw.indirect_count,c.count]);
+    } else {
+        g.stats.calls += c.count as i64;
+        for i in c.count { g_words(g,[G_DRAW_INDEXED_INDIRECT,draw.indirect,(i as u32)*20]); }
+    }
 }

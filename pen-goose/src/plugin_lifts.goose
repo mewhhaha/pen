@@ -640,22 +640,41 @@ fn private_dependencies(src: const u8[:], modules: const ReactorModule[:], t: co
         let i = owner-1-j;
         if ids[i] < 0 { continue; }
         let group = t.core[i];
-        if group.module_id < 0 { return false; }
         for arg in t.fields[group.start..group.start+group.count] {
-            if arg.index >= i { return false; }
-            ids[arg.index] = 0;
+            var from = arg.index;
+            if group.module_id < 0 {
+                // A synthetic instance contains core function indices,
+                // while module arguments name instances. Keep canonical
+                // host imports on the reactor side of the boundary.
+                if arg.is_table { return false; }
+                let binding = t.functions[from];
+                from = binding.index;
+                if binding.lower >= 0 || binding.intrinsic != 0 || from < 0 || from >= i ||
+                   t.core[from].module_id < 0 { return false; }
+            }
+            if from >= i { return false; }
+            ids[from] = 0;
         }
     }
     let first = private_modules.providers.len;
     for i in owner {
         if ids[i] < 0 { continue; }
         let group = t.core[i];
+        if group.module_id < 0 { continue; }
         let start = private_modules.arguments.len;
         for arg in t.fields[group.start..group.start+group.count] {
-            let name = arg.name;
-            let position = private_modules.names.len;
-            private_modules.names.append(src[name.start..name.start+name.len]);
-            private_modules.arguments.push(CoreArgument {StrSpan {position,name.len},ids[arg.index]});
+            let name = private_name(src,arg.name);
+            let source = t.core[arg.index];
+            if source.module_id >= 0 {
+                private_modules.arguments.push(CoreArgument {name:name,source:ids[arg.index]});
+                continue;
+            }
+            for field in t.fields[source.start..source.start+source.count] {
+                let binding = t.functions[field.index];
+                private_modules.arguments.push(CoreArgument {
+                    name:name,source:ids[binding.index],field:private_name(src,field.name),
+                    original:private_name(src,binding.name) });
+            }
         }
         let span = modules[group.module_id];
         ids[i] = private_modules.providers.len;
@@ -665,7 +684,10 @@ fn private_dependencies(src: const u8[:], modules: const ReactorModule[:], t: co
     m.provider_count = private_modules.providers.len-first;
     for i in m.imports.len {
         let id = m.imports[i].provider;
-        if id >= 0 { m.imports[i].provider = ids[id]; }
+        if id >= 0 {
+            if t.core[id].module_id < 0 { return false; }
+            m.imports[i].provider = ids[id];
+        }
     }
     return true;
 }

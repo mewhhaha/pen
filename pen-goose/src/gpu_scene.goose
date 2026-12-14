@@ -1138,7 +1138,6 @@ fn draw_deferred_clusters(g: GpuFrame&,s: const GpuScene&,color: u32,resolve: u3
         }
         g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
         let mesh = s.meshes[draw.mesh];
-        g.stats.calls += mesh.clusters[draw.cluster_kind].count as i64;
         cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
     }
     g_words(g,[G_END]);
@@ -1230,7 +1229,6 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 g.stats.triangles += ((draw.count as i64)/3)*(r.count as i64);
                 instance_draw(g,mesh,draw,buffer,r);
             } else if draw.indirect != 0 {
-                g.stats.calls += mesh.clusters[draw.cluster_kind].count as i64;
                 g.stats.triangles += (draw.count as i64)/3;
                 cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
             } else {
@@ -1278,10 +1276,12 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     let height = if g.preview { g.height as i64 } else { viewport_h };
     if g.target == 0 {
         send_word(WINDOW_GPU);
-        send_word(G_QUERY_FAMILIES);
+        send_word(G_QUERY_FEATURES);
         var answer: u8[>..] = [];
         if !read_exact(answer,4) { return false; }
-        g.texture_families = binary::u32le(answer,0);
+        let features = binary::u32le(answer,0);
+        g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
+        g.texture_families = features & ~G_FEATURE_MULTI_DRAW;
     }
     g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
@@ -1310,6 +1310,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
                              " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",s.cull.entries,
                              " cull_input ",s.cull.bytes," cull_upload ",s.cull.uploaded,
                              " instance_upload ",s.cull.transforms," render_scale ",g.timing.scale,
+                             " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw,
                              " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
                              " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
         }

@@ -84,6 +84,7 @@ struct DrawStats {
     field_bytes: i64 = 0,
     field_writes: i64 = 0,
     calls: i64 = 0,
+    meshlet_slots: i64 = 0,
     instanced: i64 = 0,
     instances: i64 = 0,
     triangles: i64 = 0,
@@ -95,6 +96,7 @@ struct DrawStats {
 root struct GpuFrame {
     stats: DrawStats = DrawStats {},
     native_bundles: bool = false,
+    multi_draw: bool = false,
     report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,

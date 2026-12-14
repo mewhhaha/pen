@@ -17,7 +17,9 @@ const G_QUERY_STARTUP: u32 = 0x3ffffffb;
 const G_QUERY_HARDWARE: u32 = 0x3ffffffc;
 const G_QUERY_ADAPTER: u32 = 0x3ffffffd;
 const G_CHECK_SHADER: u32 = 0x3ffffffe;
-const G_QUERY_FAMILIES: u32 = 0x3fffffff;
+const G_QUERY_FEATURES: u32 = 0x3fffffff;
+// The low bits describe KTX compression families.
+const G_FEATURE_MULTI_DRAW: u32 = 0x80000000;
 const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;
 const G_TEXTURE: u32 = 2;
@@ -60,6 +62,8 @@ const G_STAMP: u32 = 32;
 // Native only. Request CPU durations and bundle counts after the usual reply.
 const G_SUBMISSION: u32 = 33;
 const G_SHADOW_PASS: u32 = 34;
+// Packed indexed draws, optional GPU count buffer (0 for flat lists), limit.
+const G_MULTI_INDEXED: u32 = 35;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;

@@ -20,7 +20,7 @@ struct MeshBuffers {
 
 struct MeshDraw {
     source: i64,
-    cluster_kind: i64 = 0, indirect: u32 = 0,
+    cluster_kind: i64 = 0, indirect: u32 = 0, indirect_count: u32 = 0,
     first: u32 = 0, count: u32 = 0,
     hidden: bool = false,
     // Only fixed geometry with a declared shader margin has a finite bound.

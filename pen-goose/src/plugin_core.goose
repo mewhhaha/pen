@@ -19,6 +19,10 @@ import runtime.budget;
 struct CoreArgument {
     name: StrSpan,
     source: i64,
+    // A component may construct an instance from named exports of
+    // different modules. A missing field passes the entire instance.
+    field: StrSpan = StrSpan {-1,0},
+    original: StrSpan = StrSpan {0,0},
 }
 
 struct CoreProvider {
@@ -43,6 +47,12 @@ var private_modules = PrivateModules {};
 fn core_error(reason: const u8[:]) -> bool {
     write_stderr(str("plugin: private core module: ",reason,"\n"));
     return false;
+}
+
+fn private_name(src: const u8[:], name: StrSpan) -> StrSpan {
+    let at = private_modules.names.len;
+    private_modules.names.append(src[name.start..name.start+name.len]);
+    return StrSpan {at,name.len};
 }
 
 fn compile_provider(bytes: const u8[:], first: i64) -> bool {
@@ -94,7 +104,16 @@ fn start_providers(m: const WasmModule&, deadline: i64) -> bool {
         for arg in private_modules.arguments[provider.first..provider.first+provider.count] {
             let from = private_modules.providers[arg.source].instance;
             let name = arg.name;
-            wrt::store_register_instance(private_store,from,private_modules.names[name.start..name.start+name.len]);
+            let group = private_modules.names[name.start..name.start+name.len];
+            if arg.field.start < 0 {
+                wrt::store_register_instance(private_store,from,group);
+            } else {
+                let key = arg.original;
+                let val,found = wrt::store_instance_export(private_store,from,private_modules.names[key.start..key.start+key.len]);
+                if !found || val.kind != wtype::ExternalKind.Func { return core_error("missing private function"); }
+                let field = arg.field;
+                wrt::store_define_link(private_store,group,private_modules.names[field.start..field.start+field.len],val);
+            }
         }
         let id,err = wrt::instantiate_module(private_engine,private_store,provider.module_id);
         if !wtype::err_is_ok(err) { return core_error(err.msg); }

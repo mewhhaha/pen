@@ -211,7 +211,10 @@ if __name__ == "__main__":
         # no block compression must select the uncompressed fallback.
         query = struct.pack("<III", 6, 0x3fffffff, 0)
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
-        families, closed = struct.unpack("<II", answer)
+        features, closed = struct.unpack("<II", answer)
+        assert not closed and not (features & ~0x80000007)
+        families = features & 7
+        multi_draw = bool(features & 0x80000000)
         query = struct.pack("<III", 6, 0x3ffffffd, 0)
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         length, = struct.unpack("<I", answer[:4])
@@ -219,7 +222,6 @@ if __name__ == "__main__":
         for invalid in ("0", "-1", "nan", "1e90"):
             result = run([PEN_GOOSE, "run", str(bundle), "--gpu", "--frame-budget", invalid], check=False)
             assert result.returncode and "positive number of milliseconds" in result.stderr, result
-        assert not closed and not (families & ~7)
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
                      gpu=True, compression=bool(families), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
         check_programs(tmp, bundle)
@@ -246,7 +248,7 @@ if __name__ == "__main__":
         check_swarm(tmp, draw_scene)
         check_detail(tmp, draw_scene)
         check_cluster(tmp, draw_scene)
-        check_loose_clusters(tmp, PEN_GOOSE)
+        check_loose_clusters(tmp, PEN_GOOSE, multi_draw)
         check_diffusion(tmp, draw_scene)
         check_lighting_layers(tmp, draw_scene)
         check_outdoors(tmp, draw_scene)

@@ -72,6 +72,8 @@ extern "libwgpu_native.so" {
     fn wgpuRenderPassEncoderSetScissorRect(pass: u64, x: u32, y: u32, width: u32, height: u32);
     fn wgpuRenderPassEncoderDraw(pass: u64, vertices: u32, instances: u32, first: u32, firstInstance: u32);
     fn wgpuCommandEncoderClearBuffer(enc: u64, buffer: u64, offset: u64, size: u64);
+    fn wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64, count: u32);
+    fn wgpuRenderPassEncoderMultiDrawIndexedIndirectCount(pass: u64, buffer: u64, offset: u64, counts: u64, at: u64, limit: u32);
     fn wgpuRenderPassEncoderDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64);
     fn wgpuRenderPassEncoderDrawIndexed(pass: u64, indices: u32, instances: u32, first: u32, baseVertex: i32, firstInstance: u32);
     fn wgpuRenderPassEncoderEnd(pass: u64);
@@ -145,7 +147,7 @@ root struct GpuDevice {
     shadow_keys: u8[>..] = [],
     instance: u64 = 0,
     adapter: u64 = 0,
-    texture_families: u32 = 0,
+    features: u32 = 0,
     device: u64 = 0,
     queue: u64 = 0,
     error: u64 = 0,
@@ -613,14 +615,21 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
     let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
                                WGPUFeatureName_TextureCompressionETC2];
-    var required: u32[5] = [0; 5];
+    var required: u32[6] = [0; 6];
     var count: i64 = 0;
     for feature,i in compression {
         if wgpuAdapterHasFeature(d.adapter,feature) != 0 {
-            d.texture_families |= KTX_FAMILIES[i];
+            d.features |= KTX_FAMILIES[i];
             required[count] = feature;
             count += 1;
         }
+    }
+    var multi: u8[>..] = [];
+    if wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_MultiDrawIndirectCount) != 0 &&
+       !(env("PEN_GPU_MULTI_DRAW",multi) && multi[..] == "0") {
+        required[count] = WGPUNativeFeature_MultiDrawIndirectCount;
+        count += 1;
+        d.features |= G_FEATURE_MULTI_DRAW;
     }
     let timestamps = wgpuAdapterHasFeature(d.adapter,WGPUFeatureName_TimestampQuery) != 0 &&
                      wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_TimestampQueryInsideEncoders) != 0;
@@ -1195,6 +1204,17 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
         let size = next_word(r) as u64;
         if op == G_INDEX { wgpuRenderPassEncoderSetIndexBuffer(d.pass,buffer,index,offset,size); }
         else { wgpuRenderPassEncoderSetVertexBuffer(d.pass,index,buffer,offset,size); }
+    } else if op == G_MULTI_INDEXED {
+        if (d.features&G_FEATURE_MULTI_DRAW) == 0 { return false; }
+        let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+        let counts = next_word(r);
+        let limit = next_word(r);
+        if counts == 0 {
+            wgpuRenderPassEncoderMultiDrawIndexedIndirect(d.pass,buffer,0,limit);
+        } else {
+            let counters = gpu_handle(d,counts,G_BUFFER);
+            wgpuRenderPassEncoderMultiDrawIndexedIndirectCount(d.pass,buffer,0,counters,0,limit);
+        }
     } else if op == G_DRAW_INDEXED_INDIRECT {
         let buffer = gpu_handle(d,next_word(r),G_BUFFER);
         wgpuRenderPassEncoderDrawIndexedIndirect(d.pass,buffer,next_word(r) as u64);
@@ -1523,7 +1543,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         gpu_adapter(d,output,size == G_QUERY_HARDWARE);
         return true;
     }
-    if size == G_QUERY_FAMILIES { send_word(d.texture_families); return true; }
+    if size == G_QUERY_FEATURES { send_word(d.features); return true; }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;

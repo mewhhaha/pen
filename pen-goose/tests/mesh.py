@@ -1749,7 +1749,7 @@ def check_cluster(tmp, run):
         assert a[4*(144*320+190)] > 120
     print("[PASS] packed meshlet hierarchy, screen-error thresholds and flat cluster draws")
 
-def check_loose_clusters(tmp, pen):
+def check_loose_clusters(tmp, pen, multi_draw):
     """Compare ordinary draws, flat clusters and a later perspective cut."""
     import os
     import re
@@ -1776,22 +1776,31 @@ def check_loose_clusters(tmp, pen):
     make_frames(game, packet(0), packet(1), packet(2), startup=packet(0), save_clock=True)
     cache = tmp / "renderer-cache"
 
-    def render():
+    def render(grouped):
         result = subprocess.run(
             [pen, "run", str(game), "--gpu", "--size", "320x240",
              "--script", "shot=a shot=b shot=c", "--shots", str(game)],
-            env=dict(os.environ, XDG_CACHE_HOME=str(cache), PEN_GPU_TIMES="1"),
+            env=dict(os.environ, XDG_CACHE_HOME=str(cache), PEN_GPU_TIMES="1",
+                     PEN_GPU_MULTI_DRAW=os.getenv("PEN_GPU_MULTI_DRAW", "1") if grouped else "0"),
             text=True, capture_output=True, check=True,
         )
-        draws = [int(x) for x in re.findall(r"gpu at \d+: draws (\d+)", result.stderr)]
-        assert len(draws) >= 3 and draws[-3] == 1 and draws[-1] > draws[-2] > 1, result.stderr
+        counts = re.findall(r"gpu at \d+: draws (\d+).* meshlet_slots (\d+) multi_draw (true|false)", result.stderr)
+        assert len(counts) >= 3, result.stderr
+        draws = [int(x) for x,_,_ in counts[-3:]]
+        slots = [int(n) for _,n,_ in counts[-3:]]
+        assert slots[0] == 0 and slots[2] > slots[1] > 1, result.stderr
+        assert all((flag == "true") == (grouped and multi_draw) for _, _, flag in counts), result.stderr
+        if grouped and multi_draw:
+            assert draws[0] == 1 and all(0 < d < n for d, n in zip(draws[1:], slots[1:])), result.stderr
+        else:
+            assert draws == [1, *slots[1:]], result.stderr
         a,b,c = [shot_pixels(game / (name+".png")) for name in "abc"]
         assert a == b and a[4*(120*320+160)] > 90 and c[4*(120*320+160)] > 90
-        return draws, c
+        return slots, b, c
 
-    cold = render()
+    cold = render(False)
     files = list((cache / "pen/meshlets").glob("*/*"))
     assert len(files) == 2
     stamps = [item.stat().st_mtime_ns for item in files]
-    assert render() == cold and stamps == [item.stat().st_mtime_ns for item in files]
+    assert render(True) == cold and stamps == [item.stat().st_mtime_ns for item in files]
     print("[PASS] loose mesh draws, flat-to-hierarchy transition and warm geometry cache")

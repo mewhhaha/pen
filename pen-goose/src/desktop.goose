@@ -34,6 +34,15 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
     var field = TextField {};
     var capture = Movie {};
     var bytes: u8[>..] = [];
+    // The device sees the first poll before it can measure an interval.
+    // Include the length of a fixed tick so a slow run starts with enough audio.
+    var poll = WINDOW_POLL;
+    if opts.steady_fps || opts.movie_dir.len > 0 {
+        let span = 48000.0/opts.fps+0.5;
+        let hint: u32 = if span >= 32767.0 { 32767 } else { span as! u32 };
+        poll |= hint<<16;
+    }
+    var requested: u32 = 0;
     var failed = false;
     let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
@@ -45,12 +54,11 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
         } else if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
             if opts.mute || kind == WINDOW_PAUSED {
                 bytes.clear();
-                bytes.resize(WINDOW_SAMPLES*8,0);
-            } else if mix.monitor.buffer == 0 && opts.fps == 60.0 && capture.pcm.len == WINDOW_SAMPLES*8 {
-                bytes.clear();
-                bytes.append(capture.pcm);
-                capture.pcm.clear();
-            } else { mix_frame(mix,assets,catalog,packet,layout,bytes); }
+                bytes.resize((requested as i64)*8,0);
+            } else {
+                mix_schedule(mix,assets,catalog,packet,layout) { raw,start,dst => false };
+                mix_samples(mix,requested as i64,bytes) { raw,start,dst => false };
+            }
             if kind == WINDOW_SHOW {
                 let next_field = focused_field(packet,layout);
                 if next_field.active != field.active || next_field.x != field.x || next_field.y != field.y ||
@@ -72,18 +80,21 @@ fn desktop_run(opts: const RunOpts&) -> i64 {
                     send_word((ms+0.5) as! u32);
                 };
             }
-            if graphics.local_picture { send_word(WINDOW_SHOW_LOCAL); }
-            else { send_word(WINDOW_SHOW); write_stdout(rgba); }
+            if graphics.local_picture { send_word(WINDOW_SHOW_LOCAL | (requested<<16)); }
+            else { send_word(WINDOW_SHOW | (requested<<16)); write_stdout(rgba); }
+            requested = 0;
             write_stdout(bytes);
             flush_stdout();
         } else {
-            send_word(WINDOW_POLL);
+            send_word(poll);
             if !read_exact(bytes,4) { failed = true; }
             else {
-                let n = binary::u32le(bytes,0);
-                if n == WINDOW_CLOSE { running = false; }
+                let header = binary::u32le(bytes,0);
+                let n = header & 65535;
+                if header == WINDOW_CLOSE { running = false; }
                 else if n > WINDOW_EVENTS || !read_exact(bytes,(n as i64)*20) { failed = true; }
                 else {
+                    requested = header>>16;
                     for i in n as i64 {
                         let j = i*20;
                         events.push(EventRecord {

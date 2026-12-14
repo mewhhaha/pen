@@ -1501,3 +1501,9 @@ and player 59ffb6fe342c9366d677a6240d4c6ffc27e522b85d24d4db3603d334b5549a1a
 support PEN_STARTUP and compile-time PEN_BUILD. The Rust guest example
 produced all seven settled phases. Immediate startup still differs in
 asset delivery timing from the asynchronous Rust renderer.
+
+Desktop pacing. CLI 343bd984f313fa8dc89e4bc9a6e0a8027ac718ffa7fda6e47664adf365a5b36a
+and player ef0eb5ecd94a27bfba3001cbc02f3fdf8e20b6bc7e6482ff8d03f5fe0cb9b064
+were tested in Xvfb with SDL disk audio and under a private AT-SPI bus.
+Update the player and window device together. The poll and presentation
+headers carry audio counts. SDL2 provides only two display sync modes.

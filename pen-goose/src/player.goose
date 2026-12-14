@@ -79,6 +79,7 @@ fn main() {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--screenshot FILE] [--script STEPS] [--data DIR] [--history] [--gpu --frame-budget MS] [--trace FILE] [--record-input FILE | --replay FILE]");
             print("  --record FILE [--mute]        Record a movie through the play launcher and ffmpeg");
             print("  --settle | --no-settle        Prepare assets before play or start immediately");
+            print("  --fps RATE                    Fixed simulation rate and desktop pacing");
             print("  --audio-buffer N              Request an audio buffer in samples");
             print("  --net SPEC  Play over UDP or a TCP relay.");
             print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");

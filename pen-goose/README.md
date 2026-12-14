@@ -494,6 +494,10 @@ dist/desktop/play
 
 The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, up to 16 controllers and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
 
+Desktop sessions use real elapsed time. `--fps 30` fixes the simulation step and paces playback against accumulated deadlines. Replays use recorded intervals. Headless runs and movie captures default to 60 fps. A pause excludes time spent waiting, and a single step on the real clock advances by 1/60 s.
+
+`PEN_PRESENT_MODE` selects SDL2 display synchronization. The default `auto-vsync`, `fifo` and `fifo-relaxed` request vertical sync. `auto-no-vsync`, `immediate` and `mailbox` run without that request. SDL2 exposes these two choices, so relaxed FIFO and mailbox use the nearest available behavior. If synchronous renderer creation fails, Pen retries without sync. The device requests 48 kHz stereo samples based on its queue depth and observed frame intervals. Movie audio uses its own mixer and clock.
+
 Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play. The player polls one tick early so the next simulation can run while the device draws. This can add one frame of input latency. Replay, scripts, debugging, recording a movie and network sessions use the ordinary schedule. Software rendering can overlap SDL presentation only.
 
 On a local GPU window, the device keeps the finished pixels when the player has no use for them. The player still requests pixels for captures, filters and developer tools. SDL uploads directly from WebGPU's mapped buffer using its padded row pitch. This removes one full image copy for local presentation. Reading the texture back to CPU memory is still necessary.
@@ -817,7 +821,7 @@ It works headlessly without an accessibility service.
 The Linux `--desktop` build and desktop packages also include a Goose
 AT-SPI device. Set `PEN_A11Y_ATSPI=1` for the CLI or `./play` to publish
 the game and console on the session's accessibility bus. A headless run
-then paces frames at 60 Hz so an assistive client can interact. The
+then paces frames at the selected rate or replay speed so an assistive client can interact. The
 device uses `libdbus-1.so.3`. It reads a copied interface when it changes
 and returns requested actions through a private directory. The guest
 sets the next value and focus. Replays use recorded actions.

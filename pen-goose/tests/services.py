@@ -367,7 +367,7 @@ def worker_recording(pen, game, rec, extra=(), count=12, delay=.02):
                 proc.stdin.write(bytes(4))
                 proc.stdin.flush()
             elif tag == struct.pack("<I", 2):
-                size = 8*8*4 + 800*8
+                size = 8*8*4
                 assert len(proc.stdout.read(size)) == size
             else:
                 raise AssertionError(tag)

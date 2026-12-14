@@ -11,24 +11,28 @@ from mesh import make_frames
 PLAYER = Path(__file__).resolve().parents[1] / "out/player-bin"
 
 
-def audio_blocks(game, frames=3, rejected=False):
+def audio_blocks(game, frames=3, rejected=False, sizes=None):
     # Feed zero live events to the AOT player and inspect the actual device stream.
     cmd = [PLAYER, "--allow-files", str(game), "--", "--window", "--game", game,
            "--data", game / "data", "--size", "8x8", "--frames", str(frames)]
-    run = subprocess.run(cmd, input=bytes(4 * frames), capture_output=True, timeout=30)
+    if sizes is None:
+        sizes = [800] * frames
+    assert len(sizes) == frames
+    replies = b"".join(struct.pack("<HH", 0, n) for n in sizes)
+    run = subprocess.run(cmd, input=replies, capture_output=True, timeout=30)
     assert run.returncode == 0, run.stderr
     data = run.stdout
     assert data[:8] == struct.pack("<II", 8, 8)
     pos = 8
-    for _ in range(frames):
+    for n in sizes:
         assert data[pos:pos+4] == struct.pack("<I", 1)
         pos += 4
         if rejected:
             continue
-        assert data[pos:pos+4] == struct.pack("<I", 2)
+        assert data[pos:pos+4] == struct.pack("<HH", 2, n)
         pos += 4 + 8 * 8 * 4
-        yield struct.unpack_from("<1600f", data, pos)
-        pos += 6400
+        yield struct.unpack_from(f"<{2*n}f", data, pos)
+        pos += n*8
     assert data[pos:] == bytes(4), run.stderr
 
 
@@ -204,9 +208,9 @@ def check_opus_streams(tmp):
                         dev.stdin.flush()
                         break
                     if kind == 1:
-                        player.stdin.write(bytes(4))
+                        player.stdin.write(struct.pack("<HH", 0, 800))
                         player.stdin.flush()
-                    elif kind == 2:
+                    elif kind == (2 | (800 << 16)):
                         assert len(player.stdout.read(8*8*4)) == 8*8*4
                         pcm.extend(player.stdout.read(6400))
                     elif kind == 3:

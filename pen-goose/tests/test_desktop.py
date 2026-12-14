@@ -63,6 +63,10 @@ def check_mixer(tmp):
             target = sign*0.25*(1+math.exp(-(800*index+i)/960))
             assert abs(sample-target) < 1e-6
         assert set(chunk[1::2]) == {0.0}
+    # A device requesting the same samples in uneven blocks, including
+    # a full queue, must hear the same looping voice and gain envelope.
+    uneven = list(audio_blocks(game, 5, sizes=[301, 0, 512, 1579, 8]))
+    assert sum(uneven, ()) == sum(blocks, ())
     make_guest(game, [], voices=[(17, 3, *voice[2:])])
     assert not list(audio_blocks(game, rejected=True))
     recipe = dict(pen_sound=1, rate=8000, frames=8000, crossfade=400, seed=81, peak=0.7,
@@ -94,6 +98,52 @@ def check_rumble(tmp):
     print("[PASS] desktop controller slot, motor strengths, duration limits and stop")
 
 
+def check_clock(tmp):
+    # Simulate a device that stalls the second poll. Time this at the
+    # player boundary, independently of display refresh and launch cost.
+    game = tmp / "clock"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    make_guest(game, [])
+    cmd = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
+           "--data", game / "data", "--size", "8x8", "--frames", "3"]
+    rec = game / "ticks.penrec"
+
+    def run(*options, stall=False):
+        with subprocess.Popen([*cmd, *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as player:
+            assert player.stdout.read(8) == struct.pack("<II", 8, 8)
+            for i in range(3):
+                assert struct.unpack("<HH", player.stdout.read(4))[0] == 1
+                if i == 0:
+                    start = time.monotonic()
+                if stall and i == 1:
+                    time.sleep(0.08)
+                player.stdin.write(bytes(4))
+                player.stdin.flush()
+                assert player.stdout.read(4) == struct.pack("<I", 2)
+                assert len(player.stdout.read(8*8*4)) == 8*8*4
+            duration = time.monotonic() - start
+            assert player.stdout.read(4) == bytes(4)
+            assert player.wait(timeout=10) == 0
+            return duration
+
+    def ticks():
+        data = rec.read_bytes()
+        pos = 28 + 4 * struct.unpack_from("<I", data, 16)[0]
+        while pos < len(data):
+            size, elapsed = struct.unpack_from("<If", data, pos)
+            yield elapsed
+            pos += 12 + size * 4
+
+    run("--record-input", rec, stall=True)
+    first, second, _ = ticks()
+    assert first == 0 and second >= 0.075, (first, second)
+    assert run("--fps", "8", "--record-input", rec) >= 0.24
+    assert list(ticks()) == [0, 0.125, 0.125]
+    assert run("--replay", rec) >= 0.24
+    print("[PASS] desktop wall time, fixed deadlines and replay at recorded speed")
+
+
 def check_overlap(tmp):
     # A rejected second picture must still consume exactly one tick. Closing
     # during the third picture must finish that picture without a fourth tick.
@@ -103,7 +153,7 @@ def check_overlap(tmp):
     valid = [4670534, 1] + [0] * 264
     make_frames(game, valid, [0], valid)
     command = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
-               "--data", game / "data", "--size", "8x8", "--frames", "5"]
+               "--data", game / "data", "--size", "8x8", "--frames", "5", "--fps", "60"]
     polls = [struct.pack("<I5f", 1, 5, 0, x, 6, 0) for x in (2, 4, 7)]
     polls.append(struct.pack("<I", 0xffffffff))
     reference = None
@@ -130,8 +180,9 @@ def check_overlap(tmp):
             # The overlapped player has already polled tick two when it
             # sends the first picture. Both versions send two pictures.
             wire = result.stdout[8:]
-            assert struct.unpack_from("<II", wire) == (1, 2 if mode == "serial" else 1)
-            assert len(wire) == 4*4 + 2*(4+8*8*4+800*8) + 4
+            poll = 1 | (800 << 16)
+            assert struct.unpack_from("<II", wire) == (poll, 2 if mode == "serial" else poll)
+            assert len(wire) == 4*4 + 2*(4+8*8*4) + 4
     print("[PASS] early input, rejected picture, close during presentation and unchanged recording")
 
 
@@ -412,9 +463,10 @@ def check_device(tmp, gpu=False):
     with subprocess.Popen([target / "pen-window"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as dev:
         try:
             img = Image.open(final).convert("RGBA")
-            dev.stdin.write(struct.pack("<III", 320, 240, 2) + img.tobytes() + bytes(6400) + struct.pack("<I", 1))
+            dev.stdin.write(struct.pack("<III", 320, 240, 2) + img.tobytes() + struct.pack("<I", 1))
             dev.stdin.flush()
-            count, = struct.unpack("<I", dev.stdout.read(4))
+            count, requested = struct.unpack("<HH", dev.stdout.read(4))
+            assert requested > 0
             dev.stdout.read(count * 20)
             actual = ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
             x, y = (actual.width - 320) // 2, (actual.height - 240) // 2
@@ -450,6 +502,7 @@ if __name__ == "__main__":
                 check_mixer(Path(tmp))
                 check_rumble(Path(tmp))
                 check_urls(Path(tmp))
+                check_clock(Path(tmp))
                 check_overlap(Path(tmp))
                 check_monitor_pcm(Path(tmp))
                 check_audio_reference(Path(tmp))

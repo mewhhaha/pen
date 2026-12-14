@@ -2,6 +2,7 @@
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
 import frame_profile;
+import game_clock;
 import startup;
 import graphics_presets;
 import browser_access;
@@ -125,6 +126,7 @@ root struct RunOpts {
     height: i64 = 640,
     frames: i64 = -1,
     fps: f64 = 60.0,
+    steady_fps: bool = false,
     frame_budget: f32 = 0.0,
     visual: bool = false,
     deadline_ns: i64 = 0,
@@ -921,6 +923,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
         !developing && !has_script && !making_movie;
+    let desktop = !opts.headless && !opts.browser && !driven;
+    let realtime = desktop && !opts.steady_fps && !making_movie && !networking;
+    let paced = desktop || (opts.headless && interface.dir.len > 0);
+    var clock = GameClock {};
     var prefetched = false;
     var closed = false;
     for turn in max_frames {
@@ -1048,7 +1054,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         const if !WEB_GUEST {
             if interface.dir.len > 0 {
-                access_input(interface,events,tools.events,running,opts.headless,replay_mode);
+                access_input(interface,events,tools.events,running,replay_mode);
             }
         }
         var timing = FrameClock {};
@@ -1140,7 +1146,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     const if WEB_GUEST {
                         if developing { browser_transport(debug.base+remote_cursor(debug,history),true,false); }
                     }
-                    if !opts.headless && !opts.browser { sleep_ms(8); }
+                    clock = GameClock {};
+                    if desktop { sleep_ms(8); }
                     continue;
                 }
             }
@@ -1172,7 +1179,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             debug.queued.clear();
         }
         var cap_strip: i64 = 0;
-        let dt = if reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
+        if sc.paused { clock = GameClock {}; }
 
         if replay_mode || past {
             let rf = history.frames[fidx];
@@ -1377,6 +1384,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     for ev in queued { events.push(ev); }
                 }
                 actions_map_events(svcs, events);
+                let dt = if realtime { live_seconds(clock,reset_time || reloaded,sc.paused) }
+                    else if reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
                 if !encode_input_frame(dt, opts.width, opts.height, events, empty_f32, input_pkt) {
                     write_stderr("error: invalid input or too many events\n");
                     return 1;
@@ -1400,6 +1409,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
         }
 
+        if paced && (!sc.paused || sc.advancing) && (!realtime || replay_mode || past) {
+            let before = if timing.start != 0 { clock_ns() } else { 0 };
+            pace_input(clock,input_pkt[0]);
+            if before != 0 { timing.pacing = clock_ns()-before; }
+        }
         metrics.started = if measure_frames && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
         var picture_due = false;
         var thumbnail: i64 = -1;
@@ -1437,7 +1451,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
                     if !networking { kernel_submit(kh, active.code, active.bytes, k_code, k_vm, render_pkt, lay); }
                 }
-                services_rendered(svcs, render_pkt, lay, active.cat, dt);
+                services_rendered(svcs, render_pkt, lay, active.cat, input_pkt[0]);
                 graphics.timing.enabled = opts.gpu && !opts.browser &&
                     (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
                 if atlas.taking && atlas.info.levels > 0 {

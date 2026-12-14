@@ -4,6 +4,7 @@ import math
 import struct
 import subprocess
 import time
+import wave
 
 from audio import PLAYER, audio_blocks, frame, tone
 from mesh import make_frames
@@ -54,7 +55,7 @@ def check_monitor_pcm(tmp):
         "6",
     ]
     result = subprocess.run(
-        cmd, input=struct.pack("<I", 512) + bytes(6 * 4), capture_output=True, timeout=30, check=False
+        cmd, input=struct.pack("<I", 512) + struct.pack("<HH", 0, 800) * 6, capture_output=True, timeout=30, check=False
     )
     assert result.returncode == 0, result.stderr
     wire = result.stdout
@@ -62,7 +63,7 @@ def check_monitor_pcm(tmp):
     pos = 12
     blocks = []
     for _ in range(6):
-        assert struct.unpack_from("<II", wire, pos) == (1, 2)
+        assert struct.unpack_from("<IHH", wire, pos) == (1, 2, 800)
         pos += 8 + 8 * 8 * 4
         blocks.append(struct.unpack_from("<1600f", wire, pos))
         pos += 6400
@@ -74,7 +75,17 @@ def check_monitor_pcm(tmp):
 
 def check_monitor(pen, tmp, *mode):
     game = tmp / "monitor"
-    monitor_game(game)
+    # The queue can consume different numbers of samples between two
+    # steps. Keep the waveform periodic over a single 128-frame quantum
+    # so the expected peak and RMS hold for any number of full quanta.
+    assets = game / "assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["loop.wav"]}')
+    with wave.open(str(assets / "loop.wav"), "wb") as stream:
+        stream.setparams((1, 2, 48000, 0, "NONE", "PCM"))
+        stream.writeframes(struct.pack("<128h", *(int(15000 * math.sin(math.tau * i / 128)) for i in range(128))))
+    play = frame(voices=[[1, 0, 1, 1, -0.3, 1, 24000, 0, 1, 0, 0, 0]])
+    make_frames(game, play, play, play, startup=play, save_clock=True)
     with paused_game(pen, game, *mode, "--audio-buffer", "900", desktop=True) as request:
 
         def position():
@@ -96,15 +107,13 @@ def check_monitor(pen, tmp, *mode):
             return [v[i : i + 5] for i in range(7, len(v), 5)]
 
         advance(2)
-        start = position()
         audio()
         assert audio()[0] == [0, 0, 0, 0, 1]
         advance(4)
         levels = audio()
         # The mixer meters complete 128-frame quanta before device clamping.
-        pcm = [x for block in audio_blocks(game, start + 5) for x in block]
-        offset = ((start * 800 + 127) // 128) * 128 * 2
-        samples = pcm[offset : offset + 6400]
+        samples = list(audio_blocks(game, 1, sizes=[128]))[0]
+        assert max(samples) > 0.1
         channels = [samples[0::2], samples[1::2]]
         expected = [max(map(abs, ch)) for ch in channels] + [
             math.sqrt(math.fsum(x * x for x in ch) / len(ch)) for ch in channels

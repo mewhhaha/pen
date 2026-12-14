@@ -4,6 +4,10 @@ import os;
 import binary;
 import packets;
 
+// A poll can hint how many samples elapse per steady tick in its high word.
+// Poll replies carry the event count in the low 16 bits and the
+// requested stereo frame count in the high 16. The presentation echoes
+// the frame count above the opcode, including after an early input poll.
 const WINDOW_POLL: u32 = 1;
 const WINDOW_SHOW: u32 = 2;
 // Host-only display request. The device sees a normal picture with silence.

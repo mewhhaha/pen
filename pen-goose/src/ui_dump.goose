@@ -18,7 +18,6 @@ root struct TreeDump {
     generation: u32 = 0,
     snapshot: u8[>..] = [],
     consumed: i64 = 0,
-    next: i64 = 0,
     file: u8[>..] = [],
     title: u8[>..] = [],
     last: u8[>..] = [],
@@ -240,12 +239,7 @@ fn access_publish(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],la
 }
 
 // No guest borrows or guest memory addresses cross the device boundary.
-fn access_input(d: TreeDump&,events: EventRecord[>..]&,console: EventRecord[>..]&,running: bool,headless: bool,replay: bool) {
-    if headless {
-        let now = clock_ns();
-        if d.next > now { sleep_ms((d.next-now)/1000000); }
-        d.next = max(now,d.next)+16666667;
-    }
+fn access_input(d: TreeDump&,events: EventRecord[>..]&,console: EventRecord[>..]&,running: bool,replay: bool) {
     for _ in 128 {
         let path = str(d.dir,"/action-",d.consumed);
         var data: u8[>..] = [];

@@ -166,7 +166,7 @@ fn print_usage() {
     print("  --schema FILE                 Schema JSON path for codegen (default protocol/schema.json)");
     print("  --out PATH                    Output file/directory for codegen or gltf");
     print("  --check                       Verify generated output freshness in codegen");
-    print("  --fps RATE                    Fixed simulation rate for scripted runs");
+    print("  --fps RATE                    Fixed simulation rate and desktop pacing");
     print("  --only TEXT                   Select visual scenarios by name (repeatable)");
     print("  --golden DIR                  Reference PNGs for visual and session tests");
     print("  --review [--port N]           Serve the visual review and accept selected goldens");

@@ -119,6 +119,7 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         let fps,ok = parse_flt(next_arg);
         if !ok || !is_finite_f64(fps) || fps <= 0.0 { write_stderr("error: invalid --fps\n"); return -1; }
         opts.fps = fps;
+        opts.steady_fps = true;
         return 2;
     }
     if str_eq(cur, "--frames") {

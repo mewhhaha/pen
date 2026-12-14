@@ -303,16 +303,6 @@ fn mix_quantum<Decode>(m: Mixer&) {
     m.taken = 0;
 }
 
-fn mix_frame(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&, pcm: u8[>..]&) {
-    mix_using(m,assets,cat,p,lay,pcm) { raw, start, dst => false };
-}
-
-fn mix_using<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:],
-                     lay: const PacketLayout&, pcm: u8[>..]&) {
-    mix_schedule<Decode>(m,assets,cat,p,lay);
-    mix_samples<Decode>(m,WINDOW_SAMPLES,pcm);
-}
-
 fn mix_schedule<Decode>(m: Mixer&, assets: const u8[:], cat: const Catalog&, p: const f32[:], lay: const PacketLayout&) {
     if m.revision != cat.revision {
         m.revision = cat.revision;

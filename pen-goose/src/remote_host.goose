@@ -138,6 +138,7 @@ struct FrameClock {
     end: i64 = 0,
     acquire: f64 = 0.0,
     repaint: f64 = 0.0,
+    pacing: i64 = 0,
 }
 
 fn remote_completed(h: RemoteHost&, t: const FrameClock&, poll: i64) {
@@ -146,7 +147,7 @@ fn remote_completed(h: RemoteHost&, t: const FrameClock&, poll: i64) {
     let decode = (t.decoded-t.received)/1000000.0;
     let validate = (t.checked-t.decoded)/1000000.0;
     let draw = (t.end-t.draw)/1000000.0;
-    let pace = poll/1000000.0+t.repaint;
+    let pace = (poll+t.pacing)/1000000.0+t.repaint;
     let available = max(0.0,draw-t.acquire-t.repaint);
     let present = if t.show == 0 { 0.0 } else { min(available,(t.end-t.show)/1000000.0) };
     let other = max(0.0,total-wait-decode-validate-available-pace-t.acquire);

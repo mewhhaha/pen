@@ -136,7 +136,7 @@ fn lose_focus(ime: InputMethod&, mouse: MouseState&, touches: TouchState&, event
 }
 
 fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&, steam: SteamDevice&,
-              workshop: Workshop&) -> bool {
+              workshop: Workshop&, requested: u32) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
@@ -203,7 +203,7 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, tou
     }
     read_pads(controllers,events);
     var out: u8[>..] = [];
-    binary::write_u32le(out,events.len as u32);
+    binary::write_u32le(out,(events.len as u32) | (requested<<16));
     for e in events {
         binary::write_f32le(out,e.a);
         binary::write_f32le(out,e.b);
@@ -242,7 +242,42 @@ fn paste_text(bytes: u8[>..]&) {
     flush_stdout();
 }
 
+// Keep two pictures of audio plus device buffers queued. Estimate the
+// picture interval in samples, but advance the mixer only by the actual
+// queue deficit. Fast presentations often need no samples at all.
+struct AudioDemand {
+    last: i64 = 0,
+    interval: i64 = WINDOW_SAMPLES,
+}
+
+fn request_audio(d: AudioDemand&, device: u32, samples: u32, hint: u32) -> u32 {
+    if device == 0 { return 0; }
+    let now = clock_ns();
+    if d.last == 0 { if hint > 0 { d.interval = hint as i64; } }
+    else {
+        let span = min(250000000,now-d.last)*48/1000000;
+        // Allow for a slower display than the requested game rate.
+        // Shrink gradually so alternating short and long ticks stay smooth.
+        d.interval = max(hint as i64,max(span,(d.interval*7+span+4)/8));
+    }
+    d.last = now;
+    let goal = min(65535,2*max(128,d.interval)+2*(samples as i64));
+    let queued = (SDL_GetQueuedAudioSize(device) as i64)/8;
+    return max(0,goal-queued) as u32;
+}
+
+fn renderer_flags() -> u32 {
+    var mode: u8[>..] = [];
+    if !env("PEN_PRESENT_MODE",mode) || mode[..] == "auto-vsync" ||
+        mode[..] == "fifo" || mode[..] == "fifo-relaxed" { return 4; } // SDL_RENDERER_PRESENTVSYNC
+    if mode[..] == "auto-no-vsync" || mode[..] == "immediate" || mode[..] == "mailbox" { return 0; }
+    write_stderr(str("invalid PEN_PRESENT_MODE ",mode,"\n"));
+    exit(2);
+    return 0;
+}
+
 fn window_loop<Render>() {
+    let flags = renderer_flags();
     var bytes: u8[>..] = [];
     if !read_exact(bytes,8) { exit(1); }
     var samples: u32 = 512;
@@ -268,7 +303,8 @@ fn window_loop<Render>() {
     let title: u8[4] = ['P','e','n',0];
     let window = SDL_CreateWindow(title[0],0x2fff0000,0x2fff0000,w,h,32);
     if window == 0 { device_error("SDL_CreateWindow"); }
-    let renderer = SDL_CreateRenderer(window,-1,0);
+    var renderer = SDL_CreateRenderer(window,-1,flags);
+    if renderer == 0 && flags != 0 { renderer = SDL_CreateRenderer(window,-1,0); }
     if renderer == 0 { device_error("SDL_CreateRenderer"); }
     if SDL_RenderSetLogicalSize(renderer,w,h) != 0 { device_error("SDL_RenderSetLogicalSize"); }
     let texture = SDL_CreateTexture(renderer,0x16762004,1,w,h);
@@ -286,17 +322,15 @@ fn window_loop<Render>() {
     var ime = InputMethod { renderer: renderer };
     var picture: u8[>..] = [];
     var uploaded = false;
-    var target = clock_ns();
+    var demand = AudioDemand {};
     var finished = false;
     while read_exact(bytes,4) {
-        let kind = binary::u32le(bytes,0);
+        let header = binary::u32le(bytes,0);
+        let kind = header & 65535;
         if kind == 0 { finished = true; break; }
         if kind == WINDOW_POLL {
-            let now = clock_ns();
-            if target > now { sleep_ms((target-now)/1000000); }
-            if now > target+16666667 { target = now; }
-            target += 16666667;
-            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop) { send_word(WINDOW_CLOSE); }
+            let requested = request_audio(demand,audio_id,samples,header>>16);
+            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop,requested) { send_word(WINDOW_CLOSE); }
         } else if kind == WINDOW_CURSOR {
             if !read_exact(bytes,4) { break; }
             let _ = SDL_ShowCursor(if binary::u32le(bytes,0) != 0 { 1 } else { 0 });
@@ -350,11 +384,12 @@ fn window_loop<Render>() {
             uploaded = false;
             if SDL_RenderClear(renderer) != 0 { device_error("SDL_RenderClear"); }
             if SDL_RenderCopy(renderer,texture,0,0) != 0 { device_error("SDL_RenderCopy"); }
-            SDL_RenderPresent(renderer);
-            if !read_exact(bytes,WINDOW_SAMPLES*8) { break; }
-            if audio_id != 0 && SDL_GetQueuedAudioSize(audio_id) < (WINDOW_SAMPLES*16) as u32 + samples*24 {
+            let frames = (header>>16) as i64;
+            if frames > 0 {
+                if audio_id == 0 || !read_exact(bytes,frames*8) { break; }
                 if SDL_QueueAudio(audio_id,bytes[0],bytes.len as u32) != 0 { device_error("SDL_QueueAudio"); }
             }
+            SDL_RenderPresent(renderer);
         } else { break; }
     }
     for controller in controllers.handles {

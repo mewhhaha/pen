@@ -86,7 +86,9 @@ def check_monitor(pen, tmp, *mode):
         stream.writeframes(struct.pack("<128h", *(int(15000 * math.sin(math.tau * i / 128)) for i in range(128))))
     play = frame(voices=[[1, 0, 1, 1, -0.3, 1, 24000, 0, 1, 0, 0, 0]])
     make_frames(game, play, play, play, startup=play, save_clock=True)
-    with paused_game(pen, game, *mode, "--audio-buffer", "900", desktop=True) as request:
+    # The mute glide takes real audio time. On an unsynchronized display,
+    # 18 unpaced steps can finish before the device drains its first queue.
+    with paused_game(pen, game, *mode, "--fps", "60", "--audio-buffer", "900", desktop=True) as request:
 
         def position():
             return int(dict(row.split() for row in request("frame").splitlines())["position"])

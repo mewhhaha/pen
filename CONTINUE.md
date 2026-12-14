@@ -1188,4 +1188,6 @@ Binaryen 133 preserved the six-frame input recordings and packet hashes
 of Gdev and Wchair. The Rust guest matched on screenshots and recordings
 over ten frames with optimization enabled and disabled. Verified the pinned
 build with 117 headless and 78 browser, GPU and desktop checks.
-Next compare Steam and itch.io package generation with local test doubles.
+Packaged Gdev and Wchair matched six frames and screenshots at 320×240.
+Verified Linux Steam scripts and itch.io channels with isolated local clients.
+No store upload or Steam login. Next measure repeated Stage-0 calls.

@@ -9,6 +9,7 @@ import tarfile
 import time
 
 from packing import check_publication
+from publish import check_stores
 
 
 def check_plugins(pen, tmp):
@@ -198,6 +199,7 @@ def check_compiler(pen, tmp, game):
     assert stale.read_bytes() == b"stale"
     stale.unlink()
     check_publication(pen, project, expected)
+    check_stores(pen, project)
 
     source.write_bytes(b"\0asm\1\0\0\0")
     invoke(failure="missing Pen guest ABI")

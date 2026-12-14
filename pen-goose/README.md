@@ -290,6 +290,19 @@ pen-goose/out/pen apply update.patch installed-player
 
 Only install patches from a trusted source. They can replace the player itself. The updater verifies the source version and reconstructed file hashes before replacing the package. It keeps player saves in `data`. Patches apply to native folders, excluding web exports and tar archives.
 
+A checkout can prepare store builds from `pen.json`. For example, add these sections alongside `game` and `compiler`.
+
+```json
+{
+  "steam": {"app": 1234560, "depots": {"linux": 1234561}, "branch": "beta"},
+  "itch": {"target": "studio/game", "channels": {"web": "html5-review"}}
+}
+```
+
+With your own IDs, `pen build --steam --itch --label "beta 2"` writes Steam app and depot scripts to a sibling `steam/` directory and prints both commands. Use `pen build --web --itch` for a browser game. The default itch.io channels are `linux` and `html5`. Steam reuses configured depot scripts already in that directory.
+
+Only add `--upload` when you intend to publish. Choose a clean output folder without player data. Steam uses the account in `STEAM_BUILD_USER` with an existing steamcmd login. Butler reads `BUTLER_API_KEY` from its environment. Set `PEN_STEAMCMD` or `PEN_BUTLER` to override the executable. If the first tool fails, Pen stops before running the second.
+
 An output ending in `.tar` creates a Linux ustar archive. The build uses the local `out/player-bin` and targets its architecture.
 
 ```sh

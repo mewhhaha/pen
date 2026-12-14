@@ -134,7 +134,9 @@ run_cli() {
   if ((link || net)); then source "$dir/link.sh"; link_prepare "$work"; fi
   if ((aot)); then aot_prepare "$work"; fi
   if ((mods>1)); then source "$dir/mods.sh"; mods_prepare "$work" "$mods"; fi
-  coproc HOST { PEN_SHIP_WORK="$work" PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
+  local butler_ready=0
+  if [[ -n ${BUTLER_API_KEY:-} ]]; then butler_ready=1; fi
+  coproc HOST { PEN_BUTLER_READY="$butler_ready" PEN_SHIP_WORK="$work" PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
     touch "$work/stop"
@@ -164,6 +166,20 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      steamcmd|butler)
+        [[ $1 == build ]] || exit 1
+        if [[ $op == steamcmd ]]; then
+          [[ $id == 5 && -n ${STEAM_BUILD_USER:-} ]] || exit 1
+          tool=${PEN_STEAMCMD:-steamcmd}
+        else
+          [[ ( $id == 4 || $id == 6 ) && $butler_ready == 1 ]] || exit 1
+          tool=${PEN_BUTLER:-butler}
+        fi
+        argv=()
+        for ((i=0;i<id;i++)); do field arg; argv+=("$arg"); done
+        status=0
+        "$tool" "${argv[@]}" </dev/null 3<&- 4>&- >&2 || status=$?
+        reply "$status" ;;
       wasm-version)
         [[ $1 == build ]] || exit 1
         if ! command -v wasm-opt >/dev/null; then reply 0

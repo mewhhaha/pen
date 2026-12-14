@@ -26,6 +26,7 @@ import remote_client;
 import package_server;
 import options;
 import package;
+import publish;
 import pipeline;
 import checkout;
 import scenarios;
@@ -106,6 +107,9 @@ fn print_usage() {
     print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
     print("  build --web [--gpu|--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
+    print("    --steam / --itch            Prepare Steam scripts or an itch.io push for a checkout");
+    print("    --label TEXT                Steam description and itch.io version");
+    print("    --upload                    Run the selected store tools after the build");
     print("    --no-optimize               Ship the original guest without wasm-opt");
     print("    --runtime EXE               Ship a matching Goose player from another build");
     print("    --target TRIPLE             Check the native player's Linux target");
@@ -198,6 +202,7 @@ fn cli_main() -> i64 {
     var web = false;
     var compact = false;
     var optimize = true;
+    var stores = StoreBuild {};
     var runtime: u8[>..] = [];
     var target: u8[>..] = [];
     var archive: u8[>..] = [];
@@ -307,6 +312,18 @@ fn cli_main() -> i64 {
             arg(i+1,store);
             i += 2;
             continue;
+        }
+        if cmd[..] == "build" {
+            if cur[..] == "--steam" { stores.steam = true; i += 1; continue; }
+            if cur[..] == "--itch" { stores.itch = true; i += 1; continue; }
+            if cur[..] == "--upload" { stores.upload = true; i += 1; continue; }
+            if cur[..] == "--label" {
+                if stores.labelled || i+1 >= argc { write_stderr("build: expected one --label TEXT\n"); return 2; }
+                stores.labelled = true;
+                arg(i+1,stores.label);
+                i += 2;
+                continue;
+            }
         }
         if cmd[..] == "build" && cur[..] == "--no-optimize" { optimize = false; i += 1; continue; }
         if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target") {
@@ -697,10 +714,12 @@ fn cli_main() -> i64 {
         }
         if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
+        if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
         let built = compiled && package_game(opts.game_dir,out_path,web,compact,archive,desktop,opts.gpu,opts.aot,opts.checkout,loose,store,deadlines,network,runtime,target,optimize);
+        let published = built && publish_stores(stores,out_path);
         finish_compilation();
-        if !built { return 1; }
+        if !published { return 1; }
         print(if loose { "exported " } else { "built " },out_path);
         return 0;
     }

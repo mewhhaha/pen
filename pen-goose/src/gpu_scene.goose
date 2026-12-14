@@ -977,7 +977,18 @@ fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
 fn depth_pass(g: GpuFrame&, s: GpuScene&, layer: const DepthLayer&, view: i64, frustum: Frustum) {
     var ranges: InstanceRange[>..] = [];
     let buffer = instance_ranges(g,s.views,s.draws[..s.main_count],s.uniforms,true,view == 0,frustum,ranges);
-    g_words(g,[G_BEGIN,0,layer.view,2,0x3f800000,0]);
+    // Camera visibility changes frequently. Keep it on the direct path,
+    // as well as very small passes and oversized command streams.
+    var visible: i64 = 0;
+    if g.native_bundles && view > 0 && ranges.len >= 16 && ranges.len <= 4096 {
+        for r in ranges {
+            if !r.skip { visible += 1; }
+            if visible >= 16 { break; }
+        }
+    }
+    if visible >= 16 { g_words(g,[G_SHADOW_PASS,(2*view+s.skin.slot) as u32]); }
+    else { g_words(g,[G_BEGIN]); }
+    g_words(g,[0,layer.view,2,0x3f800000,0]);
     var pipeline: u32 = 0;
     for draw,i in s.draws[0..s.main_count] {
         let r = ranges[i];
@@ -1275,6 +1286,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         if !read_exact(answer,4) { return false; }
         g.texture_families = binary::u32le(answer,0);
     }
+    g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
     if g.timing.active { gpu_resolution(g.timing); }
     let ok = gpu_record_native(g,s,dir,assets,p,lay,retained,width,height) { commands =>
@@ -1307,7 +1319,9 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     }
     if g.stats.boundaries[0] != 0 {
         var times: u8[>..] = [];
-        if !read_exact(times,12) { return false; }
+        if !read_exact(times,20) { return false; }
+        g.stats.shadow_reused = binary::f32_of_bits(binary::u32le(times,12)) as i64;
+        g.stats.shadow_recorded = binary::f32_of_bits(binary::u32le(times,16)) as i64;
         for i in 3 { g.stats.device_ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
     }
     return true;

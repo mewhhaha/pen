@@ -1478,8 +1478,7 @@ support PEN_FRAME_TIMES and PEN_PROFILE_FRAMES. With PEN_PROFILE_WARMUP=2,
 PEN_PROFILE_FRAMES=3 and PEN_TRACE_OUT, Gdev at 320×240 produced 33 events
 and the same recording as Rust, SHA-256
 833d0e1c53a4cfd18a7184a19dad3c22c18b67239f3a6be8a0942d912f4c3025.
-The native device times encoder finish and submission directly. Shadow
-passes use direct draws so there is no bundle reuse yet.
+The native device times encoder finish and submission directly.
 
 Graphics presets and web host selection. CLI d551f083ef90d166ac68da0f2ebee4316ed4ec7ed4e36ec5e4de3a655ce2d36e
 and player eb2fd2f0db3839fb545074358127760d0ba7bffe7ed99eb775baac1949a3e825
@@ -1487,3 +1486,12 @@ passed 136 native checks. With Gdev presets b2aca21b68202999a68743a235c5ab4da9c1
 three frames at 320×240 matched Rust recordings for low, handheld and
 auto (high on the RTX 4080 SUPER). Web host overrides select a complete
 Goose browser directory or its installed single player.
+
+Shadow bundles. CLI 736202e5d5d96d124fa0f38bb230808129596b6f71ff7cc25247f276a98f763d
+and device 67919f968f7ae4b35082a659d47510f3916b68f0a13cd31b41fd664a245a599b
+reused 684 Wchair and 60 Citadel depth draws on frame 45. Compared with
+d1467eb, input recordings and final pixels matched at 320×240. In two
+interleaved pairs Wchair medians after eight warmup frames went from
+33.0–34.0 to 24.0–29.2 ms and Citadel from 2.46–2.52 to 2.28–2.44 ms.
+One earlier ten-frame Wchair comparison differed by one RGB level on one
+pixel, also seen between unmodified runs. Camera passes stay uncached.

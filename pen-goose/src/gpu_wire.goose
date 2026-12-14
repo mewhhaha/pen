@@ -56,8 +56,9 @@ const G_CLEAR_BUFFER: u32 = 31;
 // subsequent mark closes the indicated interval in DevtoolsFrame order.
 // A timed read returns six f32 milliseconds after the usual pixel bytes.
 const G_STAMP: u32 = 32;
-// Native only. Request three CPU durations after the usual reply.
+// Native only. Request CPU durations and bundle counts after the usual reply.
 const G_SUBMISSION: u32 = 33;
+const G_SHADOW_PASS: u32 = 34;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;

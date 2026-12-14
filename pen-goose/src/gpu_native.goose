@@ -93,9 +93,29 @@ extern "libwgpu_native.so" {
     fn wgpuRenderPassEncoderRelease(pass: u64);
     fn wgpuCommandEncoderRelease(enc: u64);
     fn wgpuCommandBufferRelease(command: u64);
+    fn wgpuDeviceCreateRenderBundleEncoder(device: u64, desc: const WGPURenderBundleEncoderDescriptor&) -> u64;
+    fn wgpuRenderBundleEncoderSetPipeline(encoder: u64, pipeline: u64);
+    fn wgpuRenderBundleEncoderSetBindGroup(encoder: u64, slot: u32, group: u64, count: u64, offsets: u64);
+    fn wgpuRenderBundleEncoderSetVertexBuffer(encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64);
+    fn wgpuRenderBundleEncoderSetIndexBuffer(encoder: u64, buffer: u64, format: u32, offset: u64, size: u64);
+    fn wgpuRenderBundleEncoderDrawIndexed(encoder: u64, count: u32, instances: u32, first: u32, base: i32, start: u32);
+    fn wgpuRenderBundleEncoderDrawIndexedIndirect(encoder: u64, buffer: u64, offset: u64);
+    fn wgpuRenderBundleEncoderFinish(encoder: u64, desc: u64) -> u64;
+    fn wgpuRenderBundleEncoderRelease(encoder: u64);
+    fn wgpuRenderBundleRelease(bundle: u64);
+    fn wgpuRenderPassEncoderExecuteBundles(pass: u64, count: u64, bundles: const u64&);
+}
+
+struct DepthBundle {
+    bundle: u64 = 0,
+    start: i64 = 0,
+    capacity: i64 = 0,
+    length: i64 = 0,
+    draws: i64 = 0,
 }
 
 struct DeviceResource {
+    shadow_views: u64 = 0,
     kind: u32 = 0,
     handle: u64 = 0,
     view: u64 = 0,
@@ -111,7 +131,10 @@ root struct GpuDevice {
     sections: u32[8] = [0;8],
     times: f32[6] = [0.0;6],
     encoding: i64 = 0,
-    submission: f32[3] = [0.0;3],
+    submission: f32[5] = [0.0;5],
+    // One bit per (shadow view, joint buffer) pair.
+    shadows: DepthBundle[64] = [DepthBundle {};64],
+    shadow_keys: u8[>..] = [],
     instance: u64 = 0,
     adapter: u64 = 0,
     texture_families: u32 = 0,
@@ -207,6 +230,7 @@ fn release_resource(r: DeviceResource) {
 fn gpu_device_close(d: GpuDevice&) {
     if d.pass != 0 { wgpuRenderPassEncoderRelease(d.pass); }
     if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
+    for view in d.shadows { if view.bundle != 0 { wgpuRenderBundleRelease(view.bundle); } }
     for obj in d.objects { release_resource(obj); }
     if d.readback != 0 { wgpuBufferRelease(d.readback); }
     if d.queries != 0 { wgpuQuerySetRelease(d.queries); }
@@ -246,6 +270,17 @@ fn gpu_resource(d: GpuDevice&, id: u32, res: DeviceResource) {
     if id == 0 || id >= 1048576 { abort("invalid GPU register"); }
     let at = id as i64;
     if at >= d.objects.len { d.objects.resize(at+1,DeviceResource {}); }
+    // A view that no longer references this resource can be discarded
+    // conservatively too. No bundle may outlive a replaced binding.
+    var users = d.objects[at].shadow_views;
+    while users != 0 {
+        let i = ctz(users);
+        if d.shadows[i].bundle != 0 {
+            wgpuRenderBundleRelease(d.shadows[i].bundle);
+            d.shadows[i].bundle = 0;
+        }
+        users &= users-1;
+    }
     release_resource(d.objects[at]);
     d.objects[at] = res;
 }
@@ -590,6 +625,91 @@ fn gpu_begin_pass(d: GpuDevice&, r: GpuReader&) -> bool {
     return d.pass != 0;
 }
 
+// A depth bundle holds references to its pipeline, bind groups and buffers.
+// In-place uploads change the data read on the next execution. Replacing a
+// register invalidates every view that used the old native object.
+fn shadow_object(d: GpuDevice&, id: u32, kind: u32, bit: u64) -> u64 {
+    let handle = gpu_handle(d,id,kind);
+    d.objects[id as i64].shadow_views |= bit;
+    return handle;
+}
+
+fn shadow_encode(d: GpuDevice&, r: GpuReader&, encoder: u64, bit: u64, draws: i64&) -> bool {
+    while r.pos < r.bytes.len {
+        let op = next_word(r);
+        if op == G_END { return true; }
+        if op == G_SET_PIPELINE {
+            wgpuRenderBundleEncoderSetPipeline(encoder,shadow_object(d,next_word(r),G_PIPELINE,bit));
+        } else if op == G_SET_GROUP {
+            let group = next_word(r);
+            let id = shadow_object(d,next_word(r),G_GROUP,bit);
+            let count = next_count(r,1);
+            var offset: u32 = 0;
+            var ptr: u64 = 0;
+            if count > 0 { offset = next_word(r); ptr = gpu_address(offset); }
+            wgpuRenderBundleEncoderSetBindGroup(encoder,group,id,count as u64,ptr);
+        } else if op == G_VERTEX || op == G_INDEX {
+            let index = next_word(r);
+            let buffer = shadow_object(d,next_word(r),G_BUFFER,bit);
+            let offset = next_word(r) as u64;
+            let size = next_word(r) as u64;
+            if op == G_INDEX { wgpuRenderBundleEncoderSetIndexBuffer(encoder,buffer,index,offset,size); }
+            else { wgpuRenderBundleEncoderSetVertexBuffer(encoder,index,buffer,offset,size); }
+        } else if op == G_DRAW_INDEXED {
+            let count = next_word(r);
+            let instances = next_word(r);
+            let first = next_word(r);
+            let start = next_word(r);
+            wgpuRenderBundleEncoderDrawIndexed(encoder,count,instances,first,next_word(r) as! i32,start);
+            draws += 1;
+        } else if op == G_DRAW_INDEXED_INDIRECT {
+            let buffer = shadow_object(d,next_word(r),G_BUFFER,bit);
+            wgpuRenderBundleEncoderDrawIndexedIndirect(encoder,buffer,next_word(r) as u64);
+            draws += 1;
+        } else { return false; }
+    }
+    return false;
+}
+
+// Only the depth pass emits this bounded command set. Include G_END in
+// the key so a shorter pass can never match a prefix of a longer one.
+fn replay_shadow(d: GpuDevice&, r: GpuReader&) -> bool {
+    let index = next_count(r,63);
+    if !gpu_begin_pass(d,r) { return false; }
+    let bit = (1 as u64) << (index as u64);
+    let at = r.pos;
+    var cached = d.shadows[index];
+    if cached.bundle != 0 && cached.length <= r.bytes.len-at &&
+       r.bytes[at..at+cached.length] == d.shadow_keys[cached.start..cached.start+cached.length] {
+        r.pos += cached.length;
+        d.submission[3] += cached.draws as f32;
+    } else {
+        let desc = WGPURenderBundleEncoderDescriptor { depthStencilFormat: G_DEPTH, sampleCount: 1 };
+        let encoder = wgpuDeviceCreateRenderBundleEncoder(d.device,desc);
+        if encoder == 0 { return false; }
+        var draws: i64 = 0;
+        let ok = shadow_encode(d,r,encoder,bit,draws);
+        let bundle = if ok { wgpuRenderBundleEncoderFinish(encoder,0) } else { 0 };
+        wgpuRenderBundleEncoderRelease(encoder);
+        if bundle == 0 { return false; }
+        if cached.bundle != 0 { wgpuRenderBundleRelease(cached.bundle); }
+        cached.bundle = bundle;
+        cached.draws = draws;
+        cached.length = r.pos-at;
+        if cached.length > cached.capacity {
+            cached.capacity = max(2048,cached.capacity*2);
+            while cached.capacity < cached.length { cached.capacity *= 2; }
+            cached.start = d.shadow_keys.len;
+            d.shadow_keys.resize(cached.start+cached.capacity,0);
+        }
+        copy_from(d.shadow_keys[cached.start..cached.start+cached.length],r.bytes[at..r.pos]);
+        d.shadows[index] = cached;
+        d.submission[4] += draws as f32;
+    }
+    wgpuRenderPassEncoderExecuteBundles(d.pass,1,cached.bundle);
+    return gpu_pass_op(d,r,G_END);
+}
+
 fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     if d.pass == 0 { return false; }
     if op == G_END {
@@ -796,6 +916,8 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
             gpu_write_texels(d,r);
         } else if op == G_DISPATCH {
             if !gpu_dispatch(d,r) { return false; }
+        } else if op == G_SHADOW_PASS {
+            if !replay_shadow(d,r) { return false; }
         } else if op == G_BEGIN {
             if !gpu_begin_pass(d,r) { return false; }
         } else if op == G_CLEAR_BUFFER {
@@ -812,7 +934,7 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
             dst.origin.y = next_word(r);
             wgpuCommandEncoderCopyTextureToTexture(d.encoder,src,dst,size);
         } else if op == G_SUBMISSION {
-            d.submission = [0.0;3];
+            d.submission = [0.0;5];
             d.encoding = clock_ns();
         } else if op == G_STAMP {
             if !gpu_stamp(d,next_word(r)) { return false; }

@@ -148,8 +148,7 @@ fn submission_log(number: i64, stats: const DrawStats&) {
     phase_ms(line,d[1],1000);
     line.append(" submit ");
     phase_ms(line,d[2],1000);
-    // Shadow draws go directly into the pass, with no render bundles.
-    line.append(" ms shadow_reused 0 shadow_recorded 0\n");
+    format(line," ms shadow_reused ",stats.shadow_reused," shadow_recorded ",stats.shadow_recorded,"\n");
     write_stderr(line);
 }
 

@@ -11,6 +11,7 @@ import gpu_velocity;
 
 struct PaletteFrames {
     epoch: i64 = 0,
+    slot: i64 = 0,
     buffers: u32[2] = [0;2],
     capacity: i64[2] = [0;2],
 }
@@ -47,6 +48,7 @@ fn target_lists(p: const f32[:], offsets: const i64[:], first: i64, count: i64, 
 fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&, assets: const AssetStore&,
                  p: const f32[:], lay: const PacketLayout&, layout: u32, groups: u32[>..]&) -> bool {
     frames.epoch += 1;
+    frames.slot = 0;
     let poses = p[HDR_POSE_COUNT] as! i64;
     if poses == 0 && lay.bones_count == 0 { return true; }
     let draws = lay.draws_count+lay.inset_draws_count;
@@ -103,12 +105,13 @@ fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&,
             index = next_bone[index];
         }
         var slot = palettes[draw];
-        if slot.group == 0 { slot.group = g_id(g); }
+        frames.slot = frame;
+        if slot.groups[frame] == 0 { slot.groups[frame] = g_id(g); }
         slot.before = slot.now;
         slot.now = SkinRange { buffer: buffer, offset: (start*4) as u32, size: (n*64) as u32,
                                epoch: frames.epoch, mesh: mesh };
         palettes[draw] = slot;
-        groups[draw] = slot.group;
+        groups[draw] = slot.groups[frame];
     }
     if bones.len == 0 { return true; }
     if bones.len > frames.capacity[frame] {
@@ -120,6 +123,11 @@ fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&,
     for group,i in groups {
         if group != 0 {
             let range = palettes[i].now;
+            let old = palettes[i].bound[frame];
+            if old.offset == range.offset && old.size == range.size &&
+               palettes[i].capacities[frame] == frames.capacity[frame] { continue; }
+            palettes[i].bound[frame] = range;
+            palettes[i].capacities[frame] = frames.capacity[frame];
             g_words(g,[G_GROUP,group,layout,1,0,buffer,range.offset,range.size]);
         }
     }

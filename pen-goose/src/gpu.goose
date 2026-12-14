@@ -77,6 +77,8 @@ struct DrawStats {
     // Scene setup, item collection, batching, resources, encoding.
     boundaries: i64[6] = [0;6],
     device_ms: f32[3] = [0.0;3],
+    shadow_reused: i64 = 0,
+    shadow_recorded: i64 = 0,
     instance_bytes: i64 = 0,
     instance_writes: i64 = 0,
     field_bytes: i64 = 0,
@@ -92,6 +94,7 @@ struct DrawStats {
 
 root struct GpuFrame {
     stats: DrawStats = DrawStats {},
+    native_bundles: bool = false,
     report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,

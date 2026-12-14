@@ -24,7 +24,11 @@ struct SkinRange {
 struct SkinSlot {
     now: SkinRange = SkinRange {},
     before: SkinRange = SkinRange {},
-    group: u32 = 0,
+    // Keep a binding for each ping-pong buffer. Growing the buffer
+    // invalidates its old ranges even when the register stays the same.
+    groups: u32[2] = [0;2],
+    bound: SkinRange[2] = [SkinRange {};2],
+    capacities: i64[2] = [0;2],
     motion: u32 = 0,
 }
 

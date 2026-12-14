@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from mesh import IDENTITY, make_frames, scale_fixture, scene_packet, shot_pixels
+from mesh import IDENTITY, MESH, make_frames, scale_fixture, scene_packet, shot_pixels
 
 
 def instance_fixture(game, count=3):
@@ -60,6 +60,7 @@ def check_frame_batches(tmp, pen):
         instance_fixture(game, count)
         check_counts(game, pen, count)
     print("[PASS] direct and indirect batches, independent shadow culling and resident transforms")
+    check_shadow_bundles(tmp, pen)
 
 
 def check_counts(game, pen, count):
@@ -108,3 +109,47 @@ def check_counts(game, pen, count):
         for x, channel in [(red, 0), (green, 1)]:
             start = (120 * 320 + x) * 4
             assert data[start + channel] > 150 and data[start + 1 - channel] < 10, data[start : start + 4]
+
+
+def check_shadow_bundles(tmp, pen):
+    # Both palette buffers become resident. Vary visibility and bone
+    # translations, then repeat identical commands with fresh transforms.
+    game = Path(tmp) / "shadow-replay"
+    picture = scale_fixture(game)
+    shader = game / "assets/mesh.wgsl"
+    shader.write_text(MESH.split("@fragment")[0] + """
+        @fragment fn fragment() -> @location(0) vec4f { return vec4f(0,1,0,1); }
+    """)
+    header = scene_packet(picture, 1)[:266]
+    header[128:144] = IDENTITY
+    header[144], header[169], header[235] = 128, 1, 1
+
+    def frame(count, shift):
+        lanes = header.copy()
+        lanes[3] = count
+        for i in range(count):
+            transform = IDENTITY.copy()
+            transform[0] = transform[5] = 0.125
+            if i:
+                transform[12] = (i % 8 - 3.5) * 0.23
+                transform[13] = 0.45 + (i // 8) * 0.2
+            lanes.extend([0, 0, *transform, 0, 0, 0, 0, 0, 0])
+        bone = IDENTITY.copy()
+        bone[12] = shift
+        return [*lanes, *IDENTITY, 0.1, 3, 0, 0, 0, *bone]
+
+    first = frame(20, -4)
+    make_frames(game, first, frame(19, 0), frame(20, 4), startup=first, save_clock=True)
+    result = subprocess.run(
+        [pen, "run", "--game", game, "--gpu", "--size", "320x240", "--shots", game,
+         "--script", "shot=a shot=b shot=c shot=d shot=e"],
+        text=True, capture_output=True, check=True, env=dict(os.environ, PEN_FRAME_TIMES="1"),
+    )
+    counts = re.findall(r"shadow_reused (\d+) shadow_recorded (\d+)", result.stderr)
+    assert counts == [("0", "20"), ("0", "19"), ("20", "0"), ("0", "20"), ("20", "0")], result.stderr
+    for name, position in zip("abcde", (80, 160, 240, 240, 240)):
+        pixels = shot_pixels(game / f"{name}.png")
+        for x in (80, 160, 240):
+            green = pixels[(120 * 320 + x) * 4 + 1]
+            assert (green > 150 if x == position else green < 10), (name, x, green)
+    print("[PASS] shadow replay across both joint buffers, changed draw count and moving transforms")

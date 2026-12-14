@@ -82,6 +82,8 @@ export function webGPU(memory) {
     wgpu_vertex: (i, id, offset, size) => pass.setVertexBuffer(i, resources.get(id), offset, size),
     wgpu_index: (id, fmt, n, offset, size) => pass.setIndexBuffer(resources.get(id), text(fmt, n), offset, size),
     wgpu_draw: (...args) => pass.draw(...args),
+    wgpu_clear_buffer: (id, offset, size) => encoder.clearBuffer(resources.get(id), offset, size),
+    wgpu_draw_indirect: (id, offset) => pass.drawIndexedIndirect(resources.get(id), offset),
     wgpu_draw_indexed: (...args) => pass.drawIndexed(...args),
     wgpu_viewport: (...args) => pass.setViewport(...args, 0, 1),
     wgpu_scissor: (...args) => pass.setScissorRect(...args),

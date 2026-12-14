@@ -20,6 +20,7 @@ import gpu_effects;
 import gpu_environment;
 import gpu_reflections;
 import gpu_particles;
+import gpu_swarm;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -88,6 +89,7 @@ root struct GpuScene {
     outline: OutlinePass = OutlinePass {},
     lines: LinePass = LinePass {},
     particles: ParticlePass = ParticlePass {},
+    swarm: Swarm = Swarm {}, swarm_at: i64 = 0,
     reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
     opaque: OpaqueScene = OpaqueScene {},
@@ -245,6 +247,7 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, samples: u32, preserve: bool) {
             if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
         }
     }
+    s.swarm.depth = 0;
     s.temporal = keep;
     s.tracing = RayLighting {};
     s.velocity = VelocityPass {};
@@ -406,6 +409,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 // Keep the field for every accepted tick. A screenshot may be the first
 // picture requested after many small patches to different rows.
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
+    s.swarm.pending = swarm_offset(p,lay) != 0;
     s.elapsed += dt;
     if p[HDR_QUALITY_RAY_TRACING] == 0.0 { s.tracing.remembered = false; }
     if p[HDR_QUALITY_DDGI] == 0.0 {
@@ -513,6 +517,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.rays = RayPool {};
     s.objects.clear();
     s.particles = ParticlePass {};
+    s.swarm = Swarm {};
     s.lines = LinePass {};
     s.shapes = ShapePass {};
     s.world = WorldPass {};
@@ -557,6 +562,9 @@ fn mesh_forget(s: GpuScene&) {
     mesh_cut(s);
     s.reflections.memory = ProbeMemory {};
     s.reflections.planned = 0;
+    s.swarm.time = 0.0;
+    s.swarm.seed.clear();
+    s.swarm.reset = true;
     s.elapsed = 0.0;
     s.post.effects.frame = 0;
     s.opaque.volume.remembered = false;
@@ -963,7 +971,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         screen = s.contact.array;
     } else { s.temporal.contacts = 0; }
     g.sized = true;
-    if (s.tracing.active || s.subsurface || s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
+    if (s.swarm_at != 0 || s.tracing.active || s.subsurface || s.translucent || opaque_enabled(p) || p[HDR_GRADE_OUTLINE_STRENGTH] > 0.0 ||
         lay.decals_count > 0 || lay.pbr_decals_count > 0) && s.opaque.color == 0 {
         opaque_init(g,s.opaque,s.depth,s.samples,s.color,s.empty_volume,s.clear);
         changed = true;
@@ -1003,6 +1011,13 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
             decal_pass(g,decals,color,resolve,s.depth);
+            if s.swarm_at != 0 {
+                if s.swarm.pending {
+                    g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
+                }
+                let at = s.swarm_at;
+                swarm_draw(g,s.swarm,p,p[at..at+(p[at-1] as! i64)],color,resolve,s.depth);
+            }
             if s.tracing.active {
                 g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
@@ -1115,7 +1130,8 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
     let world_lines = line_prepare(g,s.lines,p,lay,s.samples);
-    let scene_needed = world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
+    s.swarm_at = swarm_offset(p,lay);
+    let scene_needed = s.swarm_at != 0 || world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
                        p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
                        lay.solids_count > 0 || lay.draws_count > 0 || retained.slots.len > 0 || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
@@ -1188,6 +1204,11 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
                 g_words(g,[G_UPLOAD,s.tracing.reservoirs.area_header,0,48,1,1,1,0,0,0,0,0,0]);
                 g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
             }
+        }
+        if s.swarm_at != 0 {
+            g.sized = false;
+            swarm_prepare(g,s.swarm,p[s.swarm_at..],s.samples,s.opaque.nearest);
+            g.sized = true;
         }
         outdoor_prepare(g,s.outdoors,s.samples,p,lay);
         var batches: DecalBatch[>..] = [];

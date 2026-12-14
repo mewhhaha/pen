@@ -1573,3 +1573,37 @@ def check_radiance(tmp, run):
         # The overlay preserves the original scene beyond its sprite.
         assert pixel(a, 0, 0)[2] == 32 and pixel(b, 0, 0)[2] == 0
     print("[PASS] 2D light cascades, opaque backdrop, albedo overlay and grid changes")
+
+
+def swarm_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    scene = scene_packet(picture, samples)[:266]
+    scene[3] = 0
+
+    def swarm(flags):
+        red = [-.6, .25, .6, 0, 1, 0, 0, 2, 1, 0, 0, 1, .2, 0, 0, 0]
+        green = [.55, -.25, .4, 0, 0, 0, 0, 2, 0, 1, 0, 1, .3, 0, 0, 0]
+        params = [128, .1, 0, -1, 0, 0, 0, 1, .5, .25, .1, flags, 0, 1, 1, 1]
+        return scene + [5260632, 1, 65005, 48, *params, *red, *green]
+
+    make_frames(game, swarm(0), swarm(0), swarm(16), startup=scene, save_clock=True)
+
+
+def check_swarm(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"swarm-{samples}"
+        swarm_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a, b, c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert a == c
+
+        def pixel(image, x, y):
+            i = 4*(y*320+x)
+            return list(image[i:i+3])
+
+        assert pixel(a, 70, 90)[0] > 230 and pixel(b, 70, 90)[0] == 0
+        assert pixel(b, 105, 90)[0] > 230 and pixel(a, 105, 90)[0] == 0
+        assert pixel(b, 248, 150)[1] > 230
+        run(game, "--script", "wait=1 shot=skip", "--shots", game)
+        assert shot_pixels(game / "skip.png") == b
+    print("[PASS] mesh particle pool, indirect draw, skipped readback and explicit reseeding")

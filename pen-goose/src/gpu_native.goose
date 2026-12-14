@@ -63,6 +63,8 @@ extern "libwgpu_native.so" {
     fn wgpuRenderPassEncoderSetViewport(pass: u64, x: f32, y: f32, width: f32, height: f32, low: f32, high: f32);
     fn wgpuRenderPassEncoderSetScissorRect(pass: u64, x: u32, y: u32, width: u32, height: u32);
     fn wgpuRenderPassEncoderDraw(pass: u64, vertices: u32, instances: u32, first: u32, firstInstance: u32);
+    fn wgpuCommandEncoderClearBuffer(enc: u64, buffer: u64, offset: u64, size: u64);
+    fn wgpuRenderPassEncoderDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64);
     fn wgpuRenderPassEncoderDrawIndexed(pass: u64, indices: u32, instances: u32, first: u32, baseVertex: i32, firstInstance: u32);
     fn wgpuRenderPassEncoderEnd(pass: u64);
     fn wgpuCommandEncoderFinish(enc: u64, desc: u64) -> u64;
@@ -595,6 +597,9 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
         let size = next_word(r) as u64;
         if op == G_INDEX { wgpuRenderPassEncoderSetIndexBuffer(d.pass,buffer,index,offset,size); }
         else { wgpuRenderPassEncoderSetVertexBuffer(d.pass,index,buffer,offset,size); }
+    } else if op == G_DRAW_INDEXED_INDIRECT {
+        let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+        wgpuRenderPassEncoderDrawIndexedIndirect(d.pass,buffer,next_word(r) as u64);
     } else if op == G_DRAW || op == G_DRAW_INDEXED {
         let count = next_word(r);
         let instances = next_word(r);
@@ -700,6 +705,10 @@ fn gpu_execute(d: GpuDevice&, input: const u8[:], pixels: u8[>..]&, finish: bool
             if !gpu_dispatch(d,r) { return false; }
         } else if op == G_BEGIN {
             if !gpu_begin_pass(d,r) { return false; }
+        } else if op == G_CLEAR_BUFFER {
+            let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+            let offset = next_word(r);
+            wgpuCommandEncoderClearBuffer(d.encoder,buffer,offset as u64,next_word(r) as u64);
         } else if op == G_COPY {
             let src = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
             var dst = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };

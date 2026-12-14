@@ -43,6 +43,10 @@ const G_BLEND_COLOR: u32 = 27;
 const G_SUBMIT: u32 = 28;
 // Headless lightmap readback. Texture, width, row count and first row.
 const G_READ_RGBA32F: u32 = 29;
+// Buffer and byte offset. The GPU supplies the five indexed draw arguments.
+const G_DRAW_INDEXED_INDIRECT: u32 = 30;
+// Buffer, offset, byte count. Use this for the unused tail of a new seed.
+const G_CLEAR_BUFFER: u32 = 31;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;
@@ -71,6 +75,7 @@ const G_BUF_INDEX: u32 = 16;
 const G_BUF_VERTEX: u32 = 32;
 const G_BUF_UNIFORM: u32 = 64;
 const G_BUF_STORAGE: u32 = 128;
+const G_BUF_INDIRECT: u32 = 256;
 const G_VS: u32 = 1;
 const G_FS: u32 = 2;
 const G_CS: u32 = 4;

@@ -48,6 +48,8 @@ extern fn w_set_group(index: u32, id: u32, offsets: const u32[:]) = "wgpu_set_gr
 extern fn w_vertex(index: u32, id: u32, offset: u32, size: u32) = "wgpu_vertex";
 extern fn w_index(id: u32, fmt: const u8[:], offset: u32, size: u32) = "wgpu_index";
 extern fn w_draw(count: u32, instances: u32, first: u32, start: u32) = "wgpu_draw";
+extern fn w_clear_buffer(id: u32, offset: u32, size: u32) = "wgpu_clear_buffer";
+extern fn w_draw_indirect(id: u32, offset: u32) = "wgpu_draw_indirect";
 extern fn w_draw_indexed(count: u32, instances: u32, first: u32, base: i32, start: u32) = "wgpu_draw_indexed";
 extern fn w_viewport(x: f32, y: f32, w: f32, h: f32) = "wgpu_viewport";
 extern fn w_scissor(x: u32, y: u32, w: u32, h: u32) = "wgpu_scissor";
@@ -483,6 +485,10 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -
             let size = next_word(r);
             if op == G_VERTEX { w_vertex(index,id,offset,size); }
             else { w_index(id,if index == 1 { "uint16" } else { "uint32" },offset,size); }
+        } else if op == G_CLEAR_BUFFER {
+            w_clear_buffer(next_word(r),next_word(r),next_word(r));
+        } else if op == G_DRAW_INDEXED_INDIRECT {
+            w_draw_indirect(next_word(r),next_word(r));
         } else if op == G_DRAW || op == G_DRAW_INDEXED {
             let count = next_word(r);
             let instances = next_word(r);

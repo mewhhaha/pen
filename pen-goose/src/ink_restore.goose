@@ -196,3 +196,27 @@ fn migrate_resets(a: const StateAdapter&, state: const f32[:], outcomes: const S
     for v in out { if !is_finite_f32(v) { err.append("nonfinite migrated state"); return false; } }
     return true;
 }
+
+// Ink persist stores tunable overrides as id/value pairs in section 11.
+// Last write wins. Dev tools enumerate the result by numeric id.
+fn ink_tuned(a: const StateAdapter&,state: const f32[:],out: f32[>..]&) -> bool {
+    var sections: SavedSection[>..] = [];
+    if !saved_sections(a,state,sections) { return false; }
+    var offsets: i64[>..] = [];
+    for section in sections {
+        if section.key != 11 { continue; }
+        if section.len%2 != 0 { return false; }
+        for i in section.len/2 {
+            let at = section.start+i*2;
+            if ink_number(state[at]) < 0 || state[at] > 16777215.0 { return false; }
+            offsets.push(at);
+        }
+    }
+    sort(offsets) { x,y => state[x] < state[y] || (state[x] == state[y] && x < y) };
+    for at,i in offsets {
+        if i+1 < offsets.len && state[at] == state[offsets[i+1]] { continue; }
+        if out.len+2 > MAX_SERVICE_DATA+4 { break; }
+        out.push(state[at]); out.push(state[at+1]);
+    }
+    return true;
+}

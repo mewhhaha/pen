@@ -112,12 +112,7 @@ fn broadcast_events(b: Broadcast&) -> bool {
 // The device polls once per frame. Only this call reads its response,
 // so GPU and compiled guest replies can share stdin without interleaving.
 fn broadcast_poll(b: Broadcast&,stop: bool) -> bool {
-    binary::write_u32le(b.wire,if stop { STREAM_STOP } else { STREAM_END });
-    if !write_file(b.pipe,b.wire) { return false; }
-    b.wire.clear();
-    if !read_exact(b.events,4) { return false; }
-    let n = binary::u32le(b.events,0);
-    if n > 9*1024*1024 || !read_exact(b.events,n as i64) { return false; }
+    if !stream_tick(b.pipe,b.wire,b.events,stop) { return false; }
     return broadcast_events(b);
 }
 

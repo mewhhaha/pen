@@ -1,0 +1,335 @@
+// The session polls developer clients between turns. Only copied numeric
+// packets and explicit snapshots enter a response.
+import std;
+import os;
+import binary;
+import packets;
+import protocol;
+import guest;
+import script;
+import recording;
+import reload;
+import edits;
+import ink_restore;
+import debug_state;
+import socket_stream;
+import pending_frames;
+import math_ext;
+
+struct RemotePeer {
+    watch: StateWatch = StateWatch {},
+    queried: i64 = 0,
+    frame: i64 = -1,
+}
+
+root struct RemoteHost {
+    pipe: u8[>..] = [],
+    peers: RemotePeer[>..] = [],
+    events: u8[>..] = [],
+    wire: u8[>..] = [],
+    step: i64 = 0,
+    seek: i64 = -1,
+    cursor: i64 = -1,
+    replaying: bool = false,
+    peak: i64 = 0,
+    base: i64 = 0,
+    keep: bool = false,
+    recording: bool = false,
+    capture: bool = false,
+    summaries: f32[>..] = [],
+    queued: EventRecord[>..] = [],
+    numbers: f32[>..] = [],
+    log: f32[>..] = [],
+    serial: i64 = 0,
+}
+
+fn remote_log(h: RemoteHost&,msg: const u8[:],error: bool) {
+    var codes: f32[>..] = [];
+    utf8_to_codepoints(msg,codes);
+    let count = min(MAX_SERVICE_DATA-3,codes.len);
+    if h.log.len+count+3 > MAX_SERVICE_DATA { h.log.clear(); }
+    h.log.push(0.0);
+    h.log.push(if error { 1.0 } else { 0.0 });
+    h.log.push(count as f32);
+    h.log.append(codes[..count]);
+    h.serial += 1;
+}
+
+fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
+                width: i64,height: i64,recording: bool) -> bool {
+    if !env("PEN_LINK_PIPE",h.pipe) || h.pipe.len == 0 { return false; }
+    var spec: u8[>..] = [];
+    if !stream_address(address,spec) { return false; }
+    let port = link_call(h.pipe,LINK_SERVE,spec);
+    if port == 0 || port > 65535 { return false; }
+    var end = address.len;
+    while address[end-1] != ':' { end -= 1; }
+    let line = str("devtools: remote dev tools listen on ",address[..end],port);
+    write_stderr(str(line,"\n"));
+    remote_log(h,line,false);
+    h.peers.resize(STREAM_CLIENTS,RemotePeer {});
+    pending.slots.resize(STREAM_CLIENTS,PendingFrame {});
+    h.recording = recording;
+    h.numbers.resize(DEVTOOLS_FRAME_COUNT,0.0);
+    for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_PACKET+1 { h.numbers[i] = -1.0; }
+    for i in DEVTOOLS_FRAME_GPU_SHADOW..DEVTOOLS_FRAME_COUNT { h.numbers[i] = -1.0; }
+    h.numbers[DEVTOOLS_FRAME_RECORDING] = if recording { 0.0 } else { -1.0 };
+    h.numbers[DEVTOOLS_FRAME_WIDTH] = width as f32;
+    h.numbers[DEVTOOLS_FRAME_HEIGHT] = height as f32;
+    h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = 1.0;
+    return true;
+}
+
+fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f32[:],
+                lay: const PacketLayout&,started: i64,answered: i64,checked: i64) {
+    h.numbers[DEVTOOLS_FRAME_GUEST] = ((answered-started)/1000000.0) as f32;
+    h.numbers[DEVTOOLS_FRAME_VALIDATE] = ((checked-answered)/1000000.0) as f32;
+    h.numbers[DEVTOOLS_FRAME_PACKET] = (packet.len*4) as f32;
+    h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = packet[HDR_QUALITY_SCALE];
+    if !h.capture { return; }
+    let width = DEVTOOLS_PACKET_COUNT;
+    var at = h.summaries.len;
+    while at > 0 && h.summaries[at-width] >= position as f32 { at -= width; }
+    if at == width*120 {
+        at -= width;
+        for i in at { h.summaries[i] = h.summaries[i+width]; }
+    }
+    h.summaries.resize(at,0.0);
+    var requests: i64 = 0;
+    if lay.save_requested { requests |= 1; }
+    if lay.load_requested { requests |= 2; }
+    if lay.scene_save_requested { requests |= 4; }
+    if lay.scene_load_requested { requests |= 8; }
+    if lay.checkpoint_requested { requests |= 16; }
+    if lay.undo_requested { requests |= 32; }
+    if lay.redo_requested { requests |= 64; }
+    if lay.exit_requested { requests |= 128; }
+    let summary: f32[DEVTOOLS_PACKET_COUNT] = [
+        position as f32,input[3],input.len as f32,packet.len as f32,1.0,
+        lay.draws_count as f32,lay.solids_count as f32,lay.decals_count as f32,
+        lay.sounds_count as f32,lay.sprites_count as f32,lay.insets_count as f32,
+        lay.fields_count as f32,lay.ui_count as f32,lay.services_count as f32,
+        lay.buses_count as f32,lay.voices_count as f32,requests as f32,
+    ];
+    h.summaries.append(summary);
+}
+
+fn remote_cursor(h: const RemoteHost&,history: const RecordingData&) -> i64 {
+    return if h.cursor >= 0 { h.cursor } else { history.frames.len };
+}
+
+fn remote_before(h: const RemoteHost&,history: const RecordingData&,seconds: f32) -> i64 {
+    var end = remote_cursor(h,history);
+    var time: f64 = 0.0;
+    while end > 0 && time < seconds {
+        end -= 1;
+        time += history.inputs_pool[history.frames[end].input_start];
+    }
+    return end;
+}
+
+fn remote_state(game: LiveGame&,state: const f32[:],key: i64,offset: i64,reply: f32[>..]&) -> bool {
+    var sections: SavedSection[>..] = [];
+    if !saved_sections(game.adapter,state,sections) { return false; }
+    if key < 0 {
+        reply[2] = game.sess.schema as f32;
+        for section in sections {
+            if reply.len+4 > MAX_SERVICE_DATA+4 { break; }
+            reply.push(section.key as f32); reply.push(section.version as f32);
+            reply.push(section.width as f32); reply.push(section.len as f32);
+        }
+        return true;
+    }
+    for section in sections {
+        if section.key != key { continue; }
+        reply[2] = section.len as f32;
+        let start = section.start+min(section.len,offset);
+        reply.append(state[start..min(section.start+section.len,start+256)]);
+        return true;
+    }
+    return false;
+}
+
+fn remote_answer(h: RemoteHost&,id: i64,sc: ScriptRunner&,game: LiveGame&,
+                 history: const RecordingData&,tl: const Timeline&,request: const f32[:],reply: f32[>..]&) -> bool {
+    if request.len < 8 || request[7] != (request.len-8) as f32 { return false; }
+    let _,valid = whole_nonneg(request[0]);
+    let service,s = whole_nonneg(request[1]);
+    let op,o = whole_nonneg(request[2]);
+    if !valid || !s || !o { return false; }
+    reply.clear(); reply.resize(4,0.0);
+    reply[0] = request[0];
+    let a = request[3];
+    let b = request[4];
+    let index,whole = whole_nonneg(a);
+    let position = remote_cursor(h,history)+h.base;
+    let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
+    if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
+        reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if op == DEVTOOLS_OP_FRAME {
+        let now = clock_ns();
+        let previous = h.peers[id].queried;
+        let ran = h.peers[id].frame != position;
+        h.peers[id].queried = now; h.peers[id].frame = position;
+        h.numbers[DEVTOOLS_FRAME_INTERVAL] = if previous == 0 { 0.0 } else { ((now-previous)/1000000.0) as f32 };
+        h.numbers[DEVTOOLS_FRAME_MEMORY] = game.vm.mem.len as f32;
+        h.numbers[DEVTOOLS_FRAME_POSITION] = position as f32;
+        h.numbers[DEVTOOLS_FRAME_REPLAYING] = if h.replaying { 1.0 } else { 0.0 };
+        h.numbers[DEVTOOLS_FRAME_PAUSED] = if sc.paused { 1.0 } else { 0.0 };
+        h.numbers[DEVTOOLS_FRAME_HISTORY] = if h.keep { 1.0 } else { 0.0 };
+        reply.append(h.numbers);
+        if a != 1.0 || !ran {
+            for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_PACKET+1 { reply[4+i] = -1.0; }
+        }
+    } else if op == DEVTOOLS_OP_LOG {
+        // The returned serial lets a persistent client follow new lines.
+        let skip = h.serial-index;
+        var at: i64 = 0;
+        var lines: i64 = 0;
+        while at < h.log.len { lines += 1; at += 3+(h.log[at+2] as i64); }
+        at = 0;
+        while at < h.log.len && lines > skip { at += 3+(h.log[at+2] as i64); lines -= 1; }
+        reply[2] = max(index,h.serial) as f32;
+        reply.append(h.log[at..]);
+    } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
+        sc.paused = op != DEVTOOLS_OP_PLAY;
+        h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
+    } else if op == DEVTOOLS_OP_MEMORY {
+        reply.push(game.vm.mem.len as f32); reply.push(h.peak as f32);
+    } else if op == DEVTOOLS_OP_HISTORY {
+        h.keep = true;
+    } else if op == DEVTOOLS_OP_SEEK || op == DEVTOOLS_OP_REWIND || op == DEVTOOLS_OP_REPLAY {
+        if !h.keep { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else if op == DEVTOOLS_OP_SEEK && (!whole || index < h.base+earliest || index > history.frames.len+h.base) {
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+            utf8_to_codepoints("outside_retained_history",reply);
+        } else {
+            h.seek = if op == DEVTOOLS_OP_SEEK { index-h.base } else { max(earliest,remote_before(h,history,a)) };
+            h.step = 0; h.replaying = op == DEVTOOLS_OP_REPLAY; sc.paused = true;
+        }
+    } else if op == DEVTOOLS_OP_COMMAND || op == DEVTOOLS_OP_TUNE {
+        if (op == DEVTOOLS_OP_TUNE && !whole) || h.queued.len >= MAX_EVENTS {
+            reply[1] = SERVICE_STATUS_FAILED as f32;
+        } else {
+            let tag = if op == DEVTOOLS_OP_TUNE { EV_TUNE } else { EV_CONSOLE };
+            h.queued.push(ev_make(tag,a,b,0.0,0.0));
+        }
+    } else if op == DEVTOOLS_OP_PACKETS {
+        h.capture = a == 1.0;
+        if !h.capture { h.summaries.clear(); }
+        reply[2] = (h.summaries.len/DEVTOOLS_PACKET_COUNT) as f32;
+        reply.append(h.summaries);
+    } else if op == DEVTOOLS_OP_WATCH {
+        watch_request(h.peers[id].watch,game,position,request,reply);
+    } else if op == DEVTOOLS_OP_TUNED {
+        var state: f32[>..] = [];
+        if !debug_snapshot(game,state) || !ink_tuned(game.adapter,state,reply) {
+            reply[1] = SERVICE_STATUS_UNAVAILABLE as f32;
+        }
+    } else if op == DEVTOOLS_OP_STATE || op == DEVTOOLS_OP_STATE_DIFF {
+        let offset,_ = whole_nonneg(b);
+        var found = false;
+        let key = if whole { index } else { -1 };
+        let diff = op == DEVTOOLS_OP_STATE_DIFF;
+        if (diff || request[5] > 0.0) && h.keep {
+            let frame = remote_before(h,history,if diff { a } else { request[5] });
+            for i in tl.moments.len {
+                let m = tl.moments[tl.moments.len-i-1];
+                if m.frame_idx > frame { continue; }
+                let before = tl.states_pool[m.state_start..m.state_start+m.state_len];
+                if diff {
+                    found = debug_diff(game,before,reply);
+                    if found { reply[2] = (m.frame_idx+h.base) as f32; }
+                } else { found = remote_state(game,before,key,offset,reply); }
+                break;
+            }
+        } else if !diff && request[5] <= 0.0 && game.adapter.ink {
+            var state: f32[>..] = [];
+            if debug_snapshot(game,state) { found = remote_state(game,state,key,offset,reply); }
+        }
+        if !found { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+    } else { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+    reply[3] = (reply.len-4) as f32;
+    return true;
+}
+
+fn remote_poll(h: RemoteHost&,pending: PendingFrames&,sc: ScriptRunner&,game: LiveGame&,
+               history: const RecordingData&,tl: const Timeline&) -> bool {
+    h.peak = max(h.peak,game.vm.mem.len);
+    if !stream_tick(h.pipe,h.wire,h.events,false) { return false; }
+    var cursor: i64 = 0;
+    var data: u8[>..] = [];
+    var request: f32[>..] = [];
+    var reply: f32[>..] = [];
+    while cursor < h.events.len {
+        if cursor+8 > h.events.len { return false; }
+        let id = binary::u32le(h.events,cursor) as i64;
+        let size = binary::u32le(h.events,cursor+4);
+        cursor += 8;
+        if id >= h.peers.len { return false; }
+        if size == STREAM_OPEN || size == 0 {
+            pending_drop(pending,id);
+            h.peers[id] = RemotePeer {};
+            continue;
+        }
+        if size > 8192 || cursor+size > h.events.len { return false; }
+        data.clear();
+        pending_load(pending,id,data);
+        data.append(h.events[cursor..cursor+size]);
+        cursor += size;
+        var pos: i64 = 0;
+        var valid = true;
+        while pos+4 <= data.len {
+            let count = binary::u32le(data,pos) as i64;
+            if count < 8 || count > MAX_SERVICE_DATA+8 || h.wire.len > 8*1024*1024 { valid = false; break; }
+            if pos+4+4*count > data.len { break; }
+            request.clear();
+            let _,read = rec_read_lanes(data,pos,MAX_SERVICE_DATA+8,request);
+            if !read || !remote_answer(h,id,sc,game,history,tl,request,reply) { valid = false; break; }
+            stream_control(id,STREAM_OPEN,h.wire);
+            stream_control(id,(4+reply.len*4) as u32,h.wire);
+            rec_put_lanes(h.wire,reply);
+        }
+        if !valid { stream_control(id,0,h.wire); }
+        else if pos < data.len { pending_append(pending,id,data[pos..]); }
+    }
+    if !sc.paused {
+        // All watched lanes at a given position read the same snapshot.
+        let position = remote_cursor(h,history)+h.base;
+        var state: f32[>..] = [];
+        var sections: SavedSection[>..] = [];
+        for peer,i in h.peers {
+            if peer.watch.key < 0 || peer.watch.observed == position { continue; }
+            if state.len == 0 && (!debug_snapshot(game,state) || !saved_sections(game.adapter,state,sections)) { break; }
+            if watch_update(h.peers[i].watch,position,sections,state) {
+                sc.paused = true;
+                remote_log(h,str("watch: paused at frame ",position),false);
+            }
+        }
+    }
+    return true;
+}
+
+fn remote_stop(h: RemoteHost&) -> bool {
+    return stream_tick(h.pipe,h.wire,h.events,true);
+}
+
+fn remote_trim(h: RemoteHost&,tl: Timeline&,history: RecordingData&) {
+    if tl.moments.len < 2 { return; }
+    var keep = tl.moments.len-1;
+    if h.keep {
+        // Keep roughly one minute at 60 Hz, within the host's data regions.
+        let latest = tl.moments[keep].frame_idx;
+        keep = 0;
+        while keep+1 < tl.moments.len {
+            let head = tl.moments[keep];
+            if latest-head.frame_idx <= 3600 && tl.states_pool.len-head.state_start <= 4194304 &&
+               tl.histories.len-head.edits.start <= 16777216 { break; }
+            keep += 1;
+        }
+    }
+    if keep == 0 { return; }
+    let cut = if h.recording { 0 } else { tl.moments[keep].frame_idx };
+    timeline_forget(tl,history,keep,cut);
+    h.base += cut;
+}

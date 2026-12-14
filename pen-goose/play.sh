@@ -53,7 +53,7 @@ for arg in "$@"; do
       --headless) window=0 ;;
       --aot) aot=1 ;;
       --net) net=1 ;;
-      --spectate|--broadcast) link=1 ;;
+      --spectate|--broadcast|--devtools-listen) link=1 ;;
       --gpu) device="$dir/pen-window-gpu" ;;
     esac
 done

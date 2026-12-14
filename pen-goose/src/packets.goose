@@ -145,6 +145,7 @@ const SERVICE_STATUS_UNAVAILABLE: i64 = 1;
 const SERVICE_STATUS_FAILED: i64 = 2;
 const SERVICE_STATUS_UNKNOWN: i64 = 3;
 const SERVICE_STATUS_COUNT: i64 = 4;
+const SERVICE_STATUS_NAMES: const u8[:][4] = ["ok","unavailable","failed","unknown"];
 
 const KERNEL_OP_CTX_BEGIN: i64 = 0;
 const KERNEL_OP_CTX_CHUNK: i64 = 1;
@@ -228,6 +229,7 @@ const DEVTOOLS_OP_IMPORT: i64 = 38;
 const DEVTOOLS_OP_SYSTEMS: i64 = 39;
 const DEVTOOLS_OP_SEMANTIC: i64 = 40;
 const DEVTOOLS_OP_COUNT: i64 = 41;
+const DEVTOOLS_OP_NAMES: const u8[:][41] = ["log","frame","gpu","command","pause","play","step","rewind","replay","history","record","shot","tune","bake","tuned","packets","packet_diff","state","state_diff","pictures","seek","watch","profile","flame","memory","presets","preset_save","preset_load","assets","preview","swap","material","material_set","audit","audio","mute","solo","export","import","systems","semantic"];
 
 const DEVTOOLS_FRAME_INTERVAL: i64 = 0;
 const DEVTOOLS_FRAME_GUEST: i64 = 1;
@@ -266,6 +268,7 @@ const DEVTOOLS_FRAME_GPU_POST: i64 = 33;
 const DEVTOOLS_FRAME_GPU_OVERLAY: i64 = 34;
 const DEVTOOLS_FRAME_GPU_TOTAL: i64 = 35;
 const DEVTOOLS_FRAME_COUNT: i64 = 36;
+const DEVTOOLS_FRAME_NAMES: const u8[:][36] = ["interval","guest","wait","decode","validate","render","acquire","present","pace","housekeeping","total","packet","draw_calls","instanced_draw_calls","instances","meshes","brushes","memory","width","height","position","paused","replaying","history","pipelined","recording","culled","shadow_culled","triangles","render_scale","gpu_shadow","gpu_culling","gpu_scene","gpu_post","gpu_overlay","gpu_total"];
 
 const PHYSICS_OP_STEP: i64 = 0;
 const PHYSICS_OP_COUNT: i64 = 1;

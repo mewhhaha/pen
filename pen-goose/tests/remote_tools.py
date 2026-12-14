@@ -1,0 +1,127 @@
+"""Control a real Pen session through the dev tools protocol."""
+from pathlib import Path
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import time
+
+from services import packet
+
+
+def counter_guest(game):
+    """Snapshot one incrementing section and unsorted Ink tuning overrides."""
+    assets = game / "assets"
+    assets.mkdir(parents=True)
+    (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    (assets / "saved.json").write_text('{"format":"ink-persist-v1"}')
+    snapshot = [3, 5678, 1, 2, 20, 1, 0, 1, 0, 11, 1, 2, 6, 8, 1, 2, 7, 8, 3]
+    wasm = f"""(module
+      (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
+      (memory (export "memory") 2)
+      (func (export "pen:allocate") (param i32) (result i32) i32.const 32768)
+      (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
+      (data (i32.const 32) "{packet([1])}")
+      (data (i32.const 64) "{packet([4])}")
+      (data (i32.const 512) "{packet([2,4670534,1] + [0]*264)}")
+      (data (i32.const 4096) "{packet(snapshot)}")
+      (func (export "pen:main")
+        (local $reply i32) (local $op f32) (local $request i32)
+        (local.set $reply (i32.const 4))
+        (loop $next
+          (local.set $request (call $exchange (local.get $reply)))
+          (local.set $op (f32.load offset=8 (local.get $request)))
+          (if (f32.eq (local.get $op) (f32.const 0)) (then return))
+          (local.set $reply (i32.const 32))
+          (if (f32.eq (local.get $op) (f32.const 2)) (then
+            (f32.store (i32.const 4132) (f32.add (f32.load (i32.const 4132)) (f32.const 1)))
+            (f32.store (i32.const 728) (f32.div (f32.load (i32.const 4132)) (f32.const 256)))
+            (local.set $reply (i32.const 512))))
+          (if (f32.eq (local.get $op) (f32.const 3)) (then
+            (local.set $reply (i32.const 4096))))
+          (if (f32.eq (local.get $op) (f32.const 4)) (then
+            (f32.store (i32.const 4132) (f32.load offset=40 (local.get $request)))
+            (local.set $reply (i32.const 64))))
+          br $next)))"""
+    subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=wasm, text=True, check=True)
+
+
+def check_remote(pen, scratch, *, client=None, mode=()):
+    game = Path(scratch) / "counter"
+    rec = game / "run.penrec"
+    counter_guest(game)
+    proc = subprocess.Popen([pen, "run", game, *mode, "--size", "320x240", "--frames", "240",
+                             "--devtools-listen", "127.0.0.1:0", "--record-input", rec],
+                            start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True)
+    try:
+        assert select.select([proc.stderr], [], [], 30)[0]
+        line = proc.stderr.readline()
+        match = re.search(r"127\.0\.0\.1:(\d+)", line)
+        assert match, line
+        address = match.group()
+
+        def run(*args):
+            r = subprocess.run([client or pen, "remote", address, *args], capture_output=True,
+                               text=True, timeout=15)
+            assert not r.returncode, r
+            return r.stdout.strip()
+
+        assert run("pause") == "ok 0"
+        details = dict(line.split() for line in run().splitlines())
+        assert details["paused"] == "1" and details["width"] == "320", details
+        start = int(details["position"])
+        assert run("history") == "ok 0"
+        assert run("tuned") == "ok 0: 2 7 8 3"
+        value = int(run("state", "20").split()[-1])
+        assert run("packets", "1") == "ok 0"
+
+        # Split one request across polls, and send two others together. The
+        # watch is local to this connection. The CLI uses different clients.
+        with socket.create_connection(("127.0.0.1", int(match[1])), timeout=10) as sock, sock.makefile("rb") as stream:
+            def message(i, op, a=0, b=0, c=0, d=0):
+                return struct.pack("<I8f", 8, i, 5, op, a, b, c, d, 0)
+
+            def read(i):
+                size, = struct.unpack("<I", stream.read(4))
+                lanes = struct.unpack(f"<{size}f", stream.read(size*4))
+                assert lanes[:2] == (i, 0) and lanes[3] == size-4, lanes
+                return lanes[4:]
+
+            watch = message(1, 21, 20, 0, 3, value+3)
+            sock.sendall(watch[:5])
+            time.sleep(.05)
+            sock.sendall(watch[5:] + message(2, 5))
+            assert read(1)[-2:] == (value, -1)
+            assert not read(2)
+            for i in range(3, 18):
+                sock.sendall(message(i, 21, -2))
+                current, paused = read(i)[-2:]
+                if paused >= 0:
+                    break
+            assert (current, paused) == (value+4, start+4), (current, paused)
+        assert run("packets", "1").startswith("ok 4:")
+        assert run("state_diff", "0").split(": ")[1].startswith("20 1 1 1 0 ")
+        assert run("rewind", "0.04") == "ok 0"
+        assert run("state", "20") == f"ok 1: {value+1}"
+        assert run("step", "2") == "ok 0"
+        assert run("state", "20") == f"ok 1: {value+3}"
+        assert run("seek", str(start+4)) == "ok 0"
+        assert run("state", "20") == f"ok 1: {value+4}"
+        assert run("seek", str(start+2)) == "ok 0"
+        assert run("play") == "ok 0"
+        stdout, stderr = proc.communicate(timeout=30)
+        assert not proc.returncode, (stdout, stderr)
+        replay = subprocess.check_output([pen, "run", game, *mode, "--replay", rec],
+                                         text=True, timeout=30)
+        assert re.search(r"fnv1a=\w+", stdout)[0] in replay, (stdout, replay)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=10)
+        proc.stdout.close()
+        proc.stderr.close()
+    print("[PASS] remote frame controls, partial messages, watches, snapshots and retained input")

@@ -12,7 +12,7 @@ run_cli() {
   local net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
     --web-host|relay) http=1 ;;
-    push|serve)
+    remote|push|serve)
       link=1
       pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --) ;;
     bake-lightmaps)
@@ -36,7 +36,7 @@ run_cli() {
       for arg in "$@"; do
         if [[ $arg == --aot ]]; then aot=1; fi
         if [[ $arg == --net ]]; then net=1; fi
-        if [[ $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
+        if [[ $arg == --devtools-listen || $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
       done ;;
   esac
   if [[ ${1:-} == bake-lightmaps || ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
@@ -49,7 +49,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    serve|push|relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    remote|serve|push|relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
@@ -129,7 +129,7 @@ run_cli() {
   exec 3<&"${HOST[0]}" 4>&"${HOST[1]}"
   if ((aot)); then aot_start >&4; fi
   if ((link || net)); then link_start >&4; fi
-  if [[ $1 == serve || $1 == push ]]; then
+  if [[ $1 == serve || $1 == push || $1 == remote ]]; then
     trap 'kill "$link_pid" "$pid" 2>/dev/null || true' INT TERM
   fi
   field() { IFS= read -r -d '' "$1" <&3; }

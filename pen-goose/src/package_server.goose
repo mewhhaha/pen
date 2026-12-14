@@ -13,6 +13,7 @@ import package_manifest;
 import asset_cache;
 import staging;
 import transfer;
+import link_io;
 import settings;
 
 fn token_matches(a: const u8[:],b: const u8[:]) -> bool {

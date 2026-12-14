@@ -8,7 +8,7 @@ import text_util;
 import sha256;
 import launcher;
 import assets;
-import window_wire;
+import link_io;
 import socket_stream;
 import package_manifest;
 import asset_cache;
@@ -17,48 +17,10 @@ const PUSH_MESSAGE: i64 = 16777216;
 const PUSH_LIMIT: i64 = 8589934592;
 const PUSH_BLOCK: i64 = 1048576;
 
-root struct Transfer {
-    pipe: u8[>..] = [],
-    inbound: u8[>..] = [],
-    cursor: i64 = 0,
-}
-
-fn transfer_read(t: Transfer&,size: i64,out: u8[>..]&) -> bool {
-    out.clear();
-    var last = clock_ns();
-    while out.len < size {
-        if t.cursor == t.inbound.len {
-            let n = link_call(t.pipe,LINK_RECV,"");
-            if n > 65536 { return false; }
-            if n == 0 {
-                if clock_ns()-last >= 120000000000 { return false; }
-                continue;
-            }
-            if !read_exact(t.inbound,n as i64) { return false; }
-            last = clock_ns();
-            t.cursor = 0;
-        }
-        let count = min(t.inbound.len-t.cursor,size-out.len);
-        out.append(t.inbound[t.cursor..t.cursor+count]);
-        t.cursor += count;
-    }
-    return true;
-}
-
 fn transfer_message(t: Transfer&,bytes: u8[>..]&) -> bool {
     if !transfer_read(t,4,bytes) { return false; }
     let size = binary::u32le(bytes,0) as i64;
     return size <= PUSH_MESSAGE && transfer_read(t,size,bytes);
-}
-
-fn transfer_send(pipe: const u8[:],data: const u8[:]) -> bool {
-    var at: i64 = 0;
-    while at < data.len {
-        let end = min(at+65536,data.len);
-        if link_call(pipe,LINK_SEND,data[at..end]) != 0 { return false; }
-        at = end;
-    }
-    return true;
 }
 
 fn transfer_reply(pipe: const u8[:],data: const u8[:]) -> bool {

@@ -538,6 +538,26 @@ By default the listener uses 127.0.0.1 on port 7811 and installs under the Pen d
 
 Goose and Rust exchange version 1 manifests and request only files whose contents changed. The receiver checks the staged files before replacing the package and keeps local saves for recognized Pen packages. Goose can forward `--run FILE` to a compatible server. The Goose receiver rejects launch requests. Pushes use the protocol's 16 MiB manifest and 8 GiB package limits. The Linux launcher uses GNU find and dd for file modes and ranged reads.
 
+## Live developer tools
+
+Build the socket device with `just pen-goose --http`. Run the game in one terminal and the client in another. The listener accepts unauthenticated control messages, so use loopback or a trusted network.
+
+```sh
+pen-goose/out/pen run GAME --devtools-listen 127.0.0.1
+pen-goose/out/pen remote 127.0.0.1 pause
+pen-goose/out/pen remote 127.0.0.1 history
+pen-goose/out/pen remote 127.0.0.1 step 10
+pen-goose/out/pen remote 127.0.0.1 frame
+pen-goose/out/pen remote 127.0.0.1 rewind 0.1
+pen-goose/out/pen remote 127.0.0.1 play
+```
+
+The default port is 7812. Use `--devtools-listen 127.0.0.1:0` for an ephemeral port. Desktop sessions and Linux packages built with `--network` use the same commands. A headless game with a listener runs until exit unless you give it a turn limit with `--frames`. Paused turns poll the server without advancing the simulation.
+
+The client accepts the schema's operation names, up to four numbers and `--text`. Use `log --follow` to keep reading log lines. The host supports frame and memory information, log messages, pause, play, step, history, rewind, seek, replay, console and tuning events, and the last 120 packet summaries after `packets 1`. Frame measurements omit unavailable timings. `history` keeps up to about 3,600 frames subject to snapshot size. After seeking, stepping uses recorded input. Playing branches at the current position. Use a live local session without scripted controls, streaming or netplay.
+
+With an Ink state adapter, `state -1` lists section keys, versions, widths and lengths. Use `state KEY OFFSET` for up to 256 lanes or `state_diff SECONDS` to compare with a checkpoint. `tuned` lists active overrides. Watches belong to the connection that installed them. Unsupported operations return unavailable, including host file actions and GPU profiling.
+
 ## Netplay relay
 
 On Linux, build the socket device with `just pen-goose --http`. Run a local room server with

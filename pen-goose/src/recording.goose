@@ -330,3 +330,42 @@ fn timeline_truncate(tl: Timeline&, count: i64) {
     }
     tl.histories.resize(size,0);
 }
+
+// Retain the checkpoint at keep and its suffix, adjusting all pooled
+// offsets. Recordings still need their complete input and load streams.
+fn timeline_forget(tl: Timeline&,history: RecordingData&,keep: i64,cut: i64) {
+    let m = tl.moments[keep];
+    if cut > 0 {
+        let dropped = if cut == history.frames.len { history.loads.len } else { history.frames[cut].load_start };
+        if dropped > 0 {
+            let lanes = if dropped == history.loads.len { history.load_states.len } else { history.loads[dropped].start };
+            for i in history.load_states.len-lanes { history.load_states[i] = history.load_states[i+lanes]; }
+            history.load_states.resize(history.load_states.len-lanes,0.0);
+            for i in history.loads.len-dropped {
+                history.loads[i] = history.loads[i+dropped];
+                history.loads[i].start -= lanes;
+            }
+            history.loads.resize(history.loads.len-dropped,history.loads[0]);
+        }
+        let skip = if cut == history.frames.len { history.inputs_pool.len } else { history.frames[cut].input_start };
+        for i in history.inputs_pool.len-skip { history.inputs_pool[i] = history.inputs_pool[i+skip]; }
+        history.inputs_pool.resize(history.inputs_pool.len-skip,0.0);
+        for i in history.frames.len-cut {
+            history.frames[i] = history.frames[i+cut];
+            history.frames[i].input_start -= skip;
+            history.frames[i].load_start -= dropped;
+        }
+        history.frames.resize(history.frames.len-cut,history.frames[0]);
+    }
+    for i in tl.states_pool.len-m.state_start { tl.states_pool[i] = tl.states_pool[i+m.state_start]; }
+    tl.states_pool.resize(tl.states_pool.len-m.state_start,0.0);
+    for i in tl.histories.len-m.edits.start { tl.histories[i] = tl.histories[i+m.edits.start]; }
+    tl.histories.resize(tl.histories.len-m.edits.start,0);
+    for i in tl.moments.len-keep {
+        tl.moments[i] = tl.moments[i+keep];
+        tl.moments[i].frame_idx -= cut;
+        tl.moments[i].state_start -= m.state_start;
+        tl.moments[i].edits.start -= m.edits.start;
+    }
+    tl.moments.resize(tl.moments.len-keep,m);
+}

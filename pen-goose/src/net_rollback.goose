@@ -82,29 +82,8 @@ fn net_prune(net: NetSession&,tl: Timeline&,history: RecordingData&,recording: b
     let m = tl.moments[keep];
     if keep < 16 && tl.states_pool.len < 1048576 && tl.histories.len < 4194304 && m.frame_idx%NET_INTERVAL != 0 { return 0; }
     let cut = if recording { 0 } else { m.frame_idx };
-    if cut > 0 {
-        // Net sessions never load a peer's local file.
-        let skip = if cut == history.frames.len { history.inputs_pool.len } else { history.frames[cut].input_start };
-        for i in history.inputs_pool.len-skip { history.inputs_pool[i] = history.inputs_pool[i+skip]; }
-        history.inputs_pool.resize(history.inputs_pool.len-skip,0.0);
-        for i in history.frames.len-cut {
-            history.frames[i] = history.frames[i+cut];
-            history.frames[i].input_start -= skip;
-        }
-        history.frames.resize(history.frames.len-cut,history.frames[0]);
-        net.base += cut;
-    }
-    for i in tl.states_pool.len-m.state_start { tl.states_pool[i] = tl.states_pool[i+m.state_start]; }
-    tl.states_pool.resize(tl.states_pool.len-m.state_start,0.0);
-    for i in tl.histories.len-m.edits.start { tl.histories[i] = tl.histories[i+m.edits.start]; }
-    tl.histories.resize(tl.histories.len-m.edits.start,0);
-    for i in tl.moments.len-keep {
-        tl.moments[i] = tl.moments[i+keep];
-        tl.moments[i].frame_idx -= cut;
-        tl.moments[i].state_start -= m.state_start;
-        tl.moments[i].edits.start -= m.edits.start;
-    }
-    tl.moments.resize(tl.moments.len-keep,m);
+    timeline_forget(tl,history,keep,cut);
+    net.base += cut;
     return cut;
 }
 

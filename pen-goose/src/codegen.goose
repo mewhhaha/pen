@@ -227,7 +227,8 @@ fn emit_schema(root: const json::Node&, out: u8[>..]&) -> bool {
             item .= item.next;
         }
         emit_number(out, "", name, "_COUNT", index);
-        if name == "TEST_DRIVER_OP" || name == "UI_ROLE" {
+        if name == "TEST_DRIVER_OP" || name == "UI_ROLE" || name == "SERVICE_STATUS" ||
+           name == "DEVTOOLS_OP" || name == "DEVTOOLS_FRAME" {
             format(out, "const ", name, "_NAMES: const u8[:][", index, "] = [");
             var value .= vals.first;
             while value {

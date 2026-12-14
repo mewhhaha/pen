@@ -27,6 +27,13 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         if opts.net_spec.len == 0 { write_stderr("empty netplay argument\n"); return -1; }
         return 2;
     }
+    if cur == "--devtools-listen" {
+        if i+1 >= argc || opts.listen.len != 0 { write_stderr("expected --devtools-listen ADDRESS\n"); return -1; }
+        arg(i+1,opts.listen);
+        if opts.listen.len == 0 { write_stderr("empty dev tools address\n"); return -1; }
+        if !contains(opts.listen,':') { opts.listen.append(":7812"); }
+        return 2;
+    }
     if cur == "--broadcast" {
         if i+1 >= argc || opts.broadcast_to.len != 0 { write_stderr("expected --broadcast ADDRESS\n"); return -1; }
         arg(i+1,opts.broadcast_to);

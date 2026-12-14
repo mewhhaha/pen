@@ -1032,3 +1032,10 @@ Linux push v1 (hashes in pen-goose/QUALIFICATION.md) passed both ways
 with the Rust CLI, including interrupted transfers and checksum failures.
 A 19-file AOT package retained its bytes and executable flags. An unchanged
 push sent zero files. The Goose server rejects launch requests.
+
+Linux dev tools (hashes in pen-goose/QUALIFICATION.md) passed Rust to Goose
+and Goose to Rust control checks. AOT Gdev 04ccbc1d returned identical
+section lists through both clients. After a seek and branch the surviving
+269 frames replayed to 6068adbd2d62029c. A packaged AOT Xvfb run accepted
+both clients. The network regression matched after 1,100 frames. Live
+controls currently require a local session without scripts or streaming.

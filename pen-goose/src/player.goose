@@ -53,6 +53,7 @@ fn main() {
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--shot FILE] [--script STEPS] [--data DIR] [--record-input FILE | --replay FILE]");
             print("  --net SPEC  Play over UDP or a TCP relay.");
+            print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
             print("  --spectate ADDRESS  Watch a live WebSocket stream with the Linux socket device.");
             if !opts.headless { print("  --aot  Run the compiled guest in a separate worker."); }

@@ -78,3 +78,13 @@ fn link_call(pipe: const u8[:],op: u32,bytes: const u8[:]) -> u32 {
     if !write_file(pipe,request) || !read_exact(request,4) { return LINK_FAILED; }
     return binary::u32le(request,0);
 }
+
+fn stream_tick(pipe: const u8[:],wire: u8[>..]&,events: u8[>..]&,stop: bool) -> bool {
+    binary::write_u32le(wire,if stop { STREAM_STOP } else { STREAM_END });
+    if !write_file(pipe,wire) { return false; }
+    wire.clear();
+    if !read_exact(events,4) { return false; }
+    let n = binary::u32le(events,0);
+    if n > 9*1024*1024 || !read_exact(events,n as i64) { return false; }
+    return true;
+}

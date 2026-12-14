@@ -20,6 +20,7 @@ import bugreport;
 import plugins;
 import launcher;
 import relay;
+import remote_client;
 import package_server;
 import options;
 import package;
@@ -94,6 +95,7 @@ fn print_usage() {
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
     print("  serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT]");
     print("  push ADDRESS [--package DIR] [--name NAME] [--token TEXT] [--run FILE]");
+    print("  remote ADDRESS [OPERATION [A [B [C [D]]]]] [--text STRING] [--follow]");
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  check-workers DIR             Verify a package's isolated kernel worker");
@@ -113,6 +115,7 @@ fn print_usage() {
     print("                                packets, bench, test, fuzz or diverge");
     print("  --mod FILE.wasm               Load a Pen Wasm mod (frame + pen:allocate + memory)");
     print("  --net SPEC                    Play with peers over UDP or a TCP relay");
+    print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
     print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
     print("  --spectate ADDRESS            Watch a live WebSocket stream (requires --http)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
@@ -196,6 +199,7 @@ fn cli_main() -> i64 {
         return 0;
     }
     if cur[..] == "serve" || cur[..] == "push" { return transfer_command(cur[..] == "serve"); }
+    if cur[..] == "remote" { return remote_command(); }
     if cur[..] == "relay" { return relay_command(); }
     if cur[..] == "--web-host" { return web_host(); }
     if cur[..] == "--test-module" { return run_interpreted_module(); }
@@ -338,7 +342,7 @@ fn cli_main() -> i64 {
             if used < 0 { return 2; }
             if used > 0 { i += used; continue; }
         }
-        if cmd[..] != "run" && (cur[..] == "--broadcast" || cur[..] == "--spectate" || cur[..] == "--net") {
+        if cmd[..] != "run" && (cur[..] == "--devtools-listen" || cur[..] == "--broadcast" || cur[..] == "--spectate" || cur[..] == "--net") {
             write_stderr("network sessions require run\n"); return 2;
         }
         let consumed = run_option(opts,cur,i,size_set);

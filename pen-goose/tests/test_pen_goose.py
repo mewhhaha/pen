@@ -25,6 +25,7 @@ from transfer import check_push
 from material_panel import check_materials
 from tool_pictures import check_slots, check_tool_pictures
 from guest_probe import check_probe
+from report_cases import check_reports
 from semantic import check_semantic
 from system_trace import check_systems, check_system_pages
 from remote_tools import check_capture, check_overlay, check_remote
@@ -630,6 +631,7 @@ def main():
             assert run([PEN_GOOSE, *args, *bad], check=False).returncode != 0
         print("[PASS] 80 scripted inputs match Rust, including Unicode, pointer, touch and gamepad events")
 
+        check_reports(PEN_GOOSE, tmp)
         check_services(PEN_GOOSE, tmp)
         check_worker_package(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)

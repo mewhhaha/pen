@@ -15,6 +15,7 @@ import wasm_dec;
 import wasm_vm;
 import guest;
 import system_trace;
+import report_queue;
 import semantic_history;
 import assets;
 import script;
@@ -79,6 +80,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 // =========================================================================
 
 root struct RunOpts {
+    packaged: bool = false,
     checkout: bool = false,
     dev_dir: u8[>..] = [],
     aot: bool = false,
@@ -728,6 +730,11 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
 
     var svcs = HostServices {};
     services_init(svcs, assets_dir, opts.browser);
+    var metrics = ReportTimings {};
+    var report_name: u8[>..] = [];
+    if opts.packaged && !opts.checkout && !opts.browser && !replay_mode && !watching && !driven {
+        report_open(target_dir,data_dir,svcs.reports_dir,report_name);
+    }
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     var kh = KernelHost {};
@@ -1234,6 +1241,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
             }
         }
 
+        let report_start = if svcs.reports_dir.len > 0 && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
         var picture_due = false;
         var thumbnail: i64 = -1;
         if !sc.paused || sc.advancing {
@@ -1486,6 +1494,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
             }
         }
 
+        if report_start > 0 { report_frame(metrics,clock_ns()-report_start); }
         if exit_requested && !driven {
             break;
         }
@@ -1548,6 +1557,10 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
         return 1;
     }
     if driven || opts.visual { return 0; }
+    if metrics.count > 0 && (report_consent(svcs.reports_dir)&2) != 0 {
+        if opts.gpu && debug.adapter.len == 0 { let _ = g_adapter(debug.adapter); }
+        report_performance(svcs.reports_dir,report_name,debug.adapter,metrics);
+    }
     let elapsed_ms = ((clock_ns() - t_start) as f64) / 1000000.0;
 
     var hhex: u8[>..] = [];

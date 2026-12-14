@@ -261,6 +261,7 @@ fn cli_main() -> i64 {
         i = 2;
     } else {
         cmd.append("run");
+        opts.packaged = true;
     }
 
     while i < argc {

@@ -8,6 +8,7 @@ import text_util;
 import packets;
 import assets;
 import noise;
+import report_queue;
 import locale;
 import display;
 import window_wire;
@@ -69,6 +70,7 @@ struct StoredBindings {
 }
 
 root struct HostServices {
+    reports_dir: u8[>..] = [],
     clipboard: bool = false,
     calls: i64 = 0,
     log_enabled: bool = false,
@@ -672,8 +674,9 @@ fn services_answer_one(
     if req.service == SERVICE_CLIPBOARD {
         status = clipboard_answer(svcs.clipboard,req.operation,vals,ans_vals);
         if status == SERVICE_STATUS_OK && req.operation == CLIPBOARD_OP_COPY { val = vals.len as f32; }
-    } else if req.service == SERVICE_STEAM ||
-       req.service == SERVICE_URL || req.service == SERVICE_REPORTS {
+    } else if req.service == SERVICE_REPORTS {
+        status,val = report_answer(svcs.reports_dir,req.operation,req.a);
+    } else if req.service == SERVICE_STEAM || req.service == SERVICE_URL {
         status = SERVICE_STATUS_UNAVAILABLE;
     } else if req.service == SERVICE_NOISE {
         status = noise_answer(req, vals, ans_vals);

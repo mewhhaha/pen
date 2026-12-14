@@ -1,0 +1,127 @@
+// Packaged-game reports. Consent is read at the point of use so an
+// in-game change applies to the very next request and to the final report.
+import std;
+import os;
+import json;
+import assets;
+import protocol;
+import packets;
+import game_identity;
+import version;
+
+fn report_open(game: const u8[:], data: const u8[:], dir: u8[>..]&, name: u8[>..]&) {
+    if !file_exists(str(game,"/reports.json")) { return; }
+    var config: u8[>..] = [];
+    var metadata: u8[>..] = [];
+    if !game_identity(game,false,name,metadata,config) || config.len == 0 {
+        write_stderr("reports: invalid package configuration\n"); return;
+    }
+    path_join(data,"reports",dir);
+}
+
+fn report_consent(dir: const u8[:]) -> i64 {
+    var raw: u8[>..] = [];
+    if dir.len == 0 || !read_file(str(dir,"/consent.json"),raw) { return 0; }
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = json::parse(raw,doc,decoded);
+    let crash = json::member(root,"crashes");
+    let perf = json::member(root,"performance");
+    let a,ok = json::as_bool(crash);
+    let b,valid = json::as_bool(perf);
+    if (crash && !ok) || (perf && !valid) { return 0; }
+    return (if a { 1 } else { 0 })+(if b { 2 } else { 0 });
+}
+
+fn report_suffix(name: const u8[:]) -> const u8[:] {
+    return if starts_with(name,"crash-") { name[6..] } else { name[12..] };
+}
+
+fn report_files(dir: const u8[:], files: u8[>..]&, queue: StrSpan[>..]&) {
+    if !list_dir(dir,files) { return; }
+    var start: i64 = 0;
+    for name in split(files,'\n') {
+        if starts_with(name,"crash-") || starts_with(name,"performance-") {
+            queue.push(StrSpan {start,name.len});
+        }
+        start += name.len+1;
+    }
+    sort(queue) { a,b =>
+        compare(report_suffix(files[a.start..a.start+a.len]),report_suffix(files[b.start..b.start+b.len])) < 0
+    };
+}
+
+fn report_answer(dir: const u8[:], op: i64, a: f32) -> i64,f32 {
+    if dir.len == 0 { return SERVICE_STATUS_UNAVAILABLE,0.0; }
+    if op == REPORTS_OP_CONSENT { return SERVICE_STATUS_OK,report_consent(dir) as f32; }
+    if op == REPORTS_OP_SET_CONSENT {
+        let mask,valid = whole_nonneg(a);
+        if !valid || mask > 3 { return SERVICE_STATUS_FAILED,0.0; }
+        let text = str("{\n  \"crashes\": ",(mask&1) != 0,",\n  \"performance\": ",(mask&2) != 0,"\n}\n");
+        if !ensure_directory(dir) || !write_file_atomic(str(dir,"/consent.json"),text) {
+            return SERVICE_STATUS_FAILED,0.0;
+        }
+        return SERVICE_STATUS_OK,a;
+    }
+    if op == REPORTS_OP_QUEUED {
+        var files: u8[>..] = [];
+        var queue: StrSpan[>..] = [];
+        report_files(str(dir,"/queue"),files,queue);
+        return SERVICE_STATUS_OK,queue.len as f32;
+    }
+    return SERVICE_STATUS_UNKNOWN,0.0;
+}
+
+// Match Pen's quarter-millisecond histogram, including the overflow bin.
+root struct ReportTimings {
+    count: i64 = 0,
+    worst_us: i64 = 0,
+    buckets: i64[>..] = [],
+}
+
+fn report_frame(t: ReportTimings&, ns: i64) {
+    if t.buckets.len == 0 { t.buckets.resize(1001,0); }
+    let us = max(0,ns/1000);
+    t.buckets[min(1000,us/250)] += 1;
+    t.count += 1;
+    t.worst_us = max(t.worst_us,us);
+}
+
+fn report_percentile(t: const ReportTimings&, percent: i64) -> f64 {
+    var needed = (t.count*percent+99)/100;
+    for count,i in t.buckets {
+        needed -= count;
+        if needed <= 0 { return min((i+0.5)/4.0,t.worst_us/1000.0); }
+    }
+    return 0.0;
+}
+
+fn report_enqueue(dir: const u8[:], bytes: const u8[:]) -> bool {
+    let path = str(dir,"/queue");
+    if !ensure_directory(path) { return false; }
+    var name: u8[>..] = [];
+    let stamp = str(time_ns());
+    format(name,path,"/performance-");
+    for _ in max(0,20-stamp.len) { name.push('0'); }
+    format(name,stamp,"-",random_seed()&0xffffffff,".json");
+    if !write_file_atomic(name,bytes) { return false; }
+    var files: u8[>..] = [];
+    var queue: StrSpan[>..] = [];
+    report_files(path,files,queue);
+    for i in max(0,queue.len-20) {
+        let span = queue[i];
+        let _ = delete_file(str(path,"/",files[span.start..span.start+span.len]));
+    }
+    return true;
+}
+
+fn report_performance(dir: const u8[:], name: const u8[:], gpu: const u8[:], t: const ReportTimings&) {
+    var bytes: u8[>..] = [];
+    bytes.append("{\"game\":"); json::format_string(bytes,name);
+    format(bytes,",\"pen\":\"",PEN_VERSION,"\",\"system\":\"linux\",\"gpu\":");
+    json::format_string(bytes,gpu);
+    format(bytes,",\"frames\":",t.count,",\"frame_ms\":{\"median\":",report_percentile(t,50),
+           ",\"p95\":",report_percentile(t,95),",\"p99\":",report_percentile(t,99),
+           ",\"worst\":",t.worst_us/1000.0,"}}");
+    if !report_enqueue(dir,bytes) { write_stderr("reports: could not queue performance report\n"); }
+}

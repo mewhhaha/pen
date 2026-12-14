@@ -41,6 +41,9 @@ fn report_config_ok(raw: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root,_ = json::parse(raw,doc,decoded);
+    if !root || !json_is_obj(root) || !root.first { return false; }
+    let field = root.first;
+    if !field || field.next { return false; }
     let endpoint,ok = json::as_string(json::member(root,"endpoint"));
     if !ok || endpoint.len > 2048 { return false; }
     for c in endpoint { if c <= 32 || c >= 127 || c == '"' { return false; } }

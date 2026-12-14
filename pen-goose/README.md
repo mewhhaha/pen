@@ -6,14 +6,14 @@ A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol 
 
 ```text
 pen-goose/src/*.goose
-  ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O2)──▶ pen-goose/out/pen.wasm
+  ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O1)──▶ pen-goose/out/pen.wasm
   ──(wtime-aot --backend x64|aarch64)───────────────────────────────────────▶ pen-goose/out/pen-bin (static ELF)
 ```
 
 Build with:
 
 ```sh
-bash pen-goose/build.sh              # optimized (-O2) Direct Wasm64 + wtime-aot native ELF
+bash pen-goose/build.sh              # optimized (-O1 CLI, -O2 player) Direct Wasm64 + wtime-aot native ELF
 bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
@@ -773,7 +773,9 @@ Use `--data DIR` to choose where `preferences.json`, `engine-preferences.json`, 
 
 Locale lookup tries successively shorter tags and uses the language of the selected string for counts. Translation files support strings, lists and plural objects. A malformed translation leaves the base table intact. Both players use Unicode 16 display tables, Arabic presentation forms and bidirectional ordering. The service returns logical text for speech after a zero separator when display order differs. The display checks cover mixed numbers, marks, brackets and isolates. Full Unicode bidirectional conformance remains unverified. Regenerate the checked-in tables with `python3.14 pen-goose/tools/unicode_tables.py`. The Unicode data license is in [LICENSE-UNICODE](LICENSE-UNICODE).
 
-Steam, URL and reporting requests return unavailable. Clipboard requests require an opted-in desktop session. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
+Packaged Linux games can include a reports endpoint. The reporting service reads and writes player consent in `reports/consent.json` under the data directory. Bit 1 allows crash reports and bit 2 allows performance reports. With performance consent, the host queues a frame timing summary at the end of live play and keeps the newest 20 reports. Developer sessions, replays and bundles without a valid endpoint leave the queue untouched. Transmission and crash collection are still outstanding.
+
+Steam and URL requests return unavailable. Clipboard requests require an opted-in desktop session. Process manifests can be inspected. Parallel worker scheduling and process execution remain open.
 
 ## Scope and limitations
 

@@ -1169,4 +1169,7 @@ Gdev (120 frames) and Wchair (10 frames), with main.scene when present.
 Verified semantic capture over the shared console on the VM and AOT.
 Twelve JSON replies matched Rust except retained_bytes. Goose stores a
 shared schema and compact JSON. The 4,800-frame run retained 3,600
-observations and evicted 1,200. Next compare packaged reporting services.
+observations and evicted 1,200. Packaged report service
+recordings matched Rust on all six requests. Local performance queues only.
+Use default -O1 for the CLI to fit wtime-aot v0.10.0. Other targets use -O2.
+Next verify offscreen GPU rendering in exported desktop packages.

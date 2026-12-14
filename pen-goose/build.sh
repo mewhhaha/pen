@@ -3,7 +3,7 @@
 # The AOT executable needs no libc. The optional SDL2 device uses native Goose FFI.
 #
 # Usage:
-#   bash pen-goose/build.sh              # optimized (-O2) native build
+#   bash pen-goose/build.sh              # optimized native build (-O1 CLI, -O2 player)
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
@@ -22,7 +22,7 @@ repo_root="$(cd "$here/.." && pwd)"
 parent_root="$(cd "$repo_root/.." && pwd)"
 grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$parent_root")"
 
-opt_flag="-O2"
+opt_flag=""
 aot_extra=()
 check_only=0
 desktop=0
@@ -57,6 +57,12 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+# At -O2 the full CLI's inlined checks exceed wtime-aot v0.10.0's
+# expanded signature limit. Smaller targets still fit at -O2.
+wasm_opt="${opt_flag:--O2}"
+if [[ -z "$opt_flag" && "$entry" == main ]]; then wasm_opt=-O1; fi
+opt_flag="${opt_flag:--O2}"
 
 resolve_goosew() {
   set -e  # Bash clears errexit in command substitutions.
@@ -268,14 +274,14 @@ case "$(uname -m)" in
   aarch64|arm64) backend="aarch64" ;;
 esac
 
-echo "pen-goose: compiling Goose -> Direct Wasm64 ($opt_flag) via $GOOSEW"
+echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
 "$GOOSEW" "$here/src/$entry.goose" \
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \
   --wasm-max-pages "$max_pages" \
   --cache-dir "$here/out/.goose-cache" \
-  "$opt_flag" \
+  "$wasm_opt" \
   -o "$here/out/${output}.wasm"
 
 echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $WTIME_AOT"

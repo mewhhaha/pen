@@ -70,6 +70,11 @@ jobs:
           /usr/bin/python3 pen-goose/tests/test_desktop.py
           /usr/bin/python3 pen-goose/tests/test_gpu.py
           /usr/bin/python3 pen-goose/tests/test_desktop.py --gpu
+      - name: Compare the bundled Rust host contract with the schema generator
+        run: |
+          reference=$(mktemp -d "$RUNNER_TEMP/pen-protocol-XXXXXXXX")
+          cargo run --locked -q -p pen-codegen -- --project "$reference" --rust "$reference/packets.rs"
+          pen-goose/out/pen codegen --rust "$reference/packets.rs" --check
       - name: Test the static browser player with Chromium and SwiftShader
         run: |
           npm install --prefix "$RUNNER_TEMP/pen-web" --ignore-scripts --no-audit --no-fund playwright-core@1.63.0

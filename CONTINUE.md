@@ -1275,3 +1275,8 @@ its own memory. Chromium's exported three-slot guest matched native RGB.
 In all three profiles, a direct worker probe returned 42, 51, 64 in order
 three times, accepted a replacement module, timed out at 509–516 ms on
 a 500 ms budget, then doubled 9 to 18. The offline export check passed.
+
+codegen --rust FILE exports or verifies the CLI's bundled host contract.
+Run just sync-protocol after schema edits and rebuild. With plugin 3e7dc1f0
+both CLIs produced the same eight Squid files. A clean pinned pen-codegen
+run matched all 322,204 Rust bytes (SHA-256 9d8976accf128cbaa0d633b8221f580a69ae309d311ded95c8eadefb3d6c1f84).

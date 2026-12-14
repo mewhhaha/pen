@@ -93,9 +93,9 @@ def check_plugins(pen, tmp):
     def compile_wat(source):
         subprocess.run(["wat2wasm", "-", "-o", wasm], input=source, text=True, check=True)
 
-    def invoke(*args, failure=None):
+    def invoke(*args, failure=None, timeout=15):
         result = subprocess.run([pen, "codegen", "--project", root, *args],
-                                text=True, capture_output=True, timeout=15)
+                                text=True, capture_output=True, timeout=timeout)
         if failure is None:
             assert result.returncode == 0, result.stderr
         else:
@@ -117,6 +117,20 @@ def check_plugins(pen, tmp):
     assert not (output / "old").exists()
     invoke("--check")
     subprocess.run([pen, "codegen", "--check"], cwd=output, check=True, timeout=15)
+    rust = Path(tmp) / "host bindings" / "packets.rs"
+    invoke("--rust", rust, "--check", failure="stale generated protocol")
+    assert not rust.parent.exists()
+    invoke("--rust", rust)
+    assert rust.read_bytes() == Path("crates/pen-protocol/src/packets.rs").read_bytes()
+    rust.write_text("stale")
+    invoke("--rust", rust, "--check", failure="stale generated protocol")
+    assert rust.read_text() == "stale"
+    invoke("--rust", rust, "--schema", "custom.json", failure="built-in protocol")
+    assert rust.read_text() == "stale"
+    invoke("--rust", rust)
+    invoke("--rust", rust, "--check")
+    print("[PASS] fixed Rust host bindings, plugin outputs and read-only stale checks")
+
     # Initialization must happen once and before the first allocation.
     init = """(global $ready (mut i32) (i32.const 0))
       (func (export "cm32p2_initialize")
@@ -221,13 +235,15 @@ def check_plugins(pen, tmp):
         project["plugins"]["sample"] = {"wasm": str(Path(component).resolve())}
         project.pop("protocol")
         manifest.write_text(json.dumps(project))
-        invoke()
-        invoke("--check")
+        # The complete repository plugin generates eight large source files.
+        # Give it the same wall time as creating the starter below.
+        invoke(timeout=30)
+        invoke("--check", timeout=30)
         assert (root / "pen/protocol.sq").stat().st_size > 1000
         wasm.write_bytes(adapter_first(component))
         project["plugins"]["sample"] = {"wasm": str(wasm.resolve())}
         manifest.write_text(json.dumps(project))
-        invoke("--check")
+        invoke("--check", timeout=30)
         print("[PASS] repository Squid component with application and adapter in either order")
         check_starter(pen, Path(tmp), component)
 

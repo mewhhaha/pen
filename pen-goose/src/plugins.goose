@@ -225,6 +225,24 @@ fn plugin_outputs(mem: const u8[:], p: i64, pool: u8[>..]&, files: Generated[>..
     return true;
 }
 
+// The Rust host contract is fixed by the same embedded schema passed
+// to the language plugin. Ship the output of just sync-protocol as CLI
+// data. No Rust toolchain or checkout-specific code runs on this path.
+fn rust_protocol(path: const u8[:], check: bool) -> bool {
+    let source = embed_file("../../crates/pen-protocol/src/packets.rs");
+    var old: u8[>..] = [];
+    if read_file(path,old) && old[..] == source { return true; }
+    if check {
+        write_stderr(str("stale generated protocol: ",path,"\n"));
+        return false;
+    }
+    if !ensure_directory(path_dir(path)) || !write_file_atomic(path,source) {
+        write_stderr(str("cannot write Rust protocol: ",path,"\n"));
+        return false;
+    }
+    return true;
+}
+
 fn apply_outputs(dir: const u8[:], pool: const u8[:], files: const Generated[:], check: bool) -> bool {
     var stale = false;
     var path: u8[>..] = [];

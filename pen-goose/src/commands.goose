@@ -2,6 +2,7 @@
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
 import frame_profile;
+import startup;
 import graphics_presets;
 import browser_access;
 import developer_tuning;
@@ -86,6 +87,7 @@ fn read_f32_file(path: const u8[:], out: f32[>..]&) -> bool {
 // =========================================================================
 
 root struct RunOpts {
+    startup: i64 = 0,
     packaged: bool = false,
     shipping: bool = false,
     checkout: bool = false,
@@ -535,6 +537,16 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var mod_vm = WasmVm {};
     var pm = Mods {};
     if !mods_load(pm,mod_mod,mod_vm,opts.mod_paths) { return 1; }
+    var first_picture = opts.startup != 0 && !driven;
+    const if !WEB_GUEST {
+        if first_picture {
+            startup_mark(opts.startup,"program loaded");
+            if opts.gpu && !startup_device(opts.startup) {
+                write_stderr("could not initialize GPU\n");
+                return 1;
+            }
+        }
+    }
 
     var data_dir: u8[>..] = [];
     if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
@@ -687,7 +699,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
     }
     graphics.report_visibility = debugging;
-    var need_render = profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    var need_render = (first_picture && opts.gpu) || profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
     var gpu_scene = GpuScene {};
     if opts.gpu {
@@ -737,6 +749,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             return 1;
         }
         session_accept(active.sess);
+        if first_picture { startup_mark(opts.startup,"game's first frame"); }
         if opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         // A newly opened game starts with catalog geometry pending. The
         // engine's own sky, terrain and water already contribute light.
@@ -761,7 +774,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
                             graphics,gpu_scene,asset_store,active.scene) { return 1; }
                 graphics.timing.enabled = timed;
+                if first_picture {
+                    startup_mark(opts.startup,"first complete frame");
+                    first_picture = false;
+                }
             }
+            if opts.startup != 0 && opts.gpu { startup_mark(opts.startup,"settled"); }
             if opts.settle || opts.verbose {
                 write_stderr(str("settled in ",(clock_ns()-since)/1000000," ms\n"));
             }
@@ -1609,6 +1627,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             graphics.timing.submission = profile.log && timing.checked != 0;
             if !pictured && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
+            if first_picture && !pictured {
+                startup_mark(opts.startup,"first complete frame");
+                first_picture = false;
+            }
             graphics.timing.submission = false;
             graphics.timing.skip_pixels = false;
             pictured = true;
@@ -1758,6 +1780,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if !pictured {
             if !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
+            if first_picture { startup_mark(opts.startup,"first complete frame"); }
         }
         if opts.shot_file.len > 0 {
             if !save_fb_png(fb,opts.shot_file) { write_stderr(str("cannot write ",opts.shot_file,"\n")); return 1; }

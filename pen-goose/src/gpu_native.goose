@@ -148,7 +148,7 @@ root struct GpuDevice {
     objects: DeviceResource[>..] = [],
 }
 
-fn gpu_device_open(d: GpuDevice&) -> bool {
+fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     gpu_init_callbacks(0,0);
     d.callbacks = dlopen("libpen-gpu-callbacks.so\0"[0],2);
     if d.callbacks == 0 { return false; }
@@ -173,6 +173,7 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
     let _ = wgpuInstanceRequestAdapter(d.instance,opts,cb);
     if result[0] != WGPURequestAdapterStatus_Success || result[1] == 0 { return false; }
     d.adapter = result[1];
+    if startup { send_word(1); }
 
     var limits = WGPULimits {};
     if wgpuAdapterGetLimits(d.adapter,limits) != WGPUStatus_Success { return false; }
@@ -208,6 +209,7 @@ fn gpu_device_open(d: GpuDevice&) -> bool {
     let _ = wgpuAdapterRequestDevice(d.adapter,desc,device_cb);
     if result[0] != WGPURequestDeviceStatus_Success || result[1] == 0 { return false; }
     d.device = result[1];
+    if startup { send_word(2); }
     d.queue = wgpuDeviceGetQueue(d.device);
     if timestamps && d.queue != 0 { d.period = wgpuQueueGetTimestampPeriod(d.queue); }
     d.objects.push(DeviceResource {});
@@ -1030,7 +1032,7 @@ fn gpu_adapter(d: GpuDevice&, output: u8[>..]&, hardware: bool) {
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
     let size = binary::u32le(input,0);
-    if d.device == 0 && !gpu_device_open(d) {
+    if d.device == 0 && !gpu_device_open(d,size == G_QUERY_STARTUP) {
         write_stderr("cannot open a Vulkan WebGPU adapter\n");
         send_word(0);
         return false;
@@ -1047,6 +1049,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(if valid { 1 } else { 0 });
         return true;
     }
+    if size == G_QUERY_STARTUP { send_word(3); return true; }
     if size == G_QUERY_ADAPTER || size == G_QUERY_HARDWARE {
         gpu_adapter(d,output,size == G_QUERY_HARDWARE);
         return true;

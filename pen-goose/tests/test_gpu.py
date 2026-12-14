@@ -7,6 +7,8 @@ from mesh_filters import check_mesh_filters
 from material_panel import check_materials
 from tool_pictures import check_tool_pictures
 import json
+import os
+import re
 import struct
 import zlib
 import subprocess
@@ -167,6 +169,21 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        # Observe both device setup and the accepted first picture over
+        # the same command pipe as ordinary drawing.
+        phases = ["program loaded", "GPU adapter found", "GPU device open", "GPU ready",
+                  "game's first frame", "first complete frame", "settled"]
+        for settle in (True, False):
+            result = subprocess.run(
+                [PEN_GOOSE, "run", bundle, "--gpu", "--headless", "--frames", "3", "--size", "320x240",
+                 "--settle" if settle else "--no-settle", "--shot", Path(tmp) / "boot.png"],
+                env=dict(os.environ, PEN_STARTUP="1"), text=True, capture_output=True, check=True,
+            )
+            marks = re.findall(r"^startup: (.+) at (\d+) ms$", result.stderr, re.MULTILINE)
+            assert [name for name, _ in marks] == (phases if settle else phases[:-1]), result.stderr
+            times = [int(ms) for _, ms in marks]
+            assert times == sorted(times), result.stderr
+        print("[PASS] startup phases through first picture with and without settling")
         # Query the same adapter the player will use. An adapter with
         # no block compression must select the uncompressed fallback.
         query = struct.pack("<III", 6, 0x3fffffff, 0)

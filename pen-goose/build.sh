@@ -164,6 +164,13 @@ if ((arm)) && { ((desktop || gpu || http || guest_aot || audio)) || [[ $entry !=
 fi
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
+# Keep the release label as data, including quotes and line breaks.
+# An explicitly empty PEN_BUILD differs from an unlabeled build.
+if [[ -n ${PEN_BUILD+x} ]]; then
+  printf '1%s' "$PEN_BUILD" > "$here/out/build-label"
+else
+  printf 0 > "$here/out/build-label"
+fi
 # The offline review page shares the reference player's style and controls.
 for part in STYLE SCRIPT; do
   awk -v part="$part" '

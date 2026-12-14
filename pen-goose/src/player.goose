@@ -47,7 +47,7 @@ fn main() {
             exit(if applied { 0 } else { 1 });
         }
     }
-    var opts = RunOpts {packaged:true,shipping:true};
+    var opts = RunOpts {startup:startup_begin(),packaged:true,shipping:true};
     opts.game_dir.append("game");
     var i: i64 = 1;
     var size_set = false;

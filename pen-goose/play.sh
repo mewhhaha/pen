@@ -87,7 +87,7 @@ else
     fi
     cd "$dir"
     player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES
-            --allow-env PEN_GRAPHICS_TIER --allow-env SteamDeck
+            --allow-env PEN_STARTUP --allow-env PEN_GRAPHICS_TIER --allow-env SteamDeck
             --allow-env PEN_COLOR_FILTER --allow-env PEN_TEXT_SCALE --allow-env PEN_REDUCED_MOTION
             --allow-env PEN_FRAME_TIMES --allow-env PEN_PROFILE_WARMUP --allow-env PEN_PROFILE_FRAMES
             --allow-env PEN_TRACE_OUT --allow-env PEN_SMOKE_FRAMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)

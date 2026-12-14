@@ -171,7 +171,11 @@ fn bench_report(opts: const BenchOptions&, best: const BenchMetrics&, wasm: cons
     if opts.json_output {
         let runtime = if aot { "Goose, wtime-aot guest" } else { "Goose Wasm interpreter" };
         var out: u8[>..] = [];
-        format(out,"{\n  \"format\": 1,\n  \"pen\": \"",PEN_VERSION,"\",\n  \"build\": null,\n  \"runtime\": \"",runtime,
+        format(out,"{\n  \"format\": 1,\n  \"pen\": \"",PEN_VERSION,"\",\n  \"build\": ");
+        let label = pen_build();
+        if label[0] == '1' { json::format_string(out,label[1..]); }
+        else { out.append("null"); }
+        format(out,",\n  \"runtime\": \"",runtime,
                "\",\n  \"game\": \"",game,"\",\n  \"frames\": ",frames,",\n  \"warmup\": ",BENCH_WARMUP,
                ",\n  \"runs\": ",opts.runs,",\n  \"metrics\": {");
         var first = true;

@@ -1495,3 +1495,9 @@ interleaved pairs Wchair medians after eight warmup frames went from
 33.0–34.0 to 24.0–29.2 ms and Citadel from 2.46–2.52 to 2.28–2.44 ms.
 One earlier ten-frame Wchair comparison differed by one RGB level on one
 pixel, also seen between unmodified runs. Camera passes stay uncached.
+
+Startup diagnostics. CLI 83ede503dbb91f89d242995e4a25fce6f9cad9d394ea84fd9569d255f52048e5
+and player 59ffb6fe342c9366d677a6240d4c6ffc27e522b85d24d4db3603d334b5549a1a
+support PEN_STARTUP and compile-time PEN_BUILD. The Rust guest example
+produced all seven settled phases. Immediate startup still differs in
+asset delivery timing from the asynchronous Rust renderer.

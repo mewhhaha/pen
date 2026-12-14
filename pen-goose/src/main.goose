@@ -196,7 +196,7 @@ fn cli_main() -> i64 {
     }
 
     var cmd: u8[>..] = [];
-    var opts = RunOpts {};
+    var opts = RunOpts { startup: startup_begin() };
     var timing = BenchOptions {};
     var play_seed: u64 = 1;
     var play_runs: i64 = 10;

@@ -182,7 +182,10 @@ fn report_stopped(t: const ReportTimings&, reason: const u8[:], diagnostic: bool
     var text: u8[>..] = [];
     format(text,t.name,if diagnostic { " crashed: " } else { " stopped: " },message[..first],
            "\non thread main, ",now[..4],"-",now[4..6],"-",now[6..8],"T",now[9..11],":",now[11..13],":",now[13..15],"Z\n");
-    format(text,"pen ",PEN_VERSION," (Goose, wtime-aot)\nsystem: ",t.system,"\nGPU: ",
+    format(text,"pen ",PEN_VERSION);
+    let label = pen_build();
+    if label[0] == '1' { format(text," ",label[1..]); }
+    format(text," (Goose, wtime-aot)\nsystem: ",t.system,"\nGPU: ",
            if t.adapter.len > 0 { t.adapter[..] } else { "none opened" },"\n");
     let retained = min(t.count,30);
     format(text,"frames: ",t.count,"; the last ",retained," took (ms, oldest first):");

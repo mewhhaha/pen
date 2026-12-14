@@ -1,5 +1,10 @@
 // Geometry and draw ranges shared by color, depth and motion passes.
+struct ClusterBuffers {
+    descriptors: u32 = 0, indices: u32 = 0, bytes: u32 = 0, count: u32 = 0,
+}
+
 struct MeshBuffers {
+    clusters: ClusterBuffers[2] = [ClusterBuffers {};2],
     vertex: u32 = 0,
     index: u32 = 0,
     deltas: u32 = 0,
@@ -13,6 +18,7 @@ struct MeshBuffers {
 
 struct MeshDraw {
     source: i64,
+    cluster_kind: i64 = 0, indirect: u32 = 0,
     first: u32 = 0, count: u32 = 0,
     hidden: bool = false,
     vertex: u32,

@@ -22,6 +22,7 @@ import gpu_reflections;
 import gpu_particles;
 import gpu_swarm;
 import gpu_detail;
+import gpu_clusters;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -90,6 +91,7 @@ root struct GpuScene {
     outline: OutlinePass = OutlinePass {},
     lines: LinePass = LinePass {},
     particles: ParticlePass = ParticlePass {},
+    clusters: ClusterPass = ClusterPass {},
     swarm: Swarm = Swarm {}, swarm_at: i64 = 0,
     reflections: ReflectionMaps = ReflectionMaps {},
     temporal: TemporalView = TemporalView {},
@@ -518,6 +520,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.rays = RayPool {};
     s.objects.clear();
     s.particles = ParticlePass {};
+    s.clusters = ClusterPass {};
     s.swarm = Swarm {};
     s.lines = LinePass {};
     s.shapes = ShapePass {};
@@ -1063,7 +1066,10 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,group,0,G_SET_GROUP,2,illumination,0]);
             }
             g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
-            mesh_indexed(g,s.meshes[draw.mesh],draw);
+            if draw.indirect != 0 {
+                let mesh = s.meshes[draw.mesh];
+                cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
+            } else { mesh_indexed(g,s.meshes[draw.mesh],draw); }
         }
         if pass == 2 { particle_draw(g,s.particles,trails); }
     }
@@ -1159,6 +1165,7 @@ fn gpu_record<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Asset
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         var targets: u32[>..] = [];
         let outline = outline_targets(p,lay,targets);
+        cluster_prepare<Flush>(g,s.clusters,assets,p,lay,retained,targets,s.draws[..s.main_count],s.meshes,s.uniforms);
         if trails.len > 0 || world_lines || outline > 0 {
             s.translucent = true;
             s.oit.fallback = true;

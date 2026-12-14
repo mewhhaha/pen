@@ -3,7 +3,13 @@
 import protocol;
 import texture;
 
+struct ClusterRange {
+    descriptors: i64 = 0, count: i64 = 0,
+    indices: i64 = 0, size: i64 = 0,
+}
+
 struct MeshRec {
+    clusters: ClusterRange[2] = [ClusterRange {};2],
     pos_start: i64,
     vert_count: i64,
     norm_start: i64,
@@ -79,6 +85,7 @@ root struct AssetStore {
     attributes: f32[>..] = [],
     indices: u32[>..] = [],
     rigs: u8[>..] = [],
+    clusters: u8[>..] = [],
     meshes: MeshRec[>..] = [],
     // Distinct shader and texture keys that the renderer preloads with
     // the catalog. AssetReady and AssetFailed share one numeric event.

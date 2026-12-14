@@ -1,6 +1,7 @@
 """Small independent mesh, material and field inputs for the GPU player."""
 import json
 import math
+import struct
 from pathlib import Path
 import subprocess
 
@@ -1650,3 +1651,47 @@ def check_detail(tmp, run):
         run(game, "--script", "shot=full", "--shots", game)
         assert sides(shot_pixels(game / "full.png")) == (True, True)
     print("[PASS] projected LOD errors and bounds opt-in for rigid meshes")
+
+
+def cluster_fixture(game, samples=1):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    path = assets / "quad.mesh.json"
+    quad = json.loads(path.read_text())
+    points = [[-1,-1,-2], [1,-1,-2], [1,1,-2], [-1,1,-2]]
+    # Two leaves cover the quad. The root replaces them with one triangle.
+    pack = struct.pack
+    raw = pack("<4sBBHII", b"PMSH", 1, 130, 0, 4, 6)
+    for i, point in enumerate(points):
+        raw += pack("<8f", *point, 0, 0, 1, *quad["uvs"][2*i:2*i+2])
+    raw += pack("<6H3I", *quad["indices"], 3, 2, 6)
+    sphere = [0,0,-2,1.42]
+    cone = [0,0,1,1]
+    for i in range(2):
+        raw += pack("<8f8I", *sphere, *cone, i*3,3,0,1,3,0,0,0)
+    raw += pack("<6H5I", *quad["indices"], 3,9,2,2,1)
+    for i in range(3):
+        error, parent = (0,.02) if i < 2 else (.02,1e30)
+        raw += pack("<20f8I", *sphere, *cone, *sphere, *sphere, error,parent,0,0,
+                    i*3,3,0,1,0,2 if i < 2 else 0xffffffff,int(i==2),3)
+    raw += pack("<9H", *quad["indices"], 0,1,2)
+    path.write_bytes(raw)
+
+    def packet(mode, threshold):
+        base = scene_packet(picture, samples)
+        base[36:52] = [1,0,0,0, 0,1,0,0, 0,0,-1.01,-1, 0,0,-.101,0]
+        return base + [5260632, 1, 65010, 2, mode, threshold]
+
+    first = packet(2, 16)
+    make_frames(game, first, packet(2, .5), packet(1, 1), startup=first, save_clock=True)
+
+def check_cluster(tmp, run):
+    for samples in (1, 4):
+        game = tmp / f"cluster-{samples}"
+        cluster_fixture(game, samples)
+        run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
+        a,b,c = [shot_pixels(game / (name+".png")) for name in "abc"]
+        assert b == c
+        assert a[4*(96*320+130)] == 0 and b[4*(96*320+130)] > 90
+        assert a[4*(144*320+190)] > 120
+    print("[PASS] packed meshlet hierarchy, screen-error thresholds and flat cluster draws")

@@ -16,6 +16,7 @@ fn reset_geometry(store: AssetStore&, count: i64) {
     store.attributes.clear();
     store.indices.clear();
     store.rigs.clear();
+    store.clusters.clear();
     store.meshes.clear();
     store.solid_base = count;
     store.solid_source.clear();
@@ -40,6 +41,18 @@ fn binary_channel(raw: const u8[:], part: MeshBlock, offset: i64, width: i64, da
         for j in width { data.push(mesh_float(raw,p+j*4)); }
     }
     return start;
+}
+
+fn read_clusters(raw: const u8[:], descriptors: MeshBlock, indices: MeshBlock, data: u8[>..]&) -> ClusterRange {
+    if descriptors.count == 0 || indices.count == 0 { return ClusterRange {}; }
+    var group = ClusterRange { descriptors: data.len, count: descriptors.count, size: indices.count*4 };
+    data.append(raw[descriptors.at..descriptors.at+descriptors.count*descriptors.stride]);
+    group.indices = data.len;
+    if indices.stride == 4 { data.append(raw[indices.at..indices.at+group.size]); }
+    else {
+        for i in indices.count { binary::write_u32le(data,binary::u16le(raw,indices.at+2*i) as u32); }
+    }
+    return group;
 }
 
 fn read_mesh_binary(raw: const u8[:], store: AssetStore&, mesh_idx: i64) {
@@ -86,6 +99,8 @@ fn read_mesh_binary(raw: const u8[:], store: AssetStore&, mesh_idx: i64) {
         rec.instance_count = m.instances.count;
         for j in 6 { rec.bounds[j] = mesh_float(data,m.instances.at-24+j*4); }
     }
+    rec.clusters[0] = read_clusters(data,m.clusters,m.cluster_indices,store.clusters);
+    rec.clusters[1] = read_clusters(data,m.dag,m.dag_indices,store.clusters);
     rec.loaded = true;
     store.meshes[mesh_idx] = rec;
 }
@@ -140,6 +155,7 @@ fn read_mesh(raw: const u8[:], store: AssetStore&, mesh_idx: i64) -> bool {
     let attrs = store.attributes.len;
     let idx = store.indices.len;
     let rig_at = store.rigs.len;
+    let groups = store.clusters.len;
     if raw.len >= 4 && raw[..4] == "PMSH" {
         read_mesh_binary(raw,store,mesh_idx);
     } else if raw.len >= 4 && raw[..4] == "PMRP" {
@@ -157,5 +173,6 @@ fn read_mesh(raw: const u8[:], store: AssetStore&, mesh_idx: i64) -> bool {
     store.attributes.resize(attrs,0.0);
     store.indices.resize(idx,0);
     store.rigs.resize(rig_at,0);
+    store.clusters.resize(groups,0);
     return false;
 }

@@ -12,6 +12,7 @@ import reload;
 import edits;
 import ink_restore;
 import debug_state;
+import developer_tuning;
 import debug_packets;
 import ui_audit;
 import retained_scene;
@@ -28,6 +29,7 @@ struct RemotePeer {
 root struct RemoteHost {
     pipe: u8[>..] = [],
     adapter: u8[>..] = [],
+    project: u8[>..] = [],
     measuring: bool = false,
     peers: RemotePeer[>..] = [],
     events: u8[>..] = [],
@@ -250,6 +252,12 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         }
     } else if op == DEVTOOLS_OP_WATCH {
         watch_request(h.peers[id].watch,game,position,request,reply);
+    } else if op == DEVTOOLS_OP_PRESETS || op == DEVTOOLS_OP_PRESET_SAVE ||
+              op == DEVTOOLS_OP_PRESET_LOAD || op == DEVTOOLS_OP_BAKE {
+        var message: u8[>..] = [];
+        let status = developer_tuning(h.project,op,if whole { index } else { 0 },request[8..],game,h.queued,reply,message);
+        if message.len > 0 { remote_log(h,message,status != SERVICE_STATUS_OK); }
+        reply[1] = status as f32;
     } else if op == DEVTOOLS_OP_TUNED {
         var state: f32[>..] = [];
         if !debug_snapshot(game,state) || !ink_tuned(game.adapter,state,reply) {

@@ -710,6 +710,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
     }
     if debugging {
+        debug.project.append(target_dir);
         if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
         if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
@@ -882,7 +883,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 debug.cursor = -1;
             }
         }
-        if debugging && !past && debug.seek < 0 {
+        if debugging && !past && debug.seek < 0 && (!sc.paused || sc.advancing) {
             events.append(debug.queued);
             debug.queued.clear();
         }

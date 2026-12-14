@@ -1114,3 +1114,9 @@ forced queue timing both resized on picture 30. A direct AOT driver
 reproduced the five Rust pressure and recovery factors. The remote
 gpu and frame operations reported the adapter, half scale and timings.
 Per-pass counters and shadow culling still need qualification.
+
+Goose developer presets and selective bake matched the Rust host's two
+JSON files byte for byte with VM and AOT guests. Checked escaped names,
+range clamps, failed loads and ordered tune events after seeking.
+The 7-tick Rust control recording starts at the displayed snapshot and
+continues the clock. Remote capture remains to implement.

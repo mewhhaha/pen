@@ -147,17 +147,21 @@ fn bake_tunables(raw: const u8[:], body: const u8[:], out: u8[>..]&, changes: u8
     var r = json::reader(body);
     json::each_element(r) { tune_request(r,t); }
     if !json::finish(r) { changes.append(r.error); return false; }
+    bake_defaults(raw,t,out,changes);
+    return true;
+}
+
+fn bake_defaults(raw: const u8[:], t: const Tunables&, out: u8[>..]&, changes: u8[>..]&) {
     var copied: i64 = 0;
     for item in t.items {
         if !item.requested || item.value == item.next { continue; }
         let number = lane_decimal(item.next);
         out.append(raw[copied..item.start]);
         out.append(number);
+        if copied > 0 { changes.push('\n'); }
         copied = item.end;
-        if changes.len > 0 { changes.push('\n'); }
         format(changes,tunable_name(t,item),": ",lane_decimal(item.value)," -> ",number);
     }
     if copied == 0 { changes.append("nothing to bake: each value is its default already"); }
     else { out.append(raw[copied..]); }
-    return true;
 }

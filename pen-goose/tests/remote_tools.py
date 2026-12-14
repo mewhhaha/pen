@@ -1,5 +1,6 @@
 """Control a real Pen session through the dev tools protocol."""
 from pathlib import Path
+import json
 import os
 import re
 import select
@@ -9,7 +10,7 @@ import struct
 import subprocess
 import time
 
-from services import packet
+from services import packet, recorded_events
 
 
 def counter_guest(game):
@@ -18,7 +19,7 @@ def counter_guest(game):
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     (assets / "saved.json").write_text('{"format":"ink-persist-v1"}')
-    snapshot = [3, 5678, 1, 2, 20, 1, 0, 1, 0, 11, 1, 2, 6, 8, 1, 2, 7, 8, 3]
+    snapshot = [3, 5678, 1, 2, 20, 1, 0, 1, 0, 11, 1, 2, 6, 9137654, 1, 11175412, 7, 9137654, 3]
     wasm = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
       (memory (export "memory") 2)
@@ -53,6 +54,16 @@ def check_remote(pen, scratch, *, client=None, mode=()):
     game = Path(scratch) / "counter"
     rec = game / "run.penrec"
     counter_guest(game)
+    src = game / "src"
+    src.mkdir()
+    original = ('{"tunables":[\n'
+                '  {"name":"camera.zoom_speed","min":0,"max":5,"default":0.2},\n'
+                '  {"name":"volume","min":0,"max":1,"default":0.4},\n'
+                '  {"name":"alpha","min":0,"max":20,"default":0.5}\n]}\n')
+    declarations = src / "tunables.json"
+    declarations.write_text(original)
+    library = src / "tunable_presets.json"
+    library.write_text('{"presets":{"quick":{"volume":5,"alpha":1.5},"odd":{"alpha":1,"gone":0}}}')
     proc = subprocess.Popen([pen, "run", game, *mode, "--size", "320x240", "--frames", "240",
                              "--history", "--devtools-listen", "127.0.0.1:0", "--record-input", rec],
                             start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -64,10 +75,10 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         assert match, line
         address = match.group()
 
-        def run(*args):
+        def run(*args, fail=False):
             r = subprocess.run([client or pen, "remote", address, *args], capture_output=True,
                                text=True, timeout=15)
-            assert not r.returncode, r
+            assert (r.returncode != 0) == fail, r
             return r.stdout.strip()
 
         assert run("pause") == "ok 0"
@@ -76,7 +87,14 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         assert details["history"] == "1", details
         start = int(details["position"])
         assert run("history") == "ok 0"
-        assert run("tuned") == "ok 0: 2 7 8 3"
+        assert run("tuned") == "ok 0: 9137654 3 11175412 7"
+        assert run("preset_save", "--text", '\u3000élite "A"\u00a0') == "ok 3"
+        saved = json.loads(library.read_bytes())["presets"]
+        assert saved['élite "A"'] == {"alpha": 3, "volume": 0.4, "camera.zoom_speed": 5}
+        assert run("presets").splitlines() == ["odd", "quick", 'élite "A"']
+        assert run("bake", "11175412") == "ok 0"
+        assert declarations.read_text() == original.replace("0.2", "5")
+        assert run("preset_load", "--text", "odd", fail=True) == "failed"
         value = int(run("state", "20").split()[-1])
         assert run("packets", "1") == "ok 0"
 
@@ -117,9 +135,15 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         assert run("seek", str(start+4)) == "ok 0"
         assert run("state", "20") == f"ok 1: {value+4}"
         assert run("seek", str(start+2)) == "ok 0"
+        assert run("preset_load", "--text", "quick") == "ok 2"
         assert run("play") == "ok 0"
         stdout, stderr = proc.communicate(timeout=30)
         assert not proc.returncode, (stdout, stderr)
+        # Loading the bad preset must leave no partial tune. The complete
+        # set appears in name order on the first new tick after the seek.
+        tunes = [(i, e[1], e[2]) for i, events in enumerate(recorded_events(rec)) for e in events if e[0] == 11]
+        assert tunes == [(start+2, 9137654, 1.5), (start+2, 14707105, 1)], tunes
+        print("[PASS] preset snapshots, selective bake and atomic tune events after seeking")
         replay = subprocess.check_output([pen, "run", game, *mode, "--replay", rec],
                                          text=True, timeout=30)
         assert re.search(r"fnv1a=\w+", stdout)[0] in replay, (stdout, replay)

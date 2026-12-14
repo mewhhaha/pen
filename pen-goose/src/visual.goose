@@ -8,6 +8,7 @@ import text_util;
 import protocol;
 import assets;
 import commands;
+import desktop;
 import staging;
 import globs;
 import png;

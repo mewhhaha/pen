@@ -114,13 +114,25 @@ def check_viewport(pen, tmp):
 
 def check_selection(pen, tmp):
     """Run only on the private Xvfb display created by test_desktop."""
+    project = checkout(pen, tmp)
+    exercise_selection(pen, tmp, project, "dev")
+    # Compile once without a watcher. Verify the CLI takes over the
+    # compiler pipes for the device and runs a freshly compiled module.
+    module = project / ".pen/runtime/game.wasm"
+    module.write_bytes(b"stale")
+    exercise_selection(pen, tmp, project, "run", "--window", "--aot", "--overlap")
+    assert module.read_bytes() == (project / "src/input.bin").read_bytes()
+
+
+def exercise_selection(pen, tmp, project, *mode):
     from PIL import ImageGrab
 
-    project = checkout(pen, tmp)
+    tmp = tmp / mode[0]
+    tmp.mkdir()
     rec = tmp / "viewport.rec"
     cmd = [
         pen,
-        "dev",
+        *mode,
         "--gpu",
         "--project",
         project,
@@ -184,4 +196,4 @@ def check_selection(pen, tmp):
     assert min(pixel(pick, 122, 44)[:2]) > 220
     assert min(pixel(pick, 183, 112)[:2]) > 220
     assert pixel(shot_pixels(tmp / "clean.png"), 183, 112)[0] == 0
-    print("[PASS] F8 selection, hover, game click and clean capture")
+    print("[PASS] F8 selection, hover, game click and clean capture", *mode)

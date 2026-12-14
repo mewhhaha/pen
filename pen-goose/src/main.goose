@@ -11,6 +11,7 @@ import assets;
 import asset_lint;
 import ink_saved;
 import window_wire;
+import desktop;
 import binary;
 import gltf;
 import codegen;
@@ -56,7 +57,7 @@ fn print_usage() {
     print("  dev [--project DIR]           Watch the checkout and reload the running game");
     print("    --no-pipeline               Skip asset recipes during development");
     print("    --headless                  Run without a window, paced at 60 ticks per second");
-    print("  run [OPTIONS]                 Run a game bundle or checkout headlessly");
+    print("  run [OPTIONS]                 Play a bundle or compile and play a checkout");
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
     print("    --clipboard                 Allow desktop copy and paste, including recorded input");
     print("  bench [OPTIONS]               Benchmark guest frame time without rendering");
@@ -145,7 +146,8 @@ fn print_usage() {
     print("  --no-settle                   Start play before preparing assets");
     print("  --frame-budget MS             Adapt scene resolution to GPU time (requires --gpu)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
-    print("  --headless                    Headless execution (default for run)");
+    print("  --window                      Play in SDL (default on a desktop terminal)");
+    print("  --headless                    Run offscreen (default with redirected input or output)");
     print("  --size WxH                    Viewport dimensions (headless default 1920x1280)");
     print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
     print("  --no-wasm-cache               Skip compiled guest cache reads and writes for this run");
@@ -184,11 +186,8 @@ fn print_usage() {
 
 // Run once per command, even for a suite with many visual scenarios.
 fn prepare_game(opts: const RunOpts&) -> bool {
-    if !opts.checkout {
-        finish_compilation();
-        return true;
-    }
-    let built = run_plugin(opts.game_dir,"","",false,true);
+    let built = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
+    if built && !opts.headless { child_request("window",1,1); }
     finish_compilation();
     return built;
 }
@@ -233,6 +232,7 @@ fn cli_main() -> i64 {
     var update_flag = false;
     var suite = VisualOptions {};
     var size_set = false;
+    var force_headless = false;
 
     var cur: u8[>..] = [];
     var i: i64 = 1;
@@ -316,8 +316,15 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
+        if cmd[..] == "run" && cur[..] == "--window" {
+            opts.headless = false;
+            i += 1;
+            continue;
+        }
+        if cmd[..] == "run" && cur[..] == "--overlap" { opts.overlap = true; i += 1; continue; }
+        if cmd[..] == "run" && cur[..] == "--clipboard" { opts.clipboard = true; i += 1; continue; }
         if str_eq(cur, "--headless") {
-            opts.headless = true;
+            force_headless = true;
             i += 1;
             continue;
         }
@@ -609,12 +616,21 @@ fn cli_main() -> i64 {
             let p0 = pos_args[0];
             opts.game_dir.append(pos_pool[p0.start..p0.start + p0.len]);
         }
-        compiler.check_devtools = opts.overlay || opts.overlay_file.len > 0 || opts.script_file.len > 0 ||
-            tool_script(opts.script_text) || tool_environment();
+        if !opts.headless {
+            if force_headless { write_stderr("choose either --window or --headless\n"); return 2; }
+            var marker: u8[>..] = [];
+            if !env("PEN_WINDOW_PIPE",marker) || marker[..] != "1" {
+                write_stderr("--window needs the pen launcher and a --desktop build\n"); return 2;
+            }
+        } else if opts.overlap || opts.clipboard {
+            write_stderr("--overlap and --clipboard require windowed play\n"); return 2;
+        }
+        compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
+            opts.script_file.len > 0 || tool_script(opts.script_text) || tool_environment();
         if !prepare_game(opts) { return 1; }
-        if !size_set { opts.width = 1920; opts.height = 1280; }
         opts.game_ms = compiler.game_ms;
         opts.tools_ms = compiler.tools_ms;
+        if opts.headless && !size_set { opts.width = 1920; opts.height = 1280; }
         return cmd_run(opts);
     }
     if cmd[..] == "fuzz" {

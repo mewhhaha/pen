@@ -1792,3 +1792,12 @@ bf1c78da52fb5a98cbfc20ec11ee428db405b5f4baf395e75150baa39f5ea5d9
 and 5f5cb0db65040d4b21201230aa19d1c954c959549cf629fb6433fd95703c7ed4
 each passed 3/3 tests and built the same game
 c580d2229cf8df4c27341a047c4a1277a2ba6d22ae34e445d805f5861bd833e3.
+
+Windowed checkout runs. CLI
+7a5fde0763c84c8dd4dfcc4a83bdf95385775fe3c352459f5b05a711446ab9d7
+matched Rust cb01e4dc in Xvfb on clean and selected frames for
+0c7569a1eec3a8d0b8b1aa82a3bd1d306bd1fe22f2f7ebfad4321187a01fd0b9.
+The Linux ARM64 player
+3217b90dc66081e5a2e3a185600ef770662bc0e7b7413a58e1e3af0580480353
+matched c22fbec4 under QEMU on 15 Gdev and Wchair frames each,
+including recordings, traces and final software captures at 160×128.

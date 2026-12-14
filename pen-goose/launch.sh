@@ -10,8 +10,25 @@ fi
 if [[ ${1:-} == web ]]; then shift; exec bash "$dir/dev.sh" --web "$@"; fi
 if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi
+# Only interactive play opts into a window implicitly. Scripts and
+# redirected commands can select either mode explicitly.
+window=0
 case "${1:-}" in
   run|-*)
+    display_mode=auto
+    for option in "$@"; do
+        case "$option" in --window) window=1; display_mode=explicit ;; --headless) display_mode=explicit ;; esac
+    done
+    if [[ $display_mode == auto && $1 == run && -t 0 && -t 1 && -x $dir/pen-window &&
+          -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+        set -- "$@" --window
+        window=1
+    fi
+    if ((window)) && [[ -z ${PEN_KERNEL_WORKERS:-} && -f $dir/kernel.sh &&
+          ${PEN_KERNELS:-} != 0 && ${PEN_KERNELS:-} != false ]] &&
+       ((BASH_VERSINFO[0]>5 || (BASH_VERSINFO[0]==5 && BASH_VERSINFO[1]>=1))); then
+        export PEN_KERNEL_WORKERS=auto
+    fi
     if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
         if [[ -x "$dir/pen-access" ]]; then
             exec bash "$dir/access.sh" "$dir/pen-access" "$0" "$@"
@@ -83,7 +100,7 @@ run_cli() {
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
-      if (( !gpu && !aot && !link && !net && !audio && mods<2 )); then
+      if (( !window && !gpu && !aot && !link && !net && !audio && mods<2 )); then
         for arg in "$@"; do
           if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
         done
@@ -94,8 +111,17 @@ run_cli() {
     if [[ $1 == tool && $arg == -- ]]; then break; fi
     case "$arg" in --help|-h|-V|--version|--licenses) exec "${pen[@]}" "$@";; esac
   done
-  if ((http)); then
-    if [[ ! -x "$dir/pen-socket" ]]; then
+  local screen="$dir/pen-window" show=0
+  if ((window)); then
+    if ((gpu)); then screen="$dir/pen-window-gpu"; fi
+    if [[ ! -x $screen ]]; then
+      echo "Build the device with just pen-goose --desktop (and --gpu for WebGPU) first" >&2
+      exit 1
+    fi
+    audio=0
+  fi
+  if ((http || window)); then
+    if ((http)) && [[ ! -x "$dir/pen-socket" ]]; then
       echo "Build the socket device with just pen-goose --http first" >&2
       exit 1
     fi
@@ -149,7 +175,7 @@ run_cli() {
   if ((mods>1)); then source "$dir/mods.sh"; mods_prepare "$work" "$mods"; fi
   local butler_ready=0
   if [[ -n ${BUTLER_API_KEY:-} ]]; then butler_ready=1; fi
-  coproc HOST { PEN_BUTLER_READY="$butler_ready" PEN_SHIP_WORK="$work" PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
+  coproc HOST { PEN_BUTLER_READY="$butler_ready" PEN_SHIP_WORK="$work" PEN_VISUAL_WORK="$work/visual" PEN_LAUNCH_PIPE=1 PEN_WINDOW_PIPE="$window" PEN_GPU_PIPE="$gpu" PEN_AUDIO_PIPE="$audio" exec "${pen[@]}" "$@"; }
   local pid=$HOST_PID
   request_stop() {
     touch "$work/stop"
@@ -179,6 +205,9 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      window)
+        ((window)) || exit 1
+        show=1 ;;
       steamcmd|butler)
         [[ $1 == build ]] || exit 1
         if [[ $op == steamcmd ]]; then
@@ -391,7 +420,11 @@ run_cli() {
   trap - INT TERM
   # After closing the compiler, the host may run a game or package it.
   if ((audio)); then "$dir/pen-audio" <&3 >&4 || exit 1; fi
-  if ((gpu)); then PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1; fi
+  if ((show)); then
+    "$screen" <&3 >&4 || { kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit 1; }
+  elif ((gpu && !window)); then
+    PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1
+  fi
   if ((http)); then
     "$dir/pen-socket" <&3 >&4 &
     local device=$!

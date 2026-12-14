@@ -122,6 +122,8 @@ pen-goose/out/pen build --project "$GAME" --out game.tar
 
 With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `fuzz`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
+On Linux, `pen run` opens a window when the desktop device is installed, a display is available and both input and output are terminals. Use `--headless` to force offscreen play or `--window` to open a window from a script. A failed checkout build stops before the window opens. Windowed play uses software rendering by default. Add `--gpu` with a WebGPU build, `--overlap` for pipelined presentation or `--clipboard` to enable desktop copy and paste.
+
 `compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.
 
 An in-VM compiler can read sources and return Wasm directly. During compilation and test discovery, `pen:plugin/files@0.4.0` exposes the checkout and any additional paths in `plugins.NAME.read`. For example, `"read": ["../shared", "/opt/library"]` grants two extra roots. The plugin uses absolute paths. The host resolves them through wtime before reading, listing sorted directory names or answering metadata queries. Use ordinary directories. The pinned runtime can refuse symbolic links.
@@ -526,6 +528,7 @@ With the Linux GPU device installed, run `pen bake-lightmaps job.json --out ligh
 Run `just pen-goose --desktop` to build the AOT host and the optional device executable. The latter uses `goosew`’s native FFI backend, a system C compiler (`CC`), SDL2 and libopusfile. On Debian or Ubuntu the runtime packages are `libsdl2-2.0-0` and `libopusfile0`. Use a compiled checkout or a bundle.
 
 ```sh
+pen-goose/out/pen run --project "$GAME" --window
 pen-goose/out/pen desktop "$GAME" --size 960x640
 pen-goose/out/pen build --desktop --game "$GAME" --out desktop.tar
 mkdir -p dist/desktop

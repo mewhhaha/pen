@@ -42,8 +42,6 @@ import capture_paths;
 import tools_guest;
 import ui_audit;
 import ui_dump;
-import movie;
-import mixer;
 import audio_monitor;
 import debug_packets;
 import pending_frames;
@@ -411,20 +409,6 @@ fn autosave_page(slot: PageSlot&, name: const u8[:], game: LiveGame&) {
     if session_state_lanes(game,OP_SNAPSHOT,state) {
         keep_page_save(slot,name,game.sess.schema,state);
     } else { write_stderr(str("warning: could not snapshot ",name,"\n")); }
-}
-
-fn cmd_run(opts: const RunOpts&) -> i64 {
-    var capture = Movie {};
-    var offline = Mixer {};
-    var monitor = AudioMonitor {};
-    return run_game(opts,monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
-        if kind == WINDOW_MOVIE {
-            movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
-                        opts.gpu || opts.audio_pipe,rgba,assets,catalog,packet,layout)
-        } else {
-            kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba)
-        }
-    };
 }
 
 // Trace positions count simulation ticks, including the unseen prefix

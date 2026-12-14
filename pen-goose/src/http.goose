@@ -103,7 +103,8 @@ fn http_chunk(data: const u8[:]) {
 
 fn http_reply(status: const u8[:], mime: const u8[:], data: const u8[:]) {
     http_chunk(str("HTTP/1.1 ",status,"\r\nContent-Type: ",mime,"\r\nContent-Length: ",data.len,
-                   "\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n"));
+                   "\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff",
+                   "\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\n\r\n"));
     http_chunk(data);
     send_word(0);
 }

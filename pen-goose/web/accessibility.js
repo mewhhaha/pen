@@ -2,7 +2,7 @@
 // Listeners hold only copied IDs and are retired before changing focus.
 export function accessibility(memory, canvas, enqueue, signal) {
   const decoder = new TextDecoder();
-  const text = (p, n) => decoder.decode(new Uint8Array(memory().buffer, Number(p), Number(n)));
+  const text = (p, n) => decoder.decode(new Uint8Array(memory().buffer, Number(p), Number(n)).slice());
   let root, captions, bindings, fragment, current, tools = false, replacing = false;
   const elements = new Map();
   function ensureRoot() {

@@ -52,7 +52,21 @@ await Promise.race([
 ]);
 const {snapshotDevice} = await import('./storage.js');
 const {openSound, soundDevice} = await import('./sound.js');
-const { loadGoose, MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
+const { loadPlayer, writeText } = await import('./device.js');
+const { MemoryFS, LocalStorageFS, supportsJspi } = await import('./index.js');
+// The exported service worker adds isolation headers on navigation.
+// Try once after activation, including on static hosts without headers.
+if (!supportsJspi() && !crossOriginIsolated && navigator.serviceWorker?.controller &&
+    document.documentElement.hasAttribute('data-export')) {
+  const key = location.pathname + ':pen.isolating';
+  try {
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      location.reload();
+      await new Promise(() => {});
+    }
+  } catch { /* The loader explains missing isolation if storage is blocked. */ }
+}
 const { webGPU } = await import('./webgpu.js');
 const { gameEngine } = await import('./engine.js');
 const { accessibility } = await import('./accessibility.js');
@@ -75,7 +89,6 @@ button.addEventListener('click', async () => {
   let player, audioContext, gpu, kernels, sound;
   const listeners = new AbortController();
   try {
-    if (!supportsJspi()) throw new Error('This game needs a browser with WebAssembly JSPI and memory64.');
     audioContext = openSound();
     if (qualify) {
       // Unattended qualification may start before user activation.
@@ -173,7 +186,7 @@ button.addEventListener('click', async () => {
       download.download = readText(name, count).split(/[\\/]/).pop() || 'game.penrec';
       const bytes = new Uint8Array(memory, Number(ptr), Number(length));
       const type = id === 'shot' ? 'image/png' : 'application/octet-stream';
-      download.href = URL.createObjectURL(new Blob([bytes], {type}));
+      download.href = URL.createObjectURL(new Blob([bytes.slice()], {type}));
       if (play) play.hidden = !size;
       if (size) {
         play.href = location.origin + location.pathname + '#replay=' + readText(link, size);
@@ -399,7 +412,7 @@ button.addEventListener('click', async () => {
         const memory = player.instance.exports.memory.buffer;
         new Uint32Array(memory, Number(header), Number(size)).set([reply.id, reply.ok, reply.count]);
         const out = new Uint8Array(memory, Number(ptr), Number(len));
-        return encoder.encodeInto(reply.text, out).written;
+        return writeText(reply.text, out);
       }
       return -1;
     }
@@ -435,11 +448,11 @@ button.addEventListener('click', async () => {
     }
     // Keep only diagnostics since the most recent frame.
     let diagnostic = '';
-    player = await loadGoose('./player.wasm', {
+    player = await loadPlayer('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, ...accessibility(() => player.instance.exports.memory, canvas, enqueue, signal),
         ...snapshotDevice(() => player.instance.exports.memory),
-        ...gameEngine(() => player.instance.exports.memory), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
+        ...(supportsJspi() ? gameEngine(() => player.instance.exports.memory) : {pen_module: () => 0}), pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble,
         pen_bake: (p, n) => development?.bake(player.instance.exports.memory, p, n, listeners.signal) ?? 0,
         pen_baked: (p, n) => development?.baked(player.instance.exports.memory, p, n) ?? 0,
         pen_note: (p, n) => console.info(readText(p, n)),
@@ -449,11 +462,11 @@ button.addEventListener('click', async () => {
         pen_shortcut: () => shortcuts.shift() ?? 0, pen_transport: transport,
         pen_viewport: viewport, pen_recording: offer.bind(null, 'recording'),
         pen_file_kind: () => !linked ? 0 : fragment ? 2 : 1,
-        pen_file_name: (p, n) => new TextEncoder().encodeInto(fileName,
-          new Uint8Array(player.instance.exports.memory.buffer, Number(p), Number(n))).written,
+        pen_file_name: (p, n) => writeText(fileName,
+          new Uint8Array(player.instance.exports.memory.buffer, Number(p), Number(n))),
         pen_read_file: readFile, pen_choose: () => picker.click(),
         pen_download: (image, ...args) => offer(image ? 'shot' : 'save', ...args),
-        pen_open: openAddress, pen_clipboard: clipboard, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
+        pen_open: openAddress, pen_clipboard: (...args) => { void clipboard(...args); }, pen_clipboard_poll: clipboardPoll, ...sound.imports, gs_os_realpath: () => -1n } },
       fs, canvas, audioContext, asyncFrame: true, memory64: true,
       captureOutput: false,
       env: { LANG: navigator.language, ...kernels.env },

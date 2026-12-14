@@ -1,3 +1,4 @@
+import {suspend} from './device.js';
 // Same database, keys and byte representation as pen-web. Only copied
 // bytes cross the async boundary. Goose owns the snapshot format.
 export function snapshotDevice(memory) {
@@ -24,7 +25,7 @@ export function snapshotDevice(memory) {
   }
 
   const view = (p, n) => new Uint8Array(memory().buffer, Number(p), Number(n));
-  const text = (p, n) => new TextDecoder().decode(view(p, n));
+  const text = (p, n) => new TextDecoder().decode(view(p, n).slice());
   const key = (p, n) => location.pathname + ':' + text(p, n);
   let staged;
   const writing = new Map();
@@ -48,7 +49,7 @@ export function snapshotDevice(memory) {
         localStorage.setItem(text(path, count), text(ptr, length));
       } catch (e) { console.warn('Saving preferences', e); }
     },
-    pen_save_read: new WebAssembly.Suspending(async (path, count, ptr, length) => {
+    pen_save_read: suspend(async (path, count, ptr, length) => {
       const name = key(path, count);
       if (!length) {
         try {
@@ -65,7 +66,7 @@ export function snapshotDevice(memory) {
       staged = undefined;
       return Number(length);
     }),
-    pen_save_write: new WebAssembly.Suspending(async (path, count, ptr, length) => {
+    pen_save_write: suspend(async (path, count, ptr, length) => {
       const name = key(path, count);
       const data = view(ptr, length).slice();
       if (writing.has(name)) await writing.get(name).done;

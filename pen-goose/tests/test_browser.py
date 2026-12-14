@@ -29,6 +29,13 @@ from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
 
+def exercise_site(site, expected, mode, *args):
+    command = ["node", Path(__file__).with_name("browser.mjs"), site, expected, mode, *args]
+    subprocess.run(command, check=True)
+    if mode in ("replay", "kernels", "mix", "webgpu", "saves"):
+        subprocess.run(command, check=True, env=dict(os.environ, PEN_WEB_WITHOUT="jspi"))
+
+
 def check_page_saves(tmp, pen):
     """The snapshot is larger than Chromium's localStorage quota."""
     from services import packet
@@ -72,7 +79,7 @@ def check_page_saves(tmp, pen):
           br $next)))"""
     subprocess.run(["wat2wasm", "-", "-o", game / "game.wasm"], input=module, text=True, check=True)
     subprocess.run([pen, "build", "--web", "--game", game, "--out", site], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "saves"], check=True)
+    exercise_site(site, "-", "saves")
 
 
 def check_linked_replay(tmp, game):
@@ -84,7 +91,7 @@ def check_linked_replay(tmp, game):
                     "--record-input", site / "movie.penrec", "--shot", expected],
                     check=True, stdout=subprocess.PIPE, text=True)
     packet = re.search(r"fnv1a=([0-9a-f]{16})", native.stdout)[1]
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "replay", packet], check=True)
+    exercise_site(site, expected, "replay", packet)
 
 
 def check_export(site, archive):
@@ -149,7 +156,7 @@ def check_browser_kernels(tmp):
     make_guest(game, [], clear=(1, 0, 0))
     subprocess.run([PEN_GOOSE, "run", game, "--size", "960x640", "--frames", "1",
                     "--shot", expected], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, "kernels"], check=True)
+    exercise_site(site, expected, "kernels")
 
 
 def check_browser_services(tmp):
@@ -299,12 +306,12 @@ def check_browser_trap(tmp):
     trap_game(game)
     site = tmp / "trap"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "trap"], check=True)
+    exercise_site(site, "-", "trap")
     # First publish a valid frame, then invalidate one header lane.
     make_guest(game, [], second_frame="(f32.store (i32.const 280) (f32.const nan))")
     site = tmp / "rejection"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "rejection"], check=True)
+    exercise_site(site, "-", "rejection")
     # The original game asks for Continue once. Only the restored
     # instance starts with a non-startup packet on its first call.
     make_guest(game, [], flags=[13], live_tick="""
@@ -314,7 +321,7 @@ def check_browser_trap(tmp):
     """, second_frame="(f32.store (i32.const 124) (f32.const 0))")
     site = tmp / "restore"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, "-", "restore"], check=True)
+    exercise_site(site, "-", "restore")
 
 
 def check_browser_access(tmp):
@@ -362,7 +369,7 @@ def compare(tmp, game, mode, script):
         # One accepted picture, then let the audio thread run for three blocks.
         solo = next(audio_blocks(game, 1, sizes=[2400]))
         expected.with_suffix(".solo.f32").write_bytes(struct.pack("<4800f", *solo))
-    subprocess.run(["node", Path(__file__).with_name("browser.mjs"), site, expected, mode], check=True)
+    exercise_site(site, expected, mode)
 
 
 if __name__ == "__main__":

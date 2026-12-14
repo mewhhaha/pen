@@ -1650,3 +1650,13 @@ passed 150 native checks and the QEMU package test. Chromium now shows
 the malformed field after a quicksave load fails, including with Rust's
 restore.wasm fixture. The prior session advanced two more frames.
 All 38,220 packet mutations and 1,862 header cases still matched Rust.
+
+Browser without JSPI. CLI bbb2c688de8513e0f54195fc99ffad08c951a5a15a9fd510c09bfa88aac383dd
+and web player d1e74c3af110ba37ca63ab08f506f066868834134e6249d5e8a62cbb53f06b3f.
+Headless Chromium with JSPI removed ran the same Goose player in an
+isolated worker. Static replay via link, fragment and file matched native
+WebGL and SwiftShader WebGPU pixels (packet 4686bfac4882a529). Worker
+kernels, both audio outputs and the 6 MiB IndexedDB case passed. On Gdev
+archive 463e6b6c9752f3ead78412432f533d24e7c3aa51321fa4011e7be3f562c08f07,
+software medians for frames 4–24 were 216/212 ms with the interpreter
+and 171/170 ms with JSPI. See pen-goose/QUALIFICATION.md for device hashes.

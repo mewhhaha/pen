@@ -158,8 +158,13 @@ def check_web_dev(pen, tmp, gpu=False):
         assert read("assets/a%20b.png") == b"fixture"
         assert json.loads(read("assets/saved.json")) == {"format": "opaque"}
         assert b"game/src/assets/a b.png" in read("files.json")
-        page = read("")
-        assert b"loadGoose" in page and b"development override" in page
+        with urlopen(url, timeout=15) as page:
+            assert page.headers["Cross-Origin-Opener-Policy"] == "same-origin"
+            assert page.headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+            assert b"development override" in page.read()
+        with urlopen(url + "device_worker.js", timeout=15) as worker:
+            assert worker.headers["Cross-Origin-Embedder-Policy"] == "require-corp"
+            assert worker.headers.get_content_type() == "text/javascript"
         def bake(values, status):
             request = Request(url+"__pen/bake", json.dumps(values).encode(),
                               {"Content-Type": "application/json", "Origin": url[:-1]})

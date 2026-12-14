@@ -1,7 +1,6 @@
+import {loadPlayer, suspend} from './device.js';
 // Only the Goose mixer interprets packet lanes and produces samples. On a
 // secure origin its worker sends PCM directly to the audio rendering thread.
-import {loadGoose} from './index.js';
-import {createMemoryAccess} from './memory.js';
 
 export function openSound() {
   const hint = new URLSearchParams(location.search).get('audio-latency');
@@ -37,7 +36,7 @@ async function startMixer(program, output, events) {
       env[name] = () => { throw new Error('Device unavailable in mixer: ' + name); };
     }
   }
-  env.pen_decode_opus = new WebAssembly.Suspending(async (ptr, size, skip, out, lanes) => {
+  env.pen_decode_opus = suspend(async (ptr, size, skip, out, lanes) => {
     const segment = new Uint8Array(memory(), Number(ptr), Number(size)).slice();
     const pcm = await output.decode(segment, Number(skip), Number(lanes));
     if (!pcm) return 0;
@@ -47,7 +46,7 @@ async function startMixer(program, output, events) {
   env.pen_audio_samples = (ptr, size, cushion) =>
     output.play(new Float32Array(memory(), Number(ptr), Number(size) / 4), cushion);
   env.pen_audio_lead = output.lead;
-  env.pen_audio_wait = new WebAssembly.Suspending(async (ms, dest, length, report, count) => {
+  env.pen_audio_wait = suspend(async (ms, dest, length, report, count) => {
     events.report(new Float64Array(memory(), Number(report), Number(count)).slice());
     if (!queue.length && !stopped && !advanced) {
       await new Promise(resolve => {
@@ -67,12 +66,12 @@ async function startMixer(program, output, events) {
   if (output.port) {
     // Only the requested file crosses the thread boundary. The game archive
     // stays on the page, including any live changes to development assets.
-    env.gs_os_file_exists = new WebAssembly.Suspending(async (...args) => {
-      const access = createMemoryAccess(mixer.host.state);
+    env.gs_os_file_exists = suspend(async (...args) => {
+      const access = mixer.access;
       return +(await output.read(access.readSlice(args).bytes.slice(), true));
     });
-    env.gs_os_read_file = new WebAssembly.Suspending(async (...args) => {
-      const access = createMemoryAccess(mixer.host.state);
+    env.gs_os_read_file = suspend(async (...args) => {
+      const access = mixer.access;
       const path = access.readSlice(args);
       const bytes = await output.read(path.bytes.slice());
       if (!bytes) return 0;
@@ -81,7 +80,7 @@ async function startMixer(program, output, events) {
     });
     output.port.onmessage = ({data}) => { output.advance(data); advanced = true; wake?.(); };
   }
-  mixer = await loadGoose(program, {
+  mixer = await loadPlayer(program, {
     memory64: true, asyncFrame: true, fs: output.fs, imports: {env},
     args: ['player', '--sound-device', ''],
   });
@@ -224,7 +223,7 @@ export function soundDevice(context, fs, player) {
     }
     return startMixer(program, localOutput(context, fs), events);
   }
-  const publish = new WebAssembly.Suspending(async (ptr, count) => {
+  const publish = suspend(async (ptr, count) => {
     if (!device) device = await (starting ??= start());
     if (!failure && pending >= 4) await new Promise(resolve => { space = resolve; });
     if (failure) throw failure;

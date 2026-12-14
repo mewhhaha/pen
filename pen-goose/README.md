@@ -535,7 +535,11 @@ pen-goose/out/pen build --web --game "$GAME" --out dist/site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 ```
 
-Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, JSPI, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
+Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
+
+With WebAssembly JS Promise Integration (JSPI), the page can run compiled guest modules directly. Without JSPI, a worker runs the same Goose player and interprets the guest. The worker waits at each browser device call while the page handles input, graphics, files and audio. Only the player's memory is shared. Each guest keeps its own private memory.
+
+The worker path needs cross-origin isolation. Serve the page and its workers with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The development server supplies these headers. For a static export on HTTPS or localhost, Pen's service worker can add them on a single automatic reload. An embedding page must also allow cross-origin isolation.
 
 Static sites use Pen’s service worker on HTTPS or localhost. Play once online to cache the game, then reload to play offline. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
 

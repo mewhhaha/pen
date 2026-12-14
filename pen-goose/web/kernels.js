@@ -1,8 +1,9 @@
+import {loadPlayer, suspend} from './device.js';
 // Expose the launcher's private files and eight-byte wakeups through
 // structured clone. The same compiled Goose module runs in each worker.
 // No guest views, storage permissions or device handles cross this boundary.
-import { loadGoose, MemoryFS } from './index.js';
-import { createMemoryAccess, utf8Decoder } from './memory.js';
+import { MemoryFS } from './index.js';
+import { utf8Decoder } from './memory.js';
 
 const pathText = path => typeof path === 'string' ? path : utf8Decoder.decode(path);
 
@@ -74,7 +75,7 @@ export function kernelDevices(fs, program) {
 }
 
 // A worker retains only its module and current request between wakeups.
-// JSPI suspends the stdin read while the slot is idle.
+// Suspend the stdin read while the slot is idle.
 async function runWorker(program, lane, receive) {
   let memory;
   const fs = new MemoryFS();
@@ -84,7 +85,7 @@ async function runWorker(program, lane, receive) {
     return true;
   };
   const env = {
-    gs_os_read_stdin_max: new WebAssembly.Suspending(async (out, limit) => {
+    gs_os_read_stdin_max: suspend(async (out, limit) => {
       const message = await receive(fs);
       if (message.length > Number(limit)) throw new Error('Bad worker wakeup');
       memory.appendBuilder(out, message);
@@ -97,11 +98,11 @@ async function runWorker(program, lane, receive) {
       env[name] = () => { throw new Error('Device unavailable in a kernel worker'); };
     }
   }
-  const guest = await loadGoose(program, {
+  const guest = await loadPlayer(program, {
     memory64: true, asyncFrame: true, fs, imports: { env },
     args: ['player', '--kernel-worker', lane],
   });
-  memory = createMemoryAccess(guest.host.state);
+  memory = guest.access;
   const result = await guest.runAsync();
   throw new Error(result.abortReason || result.stderr || 'Kernel worker stopped');
 }

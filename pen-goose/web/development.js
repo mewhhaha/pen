@@ -1,3 +1,4 @@
+import {writeText} from './device.js';
 // Network and filesystem adapter for the development player. Only publish
 // complete revisions, between frames. Goose checks and restores the guest.
 import { MemoryFS } from './index.js';
@@ -74,7 +75,7 @@ export async function connect(index, asset) {
     const { ok, text } = response;
     response = undefined;
     const buffer = new Uint8Array(memory.buffer, Number(ptr), Number(len));
-    const { written } = new TextEncoder().encodeInto(text, buffer);
+    const written = writeText(text, buffer);
     return ok ? written : -written;
   };
   return frame;

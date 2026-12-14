@@ -1,3 +1,4 @@
+import {suspend} from './device.js';
 // WebGPU bindings for Goose. Descriptors are supplied field by field by
 // Wasm. Resource names, pass order, pipelines and shaders all come from it.
 export function webGPU(memory, canvas) {
@@ -6,7 +7,7 @@ export function webGPU(memory, canvas) {
   let resources = new Map(), views = new Map(), live;
   const bytes = (p, n) => new Uint8Array(memory().buffer, Number(p), Number(n));
   const decoder = new TextDecoder();
-  const text = (p, n) => decoder.decode(bytes(p, n));
+  const text = (p, n) => decoder.decode(bytes(p, n).slice());
   function put(p, n, value) {
     if (n) stack.at(-1)[text(p, n)] = value;
     else stack.at(-1).push(value);
@@ -42,7 +43,7 @@ export function webGPU(memory, canvas) {
   }
   // gfx::frame normally resumes Wasm in a repaint. A shader, a
   // readback or a busy queue can move completion into a later task.
-  let painting = false, presented = false;
+  let painting = false, picture;
   const submitted = new Set();
   function repaint() {
     if (!device) return;
@@ -73,7 +74,7 @@ export function webGPU(memory, canvas) {
       timing = false;
       new Float64Array(memory().buffer, Number(p), 2).set([acquire, repaintWait]);
     },
-    wgpu_open: new WebAssembly.Suspending(async () => {
+    wgpu_open: suspend(async () => {
       const adapter = await navigator.gpu?.requestAdapter();
       if (!adapter) return 0;
       const requiredFeatures = stack.pop().filter(f => adapter.features.has(f));
@@ -106,7 +107,7 @@ export function webGPU(memory, canvas) {
     wgpu_layout: create('createBindGroupLayout'),
     wgpu_group: create('createBindGroup'),
     wgpu_pipeline_layout: create('createPipelineLayout'),
-    wgpu_pipeline: new WebAssembly.Suspending(pipeline),
+    wgpu_pipeline: suspend(pipeline),
     wgpu_compute: create('createComputePipeline'),
     wgpu_view: (id, parent) => views.set(id, resources.get(parent).createView(stack.pop())),
     wgpu_drop: id => { resources.delete(id); views.delete(id); },
@@ -117,7 +118,7 @@ export function webGPU(memory, canvas) {
       resources = new Map();
       views = new Map();
     },
-    wgpu_trial_end: new WebAssembly.Suspending(async () => {
+    wgpu_trial_end: suspend(async () => {
       await Promise.all(live.jobs);
       const failed = live.failed;
       // Reading a preview already finished the encoder and checked its scope.
@@ -146,7 +147,7 @@ export function webGPU(memory, canvas) {
     wgpu_render_pass: () => { pass = encoder.beginRenderPass(stack.pop()); },
     wgpu_compute_pass: () => { pass = encoder.beginComputePass(); },
     wgpu_end: () => { pass.end(); pass = null; },
-    wgpu_set_pipeline: new WebAssembly.Suspending(id => {
+    wgpu_set_pipeline: suspend(id => {
       const value = resources.get(id);
       return value instanceof Promise ? value.then(bind) : bind(value);
     }),
@@ -163,16 +164,14 @@ export function webGPU(memory, canvas) {
     wgpu_blend: (...rgba) => pass.setBlendConstant(rgba),
     wgpu_stencil: ref => pass.setStencilReference(ref),
     wgpu_dispatch: (x, y, z) => pass.dispatchWorkgroups(x, y, z),
-    wgpu_pace: new WebAssembly.Suspending(limit => {
+    wgpu_pace: suspend(limit => {
       if (submitted.size >= limit) return Promise.race(submitted);
     }),
-    wgpu_present: new WebAssembly.Suspending(async (id, w, h) => {
-      if (!painting) await nextPaint();
+    wgpu_present(id, w, h) {
       if (w !== canvas.width || h !== canvas.height || stack.length) throw Error('Invalid WebGPU picture');
-      encoder.copyTextureToTexture({texture: resources.get(id)}, {texture: surface()}, [w, h]);
-      presented = true;
-    }),
-    wgpu_pixels: new WebAssembly.Suspending(async (p, n) => {
+      picture = {texture: resources.get(id), size: [w, h]};
+    },
+    wgpu_pixels: suspend(async (p, n) => {
       if (!painting) await nextPaint();
       const { width, height } = canvas;
       if (Number(n) !== width * height * 4) throw Error('Invalid filtered picture');
@@ -180,14 +179,20 @@ export function webGPU(memory, canvas) {
         {bytesPerRow: width * 4}, [width, height]);
       track();
     }),
-    wgpu_submit: new WebAssembly.Suspending(async () => {
+    wgpu_submit: suspend(async () => {
+      // A worker round trip can span a repaint. Acquire the canvas
+      // texture in the same task as submission or it may have expired.
+      if (picture) {
+        if (!painting) await nextPaint();
+        encoder.copyTextureToTexture({texture: picture.texture}, {texture: surface()}, picture.size);
+      }
       device.queue.submit([encoder.finish()]);
-      if (presented) { track(); presented = false; }
+      if (picture) { track(); picture = undefined; }
       encoder = null;
       const error = await device.popErrorScope();
       if (error) throw Error(error.message);
     }),
-    wgpu_read: new WebAssembly.Suspending(async (id, w, h, p, n) => {
+    wgpu_read: suspend(async (id, w, h, p, n) => {
       const stride = Math.ceil(w / 64) * 256, size = h * stride;
       if (Number(n) !== w * h * 4 || stack.length) throw Error('Invalid WebGPU frame');
       if (!staging || staging.size < size) {

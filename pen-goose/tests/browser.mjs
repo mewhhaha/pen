@@ -60,13 +60,25 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const [site, expected, mode, nativePacket] = process.argv.slice(2);
 const types = {js:'text/javascript', html:'text/html', wasm:'application/wasm', json:'application/json'};
 const requests = new Set();
+const noJspi = process.env.PEN_WEB_WITHOUT === 'jspi';
+function hideJspi() {
+  delete WebAssembly.Suspending;
+  delete WebAssembly.promising;
+}
 const server = http.createServer(async (req, res) => {
   const name = path.basename(new URL(req.url, 'http://localhost').pathname) || 'index.html';
   try {
     const data = await fs.readFile(path.join(site, name));
     requests.add(name);
+    // The static replay site relies on the service worker for isolation.
+    if (noJspi && mode !== 'replay') {
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+    }
     if (mode === 'keyboard' && name.endsWith('.br')) res.setHeader('Content-Encoding', 'br');
     res.setHeader('Content-type', types[name.split('.').at(-1)] || 'application/octet-stream');
+    // Include mixer and kernel workers in the feature test.
+    if (noJspi && name === 'device.js') res.write('(' + hideJspi.toString() + ')();\n');
     res.end(data);
   } catch { res.writeHead(404).end(); }
 });
@@ -96,6 +108,10 @@ async function replay(page, url, errors) {
     const data = document.querySelector('canvas').dataset;
     return data.frame === '21' && data.ready === 'true' && data.paused === 'true';
   });
+  if (noJspi) {
+    assert.ok(await page.evaluate(() => crossOriginIsolated && !WebAssembly.Suspending));
+    assert.ok(page.workers().some(worker => worker.url().endsWith('/device_worker.js')));
+  }
   const result = await page.locator('canvas').evaluate(canvas => ({...canvas.dataset, busy: canvas.ariaBusy}));
   assert.equal(result.packet, nativePacket);
   assert.equal(result.pending, '0,0');
@@ -282,6 +298,7 @@ async function staticConsole(page, url, errors) {
 // then compare the independently rendered samples with the desktop mixer.
 async function checkSpeaker(browser, url, expected, mode) {
   const page = await browser.newPage();
+  if (noJspi) await page.addInitScript(hideJspi);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => {
@@ -357,6 +374,7 @@ async function exercise() {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  if (noJspi) await page.addInitScript(hideJspi);
   if (mode === 'console') return staticConsole(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   if (mode === 'saves' || mode === 'restore') return pageSaves(page, 'http://127.0.0.1:' + server.address().port + '/', errors);
   await page.addInitScript(observeCanvas);
@@ -450,12 +468,25 @@ async function exercise() {
       // three blocks, hold all repaints and advance only the audio device.
       history.replaceState(null, '', '?audio-latency=balanced');
       const raf = window.requestAnimationFrame.bind(window);
-      const clock = window.audioClock = {time: 0, held: false, starts: []};
-      window.requestAnimationFrame = callback => raf(timestamp => {
-        if (clock.held) return;
-        clock.time = clock.starts.length / 60;
+      const clock = window.audioClock = {time: 0, held: false, published: 0, starts: []};
+      window.requestAnimationFrame = callback => raf(function tick(timestamp) {
+        if (clock.held) { clock.parked = true; return; }
+        if (clock.published > clock.starts.length) return raf(tick);
+        if (WebAssembly.Suspending) clock.time = clock.starts.length / 60;
         callback(timestamp);
       });
+      // A worker can take several tasks to return from a repaint. Advance
+      // the simulated device when that frame's sound packet reaches it.
+      if (!WebAssembly.Suspending) {
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener('message', ({data}) => {
+              if (data.name === 'pen_audio_publish') clock.time = clock.published++ / 60;
+            });
+          }
+        };
+      }
       window.AudioContext = class extends AudioContext {
         constructor(options) {
           super(options);
@@ -651,7 +682,10 @@ async function exercise() {
     assert.equal(await page.evaluate(live => window.frame === live, live), true);
     console.log('[PASS] static export plays the same frame offline');
   }
-  if (mode === 'services') {
+  if (noJspi) {
+    assert.ok(await page.evaluate(() => !window.games.length && crossOriginIsolated));
+    assert.ok(page.workers().some(worker => worker.url().endsWith('/device_worker.js')));
+  } else if (mode === 'services') {
     assert.ok(await page.evaluate(() => window.refused && !window.games.length));
   } else {
     assert.ok(await page.evaluate(() => window.games.length > 0), 'browser did not execute guest Wasm');
@@ -665,7 +699,7 @@ async function exercise() {
   }
   assert.deepEqual(errors, []);
   if (mode === 'kernels') {
-    assert.equal(page.workers().length, 3);
+    assert.equal(page.workers().filter(w => w.url().endsWith('/kernels.js')).length, 3);
     assert.ok(await page.evaluate(() => Object.keys(localStorage).every(key => !key.includes('.pen-workers'))));
   }
   if (mode === 'services') {
@@ -706,10 +740,13 @@ async function exercise() {
     }
     // With no new game frames, the mix must continue at device speed
     // and stop filling once it has enough audio queued.
-    const before = await page.evaluate(() => {
-      audioClock.held = true;
-      return { hint: audioClock.hint, draws, count: audioClock.starts.length };
-    });
+    await page.evaluate(() => { audioClock.held = true; });
+    // Finish any frame already released to the worker before counting.
+    await page.waitForFunction(() => audioClock.parked && audioClock.starts.length >= audioClock.published,
+                               null, {polling: 20, timeout: 5000});
+    const before = await page.evaluate(() => ({
+      hint: audioClock.hint, draws, count: audioClock.starts.length,
+    }));
     assert.equal(before.hint, 'balanced');
     for (let i = 1; i <= 4; i++) {
       await page.evaluate(() => { audioClock.time += 2 / 60; });
@@ -774,6 +811,7 @@ async function exercise() {
 }
 
 try {
+  if (noJspi) console.log('Testing', mode, 'without JSPI');
   await exercise();
   if (['audio', 'mix', 'stream'].includes(mode)) {
     const reference = expected.slice(0, -4) + (mode === 'stream' ? '.f32' : '.solo.f32');

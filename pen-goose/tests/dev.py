@@ -8,12 +8,12 @@ import struct
 import subprocess
 import time
 
-from services import packet
+from services import frame_header, packet
 
 
 def counter(tmp, version=1, schema=1, refuse=False, bad_frame=False, finish=False, sprite=False, picture=None):
     """The state counts all frame calls, including accepted validation frames."""
-    header = [4670534, schema] + [0] * 264
+    header = frame_header(schema)
     header[19] = int(finish)
     if bad_frame:
         header[3] = 17

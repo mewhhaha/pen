@@ -768,6 +768,8 @@ The JSON matches Rust Pen's format 1. The host loads the module once, starts a n
 
 ## Frame hashes and retained scenes
 
+Render packets must provide valid camera, lighting, fog, exposure and color settings even when a post effect is off. For instance, the light direction must be nonzero, fog height and noise scale must be positive, and the low exposure percentile must be below the high one. See the [Rust example guest](../examples/rust-guest/src/lib.rs) for a complete header.
+
 On a structural rejection Pen reports the field path, absolute lane, expected value and actual value. For example, a nonfinite blue channel in the clear color is reported at `header.clear.b`, lane 54. The diagnostic walk runs only after a packet fails validation.
 
 A guest can include one private extension with tag 0. Its payload is a UTF-8 byte per lane encoding `{"version":1,"entries":[{"first":52,"end":56,"object":"sky"}]}`. Each entry covers a half-open range of absolute lanes before the extension block and supplies an object, system or source span. The source fields are `file`, `start` and `end` with UTF-8 byte offsets. Ranges must be sorted, disjoint and nonempty. The host rejects malformed metadata and uses only the current packet for attribution. The schema limits the payload to 16,384 bytes, 64 entries and 256 UTF-8 bytes per label.

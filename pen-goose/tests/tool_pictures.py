@@ -5,6 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from services import frame_header
 from images import IMAGE, png, shot_pixels
 from material_panel import panel_fixture
 from mesh import make_frames
@@ -32,7 +33,7 @@ def check_tool_pictures(pen, scratch, *mode):
     # shows the mesh preview. Each request is repeated until a picture exists.
     tools = game / ".pen/runtime"
     tools.mkdir(parents=True)
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[8] = 2
     header[161:163] = [2, 16]
     sprites = []

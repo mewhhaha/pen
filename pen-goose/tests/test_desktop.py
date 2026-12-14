@@ -10,7 +10,7 @@ import tempfile
 import time
 import wave
 
-from services import kernel_context, make_guest, recorded_events
+from services import frame_header, kernel_context, make_guest, recorded_events
 from mesh import make_frames
 from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_streams, check_pcm_streams
 from audio_monitor import check_monitor, check_monitor_pcm
@@ -150,7 +150,7 @@ def check_overlap(tmp):
     game = tmp / "overlap"
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
-    valid = [4670534, 1] + [0] * 264
+    valid = frame_header()
     make_frames(game, valid, [0], valid)
     command = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
                "--data", game / "data", "--size", "8x8", "--frames", "5", "--fps", "60"]
@@ -404,7 +404,7 @@ def check_local_picture(tmp):
     game = tmp / "local-picture"
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
-    first = [4670534, 1] + [0] * 264
+    first = frame_header()
     second = first.copy()
     second[52:55] = [0.2, 0.6, 0.1]
     make_frames(game, first, second)

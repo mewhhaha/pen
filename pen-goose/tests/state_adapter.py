@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import subprocess
 
-from services import packet
+from services import frame_header, packet
 
 
 def state_file(sections):
@@ -28,7 +28,7 @@ def restoring_guest(game, clear=0):
     # restores is different. Replay discards it with an explicit restore
     # on the same guest. Snapshot is an owned copy
     # of the last restore payload, so we can inspect it after further calls.
-    frame = [2, 4670534, 1] + [0]*264
+    frame = [2, *frame_header()]
     frame[1+52] = clear
     source = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))

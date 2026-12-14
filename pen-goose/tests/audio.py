@@ -6,6 +6,7 @@ import struct
 import subprocess
 import wave
 
+from services import frame_header
 from mesh import make_frames
 
 PLAYER = Path(__file__).resolve().parents[1] / "out/player-bin"
@@ -37,7 +38,7 @@ def audio_blocks(game, frames=3, rejected=False, sizes=None):
 
 
 def frame(buses=(), voices=(), sounds=(), synths=(), listener=(), panners=(), rooms=(), ext=()):
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[7] = len(sounds)
     header[163:165] = [len(buses), len(voices)]
     header[172:174] = [len(listener), len(panners)]

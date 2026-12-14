@@ -1,11 +1,12 @@
 """Verify the guest probe through the public dev tools socket."""
 
+from services import frame_header
 from mesh import scene_packet
 from remote_tools import counter_guest, paused_game
 
 
 def probe_guest(game):
-    frame = scene_packet(lambda *_: [4670534, 1] + [0] * 264, 1)
+    frame = scene_packet(lambda *_: frame_header(), 1)
     for i in [20, 25, 30, 35, 46, 51, 67, 69, 198, 200, *range(205, 211)]:
         frame[i] = 1
     frame[36] = frame[41] = 0.25

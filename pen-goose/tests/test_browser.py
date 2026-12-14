@@ -24,7 +24,7 @@ from mesh_filters import mesh_filter_fixture
 from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from accessibility import controls
 from traps import trap_game
-from services import ONCE, kernel_context, make_guest
+from services import frame_header, ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 
@@ -39,7 +39,7 @@ def check_page_saves(tmp, pen):
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     # Increment the saved counter every frame. Write one quicksave just
     # after startup, leaving autosave and the other page's state distinct.
-    frame = [2, 4670534, 1] + [0]*264
+    frame = [2, *frame_header()]
     module = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
       (memory (export "memory") 256)
@@ -240,7 +240,7 @@ def check_web_profiles(tmp):
     manifest["plugins"] = {"sample": {"wasm": "sample.wasm"}}
     src = game / "src"
     (src / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
-    empty = [4670534, 1] + [0] * 264
+    empty = frame_header()
     make_frames(game, empty, empty)
     (src / "input.bin").write_bytes((game / "game.wasm").read_bytes())
     site = tmp / "tiers"
@@ -424,7 +424,7 @@ if __name__ == "__main__":
             (mesh / "assets/rough.gtex").write_bytes(recipe(graph, width=1024, height=1024))
             # Startup submits a histogram pass with no readback. The
             # zero-time game frames retain those stops on both devices.
-            startup = [4670534, 1] + [0] * 264
+            startup = frame_header()
             a, b = frame(False), frame(True)
             for view in (startup, a, b):
                 view[67] = 4

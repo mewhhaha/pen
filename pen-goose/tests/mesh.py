@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from images import VERTEX, png, shot_pixels
-from services import packet
+from services import frame_header, packet
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
@@ -53,7 +53,7 @@ FILTER = VERTEX + """
 
 
 def frame(second):
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[3] = 1
     header[8] = 2
     header[20:52] = 2 * IDENTITY
@@ -76,7 +76,7 @@ def frame(second):
 def make_frames(game, first, second, third=None, *, startup=None, save_clock=False):
     # The validation frame defaults to empty. The next two calls each send a
     # different packet. The host can skip rendering the first real frame.
-    startup = [4670534, 1] + [0] * 264 if startup is None else startup
+    startup = frame_header() if startup is None else startup
     clock = """
           (if (f32.eq (local.get $op) (f32.const 3)) (then
             (i32.store (i32.const 32) (i32.const 2))
@@ -168,7 +168,7 @@ def check_sparse_mesh(pen, tmp):
     # 16 bits. The triangles must survive eviction within a single draw.
     game = tmp / "sparse-quad"
     prepare_mesh(game)
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[3] = 1
     header[20:52] = 2 * IDENTITY
     image = [*header, 0, 0, *IDENTITY, 0, 0, 0, 0, 0, 0]
@@ -700,7 +700,7 @@ def check_decals(tmp, run):
 def check_outdoors(tmp, run):
     game = tmp / "landscape"
     prepare_mesh(game)
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[20:52] = 2 * IDENTITY
     header[59:65] = [0.2, -1, 0.1, 1, 0.98, 0.93]
     header[67] = 1

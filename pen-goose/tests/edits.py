@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 import subprocess
 
-from services import packet
+from services import frame_header, packet
 
 
 def editor(game, steps, *, refuse=(), invalid=(), verify=None):
@@ -14,7 +14,7 @@ def editor(game, steps, *, refuse=(), invalid=(), verify=None):
     assets.mkdir(parents=True, exist_ok=True)
     (game / "game.json").write_text(json.dumps({"name": "editor", "title": "Editor", "players": 1}))
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
-    header = [4670534, 1] + [0]*264
+    header = frame_header()
     for i in [20, 25, 30, 35, 36, 41, 46, 51, 55, 62, 63, 64, 67, 69, 70, 127, 128, 133, 138, 143,
               198, 200, 205, 206, 207, 208, 209, 210, 214, 221, 222, 223, 225, 226]:
         header[i] = 1

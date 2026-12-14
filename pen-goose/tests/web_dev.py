@@ -10,6 +10,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from services import frame_header
 from audio import frame, tone
 from dev import counter
 from remote_tools import counter_guest
@@ -49,7 +50,7 @@ def check_web_dev(pen, tmp, gpu=False):
     (assets / "console.wgsl").write_text(VERTEX +
         "@fragment fn fragment(c: Corner) -> @location(0) vec4f { return c.color; }")
     def overlay(rgb, operation):
-        picture = [4670534, 1] + [0]*264
+        picture = frame_header()
         picture[8] = 1
         picture[161:163] = [1, 8]
         picture.extend([0, 0, 96, 96, 0, 0, 1, 1, *rgb, 1, 1, 0, 0, 0, 0])
@@ -70,7 +71,7 @@ def check_web_dev(pen, tmp, gpu=False):
     (tmp / "pause.wasm").write_bytes(overlay([1, 1, 0], 4))
     (tmp / "play.wasm").write_bytes(overlay([0, 1, 1], 5))
     # Ask for the mesh preview in slot 16 and sample only that tile.
-    picture = [4670534, 1] + [0]*264
+    picture = frame_header()
     picture[8] = 1
     picture[161:163] = [2, 16]
     picture.extend([0, 0, 96, 96, 0, .25, .125, .375, 1, 1, 1, 1, 2, 0, 0, 0, 0])
@@ -80,7 +81,7 @@ def check_web_dev(pen, tmp, gpu=False):
     counter_guest(tmp / "tuned")
     # Ask the host to record between two game ticks. The console keeps
     # running after the download so a duplicate toggle would be visible.
-    record = [4670534, 1] + [0]*264
+    record = frame_header()
     record[161:163] = [1, 8]
     op = 512 + 4*(2 + len(record) + 2)
     record.extend([30, 5, 0, 0, 0, 0, 0, 0])
@@ -95,7 +96,7 @@ def check_web_dev(pen, tmp, gpu=False):
                     (if (i32.eq (global.get $count) (i32.const 11))
                       (then (f32.store (i32.const {op}) (f32.const 11))))""")
     # Two Bake requests in one turn, then Log for all subsequent turns.
-    requests = [4670534, 1] + [0]*264
+    requests = frame_header()
     requests[161:163] = [2, 16]
     op = 512 + 4*(2 + len(requests) + 2)  # length, response tag, header, request ID and service
     requests.extend([11, 5, 13, 0, 0, 0, 0, 0, 12, 5, 13, 0, 0, 0, 0, 0])

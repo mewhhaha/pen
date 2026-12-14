@@ -7,11 +7,11 @@ from pathlib import Path
 
 from mesh import scene_packet
 from remote_tools import counter_guest
-from services import recorded_events
+from services import frame_header, recorded_events
 
 
 def make_report_guest(game, consent=2, *, failure=False):
-    header = scene_packet(lambda *_: [4670534, 1] + [0] * 264, 1)
+    header = scene_packet(lambda *_: frame_header(), 1)
     for i in [20, 25, 30, 35, 46, 51, 67, 69, 198, 200, *range(205, 211)]:
         header[i] = 1
     header[36] = header[41] = 0.25

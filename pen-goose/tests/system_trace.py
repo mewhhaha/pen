@@ -7,13 +7,13 @@ from pathlib import Path
 
 from mesh import scene_packet
 from remote_tools import paused_game
-from services import packet
+from services import frame_header, packet
 
 
 def trace_guest(game, *, fault="", systems=1):
     (game / "assets").mkdir(parents=True)
     (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
-    frame = scene_packet(lambda *_: [4670534, 1] + [0] * 264, 1)
+    frame = scene_packet(lambda *_: frame_header(), 1)
     for i in [20, 25, 30, 35, 46, 51, 67, 69, 198, 200, *range(205, 211)]:
         frame[i] = 1
     frame[36] = frame[41] = 0.25

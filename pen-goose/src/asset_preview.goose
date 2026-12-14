@@ -68,6 +68,8 @@ fn preview_draw<Display>(atlas: ToolAtlas&, slot: i64, mesh: i64, material: i64,
     copy_lanes(p,HDR_AMBIENT,[0.35,0.36,0.42]);
     copy_lanes(p,HDR_LIGHT_DIRECTION,[-0.45,-0.8,-0.4]);
     copy_lanes(p,HDR_LIGHT_COLOR,[1.0,0.97,0.92]);
+    p[HDR_FOG_HEIGHT] = 1.0;
+    p[HDR_FOG_NOISE_SCALE] = 1.0;
     p[HDR_QUALITY_MSAA] = 1.0;
     p[HDR_QUALITY_SCALE] = 1.0;
     p[HDR_QUALITY_FILTERING] = 1.0;

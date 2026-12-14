@@ -132,3 +132,18 @@ def check_packet_errors(pen, tmp):
     assert "insets[0].draws[0].transform[4] at frame lane 320: expected a finite float32, got -inf" in message
     assert "draws[0].transform[3] at frame lane 271: expected a finite float32, got missing" in message
     print("[PASS] structural frame diagnostics and bounded packet-local source attribution")
+
+    # Disabled effects still carry settings that must be valid. A bad
+    # frame must not prevent the next frame from using a valid boundary.
+    for index, bad, good, reason in [
+        (52, -0.01, 1, "clear color"),
+        (65, 0.26, -0.25, "aberration"),
+        (188, 0.1, 1, "exposure percentiles"),
+        (205, 0, 0.1, "gamma"),
+        (229, 0, 1, "fog needs a positive height"),
+        (255, 2.01, 2, "grade sharpness"),
+    ]:
+        invalid, valid = blank.copy(), blank.copy()
+        invalid[index], valid[index] = bad, good
+        assert reason in run(invalid, valid, 1)
+    print("[PASS] renderer setting limits, disabled effects and valid next frame")

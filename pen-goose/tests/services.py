@@ -13,6 +13,17 @@ def fnv(data):
     return h
 
 
+def frame_header(schema=1):
+    """Minimal frame accepted by the three-dimensional Pen renderer."""
+    header = [4670534, schema] + [0] * 264
+    header[60] = 1  # light direction
+    header[127] = header[229] = 1  # fog height and noise scale
+    header[183:193] = [-6, 6, 3, 1, .1, .9, 0, -10, 6, .18]
+    header[198:201] = [1, .18, 1]  # grade contrast, pivot, saturation
+    header[205:211] = [1] * 6  # gamma and gain
+    return header
+
+
 def packet(lanes):
     raw = struct.pack(f"<I{len(lanes)}f", len(lanes), *lanes)
     return "".join(f"\\{b:02x}" for b in raw)
@@ -20,7 +31,7 @@ def packet(lanes):
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
                second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0)):
-    header = [4670534, 1] + [0] * 264
+    header = frame_header()
     header[52:55] = clear
     header[7] = len(sounds)
     header[249] = len(haptics)
@@ -38,7 +49,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
     source = source.replace("LIVE_TICK", live_tick)
     source = source.replace("FINISH", finish).replace("SECOND_LIVE_FRAME", second_frame)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
-    source = source.replace("STARTUP", packet([2, 4670534, 1] + [0] * 264))
+    source = source.replace("STARTUP", packet([2, *frame_header()]))
     clips = [lane for sound in sounds for lane in sound]
     mix = [lane for item in (*buses, *voices) for lane in item]
     pulses = [lane for pulse in haptics for lane in pulse]

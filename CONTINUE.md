@@ -1612,3 +1612,14 @@ A separate Goose harness over 38,220 mutations and truncations matched
 all 38,187 Rust decoder errors. Twelve more packets failed Goose render
 validation after successful Rust decoding. Compare with pen-render using
 valid header defaults before drawing conclusions about renderer parity.
+
+Renderer checks. With Rust decode_frame plus pen_render::validate_frame
+as reference, the 38,220 cases above, 1,862 single-lane header changes and
+33 cases with valid renderer defaults matched on acceptance and errors.
+Header acceptance differences fell from 191 to zero. The test corpus used
+Goose harness c5c1eaf8ea13790c9af3965bde82f84d6425216ad167bc372935c94d646c86d8
+and Rust oracle b89fa5b7c7dfb2c1d59acd8f172075ec8855bbfd81baf4450d0a025f396f50ab.
+The controls passed 67 desktop/device checks and 53 Chromium checks.
+After ordering the fog error before a degenerate solid, CLI
+e5f4718aeb77a55133cefc929f0cb41d047adfff8edf82ceed5437209ffa0b9c passed
+the original 24 cases, retained scene hashes and the settings tests.

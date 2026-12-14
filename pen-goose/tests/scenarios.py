@@ -6,7 +6,7 @@ import subprocess
 
 from images import png
 from mesh import make_frames
-from services import packet
+from services import frame_header, packet
 
 
 def label(text):
@@ -20,7 +20,7 @@ def screen(x):
     # Only node 3 is selectable. Node 2 has a hidden parent, and a
     # repeated ID never shadows the first occurrence of that ID.
     ui = node(1, 0, 0, "", 1) + node(2, 1, 3, "Go✓") + node(3, 0, 3, "Go✓") + node(3, 0, 3, "Go✓")
-    header = [4670534, 1] + [0]*264
+    header = frame_header()
     header[159:161] = [4, len(ui)]
     return header + ui
 

@@ -11,7 +11,7 @@ import struct
 import subprocess
 import time
 
-from services import packet, recorded_events
+from services import frame_header, packet, recorded_events
 
 
 def counter_guest(game, *, declarations='', on_frame='', frame=None):
@@ -29,7 +29,7 @@ def counter_guest(game, *, declarations='', on_frame='', frame=None):
       (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
       (data (i32.const 32) "{packet([1])}")
       (data (i32.const 64) "{packet([4])}")
-      (data (i32.const 512) "{packet([2, *frame] if frame else [2,4670534,1] + [0]*264)}")
+      (data (i32.const 512) "{packet([2, *frame] if frame else [2, *frame_header()])}")
       (data (i32.const 4096) "{packet(snapshot)}")
       (func (export "pen:main")
         (local $reply i32) (local $op f32) (local $request i32)
@@ -328,7 +328,7 @@ def check_overlay(pen, scratch, mode=()):
     tools.mkdir(parents=True)
 
     def picture(rgb, operation):
-        header = [4670534, 1] + [0] * 264
+        header = frame_header()
         header[8] = 1
         header[161:163] = [1, 8]
         sprite = [0, 0, 8, 8, 0, 0, 1, 1, *rgb, 1, 0, 0, 0, 0, 0]

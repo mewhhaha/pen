@@ -6,7 +6,7 @@ import subprocess
 import wave
 
 from mesh import make_frames
-from services import make_guest
+from services import frame_header, make_guest
 
 
 def controls(game, *, writable=False):
@@ -92,7 +92,7 @@ def check_tree(pen, tmp):
     ui[4], ui[5] = ui[5], ui[4]
     ui[6][1] = 5  # Parent indices are 1-based packet positions.
     (game / "game.json").write_text(json.dumps({"name": "demo", "title": 'A "test"'}))
-    head = [4670534, 1] + [0] * 264
+    head = frame_header()
     head[175] = 1
     body = [v for node in ui for v in node]
     head[159:161] = [len(ui), len(body)]

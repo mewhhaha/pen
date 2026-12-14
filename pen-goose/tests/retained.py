@@ -108,8 +108,8 @@ def check_retained(pen, tmp):
     pairs = game / "pairs"
     subprocess.run([pen, "packets", pairs, "--game", game, "--frames", "4"], check=True, capture_output=True)
     _, reset, delta, moved = [row.split() for row in (pairs / "hashes.txt").read_text().splitlines()]
-    assert reset[2] != delta[2] and reset[3] == delta[3] == "2715875b584ca3aa", (reset, delta)
-    assert moved[3] == "9d5864def50ae88b", moved
+    assert reset[2] != delta[2] and reset[3] == delta[3] == "1a0a8f6eb0765064", (reset, delta)
+    assert moved[3] == "3e5cb513ccfe9309", moved
     print("[PASS] retained reset and delta, remapped targets, kernel filtering and previous transforms")
 
     wat = game / "mesh.wat"

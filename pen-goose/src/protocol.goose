@@ -444,28 +444,95 @@ fn valid_emitter(p: const f32[:], at: i64) -> bool {
     return true;
 }
 
-fn valid_lens(p: const f32[:]) -> bool {
-    return p[HDR_MOTION_BLUR_STRENGTH] >= 0.0 && p[HDR_MOTION_BLUR_STRENGTH] <= 4.0 &&
-           p[HDR_MOTION_BLUR_MAX_RADIUS] >= 0.0 && p[HDR_MOTION_BLUR_MAX_RADIUS] <= 0.25 &&
-           p[HDR_DOF_FOCUS_DISTANCE] >= 0.0 && p[HDR_DOF_FOCUS_RANGE] >= 0.0 &&
-           p[HDR_DOF_APERTURE] >= 0.0 && p[HDR_DOF_APERTURE] <= 1.0 &&
-           p[HDR_DOF_MAX_BLUR] >= 0.0 && p[HDR_DOF_MAX_BLUR] <= 0.1;
-}
-
-fn valid_exposure(p: const f32[:]) -> bool {
-    if abs(p[HDR_EXPOSURE_COMPENSATION]) > 16.0 { return false; }
-    if p[HDR_EXPOSURE_AUTO] == 0.0 { return true; }
+// Exposure and grade still travel in the packet when automatic exposure
+// or a post effect is disabled. A later pass may use their settings.
+fn valid_picture_controls(p: const f32[:], err: u8[>..]&) -> bool {
+    if p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] == 0.0 {
+        err.append("a sun shadow map size needs at least one cascade"); return false;
+    }
+    for i in [HDR_FOG_RADIUS,HDR_FOG_DENSITY,HDR_FOG_EDGE,HDR_FOG_DISTANCE,HDR_FOG_SUN,HDR_FOG_AMBIENT] {
+        if p[i] < 0.0 {
+            err.append("fog's radius, density, edge, distance, sun and ambient must not be negative"); return false;
+        }
+    }
+    if p[HDR_FOG_HEIGHT] <= 0.0 || p[HDR_FOG_NOISE_SCALE] <= 0.0 {
+        err.append("fog needs a positive height and noise scale"); return false;
+    }
+    if abs(p[HDR_FOG_ANISOTROPY]) > 1.0 || p[HDR_FOG_SKY] < 0.0 || p[HDR_FOG_SKY] > 1.0 ||
+       p[HDR_FOG_NOISE] < 0.0 || p[HDR_FOG_NOISE] > 1.0 {
+        err.append("fog's anisotropy must be within -1..1, its sky and noise within 0..1"); return false;
+    }
+    for i in 3 {
+        if p[HDR_FOG_ALBEDO+i] < 0.0 { err.append("fog's albedo must not be negative"); return false; }
+    }
+    let light = HDR_LIGHT_DIRECTION;
+    if v3_len(v3(p[light],p[light+1],p[light+2])) < 1e-8 {
+        err.append("light direction must be nonzero"); return false;
+    }
+    if abs(p[HDR_ABERRATION]) > 0.25 || abs(p[HDR_ABERRATION+1]) > 0.25 {
+        err.append("aberration must be finite and within a screen"); return false;
+    }
+    if p[HDR_BLUR] < 0.0 || p[HDR_BLUR] > 0.5 {
+        err.append("blur must be within 0..0.5"); return false;
+    }
+    if p[HDR_MOTION_BLUR_STRENGTH] < 0.0 || p[HDR_MOTION_BLUR_STRENGTH] > 4.0 ||
+       p[HDR_MOTION_BLUR_MAX_RADIUS] < 0.0 || p[HDR_MOTION_BLUR_MAX_RADIUS] > 0.25 {
+        err.append("motion blur strength must be within 0..4 and max_radius within 0..0.25"); return false;
+    }
+    if p[HDR_GRADE_SHARPNESS] < 0.0 || p[HDR_GRADE_SHARPNESS] > 1.0 ||
+       p[HDR_GRADE_GRAIN] < 0.0 || p[HDR_GRADE_GRAIN] > 1.0 ||
+       p[HDR_GRADE_FLARE] < 0.0 || p[HDR_GRADE_FLARE] > 2.0 ||
+       p[HDR_GRADE_OUTLINE_STRENGTH] < 0.0 || p[HDR_GRADE_OUTLINE_STRENGTH] > 1.0 {
+        err.append("grade sharpness/grain/outline_strength/flare must be finite and in range"); return false;
+    }
+    if p[HDR_DOF_FOCUS_DISTANCE] < 0.0 || p[HDR_DOF_FOCUS_RANGE] < 0.0 ||
+       p[HDR_DOF_APERTURE] < 0.0 || p[HDR_DOF_APERTURE] > 1.0 ||
+       p[HDR_DOF_MAX_BLUR] < 0.0 || p[HDR_DOF_MAX_BLUR] > 0.1 {
+        err.append("depth of field settings must be finite and within range"); return false;
+    }
+    if abs(p[HDR_EXPOSURE_COMPENSATION]) > 16.0 || p[HDR_EXPOSURE_MIN] < -16.0 ||
+       p[HDR_EXPOSURE_MAX] > 16.0 || p[HDR_EXPOSURE_MIN] > p[HDR_EXPOSURE_MAX] {
+        err.append("exposure compensation and limits must be finite stops within -16..16, the least no more than the most"); return false;
+    }
+    if p[HDR_EXPOSURE_BRIGHTEN] < 0.0 || p[HDR_EXPOSURE_BRIGHTEN] > 1000.0 ||
+       p[HDR_EXPOSURE_DARKEN] < 0.0 || p[HDR_EXPOSURE_DARKEN] > 1000.0 ||
+       p[HDR_EXPOSURE_DT] < 0.0 || p[HDR_EXPOSURE_DT] > 1000000.0 {
+        err.append("exposure speeds must be rates of 0..1000 a second, and its time 0 or more"); return false;
+    }
+    if p[HDR_EXPOSURE_LOW] < 0.0 || p[HDR_EXPOSURE_LOW] >= p[HDR_EXPOSURE_HIGH] ||
+       p[HDR_EXPOSURE_HIGH] > 1.0 || p[HDR_EXPOSURE_CENTRE] < 0.0 || p[HDR_EXPOSURE_CENTRE] > 1.0 {
+        err.append("exposure percentiles must be within 0..1, the low below the high, and its centre weight within 0..1"); return false;
+    }
     let low = p[HDR_EXPOSURE_RANGE_LOW];
     let high = p[HDR_EXPOSURE_RANGE_HIGH];
-    return p[HDR_EXPOSURE_MIN] >= -16.0 && p[HDR_EXPOSURE_MAX] <= 16.0 &&
-           p[HDR_EXPOSURE_MIN] <= p[HDR_EXPOSURE_MAX] &&
-           p[HDR_EXPOSURE_LOW] >= 0.0 && p[HDR_EXPOSURE_LOW] < p[HDR_EXPOSURE_HIGH] &&
-           p[HDR_EXPOSURE_HIGH] <= 1.0 && p[HDR_EXPOSURE_CENTRE] >= 0.0 && p[HDR_EXPOSURE_CENTRE] <= 1.0 &&
-           low >= -64.0 && high <= 64.0 && low < high && high-low <= 32.0 &&
-           p[HDR_EXPOSURE_BRIGHTEN] >= 0.0 && p[HDR_EXPOSURE_BRIGHTEN] <= 1000.0 &&
-           p[HDR_EXPOSURE_DARKEN] >= 0.0 && p[HDR_EXPOSURE_DARKEN] <= 1000.0 &&
-           p[HDR_EXPOSURE_TARGET] > 0.0 && p[HDR_EXPOSURE_TARGET] <= 10000.0 &&
-           p[HDR_EXPOSURE_DT] >= 0.0 && p[HDR_EXPOSURE_DT] <= 1000000.0;
+    if low < -64.0 || high > 64.0 || high <= low || high-low > 32.0 {
+        err.append("the exposure histogram's range must run up by at most 32 stops, within -64..64"); return false;
+    }
+    if p[HDR_EXPOSURE_TARGET] <= 0.0 || p[HDR_EXPOSURE_TARGET] > 10000.0 {
+        err.append("the exposure's middle grey must be a positive luminance"); return false;
+    }
+    if abs(p[HDR_GRADE_TEMPERATURE]) > 1.0 || abs(p[HDR_GRADE_TINT]) > 1.0 ||
+       abs(p[HDR_GRADE_EXPOSURE]) > 8.0 || abs(p[HDR_GRADE_VIBRANCE]) > 1.0 ||
+       p[HDR_GRADE_CONTRAST] < 0.0 || p[HDR_GRADE_CONTRAST] > 4.0 ||
+       p[HDR_GRADE_PIVOT] < 0.0001 || p[HDR_GRADE_PIVOT] > 1000.0 ||
+       p[HDR_GRADE_SATURATION] < 0.0 || p[HDR_GRADE_SATURATION] > 4.0 {
+        err.append("the grade's white balance, exposure, contrast, pivot, saturation and vibrance must be within their ranges"); return false;
+    }
+    for i in 3 {
+        if abs(p[HDR_GRADE_LIFT+i]) > 0.5 || p[HDR_GRADE_GAMMA+i] < 0.1 || p[HDR_GRADE_GAMMA+i] > 4.0 ||
+           p[HDR_GRADE_GAIN+i] < 0.0 || p[HDR_GRADE_GAIN+i] > 8.0 {
+            err.append("the grade's lift must be within -0.5..0.5, its gamma within 0.1..4 and its gain within 0..8"); return false;
+        }
+    }
+    for i in HDR_GRADE_LUT_BLEND..HDR_GRADE_VIGNETTE_RADIUS+1 {
+        if p[i] < 0.0 || p[i] > 1.0 {
+            err.append("the grade's table blend and weight and its vignette must be within 0..1"); return false;
+        }
+    }
+    for i in HDR_CLEAR..HDR_CLEAR+4 {
+        if p[i] < 0.0 || p[i] > 1.0 { err.append("clear color must have 0..1 channels"); return false; }
+    }
+    return true;
 }
 
 fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, end: i64) -> bool {
@@ -481,13 +548,6 @@ fn valid_environment(p: const f32[:], probes: i64, reflections: i64, fog: i64, e
         if p[at+LANE_REFLECTION_PROBE_FAR] <= 0.0 { return false; }
         at += REFLECTION_PROBE_FLOATS;
     }
-    if p[HDR_FOG_RADIUS] < 0.0 || p[HDR_FOG_DENSITY] < 0.0 || p[HDR_FOG_EDGE] < 0.0 ||
-       p[HDR_FOG_DISTANCE] < 0.0 || p[HDR_FOG_SUN] < 0.0 || p[HDR_FOG_AMBIENT] < 0.0 ||
-       p[HDR_FOG_SKY] < 0.0 || p[HDR_FOG_SKY] > 1.0 || p[HDR_FOG_NOISE] < 0.0 ||
-       p[HDR_FOG_NOISE] > 1.0 || p[HDR_FOG_ANISOTROPY] < -1.0 || p[HDR_FOG_ANISOTROPY] > 1.0 { return false; }
-    if (p[HDR_FOG_DENSITY] > 0.0 || fog < end) &&
-       (p[HDR_FOG_HEIGHT] <= 0.0 || (p[HDR_FOG_NOISE] > 0.0 && p[HDR_FOG_NOISE_SCALE] <= 0.0)) { return false; }
-    for v in p[HDR_FOG_ALBEDO..HDR_FOG_ALBEDO+3] { if v < 0.0 { return false; } }
     while at < end {
         let _,ok = check_count(p,at+LANE_FOG_VOLUME_SHAPE,1);
         if !ok || p[at+LANE_FOG_VOLUME_FALLOFF] > 1.0 { return false; }
@@ -506,7 +566,6 @@ fn valid_lighting(p: const f32[:], first: i64, lights: i64, cascades: i64) -> bo
             if !(p[at+j] >= -1.0 && p[at+j] <= 1.0) { return false; }
         }
     }
-    if p[HDR_SHADOW_TEXELS] > 0.0 && cascades == 0 { return false; }
     var previous: f32 = 0.0;
     for i in cascades {
         let at = first+lights*LIGHT_FLOATS+i*CASCADE_FLOATS;
@@ -705,8 +764,9 @@ fn decode_render_packet(
     if !valid_records(packet,inst_rem_start,inst_rem_count,INSTANCE_REMOVAL_FLOATS,BOUNDS_INSTANCE_REMOVAL,cat) {
         err_out.append("invalid retained removal identity"); return lay;
     }
+    if !valid_picture_controls(packet,err_out) { return lay; }
     if !valid_solid_section(packet,solids_start,decals_start,solids_count,cat) {
-        err_out.append("game returned invalid solid faces"); return lay;
+        err_out.append("solid faces need a plane and a material"); return lay;
     }
     if !valid_ui_section(packet,ui_start,services_start,ui_count,cat) {
         err_out.append("game returned invalid interface nodes"); return lay;
@@ -722,8 +782,6 @@ fn decode_render_packet(
             if packet[start+lane] < 0.0 { err_out.append("game returned invalid ribbon point"); return lay; }
         }
     }
-    if !valid_lens(packet) { err_out.append("game returned invalid motion blur or depth of field settings"); return lay; }
-    if !valid_exposure(packet) { err_out.append("game returned invalid exposure settings"); return lay; }
     if !valid_environment(packet,probes_start,refl_probes_start,fog_vol_start,listener_start) {
         err_out.append("game returned invalid sky, probes or fog");
         return lay;
@@ -752,9 +810,13 @@ fn decode_render_packet(
     for i in draws_count+inset_draws_count {
         let base = if i < draws_count { draws_start+i*DRAW_FLOATS }
                    else { inset_draws_start+(i-draws_count)*DRAW_FLOATS };
-        if !valid_draw_data(packet,base+LANE_DRAW_TRANSFORM,base+LANE_DRAW_PARAMETERS) {
-            err_out.append("invalid draw transform or parameters");
-            return lay;
+        let n = packet[base+LANE_DRAW_PARAMETERS];
+        if n != 0.0 && n != 4.0 {
+            err_out.append("draw parameters must contain zero or four lanes"); return lay;
+        }
+        // Only main-scene draws require a world normal matrix here.
+        if i < draws_count && !invertible_transform(packet,base+LANE_DRAW_TRANSFORM) {
+            err_out.append("draw transform must be invertible"); return lay;
         }
         extras_lanes += 4*(packet[base+LANE_DRAW_EXTRA] as! i64);
     }

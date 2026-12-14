@@ -281,11 +281,15 @@ if __name__ == "__main__":
         (game / "text.json").write_text('{"label":"A"}')
         (game / "locales").mkdir()
         (game / "locales/pt.json").write_text('{"label":"B"}')
-        (game / "locales/pt-BR.json").write_text('{"label":"Ç"}')
-        make_guest(game, [(1, 12, 0, [0]*4, list(map(ord, "label")))], second_frame="""
-          (if (f32.ne (f32.load (i32.const 32820)) (f32.const 14)) (then unreachable))
-          (if (f32.ne (f32.load (i32.const 32828)) (f32.const 199)) (then unreachable))
-        """)
+        # An isolate inside a directional override must keep the original
+        # logical string for speech after the reordered glyphs.
+        label = "Ç \u202ea\u202ab\u202c\u2066c\u2069\u202ad\u202ce\u202c"
+        (game / "locales/pt-BR.json").write_text(json.dumps({"label": label}))
+        checks = ["(if (f32.ne (f32.load (i32.const 32820)) (f32.const 14)) (then unreachable))"]
+        for i, cp in enumerate(map(ord, "Ç edcba\0" + label)):
+            addr = 32828 + 20*(i//3) + 4*(i%3)
+            checks.append(f"(if (f32.ne (f32.load (i32.const {addr})) (f32.const {cp})) (then unreachable))")
+        make_guest(game, [(1, 12, 0, [0]*4, list(map(ord, "label")))], second_frame="\n".join(checks))
         compare(tmp, game, "locale", "wait=2")
 
         if "--gpu" in sys.argv:

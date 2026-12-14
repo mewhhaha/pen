@@ -112,8 +112,93 @@ fn strong(kind: i64) -> i64 {
     return BC_ON;
 }
 
+// A positive identifier opens a bracket, its negative closes one.
+// Pairing (BD16) is independent of the glyph drawer's mirror set.
+fn bracket_id(cp: i64) -> i64 {
+    if cp < 40 || cp > 0xff63 { return 0; }
+    var lo: i64 = 0;
+    var hi = BIDI_BRACKETS.len/2;
+    while lo < hi {
+        let mid = (lo+hi)/2;
+        let key = BIDI_BRACKETS[2*mid];
+        if cp < key { hi = mid; }
+        else if cp > key { lo = mid+1; }
+        else { return BIDI_BRACKETS[2*mid+1]; }
+    }
+    return 0;
+}
+
+// Pen's unicode-bidi 0.3.18 scans backwards in the current level run,
+// then visits earlier runs from their first character in reverse run order.
+fn bracket_context(chars: const Glyph[:], offsets: const i64[:], start: i64, sos: i64) -> i64 {
+    var pos = start;
+    while pos > 0 && offsets[pos-1]+1 == offsets[pos] {
+        pos -= 1;
+        let k = strong(chars[pos].kind);
+        if k != BC_ON { return k; }
+    }
+    while pos > 0 {
+        let end = pos;
+        pos -= 1;
+        while pos > 0 && offsets[pos-1]+1 == offsets[pos] { pos -= 1; }
+        for g in chars[pos..end] {
+            let k = strong(g.kind);
+            if k != BC_ON { return k; }
+        }
+    }
+    return sos;
+}
+
+fn set_bracket(chars: Glyph[:], at: i64, kind: i64) {
+    chars[at].kind = kind;
+    var i = at+1;
+    while i < chars.len && chars[i].original == BC_NSM {
+        chars[i].kind = kind;
+        i += 1;
+    }
+}
+
+fn resolve_brackets(chars: Glyph[:], offsets: const i64[:], dir: i64, sos: i64) {
+    // Identify all pairs before applying N0 in opening order. A resolved
+    // outer bracket may supply the strong context of a nested pair.
+    var openings: i64[>..] = [];
+    var closing: i64[>..] = [];
+    for j in chars.len {
+        if chars[j].kind != BC_ON { continue; }
+        let id = bracket_id(chars[j].cp);
+        if id > 0 {
+            if openings.len == 63 { break; }
+            openings.push(j);
+        } else if id < 0 {
+            var index = openings.len;
+            while index > 0 {
+                index -= 1;
+                let start = openings[index];
+                if bracket_id(chars[start].cp) != -id { continue; }
+                openings.resize(index,0);
+                if closing.len == 0 { closing.resize(chars.len,-1); }
+                closing[start] = j;
+                break;
+            }
+        }
+    }
+    for end,start in closing {
+        if end < 0 { continue; }
+        var inside = BC_ON;
+        for g in chars[start+1..end] {
+            let k = strong(g.kind);
+            if k != BC_ON { inside = k; }
+            if inside == dir { break; }
+        }
+        if inside == BC_ON { continue; }
+        if inside != dir { inside = bracket_context(chars,offsets,start,sos); }
+        set_bracket(chars,start,inside);
+        set_bracket(chars,end,inside);
+    }
+}
+
 // Resolve a sequence at one embedding level. L and R have values 0 and 1.
-fn resolve_run(chars: Glyph[:], sos: i64, eos: i64) {
+fn resolve_run(chars: Glyph[:], offsets: const i64[:], sos: i64, eos: i64) {
     let dir = chars[0].level%2;
     var prev = sos;
     var last = sos;
@@ -126,7 +211,19 @@ fn resolve_run(chars: Glyph[:], sos: i64, eos: i64) {
         prev = k;
         chars[i].kind = if k == BC_AL { BC_R } else { k };
     }
-    // W4-W7. Numeric separators, currency and remaining weak types.
+    // W4 uses the original neighbours, before W5 promotes currency
+    // symbols next to a European number to digits.
+    prev = sos;
+    for j in chars.len {
+        let k = chars[j].kind;
+        if k == BC_ES || k == BC_CS {
+            let numeric = prev == BC_EN || (prev == BC_AN && k == BC_CS);
+            let same = j+1 < chars.len && chars[j+1].kind == prev;
+            chars[j].kind = if numeric && same { prev } else { BC_ON };
+        }
+        prev = k;
+    }
+    // W5-W7. Currency, remaining weak types and European numbers.
     var i: i64 = 0;
     while i < chars.len {
         let k = chars[i].kind;
@@ -138,11 +235,6 @@ fn resolve_run(chars: Glyph[:], sos: i64, eos: i64) {
             while i < end { chars[i].kind = if numeric { BC_EN } else { BC_ON }; i += 1; }
             continue;
         }
-        if k == BC_ES || k == BC_CS {
-            let numeric = left == BC_EN || (left == BC_AN && k == BC_CS);
-            let same = i+1 < chars.len && chars[i+1].kind == left;
-            chars[i].kind = if numeric && same { left } else { BC_ON };
-        }
         i += 1;
     }
     last = sos;
@@ -151,45 +243,7 @@ fn resolve_run(chars: Glyph[:], sos: i64, eos: i64) {
         if k == BC_L || k == BC_R { last = k; }
         if k == BC_EN && last == BC_L { chars[j].kind = BC_L; }
     }
-    // N0. Pair common brackets, taking the surrounding strong direction
-    // into account when their contents oppose the embedding direction.
-    var openings: i64[>..] = [];
-    for j in chars.len {
-        if chars[j].kind != BC_ON { continue; }
-        let cp = chars[j].cp;
-        if cp == '(' || cp == '[' || cp == '{' {
-            if openings.len == 63 { break; }
-            openings.push(j);
-        } else if cp == ')' || cp == ']' || cp == '}' {
-            var index = openings.len;
-            while index > 0 {
-                index -= 1;
-                let start = openings[index];
-                if chars[start].cp != mirror(cp) { continue; }
-                openings.resize(index,0);
-                var inside = BC_ON;
-                for g in chars[start+1..j] {
-                    let k = strong(g.kind);
-                    if k != BC_ON { inside = k; }
-                    if inside == dir { break; }
-                }
-                if inside == BC_ON { break; }
-                if inside != dir {
-                    var before = sos;
-                    var pos = start;
-                    while pos > 0 {
-                        pos -= 1;
-                        let k = strong(chars[pos].kind);
-                        if k != BC_ON { before = k; break; }
-                    }
-                    inside = before;
-                }
-                chars[start].kind = inside;
-                chars[j].kind = inside;
-                break;
-            }
-        }
-    }
+    resolve_brackets(chars,offsets,dir,sos);
     // N1-N2 and I1-I2. Resolve neutral spans before raising implicit levels.
     i = 0;
     last = sos;
@@ -211,21 +265,29 @@ fn resolve_run(chars: Glyph[:], sos: i64, eos: i64) {
     }
 }
 
-fn paragraph_direction(line: const i64[:]) -> i64 {
-    var depth: i64 = 0;
-    for cp in line {
+// P2-P3 and X5c. Keep the scope of each first strong character on a
+// stack so nested or unterminated isolates still take one scan.
+fn paragraph_direction(line: const i64[:], directions: i64[>..]&) -> i64 {
+    var scope: i64[>..] = [];
+    var base = BC_ON;
+    for cp,i in line {
         let k = bidi_class(cp);
-        if k == BC_LRI || k == BC_RLI || k == BC_FSI { depth += 1; }
-        if k == BC_PDI {
-            if depth == 0 { break; }
-            depth -= 1;
-        }
-        if depth == 0 {
-            if k == BC_L { return BC_L; }
-            if k == BC_R || k == BC_AL { return BC_R; }
+        if k == BC_LRI || k == BC_RLI || k == BC_FSI {
+            if k == BC_FSI && directions.len == 0 { directions.resize(line.len,BC_ON); }
+            scope.push(if k == BC_FSI { i } else { -1 });
+        } else if k == BC_PDI {
+            if scope.len > 0 { scope.pop(); }
+        } else if k == BC_L || k == BC_R || k == BC_AL {
+            let dir = if k == BC_L { BC_L } else { BC_R };
+            if scope.len == 0 {
+                if base == BC_ON { base = dir; }
+            } else {
+                let at = scope[scope.len-1];
+                if at >= 0 && directions[at] == BC_ON { directions[at] = dir; }
+            }
         }
     }
-    return BC_L;
+    return if base == BC_R { BC_R } else { BC_L };
 }
 
 struct Embedding { level: i64, force: i64, opening: i64 }
@@ -251,58 +313,97 @@ fn resolve_sequences(chars: Glyph[:], base: i64, matching: const i64[:]) {
             if matching[end] >= 0 { end = matching[end]; }
             else { end += 1; }
         }
-        let next = if end < chars.len { chars[end].level } else { base };
-        resolve_run(sequence,max(level,prev)%2,max(level,next)%2);
+        // X10. An unmatched isolate ends its outer sequence even when
+        // text at a different embedding level follows the initiator.
+        let tail = sequence[sequence.len-1].original;
+        let open = tail == BC_LRI || tail == BC_RLI || tail == BC_FSI;
+        let next = if !open && end < chars.len { chars[end].level } else { base };
+        resolve_run(sequence,offsets,max(level,prev)%2,max(level,next)%2);
         for at,i in offsets { implicit[at] = sequence[i].level; }
     }
     for result,i in implicit { chars[i].level = result; }
 }
 
-fn visual_line(line: const f32[:], out: f32[>..]&) -> bool {
-    var shaped: i64[>..] = [];
-    shape(line,shaped);
-    let base = paragraph_direction(shaped);
+fn visual_paragraph(shaped: const i64[:], out: f32[>..]&) -> bool {
+    var directions: i64[>..] = [];
+    let base = paragraph_direction(shaped,directions);
     var levels: Embedding[>..] = [];
     levels.push(Embedding { base,BC_ON,-1 });
     var chars: Glyph[>..] = [];
     var matching: i64[>..] = [];
     matching.resize(shaped.len,-1);
+    var isolate_overflow: i64 = 0;
+    var embedding_overflow: i64 = 0;
+    var valid_isolates: i64 = 0;
     for cp,i in shaped {
         let k = bidi_class(cp);
         let top = levels[levels.len-1];
         if k == BC_BN { continue; }
         if k == BC_PDF {
-            if top.opening < 0 && levels.len > 1 { levels.pop(); }
+            if isolate_overflow > 0 { continue; }
+            if embedding_overflow > 0 { embedding_overflow -= 1; }
+            else if top.opening < 0 && levels.len > 1 { levels.pop(); }
             continue;
         }
         if k == BC_PDI {
-            var j = levels.len;
-            while j > 1 && levels[j-1].opening < 0 { j -= 1; }
-            if j > 1 {
-                matching[levels[j-1].opening] = chars.len;
-                while levels.len >= j { levels.pop(); }
+            if isolate_overflow > 0 { isolate_overflow -= 1; }
+            else if valid_isolates > 0 {
+                embedding_overflow = 0;
+                valid_isolates -= 1;
+                while levels[levels.len-1].opening < 0 { levels.pop(); }
+                matching[levels[levels.len-1].opening] = chars.len;
+                levels.pop();
             }
-            chars.push(Glyph { cp,BC_ON,levels[levels.len-1].level,k });
+            let outer = levels[levels.len-1];
+            chars.push(Glyph { cp,outer.force,outer.level,k });
             continue;
         }
         if k >= BC_LRE {
             let rtl = k == BC_RLE || k == BC_RLO || k == BC_RLI ||
-                      (k == BC_FSI && paragraph_direction(shaped[i+1..]) == BC_R);
+                      (k == BC_FSI && directions[i] == BC_R);
             let level = top.level+1+(if (top.level%2 == 1) == rtl { 1 } else { 0 });
             let force = if k == BC_LRO { BC_L } else if k == BC_RLO { BC_R } else { BC_ON };
             let opening = if k >= BC_LRI { chars.len } else { -1 };
-            if opening >= 0 { chars.push(Glyph { cp,BC_ON,top.level,k }); }
-            if level <= 125 { levels.push(Embedding { level,force,opening }); }
+            if opening >= 0 { chars.push(Glyph { cp,top.force,top.level,k }); }
+            // X2-X8. Only a matching exit can end an overflow. Never
+            // pop a valid embedding for a control ignored at level 125.
+            if level <= 125 && isolate_overflow == 0 && embedding_overflow == 0 {
+                levels.push(Embedding { level,force,opening });
+                if opening >= 0 { valid_isolates += 1; }
+            } else if opening >= 0 { isolate_overflow += 1; }
+            else if isolate_overflow == 0 { embedding_overflow += 1; }
             continue;
         }
-        chars.push(Glyph { cp,if top.force == BC_ON { k } else { top.force },top.level,k });
+        if k == BC_B { chars.push(Glyph { cp,k,base,k }); }
+        else { chars.push(Glyph { cp,if top.force == BC_ON { k } else { top.force },top.level,k }); }
     }
     resolve_sequences(chars,base,matching);
-    // Reset trailing whitespace and reverse the runs at each level.
-    var trailing = chars.len;
-    while trailing > 0 && chars[trailing-1].original == BC_WS {
-        trailing -= 1;
-        chars[trailing].level = base;
+    // Retain X9 controls as invisible cluster boundaries for L3. They
+    // take the previous level before L1 resets trailing formatting.
+    if chars.len != shaped.len {
+        var count = chars.len;
+        chars.resize(shaped.len,Glyph { 0,BC_BN,base,BC_BN });
+        for offset in shaped.len {
+            let j = shaped.len-1-offset;
+            let k = bidi_class(shaped[j]);
+            if k == BC_BN || (k >= BC_LRE && k <= BC_PDF) {
+                let level = if count == 0 { base } else { chars[count-1].level };
+                chars[j] = Glyph { shaped[j],BC_BN,level,BC_BN };
+            } else {
+                count -= 1;
+                chars[j] = chars[count];
+            }
+        }
+    }
+    // L1. Reset separators and their preceding whitespace, including
+    // isolate formatting, to the paragraph level before reversing runs.
+    var reset = true;
+    for offset in chars.len {
+        let j = chars.len-1-offset;
+        let k = chars[j].original;
+        if k == BC_B || k == BC_S { reset = true; }
+        else if k != BC_WS && k != BC_BN && k < BC_LRI { reset = false; }
+        if reset { chars[j].level = base; }
     }
     var highest = base;
     for g in chars { highest = max(highest,g.level); }
@@ -325,15 +426,30 @@ fn visual_line(line: const f32[:], out: f32[>..]&) -> bool {
             continue;
         }
         let at = i;
-        while i < chars.len && chars[i].level%2 == 1 && chars[i].original == BC_NSM { i += 1; }
+        let level = chars[at].level;
+        while i < chars.len && chars[i].level == level && chars[i].original == BC_NSM { i += 1; }
         var mark = i;
-        if i < chars.len && chars[i].level%2 == 1 {
+        if i < chars.len && chars[i].level == level {
             if !bidi_hidden(chars[i].cp,chars[i].original) { out.push(mirror(chars[i].cp) as f32); }
             i += 1;
         }
         while mark > at { mark -= 1; out.push(chars[mark].cp as f32); }
     }
     return base == BC_R;
+}
+
+fn visual_line(line: const f32[:], out: f32[>..]&) -> bool {
+    var shaped: i64[>..] = [];
+    shape(line,shaped);
+    var start: i64 = 0;
+    var rtl = false;
+    for cp,i in shaped {
+        if i+1 < shaped.len && bidi_class(cp) != BC_B { continue; }
+        let right = visual_paragraph(shaped[start..i+1],out);
+        if start == 0 { rtl = right; }
+        start = i+1;
+    }
+    return rtl;
 }
 
 fn locale_display(text: const u8[:], out: f32[>..]&) -> bool {

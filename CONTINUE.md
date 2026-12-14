@@ -1321,3 +1321,12 @@ traces, recordings and PNG). After tightening device compatibility
 checks, just test-pen-goose-aarch64 covers the Rust example CLI and
 package on the binaries in pen-goose/QUALIFICATION.md. No ARM hardware
 or cross-built desktop, GPU, network or native guest devices tested.
+
+Display text. The Rust display function in crates/pen-runtime/src/locale
+and Goose chose the same first direction and visible characters on 76,500
+generated strings and the 91,707 Unicode 16 BidiCharacterTest inputs
+(SHA-256 d04a51a90052dcd71c4e91ee5b3a9d973ee35c12406b5a99875ac8163c8f2804).
+These runs use Pen's automatic paragraph direction even for rows with an
+explicit direction. They compare Pen output, leaving Unicode's forced
+directions and internal levels unverified. Regenerate display data with
+Python 3.14 and pen-goose/tools/unicode_tables.py.

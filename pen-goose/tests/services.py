@@ -130,7 +130,27 @@ def check_locale(pen, game):
         (1, "he"), (1, "(12) םולש\0שלום (12)")]
     assert probe("he", {"title": "abc \u2067שלום\u2069 25"}, (), [("title", 0)]) == [
         (1, "he"), (0, "abc םולש 25\0abc \u2067שלום\u2069 25")]
-    print("[PASS] locale selection, list and base fallback, counts, Arabic joining and mixed Hebrew")
+    # Compare both glyph order and the untouched speech suffix with Rust Pen.
+    # Include adjacent isolates, X9 cluster boundaries, L1 and deep overflow.
+    lines = [
+        ("١\t(٢)", 0, "١\t(٢)"),
+        ("abc \u2029אב 1", 0, "abc \u20291 בא"),
+        ("1\u2069אב", 1, "בא1"),
+        ("אב⟨abc⟩א", 1, "א⟩abc⟨בא"),
+        ("١(٢)\u0331", 0, "(\u0331٢)١"),
+        ("A\u200f[א]\u200d\u20d6", 0, "A\u20d6[א]"),
+        ("א12#%.12ב", 1, "ב12.12#%א"),
+        ("\u202ea\u202ab\u202c\u2066c\u2069\u202ad\u202ce\u202c", 0, "edcba"),
+        ("(1)אבabc\u2066אב\u2069(1)\u20671(1)١\u2068", 1, "١(1)1(1)באabcבא(1)"),
+        ("\u2067"*130 + "Aאב" + "\u2069"*130 + "B", 0, "באAB"),
+        ("\u0590abc", 1, "abc\u0590"),
+    ]
+    table = {"lines": [s for s, _, _ in lines]}
+    results = probe("he", table, (), [(f"lines.{i}", 0) for i in range(len(lines))])
+    for (source, rtl, glyphs), reply in zip(lines, results[1:], strict=True):
+        expected = glyphs if source == glyphs else glyphs + "\0" + source
+        assert reply == (rtl, expected), (source, reply, expected)
+    print("[PASS] locale fallback, plural counts, Arabic joining, bidi controls, brackets and speech")
 
 
 def check_services(pen, tmp):

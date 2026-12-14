@@ -68,7 +68,20 @@ fn gpu_resolution(t: GpuTiming&) {
     }
 }
 
+// Main scene submissions only. Depth, motion, reflection, and inset
+// passes reuse geometry without contributing more color draws.
+struct DrawStats {
+    calls: i64 = 0,
+    instanced: i64 = 0,
+    instances: i64 = 0,
+    triangles: i64 = 0,
+    culled: i64 = 0,
+    shadow_culled: i64 = 0,
+    shadow_faces: i64 = 0,
+}
+
 root struct GpuFrame {
+    stats: DrawStats = DrawStats {},
     timing: GpuTiming = GpuTiming {},
     history_only: bool = false,
     loading_assets: bool = false,

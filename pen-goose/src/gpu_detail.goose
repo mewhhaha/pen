@@ -73,6 +73,8 @@ fn mesh_detail(g: const GpuFrame&, assets: const AssetStore&, p: const f32[:], d
         let center = mat4_mul_point(model,v3(b[0],b[1],b[2]));
         let stretch = mesh_stretch(model);
         let radius = ((b[3]+margin) as f64)*stretch;
+        draw.center = center;
+        draw.radius = radius;
         draw.hidden = !intersects(planes,center,radius);
         let mesh = assets.meshes[draw.mesh];
         if mesh.levels < 2 || margin > 0.0 || pixels <= 0.0 { continue; }

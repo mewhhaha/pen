@@ -1126,5 +1126,10 @@ The live console export and paused import matched the Rust save and
 392-byte four-frame recording. Replay passed with the export removed.
 Repeated --mod directories matched the Rust base recording and trace on
 eight ticks across six modes at the corrected 1920x1280 headless default.
-Both Xvfb modes and a two-run bench passed. Next check renderer counts
-and culling through the live developer frame operation.
+Both Xvfb modes and a two-run bench passed.
+
+Goose GPU transform batches reduced Wchair frame six from 86 main draws
+to 35 at 640x480. Gdev matched Rust at 7 draws and 76,178 instances.
+Both kept identical before/after PNGs. The remote frame report matched
+the three-object fixture including camera and shadow culls. Next qualify
+indirect GPU culling for large instance batches.

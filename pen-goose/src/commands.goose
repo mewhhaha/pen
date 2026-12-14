@@ -1179,7 +1179,7 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                 services_rendered(svcs, render_pkt, lay, active.cat, dt);
                 graphics.timing.enabled = opts.gpu && !opts.browser &&
                     (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
-                picture_due = making_movie || graphics.timing.enabled;
+                picture_due = making_movie || graphics.timing.enabled || (debugging && opts.gpu);
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = covered && !loading;
                 loading = covered;
@@ -1326,6 +1326,15 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, driven: bool) -> i64 {
                                                       graphics,gpu_scene,opts,events,active.cat) { return 1; }
             graphics.timing.skip_pixels = false;
             pictured = true;
+            if debugging && opts.gpu {
+                let d = graphics.stats;
+                debug.numbers[DEVTOOLS_FRAME_DRAW_CALLS] = d.calls as f32;
+                debug.numbers[DEVTOOLS_FRAME_INSTANCED_DRAW_CALLS] = d.instanced as f32;
+                debug.numbers[DEVTOOLS_FRAME_INSTANCES] = d.instances as f32;
+                debug.numbers[DEVTOOLS_FRAME_CULLED] = d.culled as f32;
+                debug.numbers[DEVTOOLS_FRAME_SHADOW_CULLED] = d.shadow_culled as f32;
+                debug.numbers[DEVTOOLS_FRAME_TRIANGLES] = d.triangles as f32;
+            }
             if debugging && graphics.timing.enabled {
                 debug.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = graphics.timing.scale;
                 for i in 6 { debug.numbers[DEVTOOLS_FRAME_GPU_SHADOW+i] = graphics.timing.ms[i]; }

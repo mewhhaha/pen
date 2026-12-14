@@ -1,6 +1,7 @@
 """Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
 from pathlib import Path
 from packed import check_instances
+from instances import check_frame_batches
 import json
 import struct
 import zlib
@@ -152,6 +153,7 @@ if __name__ == "__main__":
         check_lightmaps(tmp)
         check_mesh(tmp, draw_scene)
         check_instances(tmp, draw_scene)
+        check_frame_batches(tmp, PEN_GOOSE)
         check_depth_and_insets(tmp, draw_scene)
         check_transmission(tmp, draw_scene)
         check_post(tmp, draw_scene)

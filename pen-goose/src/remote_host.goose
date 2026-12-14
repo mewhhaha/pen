@@ -117,6 +117,8 @@ fn remote_frame(h: RemoteHost&,position: i64,input: const f32[:],packet: const f
     h.numbers[DEVTOOLS_FRAME_VALIDATE] = ((checked-answered)/1000000.0) as f32;
     h.numbers[DEVTOOLS_FRAME_PACKET] = (packet.len*4) as f32;
     h.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = packet[HDR_QUALITY_SCALE];
+    h.numbers[DEVTOOLS_FRAME_MESHES] = (lay.draws_count+scene.order.len) as f32;
+    h.numbers[DEVTOOLS_FRAME_BRUSHES] = lay.solids_count as f32;
     if !h.capture { return; }
     let width = DEVTOOLS_PACKET_COUNT;
     var at = h.summaries.len;

@@ -1,4 +1,6 @@
 // Geometry and draw ranges shared by color, depth and motion passes.
+import math_ext;
+
 struct ClusterBuffers {
     descriptors: u32 = 0, indices: u32 = 0, bytes: u32 = 0, count: u32 = 0,
 }
@@ -21,6 +23,13 @@ struct MeshDraw {
     cluster_kind: i64 = 0, indirect: u32 = 0,
     first: u32 = 0, count: u32 = 0,
     hidden: bool = false,
+    // Only fixed geometry with a declared shader margin has a finite bound.
+    center: Vec3 = Vec3 {0.0,0.0,0.0},
+    radius: f64 = -1.0,
+    solid: bool = false,
+    batch_shader: u32 = 0,
+    batch: u32 = 0,
+    batch_depth: u32 = 0,
     vertex: u32,
     vertex_offset: u32 = 0,
     mesh: i64,

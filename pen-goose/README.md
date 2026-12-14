@@ -301,6 +301,17 @@ Run `pen check-workers DIR` on a native package or its game directory, or run `.
 
 ## WebGPU on Linux
 
+The renderer groups opaque draws that support `vertex_instanced` by mesh,
+material and selected detail level. Each instance supplies a transform
+and four parameters. Poses, morph targets, outlined geometry, mesh-owned
+instance streams and custom uniform data stay separate. Each directional
+cascade and local shadow face uses its own visibility test. A mesh outside
+the main camera can still cast a shadow.
+
+Use `PEN_GPU_TIMES=1` or the developer console's `frame 1` command to see
+draw calls, instanced draws, instances, triangles and culling counts.
+These count the main scene, excluding depth and inset passes.
+
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
 ```sh

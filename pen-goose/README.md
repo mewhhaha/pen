@@ -20,12 +20,28 @@ bash pen-goose/build.sh --check      # type- and lifetime-check only
 
 `build.sh` resolves `goosew` and `wtime-aot` from `$GOOSEW_BIN` / `$WTIME_AOT_BIN`, sibling checkouts (`../goose-to-wasm`, `../wtime`), `PATH`, or fetches pinned releases into `pen-goose/toolchain/`.
 
-Linux x86-64 is the verified platform. The pinned wtime-aot v0.10.0 AArch64 backend rejects this player. Its register allocator reaches a size limit at `-O2` and it lacks the `gs_os_write_file_atomic` import at `-O1`.
+The default build targets the Linux host. The full device suite is tested on x86-64. The headless AArch64 build is tested under QEMU.
 
 It produces:
 - `pen-goose/out/pen.wasm` — portable Direct Wasm64 module
 - `pen-goose/out/pen-bin` — statically linked, zero-`libc` Linux ELF executable (directly invocable with `wtime-aot`'s `--allow-files DIR` sandboxing)
 - `pen-goose/out/pen` — convenience wrapper passing `--allow-files / --allow-env '*' -- "$@"`
+
+## Linux AArch64
+
+On Linux x86-64, build both targets to package a game for ARM. Set `AARCH64_CC` to a cross compiler, or install Zig or `aarch64-linux-gnu-gcc`. Zig produces a static musl directory helper. When using a different toolchain, choose one compatible with the target userspace.
+
+```sh
+just pen-goose
+just pen-goose --aarch64
+pen-goose/out/pen build --target aarch64-unknown-linux-musl --game GAME --out arm.tar
+```
+
+The cross build lives under `out/aarch64`. Both Linux GNU and musl target names select that player. The cross package runs headlessly with the Goose guest interpreter. It excludes desktop, GPU, networking and native guest devices. Use `./play` after extraction. For a separate `--runtime`, keep its matching `pen-fs` beside `player-bin`.
+
+The pinned wtime-aot v0.10.0 AArch64 backend needs `-O1` for the player and lacks two filesystem imports. The build supplies Goose replacements through a private standard library copy. The launchers run a native Goose directory iterator on a private pipe. Direct ELF invocation lacks directory enumeration. File replacement uses a sibling temporary file and rename, without a durability guarantee after power loss.
+
+Run `just test-pen-goose-aarch64` with QEMU user emulation and Python 3.12+ on Linux x86-64. Set `QEMU_AARCH64` for a custom emulator path.
 
 ## Embedding the session runtime
 

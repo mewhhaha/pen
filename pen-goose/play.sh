@@ -3,6 +3,13 @@
 # precompiled guest and use the same request pipes as a development run.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+if [[ -x $dir/pen-fs && -z ${PEN_FS_DIR:-} ]]; then
+    exec bash "$dir/filesystem.sh" "$dir/pen-fs" "$0" "$@"
+fi
+files=()
+if [[ -n ${PEN_FS_DIR:-} && -x $dir/pen-fs ]]; then
+    files=(--allow-files "$PEN_FS_DIR" --allow-env PEN_FS_DIR)
+fi
 if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
     for ((pos=1; pos<$#; pos++)); do
         if [[ ${!pos} == --record ]]; then
@@ -50,7 +57,7 @@ else
         parent="$(dirname "$dir")"
         coproc UPDATE {
             PEN_LAUNCH_PIPE=1 exec "$dir/pen" --allow-files "$parent" --allow-files "$(dirname "$patch")" \
-                --allow-env PEN_LAUNCH_PIPE -- apply "$patch"
+                --allow-env PEN_LAUNCH_PIPE "${files[@]}" -- apply "$patch"
         }
         pid=$UPDATE_PID
         exec 3<&"${UPDATE[0]}" 4>&"${UPDATE[1]}"
@@ -70,7 +77,7 @@ else
     fi
     if [[ ${1:-} == check-workers ]]; then
         cd "$dir"
-        exec ./pen --allow-files . -- check-workers "${2:-.}"
+        exec ./pen --allow-files . "${files[@]}" -- check-workers "${2:-.}"
     fi
     cd "$dir"
     player=(./pen --allow-files . --allow-env PEN_AUDIO_BUFFER --allow-env PEN_GPU_TIMES --allow-env PEN_REPORT_SYSTEM --allow-env PEN_CRASH_TEST --allow-env HOME)
@@ -78,6 +85,7 @@ else
         player+=(--allow-files "$PEN_MOVIE_WORK" --allow-env PEN_MOVIE_WORK)
     fi
     player+=(--allow-env PEN_KERNELS --allow-env PEN_KERNEL_WORKERS --allow-env SteamAppId)
+    player+=("${files[@]}")
     if [[ -n ${PEN_KERNEL_DIR:-} ]]; then
         player+=(--allow-files "$PEN_KERNEL_DIR" --allow-env PEN_KERNEL_DIR)
     fi
@@ -128,7 +136,7 @@ done
 # Snapshot the queue and consent before the game can change either. The
 # Goose worker sends approved report bodies one at a time in the background.
 start_report_delivery() (
-    coproc REPORTS { exec ./pen --allow-files . -- send-reports "$1" "$2"; }
+    coproc REPORTS { exec ./pen --allow-files . "${files[@]}" -- send-reports "$1" "$2"; }
     exec 3<&"${REPORTS[0]}" 4>&"${REPORTS[1]}"
     IFS= read -r -d '' state <&3 && [[ $state == ready ]] || return 0
     {

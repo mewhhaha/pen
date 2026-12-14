@@ -13,6 +13,7 @@
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
 #   bash pen-goose/build.sh --http       # Linux socket device for web, visual review and relay
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
+#   bash pen-goose/build.sh --aarch64   # Linux ARM64 headless CLI and player under out/aarch64
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail
 
@@ -25,6 +26,7 @@ grand_root="$(cd "$repo_root/../../.." 2>/dev/null && pwd || printf '%s' "$paren
 opt_flag=""
 aot_extra=()
 check_only=0
+arm=0
 desktop=0
 gpu=0
 http=0
@@ -38,6 +40,7 @@ for arg in "$@"; do
     --O0|-O0) opt_flag="-O0" ;;
     --O1|-O1) opt_flag="-O1" ;;
     --O2|-O2) opt_flag="-O2" ;;
+    --aarch64) arm=1 ;;
     --baseline) aot_extra+=(--baseline) ;;
     --check) check_only=1 ;;
     --desktop) desktop=1; audio=1 ;;
@@ -155,6 +158,10 @@ resolve_wtime_aot() {
   printf '%s\n' "$here/toolchain/wtime/wtime-aot"
 }
 
+if ((arm)) && { ((desktop || gpu || http || guest_aot || audio)) || [[ $entry != main && $entry != player ]]; }; then
+  echo "pen-goose: --aarch64 builds the headless CLI and player. Build other devices on their target." >&2
+  exit 2
+fi
 GOOSEW="$(resolve_goosew)"
 mkdir -p "$here/out"
 # The offline review page shares the reference player's style and controls.
@@ -263,73 +270,112 @@ if [[ "$entry" == browser ]]; then
   exit 0
 fi
 
+backend=x64
+bin="$here/out"
+stdlib_args=()
+case "$(uname -m)" in
+  aarch64|arm64) backend=aarch64 ;;
+esac
+if ((arm)); then
+  backend=aarch64
+  bin="$here/out/aarch64"
+  mkdir -p "$bin"
+fi
+if [[ $backend == aarch64 ]]; then
+  # The pinned backend has no list_dir or write_file_atomic imports.
+  # Build against a private copy. Never edit the compiler installation.
+  std="$(dirname "$GOOSEW")/stdlib"
+  test -f "$std/os.goose" || { echo "missing Goose standard library: $std" >&2; exit 1; }
+  mkdir -p "$bin/stdlib"
+  cp -R "$std/." "$bin/stdlib/"
+  sed '/^extern fn list_dir(/d; /^extern fn write_file_atomic(/d' "$std/os.goose" > "$bin/stdlib/os.goose"
+  cat "$here/arm_os.goose" >> "$bin/stdlib/os.goose"
+  stdlib_args=(--stdlib "$bin/stdlib")
+  # The AArch64 backend exceeds its register allocation limit on the O2 player.
+  if [[ $wasm_opt == -O2 ]]; then wasm_opt=-O1; fi
+  if [[ $entry == player ]]; then
+    "$GOOSEW" --check "$here/src/directory_device.goose"
+    if ((!check_only)); then
+      "$GOOSEW" "$here/src/directory_device.goose" --target c -O2 -o "$bin/directory.c"
+      compiler=("${CC:-cc}")
+      if [[ $(uname -m) != aarch64 && $(uname -m) != arm64 ]]; then
+        if [[ -n ${AARCH64_CC:-} ]]; then compiler=("$AARCH64_CC")
+        elif command -v zig >/dev/null 2>&1; then compiler=(zig cc -target aarch64-linux-musl)
+        else compiler=(aarch64-linux-gnu-gcc)
+        fi
+      fi
+      "${compiler[@]}" -O2 -s "$bin/directory.c" -lm -ldl -pthread -o "$bin/pen-fs.new"
+    fi
+  fi
+fi
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
-  "$GOOSEW" --check "$here/src/$entry.goose"
+  "$GOOSEW" --check "${stdlib_args[@]}" "$here/src/$entry.goose"
+  if [[ $entry == main && $backend == aarch64 ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
-
 WTIME_AOT="$(resolve_wtime_aot)"
-backend="x64"
-case "$(uname -m)" in
-  aarch64|arm64) backend="aarch64" ;;
-esac
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
 "$GOOSEW" "$here/src/$entry.goose" \
-  --target wasm-direct \
+  --target wasm-direct "${stdlib_args[@]}" \
   --wasm-bundled-host \
   --wasm-memory64 \
   --wasm-max-pages "$max_pages" \
-  --cache-dir "$here/out/.goose-cache" \
+  --cache-dir "$bin/.goose-cache" \
   "$wasm_opt" \
-  -o "$here/out/${output}.wasm"
+  -o "$bin/${output}.wasm"
 
 # Keep the shipping player portable even on a newer build machine.
 if [[ $entry == player && $backend == x64 ]]; then aot_extra+=(--target-cpu x86-64-v2); fi
 
 echo "pen-goose: compiling Direct Wasm -> native ELF (--backend $backend) via $WTIME_AOT"
-"$WTIME_AOT" "$here/out/${output}.wasm" \
+"$WTIME_AOT" "$bin/${output}.wasm" \
   --backend "$backend" \
   "${aot_extra[@]}" \
-  -o "$here/out/${output}-bin.new"
+  -o "$bin/${output}-bin.new"
 # Leave a role and source fingerprint after the ELF image so the CLI can
 # compare a supplied runtime without starting it. No build paths or flags.
 if [[ $entry == main || $entry == player ]]; then
   role=cli
   if [[ $entry == player ]]; then role=player; fi
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
-  printf 'pen-goose-%s-v1:%s' "$role" "${stamp%% *}" >>"$here/out/${output}-bin.new"
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose arm_os.goose filesystem.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  if [[ $entry == player && $backend == aarch64 ]]; then
+    printf 'pen-goose-fs-v1:%s' "${stamp%% *}" >>"$bin/pen-fs.new"
+    mv -f "$bin/pen-fs.new" "$bin/pen-fs"
+  fi
+  printf 'pen-goose-%s-v1:%s' "$role" "${stamp%% *}" >>"$bin/${output}-bin.new"
 fi
-mv -f "$here/out/${output}-bin.new" "$here/out/${output}-bin"
-chmod +x "$here/out/${output}-bin"
+mv -f "$bin/${output}-bin.new" "$bin/${output}-bin"
+chmod +x "$bin/${output}-bin"
 
 if [[ "$entry" == player ]]; then exit 0; fi
 
 if [[ "$entry" == session ]]; then
-  cp "$here/web/guest.mjs" "$here/out/guest.mjs"
-  echo "pen-goose: built $here/out/session.wasm and $here/out/session-bin"
+  cp "$here/web/guest.mjs" "$bin/guest.mjs"
+  echo "pen-goose: built $bin/session.wasm and $bin/session-bin"
   exit 0
 fi
 
 if [[ "$entry" == generate ]]; then
-  exec "$here/out/generate-bin" --allow-files "$repo_root" -- "$repo_root/protocol/schema.json" "$here/src/packets.goose"
+  exec "$bin/generate-bin" --allow-files "$repo_root" -- "$repo_root/protocol/schema.json" "$here/src/packets.goose"
 fi
 
 bash "$here/build.sh" "$@" --player
 
 # Convenience launcher granting filesystem access for normal CLI use while keeping
 # out/pen-bin directly invocable with strict --allow-files sandboxing.
-install -m 644 "$here/dev.sh" "$here/out/dev.sh"
-install -m 644 "$here/test-module.sh" "$here/out/test-module.sh"
-install -m 644 "$here/link.sh" "$here/out/link.sh"
-install -m 644 "$here/movie.sh" "$here/out/movie.sh"
-install -m 644 "$here/mods.sh" "$here/out/mods.sh"
-install -m 644 "$here/kernel.sh" "$here/out/kernel.sh"
-install -m 644 "$here/aot.sh" "$here/out/aot.sh"
-install -m 755 "$here/launch.sh" "$here/out/pen.new"
-install -m 755 "$here/play.sh" "$here/out/play.new"
-mv -f "$here/out/pen.new" "$here/out/pen"
-mv -f "$here/out/play.new" "$here/out/play"
+install -m 644 "$here/filesystem.sh" "$bin/filesystem.sh"
+install -m 644 "$here/dev.sh" "$bin/dev.sh"
+install -m 644 "$here/test-module.sh" "$bin/test-module.sh"
+install -m 644 "$here/link.sh" "$bin/link.sh"
+install -m 644 "$here/movie.sh" "$bin/movie.sh"
+install -m 644 "$here/mods.sh" "$bin/mods.sh"
+install -m 644 "$here/kernel.sh" "$bin/kernel.sh"
+install -m 644 "$here/aot.sh" "$bin/aot.sh"
+install -m 755 "$here/launch.sh" "$bin/pen.new"
+install -m 755 "$here/play.sh" "$bin/play.new"
+mv -f "$bin/pen.new" "$bin/pen"
+mv -f "$bin/play.new" "$bin/play"
 
-echo "pen-goose: built $here/out/${output}.wasm and $here/out/pen-bin (wrapper: $here/out/pen)"
+echo "pen-goose: built $bin/${output}.wasm and $bin/pen-bin (wrapper: $bin/pen)"

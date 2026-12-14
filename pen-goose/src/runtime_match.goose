@@ -5,6 +5,10 @@ import binary;
 import std;
 import os;
 
+fn arm_target(target: const u8[:]) -> bool {
+    return target == "aarch64-unknown-linux-gnu" || target == "aarch64-unknown-linux-musl";
+}
+
 fn player_match(cli: const u8[:], player: const u8[:], target: const u8[:]) -> bool {
     let host_mark = "pen-goose-cli-v1:";
     let mark = "pen-goose-player-v1:";
@@ -23,13 +27,13 @@ fn player_match(cli: const u8[:], player: const u8[:], target: const u8[:]) -> b
         write_stderr("build: expected a 64-bit Linux ELF player\n"); return false;
     }
     let arch = binary::u16le(player,18);
-    if arch != binary::u16le(cli,18) {
+    if arch != binary::u16le(cli,18) && !(arch == 183 && arm_target(target)) {
         write_stderr("build: player and its host devices must target the same architecture\n");
         return false;
     }
     if target.len > 0 {
         let valid = (arch == 62 && (target == "x86_64-unknown-linux-gnu" || target == "x86_64-unknown-linux-musl")) ||
-                    (arch == 183 && (target == "aarch64-unknown-linux-gnu" || target == "aarch64-unknown-linux-musl"));
+                    (arch == 183 && arm_target(target));
         if !valid { write_stderr(str("build: --target ",target," does not match the Linux player\n")); return false; }
     }
     return true;

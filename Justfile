@@ -483,3 +483,8 @@ pen-goose *args:
 test-pen-goose: pen-goose
   bash pen-goose/build.sh --session
   python3 pen-goose/tests/test_pen_goose.py --sessions
+
+# Check the cross-built player and packaged launcher under QEMU user emulation.
+test-pen-goose-aarch64: pen-goose
+  bash pen-goose/build.sh --aarch64
+  python3 pen-goose/tests/test_aarch64.py

@@ -1182,8 +1182,8 @@ The exported launcher matched Rust's report delivery requests through
 a local stand-in for curl. Set PEN_REPORTS=off to suppress delivery.
 Eleven material cases matched the Rust CLI on recordings and RGB,
 including missing fields, bad lighting, sprites, particles and ribbons.
-Native --runtime selection matched ten frames on -O0 and -O2. Pinned wtime-aot v0.10.0 rejected
-AArch64 player -O2 for liveness size and -O1 for gs_os_write_file_atomic.
+Native --runtime selection matched ten frames on -O0 and -O2. See below
+for AArch64 builds with the pinned wtime-aot v0.10.0 backend.
 Binaryen 133 preserved the six-frame input recordings and packet hashes
 of Gdev and Wchair. The Rust guest matched on screenshots and recordings
 over ten frames with optimization enabled and disabled. Verified the pinned
@@ -1312,3 +1312,12 @@ The default deadline passed all six. Using compiler 1c72719dc51744479d19cb1f8baf
 and wrapped plugin 263c028c12b19b281607f711404ec20e68c4c6521e170e3de218801c3e43292d
 gave starter module 9c6ebab281c0c2d40f59767d524949f88d2f6b80143c659b5e5334f13fe33df8.
 All three guest tests and 15 replay frames matched the prior starter.
+
+Linux ARM64. Build with just pen-goose --aarch64 on x86-64. An
+-O1 CLI and player use a Goose directory device and sibling rename.
+QEMU 11.1.4 CLI 63b13e3adf32858680b54f6ad011f282e37978ed2b5053df618dae65537a58ff
+matched x86-64 on two frames each of Gdev and Wchair (160x128,
+traces, recordings and PNG). After tightening device compatibility
+checks, just test-pen-goose-aarch64 covers the Rust example CLI and
+package on the binaries in pen-goose/QUALIFICATION.md. No ARM hardware
+or cross-built desktop, GPU, network or native guest devices tested.

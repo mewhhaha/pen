@@ -51,8 +51,13 @@ export function accessibility(memory, canvas, enqueue, signal) {
     },
     pen_ui_end(focus) {
       replacing = true;
-      ensureRoot().replaceChildren(fragment);
-      elements.get(focus)?.focus({ preventScroll: true });
+      // Removing a focused dialog otherwise leaves keys targeting the
+      // document body when the console replaces the game's controls.
+      const tree = ensureRoot();
+      const ownedFocus = tree.contains(document.activeElement);
+      tree.replaceChildren(fragment);
+      const target = elements.get(focus) ?? (ownedFocus ? canvas : null);
+      target?.focus({ preventScroll: true });
       replacing = false;
     },
     pen_ui_language(p, n, rtl) {

@@ -1,5 +1,6 @@
 // This worker is the sole writer while Goose runs. At a device call it
 // hands the player memory to the page and sleeps until the result is ready.
+import {workerEngine} from './calls.js';
 import {loadGoose} from './index.js';
 
 self.onmessage = async ({data: {module, control, args, env}}) => {
@@ -26,6 +27,7 @@ self.onmessage = async ({data: {module, control, args, env}}) => {
         devices[name] = (...args) => call(name, args);
       }
     }
+    Object.assign(devices, workerEngine(() => player.exports.memory));
     player = await loadGoose(module, {
       memory64: true, captureOutput: false, args, env, imports: {env: devices},
       onStdout: (bytes, text) => postMessage({output: 'onStdout', bytes, text}),

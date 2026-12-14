@@ -372,6 +372,8 @@ async function exercise() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const page = await browser.newPage({ locale: mode === 'locale' ? 'pt-BR' : mode === 'access' ? 'ar' : 'en-US', viewport: {width: 960, height: 640} });
   const errors = [];
+  const workers = new Set();
+  page.on('worker', worker => workers.add(new URL(worker.url()).pathname));
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
   if (noJspi) await page.addInitScript(hideJspi);
@@ -613,7 +615,8 @@ async function exercise() {
     return;
   }
   if (mode === 'trap') {
-    assert.equal(await page.evaluate(() => window.games.length), 1);
+    if (noJspi) assert.ok(workers.has('/call_worker.js'));
+    else assert.equal(await page.evaluate(() => window.games.length), 1);
     assert.match(errors.join('\n'), /panic: "Bench seat"/);
     assert.match(await page.locator('output').textContent(), /panic: "Bench seat"/);
     console.log('[PASS] compiled guest trap location on the page and in the console');
@@ -655,6 +658,8 @@ async function exercise() {
       const events = JSON.parse(document.querySelector('canvas').dataset.events);
       return events.some(([tag, key]) => tag === 2 && key === 32);
     }, null, {timeout: 5000});
+    await dialog.waitFor({state: 'detached', timeout: 5000});
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'CANVAS');
     const events = await page.evaluate(() => JSON.parse(document.querySelector('canvas').dataset.events));
     assert.deepEqual(events.filter(([tag]) => tag === 1), [[1, 32, 0, 0, 0]]);
     assert.equal(events.filter(([tag, action, id]) => tag === 12 && action === 3 && id === 10).length, 1);
@@ -684,7 +689,7 @@ async function exercise() {
   }
   if (noJspi) {
     assert.ok(await page.evaluate(() => !window.games.length && crossOriginIsolated));
-    assert.ok(page.workers().some(worker => worker.url().endsWith('/device_worker.js')));
+    assert.ok(workers.has('/device_worker.js') && workers.has('/call_worker.js'));
   } else if (mode === 'services') {
     assert.ok(await page.evaluate(() => window.refused && !window.games.length));
   } else {

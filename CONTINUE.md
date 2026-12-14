@@ -1673,3 +1673,12 @@ was c580d2229cf8df4c27341a047c4a1277a2ba6d22ae34e445d805f5861bd833e3.
 Recording and PNG matched the newer local compiler/plugin pairing exactly.
 The older compiler still accepts the generated panic and $Some syntax.
 See the clean setup in pen-goose/README.md.
+
+Compiled browser guests without JSPI. Same Gdev archive and player above,
+interleaved on Chromium with JSPI removed. Median frame intervals for
+frames 4–24 fell from 201.47/201.05 ms to 176.21/176.01 ms. JSPI measured
+156.67 ms. First frame fell from 6.15/6.25 s to 5.57/5.56 s. Trap location,
+restore rejection, 6 MiB saves, replay, mixer, kernels and WebGPU passed
+with both execution paths. The original browser input scenario with the
+worker path replayed 38/38 Gdev events and kept the canvas focused when
+the console replaced a modal. Worker identities are in pen-goose/QUALIFICATION.md.

@@ -9,7 +9,7 @@ from mesh import make_frames
 from services import frame_header, make_guest
 
 
-def controls(game, *, writable=False):
+def controls(game, *, writable=False, dismiss=False):
     assets = game / "assets"
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["bell.wav"]}')
@@ -67,6 +67,14 @@ def controls(game, *, writable=False):
               (i32.and (f32.eq (f32.load (i32.const 32804)) (f32.const 3))
                        (f32.eq (f32.load (i32.const 32808)) (f32.const 10)))))
         (then (f32.store (i32.const {number}) (f32.const 60))))"""
+    if dismiss:
+        hidden = 64 + 4 * (2 + 266 + 7 + len(ui[0]) + 10)
+        change += f"""
+          (if (i32.and (f32.gt (f32.load (i32.const 32792)) (f32.const 0))
+                (i32.and (f32.eq (f32.load (i32.const 32800)) (f32.const 1))
+                         (f32.eq (f32.load (i32.const 32804)) (f32.const 32))))
+            (then (f32.store (i32.const {hidden}) (f32.const 1))
+                  (f32.store (i32.const {hidden + 4}) (f32.const 0))))"""
     if writable:
         old_focus = 64 + 4 * (2 + 266 + 7 + len(ui[0]) + len(ui[1]) + 8)
         change += f"""

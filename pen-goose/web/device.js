@@ -61,6 +61,7 @@ export async function loadPlayer(source, options) {
   const control = new Int32Array(new SharedArrayBuffer(32));
   const result = new DataView(control.buffer);
   const state = {memory64: true};
+  const guests = new Map();
   let pending;
   // A builder may grow memory. Its owner reserves the destination while
   // this thread retains only the copied file or message.
@@ -87,6 +88,19 @@ export async function loadPlayer(source, options) {
       worker.onmessageerror = () => reject(Error('Player message failed'));
       worker.onmessage = async ({data}) => {
         try {
+          if (data.open !== undefined) {
+            const child = new Worker(new URL('./call_worker.js', import.meta.url), {type: 'module', name: 'pen-guest'});
+            guests.set(data.open, child);
+            child.onerror = worker.onerror;
+            child.onmessageerror = worker.onmessageerror;
+            child.postMessage(data.task);
+            return;
+          }
+          if (data.release !== undefined) {
+            guests.get(data.release)?.terminate();
+            guests.delete(data.release);
+            return;
+          }
           if (data.memory) { state.memory = data.memory; return; }
           if (data.error) throw Error(data.error);
           if (data.done) { resolve(data.done); return; }
@@ -112,6 +126,10 @@ export async function loadPlayer(source, options) {
       worker.postMessage({module, control, args: options.args, env: options.env});
     });
   }
-  return {module, access, instance: {exports: state}, runAsync,
-    dispose() { worker.terminate(); gfx.close(); }};
+  function dispose() {
+    worker.terminate();
+    for (const guest of guests.values()) guest.terminate();
+    gfx.close();
+  }
+  return {module, access, instance: {exports: state}, runAsync, dispose};
 }

@@ -32,7 +32,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def exercise_site(site, expected, mode, *args):
     command = ["node", Path(__file__).with_name("browser.mjs"), site, expected, mode, *args]
     subprocess.run(command, check=True)
-    if mode in ("replay", "kernels", "mix", "webgpu", "saves"):
+    if mode in ("replay", "kernels", "mix", "webgpu", "saves", "trap", "restore", "access"):
         subprocess.run(command, check=True, env=dict(os.environ, PEN_WEB_WITHOUT="jspi"))
 
 
@@ -326,7 +326,7 @@ def check_browser_trap(tmp):
 
 def check_browser_access(tmp):
     game = tmp / "interface"
-    controls(game)
+    controls(game, dismiss=True)
     compare(tmp, game, "access", "wait=2")
 
 

@@ -94,6 +94,10 @@ fn read_window(pads: Gamepads&, mouse: MouseState&, touches: TouchState&, events
     return true;
 }
 
+// The accessibility filter runs on copied pixels in Goose. Upload its
+// result to the same canvas that normally receives GPU texture copies.
+extern fn browser_pixels(rgba: const u8[:]) = "wgpu_pixels";
+
 fn run_browser<Render>(use_gpu: bool) {
     var opts = RunOpts {};
     opts.game_dir.append("game");
@@ -103,16 +107,25 @@ fn run_browser<Render>(use_gpu: bool) {
     if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = use_gpu;
     opts.frames = 2147483647;
-    if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
+    // Keep the frame clock in both modes. Only the software player
+    // needs a WebGL context and a full-screen presentation pipeline.
+    var image = gfx::Texture {0};
+    var filter = gfx::Sampler {0};
+    var pipe = gfx::Pipeline {0};
+    if use_gpu {
+        if !gfx::open_headless(opts.width,opts.height) { abort(gfx::error()); }
+    } else {
+        if !gfx::open("Pen",opts.width,opts.height) { abort(gfx::error()); }
+        image = gfx::texture2d(opts.width,opts.height);
+        filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
+        pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
+        if pipe.id == 0 { abort(gfx::error()); }
+    }
     var pads = Gamepads {};
     var touches = TouchState {};
     var mouse = MouseState {};
     var mix = Mixer { web: true };
     var pcm: u8[>..] = [];
-    let image = gfx::texture2d(opts.width,opts.height);
-    let filter = gfx::sampler(gfx::NEAREST,gfx::CLAMP);
-    let pipe = gfx::pipeline(embed_shader("web.vert"),embed_shader("web.frag"));
-    if pipe.id == 0 { abort(gfx::error()); }
     let status = run_game(opts,mix.monitor) { kind, events, rgba, catalog, packet, layout, assets, graphics, renderer, store, retained =>
         var running = true;
         if kind == WINDOW_GPU {
@@ -127,11 +140,15 @@ fn run_browser<Render>(use_gpu: bool) {
                 browser_opus(raw,start,dst)
             };
             write_stdout(pcm);
-            if !gfx::update_texture(image,rgba) || !gfx::begin_screen(float4 {0.0,0.0,0.0,1.0}) { abort(gfx::error()); }
-            gfx::bind(pipe);
-            gfx::bind_texture(gfx::FRAGMENT,0,image,filter);
-            gfx::draw(3);
-            gfx::end_pass();
+            if use_gpu {
+                if !graphics.local_picture { browser_pixels(rgba); }
+            } else {
+                if !gfx::update_texture(image,rgba) || !gfx::begin_screen(float4 {0.0,0.0,0.0,1.0}) { abort(gfx::error()); }
+                gfx::bind(pipe);
+                gfx::bind_texture(gfx::FRAGMENT,0,image,filter);
+                gfx::draw(3);
+                gfx::end_pass();
+            }
         } else { running = read_window(pads,mouse,touches,events); }
         running
     };

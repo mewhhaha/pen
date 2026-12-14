@@ -181,6 +181,7 @@ button.addEventListener('click', async () => {
       if (event.button === 2) unlock();
       if (event.button >= 0) enqueue(4, event.button);
     }, {signal});
+    canvas.addEventListener('contextmenu', event => event.preventDefault(), {signal});
     canvas.addEventListener('wheel', event => {
       event.preventDefault();
       const mode = event.deltaMode;
@@ -281,7 +282,7 @@ button.addEventListener('click', async () => {
         })?.catch(() => {});
       } catch { /* Optional, including when disabled by the embedding page. */ }
     }
-    gpu = webGPU(() => player.instance.exports.memory);
+    gpu = webGPU(() => player.instance.exports.memory, canvas);
     player = await loadGoose('./player.wasm', {
       // A browser bundle has no native checkout for the material editor.
       imports: { env: { ...gpu.imports, pen_input: readInput, pen_text_field: textField, pen_gamepads: readGamepads, pen_rumble: rumble, pen_decode_opus: decodeOpus, gs_os_realpath: () => -1n } },

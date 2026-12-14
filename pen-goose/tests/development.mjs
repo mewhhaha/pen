@@ -1,3 +1,4 @@
+import { browserArgs, observeCanvas } from './canvas.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -6,7 +7,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const [url, src, tmp] = process.argv.slice(2);
 const browser = await chromium.launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+  args: browserArgs,
 });
 const messages = [];
 try {
@@ -14,6 +15,7 @@ try {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => messages.push(msg.text()));
+  await page.addInitScript(observeCanvas);
   await page.addInitScript(() => {
     window.framesDrawn = 0;
     window.gpuPasses = 0;
@@ -24,14 +26,12 @@ try {
         return begin.apply(this, args);
       };
     }
-    const draw = WebGL2RenderingContext.prototype.drawArrays;
-    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
-      draw.apply(this, args);
+    window.picture = function () {
       window.framesDrawn++;
       if (window.readColor) {
-        const color = new Uint8Array(4);
-        this.readPixels(480, 320, 1, 1, this.RGBA, this.UNSIGNED_BYTE, color);
-        window.color = Array.from(color);
+        const probe = new OffscreenCanvas(1, 1).getContext('2d');
+        probe.drawImage(this.canvas, 480, 320, 1, 1, 0, 0, 1, 1);
+        window.color = Array.from(probe.getImageData(0, 0, 1, 1).data);
         window.readColor = false;
       }
     };

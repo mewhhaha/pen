@@ -1,4 +1,4 @@
-"""WebGL presentation, live keyboard input and Web Audio in exported games."""
+"""WebGL and WebGPU presentation, live keyboard input and Web Audio."""
 import gzip
 import hashlib
 import json
@@ -116,7 +116,7 @@ def check_browser_gamepads(tmp):
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("undo", "webgpu", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
+    gpu = ["--gpu"] if mode in ("undo", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
     archive = tmp / "game.zip"
@@ -132,7 +132,7 @@ def compare(tmp, game, mode, script):
         saved = archive.extractfile("game/assets/saved.json")
         assert saved and json.load(saved) == {"format": "ink-persist-v1" if mode == "audio" else "opaque"}
     env = dict(os.environ, PEN_LOCALE="pt-BR") if mode == "locale" else None
-    subprocess.run([PEN_GOOSE, "run", game, *gpu, "--data", tmp / "data", "--script", script,
+    subprocess.run([PEN_GOOSE, "run", game, *gpu, "--data", tmp / f"data-{mode}", "--script", script,
                     "--size", "960x640", "--shot", expected], check=True, env=env)
     if mode in ("mix", "audio"):
         raw = b"".join(struct.pack("<1600f", *chunk) for chunk in audio_blocks(game, 3))
@@ -182,6 +182,11 @@ if __name__ == "__main__":
         compare(tmp, game, "locale", "wait=2")
 
         if "--gpu" in sys.argv:
+            color = tmp / "accessibility"
+            (color / "assets").mkdir(parents=True)
+            (color / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+            make_guest(color, [(1, 11, 0, [0, 4, 0, 0], [])], clear=(0.8, 0.1, 0.2))
+            compare(tmp, color, "color", "wait=1")
             scene = tmp / "scene"
             editor(scene, [(32, "mark"), (240, "mark"), (None, "undo")])
             compare(tmp, scene, "undo", "move=12,23 move=1,3 move=5,9 wait=3")

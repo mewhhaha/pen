@@ -56,6 +56,7 @@ extern fn w_scissor(x: u32, y: u32, w: u32, h: u32) = "wgpu_scissor";
 extern fn w_blend(r: f32, g: f32, b: f32, a: f32) = "wgpu_blend";
 extern fn w_stencil(n: u32) = "wgpu_stencil";
 extern fn w_dispatch(x: u32, y: u32, z: u32) = "wgpu_dispatch";
+extern fn w_present(id: u32, width: u32, height: u32) = "wgpu_present";
 extern fn w_read(id: u32, width: u32, height: u32, out: u8[:]) -> bool = "wgpu_read";
 
 fn web_open() -> u32 {
@@ -431,7 +432,7 @@ fn web_pass(r: GpuReader&) {
     w_render_pass();
 }
 
-fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -> bool {
+fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool, present: bool = false) -> bool {
     var r = GpuReader { bytes: bytes };
     var offsets: u32[16] = [0;16];
     while r.pos < bytes.len {
@@ -508,7 +509,12 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[:], finish: bool) -
             let id = next_word(r);
             let width = next_word(r);
             let height = next_word(r);
-            return finish && r.pos == bytes.len && (d.trial || w_read(id,width,height,pixels));
+            if !finish || r.pos != bytes.len { return false; }
+            if d.trial { return true; }
+            if !present { return w_read(id,width,height,pixels); }
+            w_present(id,width,height);
+            w_submit();
+            return true;
         } else { return false; }
     }
     return !finish;

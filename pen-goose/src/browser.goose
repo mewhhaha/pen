@@ -22,7 +22,7 @@ fn main() {
             if !web_execute(device,commands.bytes,rgba,false) { abort("WebGPU upload failed"); }
             commands.bytes.clear();
         };
-        if running { running = web_execute(device,graphics.bytes,rgba,true); }
+        if running { running = web_execute(device,graphics.bytes,rgba,true,graphics.local_picture); }
         if graphics.trial { running = w_trial_end() && running; }
         running
     };

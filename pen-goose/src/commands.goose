@@ -1457,7 +1457,7 @@ fn play_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, d
         if last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
-            graphics.local_picture = live_window && opts.gpu && presenting && !pictured && !picture_due &&
+            graphics.local_picture = (live_window || opts.browser) && opts.gpu && presenting && !pictured && !picture_due &&
                 !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0 &&
                 svcs.simulate < 0 && svcs.pref_color_filter == 0;
             // Consume exactly one poll per tick. The copied events let the

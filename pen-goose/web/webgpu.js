@@ -1,7 +1,7 @@
 // WebGPU bindings for Goose. Descriptors are supplied field by field by
 // Wasm. Resource names, pass order, pipelines and shaders all come from it.
-export function webGPU(memory) {
-  let device, encoder, pass, staging;
+export function webGPU(memory, canvas) {
+  let device, encoder, pass, staging, context;
   const stack = [];
   let resources = new Map(), views = new Map(), live;
   const bytes = (p, n) => new Uint8Array(memory().buffer, Number(p), Number(n));
@@ -18,6 +18,12 @@ export function webGPU(memory) {
       if (!adapter) return 0;
       const requiredFeatures = stack.pop().filter(f => adapter.features.has(f));
       device = await adapter.requestDevice({requiredFeatures});
+      context = canvas.getContext('webgpu');
+      if (!context) throw Error('WebGPU canvas unavailable');
+      context.configure({
+        device, format: 'rgba8unorm', alphaMode: 'opaque',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+      });
       device.addEventListener('uncapturederror', e => console.error(e.error.message));
       device.lost.then(info => {
         if (info.reason !== 'destroyed') console.error(info.message || 'WebGPU device lost');
@@ -90,11 +96,22 @@ export function webGPU(memory) {
     wgpu_blend: (...rgba) => pass.setBlendConstant(rgba),
     wgpu_stencil: ref => pass.setStencilReference(ref),
     wgpu_dispatch: (x, y, z) => pass.dispatchWorkgroups(x, y, z),
-    wgpu_submit: () => {
+    wgpu_present: (id, w, h) => {
+      if (w !== canvas.width || h !== canvas.height || stack.length) throw Error('Invalid WebGPU picture');
+      encoder.copyTextureToTexture({texture: resources.get(id)}, {texture: context.getCurrentTexture()}, [w, h]);
+    },
+    wgpu_pixels: (p, n) => {
+      const { width, height } = canvas;
+      if (Number(n) !== width * height * 4) throw Error('Invalid filtered picture');
+      device.queue.writeTexture({texture: context.getCurrentTexture()}, bytes(p, n),
+        {bytesPerRow: width * 4}, [width, height]);
+    },
+    wgpu_submit: new WebAssembly.Suspending(async () => {
       device.queue.submit([encoder.finish()]);
       encoder = null;
-      device.popErrorScope().then(error => { if (error) console.error(error.message); });
-    },
+      const error = await device.popErrorScope();
+      if (error) throw Error(error.message);
+    }),
     wgpu_read: new WebAssembly.Suspending(async (id, w, h, p, n) => {
       const stride = Math.ceil(w / 64) * 256, size = h * stride;
       if (Number(n) !== w * h * 4 || stack.length) throw Error('Invalid WebGPU frame');
@@ -117,5 +134,5 @@ export function webGPU(memory) {
       return 1;
     }),
   };
-  return { imports, dispose: () => device?.destroy() };
+  return { imports, dispose: () => { context?.unconfigure(); device?.destroy(); } };
 }

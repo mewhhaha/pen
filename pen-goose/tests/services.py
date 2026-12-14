@@ -19,8 +19,9 @@ def packet(lanes):
 
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
-               second_frame="", haptics=(), live_tick="", ui=()):
+               second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0)):
     header = [4670534, 1] + [0] * 264
+    header[52:55] = clear
     header[7] = len(sounds)
     header[249] = len(haptics)
     nodes = [value for node in ui for value in node]

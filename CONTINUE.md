@@ -1222,3 +1222,10 @@ inputs and trace rows across nine interleaved Xvfb runs at 1200×800 with
 7.66 s to 7.30 s with device-local pixels and 6.38 s with --overlap.
 Three samples per mode, variable load. An odd-width X11 image matched
 offscreen readback. See pen-goose/QUALIFICATION.md for binary identities.
+
+WebGPU canvas checkpoint. Use the Chromium flags in tests/canvas.mjs.
+Without Vulkan SwiftShader, the headless compositor lost the device
+even with a minimal canvas copy. The Rust example at 960×640 matched
+36bf9f0 browser RGB on frame two. The native Vulkan comparison differed
+by 581 channels, peak 15 of 255, on both browser versions. The filter
+path still maps pixels and the achromatopsia fixture matched exactly.

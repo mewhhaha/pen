@@ -1,5 +1,6 @@
-// Run a static export in isolation and compare actual WebGL pixels with
+// Run a static export in isolation and compare canvas pixels with
 // a native Goose capture. No test hooks are needed in the player.
+import { browserArgs, observeCanvas } from './canvas.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -21,7 +22,7 @@ const server = http.createServer(async (req, res) => {
 });
 const browser = await chromium.launch({
   executablePath: process.env.PEN_WEB_EXECUTABLE, headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'],
+  args: browserArgs,
 });
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -29,6 +30,7 @@ try {
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
+  await page.addInitScript(observeCanvas);
   await page.addInitScript(mode => {
     window.draws = 0;
     window.samples = [];
@@ -78,9 +80,7 @@ try {
       }
       return play.apply(this, args);
     };
-    const draw = WebGL2RenderingContext.prototype.drawArrays;
-    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
-      draw.apply(this, args);
+    window.picture = function () {
       window.draws++;
       if (mode === 'gamepads') {
         const rect = this.canvas.getBoundingClientRect();
@@ -193,6 +193,10 @@ try {
     assert.match(errors.shift() || '', /undid an edit/);
   }
   assert.deepEqual(errors, []);
+  const [pictures, maps] = await page.evaluate(() => [window.gpuPictures, window.readbacks]);
+  if (mode === 'color' || mode === 'webgpu') assert.ok(pictures > 0, 'missing WebGPU presentation');
+  if (mode === 'color') assert.ok(maps > 0, 'color filter did not read pixels');
+  else assert.equal(maps, 0, 'unexpected CPU readback during presentation');
   if (mode === 'gamepads') {
     const strong = {strongMagnitude: 1, weakMagnitude: 0.25, duration: 16, startDelay: 0};
     const weak = {strongMagnitude: 0.5, weakMagnitude: 0, duration: 50, startDelay: 0};

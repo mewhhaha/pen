@@ -1004,7 +1004,13 @@ independent HVAR/MVAR remain open.
 
 Gameplay checks CLI
 `ed25ae9d8044cb20691aa3f99a35346f434b9ec27b2e9eb5aaf51b656b1430ad`.
-Seeds 41–43 over 120 frames with --aot matched Rust step counts on
+Seeds 41–43 over 120 frames in both guest modes matched Rust step counts on
 Wchair (18/22/18) and Gdev (21/22/32). Both guest modes matched the
 reference fixture's reduced drag at frame 5. The interpreted Wchair
 validation frame alone executed 152 million instructions.
+
+Linux relay CLI and socket device identities are in pen-goose/QUALIFICATION.md.
+Native TCP and Chromium peers communicated through both the Goose and
+Rust servers on loopback. A separate Goose check held partial frames
+for 520 peers, then checked every reply and the sorted lobby. Relay
+qualification does not cover the gameplay client or spectator protocol.

@@ -11,7 +11,7 @@
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
-#   bash pen-goose/build.sh --http       # Linux loopback device for visual review
+#   bash pen-goose/build.sh --http       # Linux socket device for web, visual review and relay
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --session    # native and web session module
 set -euo pipefail

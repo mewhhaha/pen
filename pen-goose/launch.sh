@@ -11,7 +11,7 @@ pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   local gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
   case "${1:-}" in
-    --web-host) http=1 ;;
+    --web-host|relay) http=1 ;;
     bake-lightmaps)
       if [[ ${2:-} == --help || ${2:-} == -h ]]; then exec "${pen[@]}" "$@"; fi
       gpu=1 ;;
@@ -44,7 +44,7 @@ run_cli() {
     fi
   fi
   case "${1:-}" in
-    compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
@@ -61,7 +61,7 @@ run_cli() {
   done
   if ((http)); then
     if [[ ! -x "$dir/pen-socket" ]]; then
-      echo "Build the loopback device with just pen-goose --http first" >&2
+      echo "Build the socket device with just pen-goose --http first" >&2
       exit 1
     fi
     pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --)

@@ -525,6 +525,18 @@ A script can use `pause step=3 report=trace.penbug resume` to capture a precise 
 
 Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen run GAME --replay trace.penbug` to play its recording directly.
 
+## Netplay relay
+
+On Linux, build the socket device with `just pen-goose --http`. Run a local room server with
+
+```sh
+pen-goose/out/pen relay --listen 127.0.0.1:7813
+```
+
+Omitting `--listen` binds all IPv4 interfaces on port 7813. Port zero selects a free port and prints it on stderr. Bracket IPv6 addresses. Native Pen peers use the PENR prefix and little-endian lengths. Browser clients connect over WebSocket to the same port and send one binary relay packet per message.
+
+The AOT host manages room discovery, membership, routing, fragmented messages and WebSocket control frames. The native Goose device polls Linux sockets and queues partial writes. The relay supports 1,024 connections and 32 players per room, with a 65,500-byte message limit. Use a trusted network. The wire protocol is unencrypted.
+
 ## Standalone live services
 
 `run` queues service replies for the next live frame. Recordings include the replies and omit kernel capability announcements. Replays use recorded input. `packets` keeps the Rust packet dumper’s deterministic input without live services. Set `PEN_KERNELS=0` to disable the isolated worker, `PEN_SERVICES_LOG=1` to log requests, or `PEN_LOCALE` to select a translation beside the game’s `text.json`.

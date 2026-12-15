@@ -711,7 +711,7 @@ async function exercise() {
         if (color[0] > 128) window.frame = this.canvas.toDataURL();
         return;
       }
-      if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest', 'reverse'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
+      if (window.draws === (mode === 'services' ? 2 : mode === 'gamepads' ? 13 : mode === 'undo' ? 6 : mode === 'keyboard' ? 5 : mode === 'animation' ? 3 : ['locale', 'video', 'webgpu', 'decals', 'weighted', 'temporal', 'reflections', 'solids', 'particles', 'indirect', 'rays', 'reservoirs', 'uncover', 'retest', 'reverse'].includes(mode) ? 2 : 1)) window.frame = this.canvas.toDataURL();
     };
   }, mode);
   await page.goto('http://127.0.0.1:' + server.address().port + (mode === 'access' ? '/?qualify' : '/'));

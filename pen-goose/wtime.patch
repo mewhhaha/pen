@@ -1,6 +1,6 @@
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
-@@ -639,3 +639,18 @@
+@@ -639,3 +639,51 @@
  export fn gs_find_pair(ptr: i64, len: i64, first: i64, distance: i64, second: i64) -> i64 {
      return search(ptr, len, first, distance, second, true);
  }
@@ -19,19 +19,70 @@
 +    guest_store(dst, buf[..size]);
 +    return size;
 +}
++
++extern fn read_at_buffer(fd: i64, buf: i64, size: i64, offset: i64) -> i64;
++
++// Match os::read_file(path, offset, maximum, out) on regular files.
++// Stage the requested slice before publishing it to the caller's builder.
++export fn gs_os_read_file_range(ptr: i64, len: i64, offset: i64, maximum: i64, control: i64) -> i64 {
++    if offset < 0 || maximum < 0 { return -1; }
++    let fd = open_path(ptr, len, false, 0x80000, 0);
++    if fd < 0 { return -1; }
++    var stat: i64[18] = [0; 18];
++    if sys_fstat(fd, stat) != 0 || (stat[3] & 0xf000) != 0x8000 || stat[6] < 0 {
++        let _ = sys_close(fd);
++        return -1;
++    }
++    if offset >= stat[6] || maximum == 0 { let _ = sys_close(fd); return 0; }
++    let available = stat[6] - offset;
++    let size = if available < maximum { available } else { maximum };
++    if size > output_limit() { let _ = sys_close(fd); return -1; }
++    let buf = alloc_buffer(size);
++    if buf <= 0 { let _ = sys_close(fd); return -1; }
++    var used: i64 = 0;
++    while used < size {
++        let n = read_at_buffer(fd, buf + used, size - used, offset + used);
++        if n == -4 { continue; }
++        if n < 0 { used = -1; break; }
++        if n == 0 { break; }
++        used += n;
++    }
++    let _ = sys_close(fd);
++    if used > 0 { append_buffer(control, buf, used); }
++    let _ = free_buffer(buf, size);
++    return used;
++}
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
 @@ -25,6 +25,7 @@
          name == "wt_cache_dir" || name == "wt_cache_entry" ||
          name == "wt_cli_input" || name == "wt_preopen" || name == "wt_open" || name == "wt_mutate" ||
          name == "wt_read" || name == "wt_write" || name == "wt_ctl" ||
-+        name == "gs_os_realpath" || name == "gs_os_flush_stdout" ||
++        name == "gs_os_read_file_range" || name == "gs_os_realpath" || name == "gs_os_flush_stdout" ||
          name == "gs_os_poll_stdio" || name == "gs_os_read_available" || name == "gs_os_is_terminal" ||
          name == "gs_os_random_u64" || name == "gs_os_random_bytes" || name == "gs_os_sleep_ms" ||
          name == "gs_trim_memory" || name == "gs_os_read_line" || name == "gs_os_read_stdin" ||
+@@ -275,6 +276,7 @@
+     else if name == "sys_fsync" { process_syscall(a, 74, 1, 0); }
+     else if name == "sys_getdents" { process_syscall(a, 217, 3, 2); }
+     else if name == "read_buffer" { process_syscall(a, 0, 3, 0); }
++    else if name == "read_at_buffer" { process_syscall(a, 17, 4, 0); }
+     else if name == "free_buffer" { process_syscall(a, 11, 2, 0); }
+     else if name == "sys_close" { process_syscall(a, 3, 1, 0); }
+     else if name == "sys_random" { process_syscall(a, 318, 3, 1); }
+--- a/src/aot/a64_process.goose
++++ b/src/aot/a64_process.goose
+@@ -348,6 +348,7 @@
+         a64_syscall(a,222);
+     } else if name == "free_buffer" { a64_syscall(a,215); }
+     else if name == "read_buffer" { a64_syscall(a,63); }
++    else if name == "read_at_buffer" { a64_syscall(a,67); }
+     else if name == "sys_read" { a64_process_syscall(a,63,2); }
+     else if name == "sys_write" { a64_process_syscall(a,64,2); }
+     else if name == "sys_close" { a64_syscall(a,57); }
 --- a/src/aot/x64_codegen.goose
 +++ b/src/aot/x64_codegen.goose
-@@ -1591,7 +1591,7 @@
+@@ -1677,7 +1677,7 @@
              // need larger regions for Store images and native component frames.
              if m.memories[0].limits.has_max {
                  max_pages = m.memories[0].limits.max;
@@ -40,7 +91,7 @@
                  if max_pages > cap { max_pages = cap; }
              }
              if init_pages > ((0xffffffffffffffff as u64)-131072)>>shift {
-@@ -1612,7 +1612,10 @@
+@@ -1698,7 +1698,10 @@
      x64_mov_ri32(a, RAX, 9);
      x64_xor_rr(a, false, RDI, RDI);
      x64_mov_ri32(a, RDX, if guards { 0 } else { 3 });

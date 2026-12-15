@@ -120,7 +120,13 @@ fn web_texture(id: u32, r: GpuReader&) {
     w_field("size");
     w_num("mipLevelCount",next_word(r));
     w_num("sampleCount",next_word(r));
-    w_text("format",web_format(next_word(r)));
+    let format = next_word(r);
+    if (format&G_SRGB_VIEW) != 0 {
+        w_list();
+        w_text("",web_format(G_SRGBA8));
+        w_field("viewFormats");
+    }
+    w_text("format",web_format(format & ~G_SRGB_VIEW));
     w_num("usage",next_word(r));
     let dim = next_word(r);
     w_text("dimension",if dim == G_D3 { "3d" } else { "2d" });

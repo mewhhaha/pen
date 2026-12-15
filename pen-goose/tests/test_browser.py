@@ -20,6 +20,7 @@ import zipfile
 
 from edits import editor
 from images import recipe
+from video import video_game
 from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
 from occlusion import deferred_fixture, occlusion_fixture
@@ -35,7 +36,7 @@ from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
 def exercise_site(site, expected, mode, *args):
     command = ["node", Path(__file__).with_name("browser.mjs"), site, expected, mode, *args]
     subprocess.run(command, check=True)
-    if mode in ("replay", "spectate", "kernels", "mix", "stream", "webgpu", "saves", "trap", "restore", "access"):
+    if mode in ("replay", "spectate", "kernels", "mix", "stream", "video", "webgpu", "saves", "trap", "restore", "access"):
         subprocess.run(command, check=True, env=dict(os.environ, PEN_WEB_WITHOUT="jspi"))
 
 
@@ -371,6 +372,9 @@ def check_web_profiles(tmp):
     manifest["web"] = {"mode": "3d", "features": ["render-2d", "gamepad"]}
     check("_2d")
     check("", "--web-features", "render-2d, render-3d")
+    check("", "--web-features", "render-2d, deferred-shaders")
+    manifest["web"] = {"features": ["netplay", "file-saves", "replay"]}
+    check("_compact")
     check("_compact", "--web-features", "")
     original = (site / "player.wasm").read_bytes()
     for entry, flags in (({"mode": "5d"}, []), ({"features": [3]}, []),
@@ -438,11 +442,13 @@ def check_browser_access(tmp):
 def compare(tmp, game, mode, script):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("undo", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
+    gpu = ["--gpu"] if mode in ("undo", "video", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
     if mode in ("shapes", "world"):
         profile = ["--web-features", "web-2d"]
+    if mode == "video":
+        profile = ["--web-features", "video"]
     archive = tmp / "game.zip"
     package = ["--zip", archive] if mode == "keyboard" else []
     subprocess.run([PEN_GOOSE, "build", "--web", *profile, "--game", game, "--out", site, *package], check=True)
@@ -576,6 +582,7 @@ if __name__ == "__main__":
             catalog_path.write_text(json.dumps(catalog))
             make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")
+            compare(tmp, video_game(tmp), "video", "wait=2")
             marks = tmp / "decal-game"
             decal_fixture(marks, 4)
             compare(tmp, marks, "decals", "wait=2")

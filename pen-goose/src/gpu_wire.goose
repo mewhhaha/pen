@@ -83,6 +83,8 @@ const G_R32UINT: u32 = 15;
 const G_RG16F: u32 = 21;
 const G_RGBA8: u32 = 22;
 const G_SRGBA8: u32 = 23;
+// Allow both a linear attachment and a sampling view over the same RGBA8 bytes.
+const G_SRGB_VIEW: u32 = 0x80000000;
 const G_RGBA16F: u32 = 40;
 const G_RGBA32F: u32 = 41;
 const G_STENCIL: u32 = 44;

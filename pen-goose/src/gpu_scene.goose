@@ -15,6 +15,8 @@ import render;
 import retained_scene;
 import gpu;
 import gpu_wire;
+import gpu_video;
+import video;
 import window_wire;
 import scene_data;
 import gpu_post;
@@ -551,6 +553,10 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.sprite_groups.clear();
     g.programs.clear();
     g.images.clear();
+    g.video = VideoCache {};
+    g.video_bytes.clear();
+    g.video_offsets.clear();
+    g.video_streams.clear();
     s.scene_layout = 0;
     s.views = InstanceViews {};
     s.cull = CullPass {};
@@ -1498,6 +1504,7 @@ fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
         write_stderr("This picture requires the full web renderer. Build with --web-features web-3d.\n");
         return false;
     }
+    let _ = video_update<Flush>(g,dir,assets,p,lay);
     gpu_flat(g,p);
     if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
     return gpu_overlay<Flush>(g,s,dir,assets,p,lay);
@@ -1517,6 +1524,9 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
     var moved: f32[>..] = [];
     let passes = gpu_begin(g,s,assets,original,lay,retained,width,height,moved);
     let p = if moved.len == 0 { original } else { moved[..] };
+    if video_update<Flush>(g,dir,assets,p,lay) {
+        for &binding in s.materials { binding.field = 0xffffffff; }
+    }
     let filters = passes.filters;
     let sharp = passes.sharp;
     let fx = passes.fx;

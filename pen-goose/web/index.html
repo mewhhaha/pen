@@ -89,6 +89,9 @@ button.addEventListener('click', async () => {
   let player, audioContext, gpu, kernels, sound, spectateSocket;
   const listeners = new AbortController();
   try {
+    if (window.penOptions && 'netRelay' in window.penOptions) {
+      throw new Error('Browser netplay relay is unavailable. Use ?spectate= for live viewing.');
+    }
     audioContext = openSound();
     if (qualify) {
       // Unattended qualification may start before user activation.

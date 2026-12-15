@@ -23,7 +23,7 @@ self.onmessage = async ({data: {module, control, args, env}}) => {
     const devices = {};
     for (const {name} of WebAssembly.Module.imports(module)) {
       if (/^(pen_|wgpu_|gs_gfx_)/.test(name) ||
-          /^gs_os_(read_file|write_file|write_file_atomic|append_file|remove_file|file_exists|is_dir|list_dir|make_dir|realpath|read_stdin_max)$/.test(name)) {
+          /^gs_os_(read_file|read_file_range|write_file|write_file_atomic|append_file|remove_file|file_exists|is_dir|list_dir|make_dir|realpath|read_stdin_max)$/.test(name)) {
         devices[name] = (...args) => call(name, args);
       }
     }

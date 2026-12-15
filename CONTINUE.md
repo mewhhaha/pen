@@ -2053,3 +2053,16 @@ itself (2f45e1c2, self-rebuild identical). The larger CLI exhausted
 the previous 32 GiB reservation at -O2. Both optimization levels now
 build. Wchair -O1/-O2 medians were 8.86/9.20 and 9.38/8.12 ms
 with identical traces and recordings. Keep the smaller -O1 default.
+
+### Browser features and video textures
+
+The exporter recognizes all 39 feature names in pen-web. Native
+and browser WebGPU now use Pen’s YUV shader for bundled Y4M. The
+wtime Goose pin remains 8a51818. With bounded file reads, its x64
+compiler ELF starts 50001060 (cold, local and self-rebuild match).
+See pen-goose/QUALIFICATION.md for complete hashes. Native x64 and
+QEMU ARM64 passed the video fixture, Chromium matched x64 with and
+without JSPI, and Rust 11402b7 matched the traces and recordings for
+45 Wchair and 14 Gdev frames. Over frames 11 onward, Wchair medians
+were 9.08 ms Goose and 2.93 ms Rust. Two ray tree experiments were
+discarded because whole-frame gains were inconsistent.

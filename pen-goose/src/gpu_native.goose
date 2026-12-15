@@ -755,7 +755,13 @@ fn gpu_make_texture(d: const GpuDevice&, r: GpuReader&) -> DeviceResource {
     desc.size.depthOrArrayLayers = next_word(r);
     desc.mipLevelCount = next_word(r);
     desc.sampleCount = next_word(r);
-    desc.format = next_word(r);
+    let format = next_word(r);
+    let srgb = G_SRGBA8;
+    if (format&G_SRGB_VIEW) != 0 {
+        desc.viewFormatCount = 1;
+        desc.viewFormats = gpu_address(srgb);
+    }
+    desc.format = format & ~G_SRGB_VIEW;
     desc.usage = next_word(r) as u64;
     let dim = next_word(r);
     desc.dimension = if dim == G_D3 { WGPUTextureDimension_3D } else { WGPUTextureDimension_2D };

@@ -19,6 +19,7 @@ import tempfile
 from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import recorded_events
 from mesh import particle_fixture, world_fixture
+from video import check_video
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
 
@@ -225,6 +226,7 @@ if __name__ == "__main__":
             assert result.returncode and "positive number of milliseconds" in result.stderr, result
         check_images(tmp, bundle, lambda game, shot: draw_scene(game, "--frames", "1", "--shot", str(shot)),
                      gpu=True, compression=bool(families), encoder=lambda src: run([PEN_GOOSE, "texture", str(src)]))
+        check_video(tmp, draw_scene)
         check_programs(tmp, bundle)
         check_lightmaps(tmp)
         check_mesh(tmp, draw_scene)

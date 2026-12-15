@@ -21,11 +21,13 @@ fn request_web_feature(plan: WebPlan&, value: const u8[:]) -> bool {
     // Shared runtime services are available in every tier.
     if feature == "devtools" { plan.full = true; return true; }
     if feature == "gamepad" || feature == "locales" || feature == "kernels" ||
+       feature == "netplay" || feature == "replay" || feature == "file-saves" ||
        feature == "saved-adapter" || feature == "sound-recipes" || feature == "audio-advanced" ||
        feature == "mesh-json" || feature == "texture-recipes" { return true; }
     plan.gpu = true;
     if feature == "web-2d" || feature == "render-2d" { plan.flat = true; return true; }
     if feature == "web-3d" || feature == "render-3d" || feature == "compact" || feature == "default" ||
+       feature == "video" || feature == "deferred-shaders" ||
        feature == "render-env" || feature == "render-particles" || feature == "render-lines" ||
        feature == "render-jfa-outline" || feature == "render-meshlets" || feature == "render-oit" ||
        feature == "render-atmosphere" || feature == "render-pbr-decals" || feature == "render-post-fx" ||

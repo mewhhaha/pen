@@ -9,6 +9,7 @@ import packets;
 import assets;
 import protocol;
 import texture;
+import video;
 import texture_formats;
 import gpu_wire;
 import wgsl;
@@ -94,6 +95,10 @@ struct DrawStats {
 }
 
 root struct GpuFrame {
+    video: VideoCache = VideoCache {},
+    video_streams: VideoStream[>..] = [],
+    video_bytes: u8[>..] = [],
+    video_offsets: u32[>..] = [],
     stats: DrawStats = DrawStats {},
     native_bundles: bool = false,
     multi_draw: bool = false,
@@ -292,6 +297,8 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     if known != 0 { return known; }
     var raw: u8[>..] = [];
     var pixels: u8[>..] = [];
+    let span = assets.dependencies[key];
+    if ends_with(assets.dependency_names[span.start..span.start+span.len],".y4m") { return fallback; }
     if !dependency_bytes(dir,assets,key,g.texture_families,raw) { g.images[key].failed = true; return fallback; }
     let tex = load_texture(raw,pixels,g.texture_families);
     if tex.levels == 0 { g.images[key].failed = true; return fallback; }

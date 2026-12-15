@@ -1,4 +1,4 @@
-// Local ABI fixture for test_desktop.py. Never loads the Steam client.
+// Local ABI fixture for native and packaged players. Never loads the Steam client.
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +40,11 @@ bool SteamAPI_ManualDispatch_GetNextCallback(int pipe, struct callback *msg) {
     if (callbacks == 2) abort();
     static bool stats_sent;
     if (callbacks == 3 && !stats_sent && getenv("PEN_TEST_STATS")) {
+#ifdef _WIN32
+        static uint8_t stats[24];
+#else
         static uint8_t stats[20];
+#endif
         uint64_t id = getenv("PEN_TEST_OTHER") ? 1 : 0x1122334455667788ULL;
         stats[8] = 1;
         memcpy(stats+12, &id, sizeof(id));
@@ -152,7 +156,7 @@ bool SteamAPI_ISteamFriends_SetRichPresence(void *p, const char *key, const char
 }
 void SteamAPI_ISteamFriends_ClearRichPresence(void *p) { record("clear"); }
 
-// The SDK packs action data at byte alignment on Linux.
+// The SDK packs action data at byte alignment on each platform.
 #pragma pack(push, 1)
 struct analog { int mode; float x, y; bool active; };
 struct digital { bool held, active; };
@@ -205,8 +209,19 @@ const char *SteamAPI_ISteamInput_GetGlyphForActionOrigin_Legacy(void *p, int ori
 }
 bool SteamAPI_ISteamInput_ShowBindingPanel(void *p, uint64_t pad) { return pad == 77; }
 
-// Linux callback structs use 4-byte alignment. Complete subscriptions
-// and publishes on the next poll, including the second step of creation.
+// Use the Steamworks callback records with their SDK packing. Windows
+// uses the default 8-byte layout and Linux and macOS use 4-byte packing.
+#ifndef _WIN32
+#pragma pack(push, 4)
+#endif
+struct create_result { int result; uint64_t item; bool agreement; };
+struct submit_result { int result; bool agreement; uint64_t item; };
+struct subscription_result { int result; uint64_t item; };
+#ifndef _WIN32
+#pragma pack(pop)
+#endif
+// Complete subscriptions and publishes on the next poll, including
+// the second step of creation.
 #define ITEM (UINT64_MAX - 1)
 static struct pending { uint64_t call; int id, size; uint64_t item; int ready; } calls[16];
 static int sent, received;
@@ -214,7 +229,9 @@ static char staging[256];
 static uint64_t updated;
 static uint64_t schedule(int id, uint64_t item) {
     if (sent == 16) abort();
-    calls[sent] = (struct pending){sent+1, id, id >= 3403 ? 16 : 12, item, polls+1};
+    int size = id == 3403 ? sizeof(struct create_result) :
+               id == 3404 ? sizeof(struct submit_result) : sizeof(struct subscription_result);
+    calls[sent] = (struct pending){sent+1, id, size, item, polls+1};
     return ++sent;
 }
 static bool next_call(struct callback *msg) {
@@ -229,9 +246,16 @@ bool SteamAPI_ManualDispatch_GetAPICallResult(int pipe, uint64_t call, void *out
     if (callbacks != 2 || p.call != call || p.id != expected || p.size != size) abort();
     *failed = false;
     int result = p.item == 404 ? 2 : 1;
-    memcpy(out, &result, 4);
-    if (p.id == 3404) ((uint8_t *)out)[4] = p.item == ITEM;
-    memcpy((uint8_t *)out + (p.id == 3404 ? 8 : 4), &p.item, 8);
+    if (p.id == 3403) {
+        struct create_result typed = {result, p.item, false};
+        memcpy(out, &typed, sizeof typed);
+    } else if (p.id == 3404) {
+        struct submit_result typed = {result, p.item == ITEM, p.item};
+        memcpy(out, &typed, sizeof typed);
+    } else {
+        struct subscription_result typed = {result, p.item};
+        memcpy(out, &typed, sizeof typed);
+    }
     return true;
 }
 void *SteamAPI_SteamUGC_v021(void) { return calls; }

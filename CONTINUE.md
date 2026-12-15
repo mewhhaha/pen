@@ -2324,3 +2324,14 @@ Wchair 77c6f465ebd277a4216e3670d758ba0ca29d48baa27afa39df115a07bf9b55bd.
 Devtools hashes stayed 776a2b66 and 737b9e7c. The 184-frame traces and
 recordings matched. Median frame times on this run at 1280×720 were
 1.22/0.85 ms for Gdev and 9.16/3.19 ms for Wchair (Goose/Rust).
+
+## Packaged Steamworks callbacks on PR #5
+
+Windows create, subscribe and unsubscribe replies use 8-byte alignment.
+The Linux and macOS records use 4. Under Wine creation and subscription
+went from false failures to the expected replies, matching all ten Linux
+requests. The fixture also covers restart before play, stats, controller
+input and offline replay. These checks use a local library only. Linux
+passed 17 SDL and seven GPU desktop checks, QEMU passed four ARM64 checks.
+Window devices were 6f20133b27be8f35427e94f9e0fe36c288c621abed6881419088eeada8add3a7 on Linux
+and 129fb4335d690f9d933f415d33eadfcd6dd9448eee8f3ef32c497b68ed10d805 on Windows.

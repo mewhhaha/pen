@@ -1,5 +1,5 @@
 import native_library;
-// Steam Workshop on Linux64. The SDK may keep reading an upload until
+// Steam Workshop. The SDK may keep reading an upload until
 // its submit callback. Every in-flight upload owns a private directory.
 import std;
 import os;
@@ -258,15 +258,19 @@ fn workshop_callback(w: Workshop&, pipe: i32, address: u64) {
         if w.jobs[i].call != call { continue; }
         var job = w.jobs[i];
         let kind = job.callback;
-        let size: i32 = if kind == WORKSHOP_CREATED || kind == WORKSHOP_SUBMITTED { 16 } else { 12 };
+        // Creation and subscription callbacks contain a 64-bit item
+        // after a 32-bit result. Submission has an extra flag before
+        // the item and uses offset eight on every supported desktop.
+        let size: i32 = if kind == WORKSHOP_CREATED { WORKSHOP_CREATE_SIZE }
+                        else if kind == WORKSHOP_SUBMITTED { 16 }
+                        else { WORKSHOP_SUBSCRIPTION_SIZE };
         var failed: u8 = 0;
-        var data: u8[16] = [0;16];
+        var data: u8[24] = [0;24];
         var ok = binary::u32le(msg,8) == (kind as u32) && binary::u32le(msg,12) == (size as u32) &&
                  SteamAPI_ManualDispatch_GetAPICallResult(pipe,call,data[0],size,kind,failed) != 0 &&
                  failed == 0 && binary::u32le(data,0) == 1;
         if ok && kind == WORKSHOP_CREATED {
-            // Linux Steamworks uses 4-byte alignment for callback records.
-            job.item = binary::u64le(data,4);
+            job.item = binary::u64le(data,WORKSHOP_ITEM_OFFSET);
             if workshop_submit(w,job) { w.jobs[i] = job; return; }
             ok = false;
         }

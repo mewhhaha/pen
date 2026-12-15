@@ -113,7 +113,8 @@ struct SteamDebug {
 
 fn debug_stats(d: SteamDebug&, ptr: u64) {
     if d.player == 0 || d.plan.len == 0 { return; }
-    // UserStatsReceived_t uses 4-byte alignment on Linux.
+    // The 8-byte Steam ID starts at byte 12 on all three platforms.
+    // Windows adds trailing padding after the 20 bytes we read.
     var event: u8[20] = [0;20];
     let _ = steam_copy(event[0],ptr,20);
     if binary::u64le(event,12) != d.player { return; }

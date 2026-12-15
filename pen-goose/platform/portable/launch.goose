@@ -142,6 +142,21 @@ fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
     return host_env(name,out);
 }
 
+// Ask the same device that will own the Steam session. The probe checks
+// the requested ID against local overrides before consulting the SDK.
+fn restart_requested(device:const u8[:]) -> bool {
+    var app:u8[>..]=[];
+    var enabled:u8[>..]=[];
+    if !host_env("PEN_STEAM_APP_ID",app) || app.len==0 ||
+       (host_env("PEN_STEAM",enabled) && enabled[..]!="1") { return false; }
+    var probe=Connection {};
+    if !open_device(probe,device,"--steam-restart",15000) { return false; }
+    var reply:u8[>..]=[];
+    var part:u8[>..]=[];
+    while reply.len<10 && device_read(probe,part,10-reply.len) { reply.append(part); }
+    return close_device(probe)==0 && trim(reply)=="restarted";
+}
+
 fn start_player() {
     var dir = resource_dir();
     for i in dir.len { if dir[i]==92 { dir[i]='/'; } }
@@ -208,6 +223,7 @@ fn start_player() {
     desktop.audio=headless && !desktop.gpu && recording.dest.len!=0 && file_exists(sdl_path);
     if !headless || desktop.gpu || desktop.audio {
         let device=if desktop.gpu { gpu_path[..] } else { sdl_path[..] };
+        if !headless && restart_requested(device) { exit(0); }
         if !file_exists(device) || !open_device(desktop.process,device,if desktop.audio { "--audio" } else if headless { "--headless" } else { "" }) {
             write_stderr(str("cannot start display device ",device,"\n"));
             exit(1);

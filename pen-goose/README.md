@@ -1119,7 +1119,15 @@ Browser clipboard access follows page permissions. Copy and paste complete async
 
 ### Steam on Linux
 
-A desktop device can load the Steamworks flat API from `libsteam_api.so`. Supply your own redistributable beside `pen-window` or `pen-window-gpu`, or use the system library path. The build does not distribute the SDK. Launching with matching `SteamAppId` and `SteamGameId` values enables it. For development, set `SteamAppId` to your own ID and `PEN_STEAM=1`. For a development launch with Steam enabled, the device also accepts a matching `steam_appid.txt` in its working directory. Conflicting IDs disable integration. Set `PEN_STEAM=0` to disable it. The device skips app 480. Missing libraries, an incompatible API or a failed connection leave the game playable and return `Unavailable`.
+To enable Steamworks, supply the platform's redistributable beside the window device. Pen does not distribute the SDK.
+
+| Target | Library | Directory |
+|---|---|---|
+| Linux | `libsteam_api.so` | Beside `pen-window` or `pen-window-gpu`, or on the library path |
+| Windows | `steam_api64.dll` | Beside the packaged executable |
+| macOS | `libsteam_api.dylib` | Inside the application in `Contents/MacOS` |
+
+Launching with matching `SteamAppId` and `SteamGameId` values enables it. For development, set `SteamAppId` to your own ID and `PEN_STEAM=1`. For a development launch with Steam enabled, the device also accepts a matching `steam_appid.txt` in its working directory. Conflicting IDs disable integration. Set `PEN_STEAM=0` to disable it. The device skips app 480. Missing libraries, an incompatible API or a failed connection leave the game playable and return `Unavailable`.
 
 Set `PEN_STEAM_APP_ID` to your own ID to ask Steam to relaunch the desktop game when needed. This runs before opening a display in a package, or during development with `PEN_STEAM=1` or `PEN_STEAM_DEBUG`. Headless play skips the check.
 

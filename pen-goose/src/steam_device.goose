@@ -161,8 +161,9 @@ fn steam_frame(s: SteamDevice&, workshop: Workshop&) -> bool {
     var overlay = false;
     var msg: u8[24] = [0;24];
     while SteamAPI_ManualDispatch_GetNextCallback(s.pipe,msg[0]) != 0 {
-        // CallbackMsg_t on Linux64. GameOverlayActivated_t starts with
-        // the active byte. The SDK releases the payload at FreeLastCallback.
+        // CallbackMsg_t has the same field offsets across 64-bit desktops.
+        // GameOverlayActivated_t starts with the active byte. The SDK
+        // releases the payload at FreeLastCallback.
         if binary::u32le(msg,4) == 331 && binary::u32le(msg,16) >= 1 {
             let ptr = binary::u64le(msg,8);
             if ptr != 0 {

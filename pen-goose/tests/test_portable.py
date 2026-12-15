@@ -153,6 +153,8 @@ def prepare(root, platform, gpu, aot, network):
 
         subprocess.run([pen, "run", "--headless", "--game", game, "--frames", "4", "--size", "160x128",
                         "--record-input", root / "linux.rec", "--screenshot", root / "linux.png"], check=True)
+    from portable_steam import prepare_steam
+    prepare_steam(root, platform)
     audio_game(root, False)
     audio_game(root, True)
     if aot:
@@ -177,14 +179,19 @@ def run(root, platform, gpu, aot, network, movie):
     cwd = root / "outside the app"
     cwd.mkdir(exist_ok=True)
 
-    def play(*args, audio=None, refuse=None, workers=0):
+    def play(*args, audio=None, refuse=None, workers=0, mock=None):
         device = dict(SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", PEN_KERNELS="0", PEN_STEAM="0",
                       SDL_AUDIODRIVER="disk" if audio else "dummy", SDL_DISKAUDIOFILE="output.raw")
         if workers:
             device.update(PEN_KERNELS="1", PEN_KERNEL_WORKERS=str(workers))
-        env = dict(os.environ, **device)
-        for key in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_DISKAUDIODELAY", "SteamAppId", "SteamGameId"):
+        env = os.environ.copy()
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_DISKAUDIODELAY", "SteamAppId", "SteamGameId",
+                    "PEN_STEAM_DEBUG", "PEN_STEAM_APP_ID", "PEN_TEST_RESTART", "PEN_TEST_REFUSE"):
             env.pop(key, None)
+        if mock:
+            assert exe.parent == root / "steam-player"
+            device.update(mock)
+        env.update(device)
         if "--gpu" not in args:
             args = ("--software", *args)
         if "--gpu" in args:
@@ -209,7 +216,8 @@ def run(root, platform, gpu, aot, network, movie):
         if refuse:
             assert result.returncode and refuse in log and b"frames=" not in log, log
             return
-        assert result.returncode == 0 and b"frames=" in log, log
+        restarting = mock and mock.get("PEN_TEST_RESTART")
+        assert result.returncode == 0 and (b"frames=" in log) == (not restarting), log
         if "--gpu" in args:
             assert b"surface=" in log and b"rejected=0" in log, log
         if audio:
@@ -286,6 +294,9 @@ def run(root, platform, gpu, aot, network, movie):
         replay = play("--headless", *kernel_args, "--replay", "workers.rec")
         assert digest(live.decode(errors="replace")) == digest(replay.decode(errors="replace"))
         print(f"[PASS] {platform} isolated kernel replies with two and three workers and headless replay")
+    from portable_steam import check_steam, steam_player
+    exe = steam_player(root, platform, exe)
+    check_steam(play, cwd)
     print(f"[PASS] {platform} packaged player, SDL, Linux pixels and recording, replay, platform, PCM and Opus")
 
 

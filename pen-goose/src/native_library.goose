@@ -13,3 +13,8 @@ fn workshop_temp(directory: u8[:]) -> i64 {
     if workshop_dir(directory[0]) == 0 { return 0; }
     return pattern.len;
 }
+
+// Steamworks packs Workshop result fields to four bytes.
+const WORKSHOP_ITEM_OFFSET:i64 = 4;
+const WORKSHOP_CREATE_SIZE:i32 = 16;
+const WORKSHOP_SUBSCRIPTION_SIZE:i32 = 12;

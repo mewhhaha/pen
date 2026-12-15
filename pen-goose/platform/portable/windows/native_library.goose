@@ -19,3 +19,8 @@ fn workshop_temp(directory:u8[:]) -> i64 {
     directory[path.len]=0;
     return path.len;
 }
+
+// Steamworks packs Workshop result fields to eight bytes.
+const WORKSHOP_ITEM_OFFSET:i64 = 8;
+const WORKSHOP_CREATE_SIZE:i32 = 24;
+const WORKSHOP_SUBSCRIPTION_SIZE:i32 = 16;

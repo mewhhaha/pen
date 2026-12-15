@@ -107,11 +107,26 @@ def prepare(root, platform, gpu):
             expected = "com.pen.gather" if platform == "macos-arm64" else "pen.Gather-Lab"
             assert app["CFBundleIdentifier"] == expected
             assert app["LSMinimumSystemVersion"] == "11.0" and app["NSHighResolutionCapable"]
+        # Baseline PE and Mach-O files can exceed a Goose allocation region.
+        # Apply an update with an unchanged player, keeping the installed saves.
+        from patches import manifest as verify_folder
+        installed = Path(scratch) / "installed"
+        (game / "game.json").write_text(json.dumps({"name": NAME, "title": "Earlier title"}))
+        subprocess.run([*build[:-1], installed, *options], check=True)
+        save = installed / "data" / "slot"
+        save.parent.mkdir(exist_ok=True)
+        save.write_bytes(b"saved game")
+        patch = Path(scratch) / "update.patch"
+        subprocess.run([pen, "patch", installed, root / "export", "--out", patch], check=True)
+        subprocess.run([pen, "apply", patch, installed], check=True)
+        assert patch.stat().st_size < 65536 and save.read_bytes() == b"saved game"
+        assert verify_folder(installed) == manifest and not list(Path(scratch).glob(".pen-build-*"))
+
         subprocess.run([pen, "run", "--headless", "--game", game, "--frames", "4", "--size", "160x128",
                         "--record-input", root / "linux.rec", "--screenshot", root / "linux.png"], check=True)
     audio_game(root, False)
     audio_game(root, True)
-    print(f"[PASS] {platform} layout, metadata, source/target checks, manifest and staging")
+    print(f"[PASS] {platform} layout, metadata, source/target checks, manifest, staging and patch with saves")
 
 
 def run(root, platform, gpu):

@@ -423,6 +423,12 @@ pen-goose/out/pen apply update.patch installed-player
 ./other-player/play apply update.patch
 ```
 
+The patch writer and installer stream files in 4 MiB chunks. The writer
+temporarily stores the compressed file and delta candidates beside the
+output. The installer needs room beside the current game for one complete
+copy of the replacement. It publishes only after verifying every file.
+Updates keep the PENPATCH v1 format used by Rust Pen.
+
 Only install patches from a trusted source. They can replace the player itself. The updater verifies the source version and reconstructed file hashes before replacing the package. It keeps player saves in `data`. Patches apply to native folders, excluding web exports and tar archives.
 
 A checkout can prepare store builds from `pen.json`. For example, add these sections alongside `game` and `compiler`.

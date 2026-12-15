@@ -255,99 +255,145 @@ fn zlib_inflate(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     return inflate_limit(src,expected,out) && out.len == expected;
 }
 
-fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
-    out.clear();
-    if src.len < 6 { return false; }
+// 5552 is the largest run of 0xff bytes for which both Adler-32
+// accumulators still fit in u32 before the next modular reduction.
+fn adler_update(a: u32&, b: u32&, data: const u8[:]) {
+    var start: i64 = 0;
+    var x = a;
+    var y = b;
+    while start < data.len {
+        let end = if data.len-start > 5552 { start+5552 } else { data.len };
+        for byte in data[start..end] { x += byte as u32; y += x; }
+        x %= 65521;
+        y %= 65521;
+        start = end;
+    }
+    a = x;
+    b = y;
+}
+
+fn valid_zlib_header(src: const u8[:]) -> bool {
+    if src.len < 2 { return false; }
     let cmf = src[0];
     let flg = src[1];
     if (cmf & 0x0f) != 8 || cmf > 120 || (flg & 0x20) != 0 || (((cmf as i64) * 256 + (flg as i64)) % 31) != 0 {
         return false;
     }
+    return true;
+}
+
+fn inflate_limit(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
+    out.clear();
+    if src.len < 6 { return false; }
+    if !valid_zlib_header(src) { return false; }
     if !inflate_raw(src[2..src.len-4],expected,out) { return false; }
     var a: u32 = 1;
     var b: u32 = 0;
-    for byte in out {
-        a += byte as u32;
-        if a >= 65521 { a -= 65521; }
-        b += a;
-        if b >= 65521 { b -= 65521; }
-    }
+    adler_update(a,b,out);
     return png_read_be32(src, src.len-4) == ((b << 16) | a);
 }
 
 // Raw DEFLATE payload shared by PNG, zlib and gzipped plugin programs.
 fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
     out.clear();
-    var br = BitReader { pos: 0, bits: 0, nbits: 0, bad: false };
+    var stream = InflateStream {};
+    return inflate_step(src,expected,out,stream,true,0) && stream.done;
+}
 
+// A file reader can resume in the middle of a compressed block. Preserve
+// the bit reservoir and both code tables across input and output windows.
+struct InflateStream {
+    reader: BitReader = BitReader { pos: 0, bits: 0, nbits: 0, bad: false },
+    literals: HuffTable = HuffTable { counts: [0;16], syms: [0;320] },
+    distances: HuffTable = HuffTable { counts: [0;16], syms: [0;320] },
+    coded: bool = false,
+    final: bool = false,
+    done: bool = false,
+}
+
+fn inflate_step(src: const u8[:], expected: i64, out: u8[>..]&, stream: InflateStream&,
+                last: bool, flush_at: i64) -> bool {
+    var br = stream.reader;
     var checkpoint: i64 = 32768;
-    var lit_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
-    var dist_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
-
-    loop {
-        let bfinal = br_read(src, br, 1);
-        let btype = br_read(src, br, 2);
-        if br.bad { return false; }
-        if btype == 0 {
-            br_align(br);
-            let ln = br_read(src, br, 16) as i64;
-            let nln = br_read(src, br, 16) as i64;
-            if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len { return false; }
-            out.append(src[br.pos..br.pos + ln]);
-            br.pos += ln;
-            const if WEB_GUEST { asset_checkpoint(); }
-        } else if btype == 1 || btype == 2 {
-            var llens: u8[320] = [0; 320];
-            var dlens: u8[32] = [0; 32];
-            if btype == 1 {
-                for i in 0..144 { llens[i] = 8; }
-                for i in 144..256 { llens[i] = 9; }
-                for i in 256..280 { llens[i] = 7; }
-                for i in 280..288 { llens[i] = 8; }
-                for i in 32 { dlens[i] = 5; }
-                if !huff_build(llens, 288, lit_ht) || !huff_build(dlens, 32, dist_ht) { return false; }
-            } else {
-                let hlit = (br_read(src, br, 5) as i64) + 257;
-                let hdist = (br_read(src, br, 5) as i64) + 1;
-                let hclen = (br_read(src, br, 4) as i64) + 4;
-                if br.bad || hlit > 286 || hdist > 32 { return false; }
-                var clens: u8[19] = [0; 19];
-                for i in hclen { clens[CL_ORDER[i]] = br_read(src, br, 3) as! u8; }
-                var cl_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
-                if !huff_build(clens, 19, cl_ht) { return false; }
-                var all_lens: u8[320] = [0; 320];
-                let total = hlit + hdist;
-                var idx: i64 = 0;
-                while idx < total {
-                    let sym = huff_decode(src, br, cl_ht);
-                    if sym < 0 { return false; }
-                    if sym < 16 {
-                        all_lens[idx] = sym as! u8;
-                        idx += 1;
-                    } else if sym == 16 {
-                        if idx == 0 { return false; }
-                        let rep = (br_read(src, br, 2) as i64) + 3;
-                        let prev = all_lens[idx - 1];
-                        if idx + rep > total { return false; }
-                        for _ in rep { all_lens[idx] = prev; idx += 1; }
-                    } else if sym == 17 {
-                        let rep = (br_read(src, br, 3) as i64) + 3;
-                        idx += rep;
-                    } else {
-                        let rep = (br_read(src, br, 7) as i64) + 11;
-                        idx += rep;
+    while !stream.done {
+        if flush_at > 0 && out.len >= flush_at { break; }
+        if !stream.coded {
+            // Reserve enough input for the largest stored block and
+            // its header, or the dynamic code lengths of a new block.
+            if !last && src.len-br.pos < 65541 { break; }
+            stream.final = br_read(src,br,1) != 0;
+            let btype = br_read(src, br, 2);
+            if br.bad { return false; }
+            if btype == 0 {
+                br_align(br);
+                let ln = br_read(src, br, 16) as i64;
+                let nln = br_read(src, br, 16) as i64;
+                if br.bad || ln + nln != 65535 || ln > expected - out.len || br.pos + ln > src.len { return false; }
+                out.append(src[br.pos..br.pos + ln]);
+                br.pos += ln;
+                const if WEB_GUEST { asset_checkpoint(); }
+            } else if btype == 1 || btype == 2 {
+                var llens: u8[320] = [0; 320];
+                var dlens: u8[32] = [0; 32];
+                if btype == 1 {
+                    for i in 0..144 { llens[i] = 8; }
+                    for i in 144..256 { llens[i] = 9; }
+                    for i in 256..280 { llens[i] = 7; }
+                    for i in 280..288 { llens[i] = 8; }
+                    for i in 32 { dlens[i] = 5; }
+                    if !huff_build(llens, 288, stream.literals) || !huff_build(dlens, 32, stream.distances) { return false; }
+                } else {
+                    let hlit = (br_read(src, br, 5) as i64) + 257;
+                    let hdist = (br_read(src, br, 5) as i64) + 1;
+                    let hclen = (br_read(src, br, 4) as i64) + 4;
+                    if br.bad || hlit > 286 || hdist > 32 { return false; }
+                    var clens: u8[19] = [0; 19];
+                    for i in hclen { clens[CL_ORDER[i]] = br_read(src, br, 3) as! u8; }
+                    var cl_ht = HuffTable { counts: [0; 16], syms: [0; 320] };
+                    if !huff_build(clens, 19, cl_ht) { return false; }
+                    var all_lens: u8[320] = [0; 320];
+                    let total = hlit + hdist;
+                    var idx: i64 = 0;
+                    while idx < total {
+                        let sym = huff_decode(src, br, cl_ht);
+                        if sym < 0 { return false; }
+                        if sym < 16 {
+                            all_lens[idx] = sym as! u8;
+                            idx += 1;
+                        } else if sym == 16 {
+                            if idx == 0 { return false; }
+                            let rep = (br_read(src, br, 2) as i64) + 3;
+                            let prev = all_lens[idx - 1];
+                            if idx + rep > total { return false; }
+                            for _ in rep { all_lens[idx] = prev; idx += 1; }
+                        } else if sym == 17 {
+                            let rep = (br_read(src, br, 3) as i64) + 3;
+                            idx += rep;
+                        } else {
+                            let rep = (br_read(src, br, 7) as i64) + 11;
+                            idx += rep;
+                        }
                     }
+                    if idx != total || all_lens[256] == 0 { return false; }
+                    for i in hlit { llens[i] = all_lens[i]; }
+                    for i in hdist { dlens[i] = all_lens[hlit + i]; }
+                    if !huff_build(llens, hlit, stream.literals) || !huff_build(dlens, hdist, stream.distances) { return false; }
                 }
-                if idx != total || all_lens[256] == 0 { return false; }
-                for i in hlit { llens[i] = all_lens[i]; }
-                for i in hdist { dlens[i] = all_lens[hlit + i]; }
-                if !huff_build(llens, hlit, lit_ht) || !huff_build(dlens, hdist, dist_ht) { return false; }
-            }
+                stream.coded = true;
+            } else { return false; }
+        }
+        if stream.coded {
             loop {
+                // One symbol consumes at most 48 bits including a length
+                // and distance. Suspend only at a complete symbol.
+                if (!last && src.len-br.pos < 8) || (flush_at > 0 && out.len >= flush_at) {
+                    stream.reader = br;
+                    return !br.bad;
+                }
                 const if WEB_GUEST {
                     if out.len >= checkpoint { asset_checkpoint(); checkpoint = out.len+32768; }
                 }
-                let sym = huff_decode(src, br, lit_ht);
+                let sym = huff_decode(src, br, stream.literals);
                 if sym < 0 { return false; }
                 if sym < 256 {
                     if out.len >= expected { return false; }
@@ -358,7 +404,7 @@ fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
                     let li = sym - 257;
                     if li < 0 || li >= 29 { return false; }
                     let length = LEN_BASE[li] + (br_read(src, br, LEN_EX[li]) as i64);
-                    let di = huff_decode(src, br, dist_ht);
+                    let di = huff_decode(src, br, stream.distances);
                     if di < 0 || di >= 30 { return false; }
                     let dist = DIST_BASE[di] + (br_read(src, br, DIST_EX[di]) as i64);
                     if br.bad || dist > out.len || length > expected - out.len { return false; }
@@ -368,13 +414,12 @@ fn inflate_raw(src: const u8[:], expected: i64, out: u8[>..]&) -> bool {
                     }
                 }
             }
-        } else {
-            return false;
+            stream.coded = false;
         }
-        if bfinal != 0 { break; }
+        stream.done = stream.final;
     }
-    if br.bad || br.pos != src.len { return false; }
-    return true;
+    stream.reader = br;
+    return !br.bad && (!stream.done || (last && br.pos == src.len));
 }
 
 fn paeth(a: i64, b: i64, c: i64) -> i64 {

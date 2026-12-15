@@ -2254,3 +2254,14 @@ its commit limit on the audio test. The portable backend now commits
 only touched Wasm pages (36.1 MiB vs 27.4 GiB under Wine).
 Portable compiler ELF `46513f1509e8ccfe084c4e98848c53cc6e469f189a7fc351915042f3e5ff92b2`,
 player Wasm `b902180904a746135688bba6b9a8a3ba7b95dec24c4996a2f61eb65426b0d30f`.
+
+## Streaming package updates on PR #5
+
+CLI `fae72fdc33255e5e022f381da34cc3af54e9d7195f8c3613bdf8892a7a3d2960`
+and player Wasm `ea2bc9105d6106393557a9168769620631b3733062dcbacc0be95c1538da4ff8`
+passed 166 host/session, 53 GPU, 24 desktop, 76 browser and four ARM64
+checks. Windows under Wine and all three cross-package update checks
+passed. The 210.5 MB Windows package previously exhausted a data region.
+A 3.6 KiB Goose patch and a 3.2 KiB Rust patch for edits to its 184 MiB
+executable both reproduced the target manifest in Goose. Rust also
+installed the Goose patch. No change to PENPATCH v1.

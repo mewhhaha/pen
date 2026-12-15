@@ -217,16 +217,8 @@ fn entry_index(v: const PackageVersion&, name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn entry_data(v: const PackageVersion&, i: i64, out: u8[>..]&) -> bool {
-    if i < 0 || i >= v.files.len { return patch_error("missing source file"); }
+fn entry_path(v: const PackageVersion&, i: i64) -> u8[>..] {
     let file = v.files[i];
-    let path = entry_text(v.pool,file.name);
-    let digest = entry_text(v.pool,file.digest);
-    var source: u8[>..] = [];
-    if v.stored { source.append(object_path(v.source,digest)); }
-    else { path_join(v.source,path,source); }
-    if !read_file(source,out) || out.len != file.size || asset_digest(out) != digest {
-        return patch_error(str(path," differs from its manifest"));
-    }
-    return true;
+    if v.stored { return object_path(v.source,entry_text(v.pool,file.digest)); }
+    return str(v.source,"/",entry_text(v.pool,file.name));
 }

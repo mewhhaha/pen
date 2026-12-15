@@ -5,6 +5,7 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import zlib
 
 
 def manifest(directory):
@@ -33,6 +34,7 @@ def check_patches(pen, bundle, tmp, rust=None):
         assert bool(result.returncode) == fail, (args, result.stderr, result.stdout)
         return result
 
+    check_streams(Path(pen).resolve(), Path(tmp) / 'large patches', rust)
     base = Path(tmp) / "game versions"
     source, first, second, store = (base / key for key in ["source", "first", "second", "store"])
     shutil.copytree(bundle, source)
@@ -97,3 +99,82 @@ def check_patches(pen, bundle, tmp, rust=None):
     assert manifest(first) == new
     run(first / "play", "--frames", "2")
     print("[PASS] stored and folder patches, moves, deltas, failure rollback, saves and playback")
+
+
+def check_streams(pen, root, rust=None):
+    """Use independent zlib and v1 encoders for data spanning several file reads."""
+    root.mkdir()
+    chunk = 4 << 20
+    random_bytes = random.Random(818).randbytes
+    old = random_bytes(2 * chunk)
+    changed = random_bytes(chunk + 37) + old[chunk + 37:]
+    # A compressed block, then an incompressible block, then a short tail.
+    texture = b"\xff" * chunk + random_bytes(chunk) + b"EOF"
+
+    def version(directory, data, extra=False):
+        files = {"game/game.wasm": b"fixture", "pen": b"fixture", "game/audio": data}
+        if extra:
+            files["game/texture"] = texture
+        (directory / "game").mkdir(parents=True)
+        rows = []
+        digest = sha256(b"pen package 1\n")
+        for path, content in sorted(files.items()):
+            (directory / path).write_bytes(content)
+            h = sha256(content).hexdigest()
+            digest.update(f"{path} {h} {len(content)} 0\n".encode())
+            rows.append(dict(path=path, digest=h, size=len(content)))
+        value = dict(game="fixture", files=rows, version=digest.hexdigest())
+        (directory / "game/files.json").write_text(json.dumps(value))
+        return value
+
+    def apply(tool, patch, name):
+        target = root / name
+        shutil.copytree(root / "old", target)
+        subprocess.run([tool, "apply", patch, target], check=True, timeout=90, capture_output=True)
+        assert manifest(target)["version"] == after["version"]
+
+    before = version(root / "old", old)
+    after = version(root / "new", changed, True)
+    patch = root / "update.patch"
+    subprocess.run([pen, "patch", "old", "new", "--out", patch.name], cwd=root,
+                   check=True, timeout=90, capture_output=True)
+    assert not list(root.glob(".pen-patch-*"))
+    raw = patch.read_bytes()
+    start = 20 + int.from_bytes(raw[12:20], "little")
+    rows = json.loads(raw[20:start])["files"]
+    coded = {r["how"]: raw[start+r["at"]:start+r["at"]+r["length"]] for r in rows if "length" in r}
+    assert chunk < len(coded["delta"]) < chunk + 4096
+    assert chunk < len(coded["whole"]) < chunk + 65536
+    assert zlib.decompress(coded["whole"]) == texture
+    apply(pen, patch, "goose")
+    if rust:
+        apply(rust, patch, "rust")
+
+    def varint(n):
+        return bytes([n]) if n < 128 else bytes([128 | (n & 127)]) + varint(n >> 7)
+
+    # The first literal ends two bytes before a 4 MiB flush boundary.
+    # Split the next command in the middle of its multi-byte copy offset.
+    split = chunk - 7
+    edited = changed[:split] + old[split:]
+    other = version(root / "other", edited, True)
+    delta = (b"\x01" + varint(split) + changed[:split] +
+             b"\x00" + varint(split) + varint(len(old) - split))
+    copy = zlib.compress(delta, level=0)
+    whole = zlib.compress(texture, level=6)
+    instructions = [
+        dict(path="pen", how="keep"), dict(path="game/game.wasm", how="keep"),
+        dict(path="game/audio", how="delta", base="game/audio", at=0, length=len(copy)),
+        dict(path="game/texture", how="whole", at=len(copy), length=len(whole)),
+    ]
+    header = json.dumps({"from": before["version"], "to": other, "files": instructions}).encode()
+    payload = b"PENPATCH\x01\0\0\0" + len(header).to_bytes(8, "little") + header + copy + whole
+    target = root / "old"
+    patch.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+    result = subprocess.run([pen, "apply", patch, target], capture_output=True, timeout=90)
+    assert result.returncode and b"game/texture" in result.stderr, result.stderr
+    assert manifest(target) == before and not list(root.glob(".pen-build-*"))
+    patch.write_bytes(payload)
+    subprocess.run([pen, "apply", patch, target], check=True, timeout=90, capture_output=True)
+    assert manifest(target)["version"] == other["version"]
+    print("[PASS] large patches, mixed compression, split copy, late checksum failure and retry")

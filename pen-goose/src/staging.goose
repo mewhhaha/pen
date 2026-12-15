@@ -3,6 +3,8 @@
 import std;
 import os;
 import assets;
+import game_identity;
+import json;
 import protocol;
 import launcher;
 import text_util;
@@ -109,10 +111,27 @@ fn discard_output(path: const u8[:]) -> bool {
     return true;
 }
 
+// Match the named executable as well as the bundle. Leave an unrelated
+// directory in the backup even if it happens to contain a game subfolder.
+fn previous_app(dir: const u8[:]) -> bool {
+    var raw: u8[>..] = [];
+    if !read_file(str(dir,"/game/files.json"),raw) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = json::parse(raw,nodes,decoded);
+    let name,ok = json::as_string(json::member(root,"game"));
+    if !ok || !valid_game_name(name) { return false; }
+    if file_exists(str(dir,"/",name,".exe")) && file_exists(str(dir,"/game/game.wasm")) { return true; }
+    let contents = str(dir,"/",name,".app/Contents");
+    return file_exists(str(contents,"/Info.plist")) && file_exists(str(contents,"/MacOS/",name)) &&
+           file_exists(str(contents,"/Resources/game/game.wasm"));
+}
+
 fn previous_package(dir: const u8[:]) -> bool {
     if file_exists(str(dir,"/game.tar")) && file_exists(str(dir,"/player.wasm")) { return true; }
     if file_exists(str(dir,"/game.wasm")) && file_exists(str(dir,"/assets/catalog.json")) { return true; }
     if file_exists(str(dir,"/pen")) && file_exists(str(dir,"/game/game.wasm")) { return true; }
+    if previous_app(dir) { return true; }
     var list: u8[>..] = [];
     return list_dir(dir,list) && list.len == 0;
 }

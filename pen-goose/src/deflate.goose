@@ -118,11 +118,22 @@ fn lz_matches<Emit>(raw: const u8[:]) {
     if start < raw.len { Emit(start,raw.len,0 as i64,0 as i64); }
 }
 
-fn deflate_stored(raw: const u8[:], out: u8[>..]&) {
+// Switch between fixed codes and stored blocks without losing a partial
+// byte from the previous block. Only the final chunk can set BFINAL.
+fn deflate_chunk(raw: const u8[:], out: u8[>..]&, bits: DeflateBits&, final: bool) {
+    let save = bits;
+    let start = out.len;
+    if raw.len < 2147483648 {
+        deflate_block(raw,out,bits,final);
+        if out.len-start <= raw.len+5*((raw.len+65534)/65535) { return; }
+        bits = save;
+        out.resize(start,0);
+    }
     var at: i64 = 0;
     loop {
         let n = if raw.len-at > 65535 { 65535 } else { raw.len-at };
-        out.push(if at+n == raw.len { 1 } else { 0 });
+        emit_bits(out,bits,if final && at+n == raw.len { 1 } else { 0 },3);
+        if bits.used > 0 { emit_bits(out,bits,0,8-bits.used); }
         binary::write_u16le(out,n as! u16);
         binary::write_u16le(out,(65535-n) as! u16);
         out.append(raw[at..at+n]);
@@ -134,19 +145,10 @@ fn deflate_stored(raw: const u8[:], out: u8[>..]&) {
 fn zlib_deflate(raw: const u8[:], out: u8[>..]&) {
     out.push(120);
     out.push(1);
-    let at = out.len;
-    if raw.len < 2147483648 { deflate_fixed(raw,out); }
-    if out.len == at || out.len-at > raw.len+5*((raw.len+65534)/65535) {
-        out.resize(at,0);
-        deflate_stored(raw,out);
-    }
+    var bits = DeflateBits {};
+    deflate_chunk(raw,out,bits,true);
     var a: u32 = 1;
     var b: u32 = 0;
-    for byte in raw {
-        a += byte as u32;
-        if a >= 65521 { a -= 65521; }
-        b += a;
-        if b >= 65521 { b -= 65521; }
-    }
+    adler_update(a,b,raw);
     png_put_be32(out,(b<<16)|a);
 }

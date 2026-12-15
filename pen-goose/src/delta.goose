@@ -36,7 +36,7 @@ fn delta_insert(out: u8[>..]&, bytes: const u8[:]) {
     }
 }
 
-fn delta_diff(before: const u8[:], after: const u8[:], out: u8[>..]&) {
+fn delta_diff(before: const u8[:], after: const u8[:], offset: i64, out: u8[>..]&) {
     let blocks = before.len/64;
     var cap: i64 = 2;
     while cap < blocks*2 { cap *= 2; }
@@ -62,7 +62,7 @@ fn delta_diff(before: const u8[:], after: const u8[:], out: u8[>..]&) {
             while at+run < after.len && start+run < before.len && before[start+run] == after[at+run] { run += 1; }
             delta_insert(out,after[first..at-back]);
             out.push(0);
-            delta_number(out,start-back);
+            delta_number(out,offset+start-back);
             delta_number(out,run+back);
             at += run;
             first = at;
@@ -87,25 +87,4 @@ fn delta_read(input: const u8[:], at: i64&) -> i64 {
         if b < 128 { return n; }
     }
     return -1;
-}
-
-fn delta_apply(before: const u8[:], delta: const u8[:], size: i64, out: u8[>..]&) -> bool {
-    var at: i64 = 0;
-    while at < delta.len {
-        let tag = delta[at];
-        at += 1;
-        if tag > 1 { return false; }
-        let source = if tag == 0 { delta_read(delta,at) } else { 0 };
-        let count = delta_read(delta,at);
-        if count < 0 || count > size-out.len { return false; }
-        if tag == 0 {
-            if source < 0 || count > before.len-source { return false; }
-            out.append(before[source..source+count]);
-        } else {
-            if count > delta.len-at { return false; }
-            out.append(delta[at..at+count]);
-            at += count;
-        }
-    }
-    return out.len == size;
 }

@@ -2115,3 +2115,12 @@ QEMU CPU load took 2.33 vs 1.76 ms for Gdev and 10.91 vs 3.86 ms for
 Wchair (Goose vs Rust). All 165 session checks passed before deduplicating
 graph startup. The smaller CLI passed 24 plugin checks and the ARM64 QEMU
 run including compiled guest and GPU replay.
+
+### GTEX v3 filtering
+
+The 656-file Gdev asset check fell from 14.35/14.35 to 12.84/12.76 s
+in paired x64 runs (Rust 1.32/1.43 s). The Rust packed texture reader
+and Goose produced identical bytes for both salt textures at every mip
+and for seven sizes from 1×1 to 4×16 and 16×2. Software, WebGPU,
+Chromium with and without JSPI and ARM64 QEMU checks passed. Candidate
+hashes are in pen-goose/QUALIFICATION.md.

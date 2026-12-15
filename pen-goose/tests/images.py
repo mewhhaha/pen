@@ -134,6 +134,14 @@ def check_images(tmp, bundle, command, *, gpu=False, compression=False, encoder=
              dict(op="scale", input=1, scale=[0], offset=[1], clamp=True),
              dict(op="join", a=0, b=2)]
     assert render(recipe(graph)) == colors
+    # Rust Pen's top mip for the same JPEG with a wrapped Gaussian
+    # blur of green as alpha. Exercise both narrow and four-wide rows.
+    softened = [dict(op="source"), dict(op="luma", input=0, weights=[0, 1, 0]),
+                dict(op="blur", input=1, sigma=1.2), dict(op="join", a=0, b=2)]
+    for w, h, row in [(2, 1, "fe00008000ff017f"),
+                      (8, 4, "ff000058ff00002ae21c0034a25d00625ca2019d1ce301cb00ff01d500ff01a7")]:
+        expected = render(png(w, h, 8, 6, (b"\x00" + bytes.fromhex(row)) * h))
+        assert render(recipe(softened, width=w, height=h)) == expected
     # Keep the source alive across two RGB transforms. A single scratch
     # array for the three 1024² images exhausted the AOT host's data region.
     large = [dict(op="source"), dict(op="abs", input=0),

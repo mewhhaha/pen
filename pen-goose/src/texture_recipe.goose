@@ -135,6 +135,39 @@ fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]
     return true;
 }
 
+// The source is either a whole power-of-two plane (vertical stride)
+// or a single power-of-two row. Wrapping flat indices works for both.
+// Keep the tap order of each pixel while sharing weights and indices.
+fn blur_row(src: const f64[:], dst: f64[:], weights: const f64[:], start: i64, stride: i64) {
+    let mask = src.len-1;
+    var x: i64 = 0;
+    while x+4 <= dst.len {
+        var a: f64 = 0.0;
+        var b: f64 = 0.0;
+        var c: f64 = 0.0;
+        var d: f64 = 0.0;
+        var at = start+x;
+        for weight in weights {
+            a += src[at&mask]*weight;
+            b += src[(at+1)&mask]*weight;
+            c += src[(at+2)&mask]*weight;
+            d += src[(at+3)&mask]*weight;
+            at -= stride;
+        }
+        dst[x] = a;
+        dst[x+1] = b;
+        dst[x+2] = c;
+        dst[x+3] = d;
+        x += 4;
+    }
+    while x < dst.len {
+        var value: f64 = 0.0;
+        for weight,k in weights { value += src[(start+x-k*stride)&mask]*weight; }
+        dst[x] = value;
+        x += 1;
+    }
+}
+
 fn image_blur(w: i64, h: i64, sigma: f64, input: const f64[:], out: f64[:]) {
     let radius = max(1,floor(3.0*sigma) as! i64);
     let taps = 2*radius+1;
@@ -152,17 +185,8 @@ fn image_blur(w: i64, h: i64, sigma: f64, input: const f64[:], out: f64[:]) {
     var row: f64[>..] = [];
     row.resize(w,0.0);
     for y in h {
-        for x in w { row[x] = 0.0; }
-        for k in taps {
-            let at = ((y+radius-k)&(h-1))*w;
-            let weight = kernel[k];
-            for x in w { row[x] += input[at+x]*weight; }
-        }
-        for x in w {
-            var value: f64 = 0.0;
-            for k in taps { value += row[(x+radius-k)&(w-1)]*kernel[k]; }
-            out[y*w+x] = value;
-        }
+        blur_row(input,row,kernel[..taps],(y+radius)*w,w);
+        blur_row(row,out[y*w..(y+1)*w],kernel[..taps],radius,1);
     }
 }
 

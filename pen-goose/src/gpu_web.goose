@@ -162,7 +162,9 @@ fn web_sampler(id: u32, r: GpuReader&) {
     w_text("mipmapFilter",if next_word(r) == 2 { "linear" } else { "nearest" });
     let compare = next_word(r);
     if compare != 0 { w_text("compare",web_compare(compare)); }
-    w_num("maxAnisotropy",next_word(r));
+    let quality = next_word(r);
+    if quality == 0 { w_num("lodMaxClamp",0); }
+    else { w_num("maxAnisotropy",quality); }
     w_sampler(id);
 }
 

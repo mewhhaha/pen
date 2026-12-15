@@ -2147,3 +2147,20 @@ the Rust traces and recordings again. Gdev's PNG matched the earlier
 Goose run. Three Wchair channels differed by one level, also observed
 between baseline runs. Paused and final shots matched in a separate
 21-frame run. The GPU, desktop and ARM64 tests passed 65 checks.
+
+### Temporal reprojection and texture filtering
+
+CLI 83caee4e matched Rust 11402b7 on both 184-frame traces and recordings.
+Rounding the view-projection product to f32 before inversion reduced
+Gdev's differing RGB channels at frame 92 from 61,786 to 178 (peak 39)
+and at frame 184 from 57,089 to four (peak one). Seven earlier samples
+through frame 72 matched exactly. Wchair's final mean/peak were 0.101/22
+versus 0.097/19 between two Rust runs. Median times for frames 11–184
+were 1.25/1.14 ms (Goose/Rust) on Gdev and 13.45/6.09 ms on Wchair.
+A 2×2 texture with an explicit level-one sample now matches Rust's red,
+green, red output when switching filtering from zero to one and back.
+All 66 GPU, desktop and ARM64 checks passed. Chromium matched all
+three frames with and without JSPI, plus native temporal and reflection
+captures. The isolated two-frame backdrop test still differed during
+startup while history converged. Rust settled over 62 draws in the
+eight-frame capture test. Goose uses a fixed warmup.

@@ -142,6 +142,7 @@ root struct GpuScene {
     light_ranges: u32 = 0,
     light_indices: u32 = 0,
     repeat: u32 = 0,
+    filtering: u32 = 0,
     comparison: u32 = 0,
     clear: u32 = 0,
     flat: u32 = 0,
@@ -357,6 +358,12 @@ fn scene_targets(g: GpuFrame&, s: GpuScene&) {
     g.sized = false;
 }
 
+fn mesh_filtering(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
+    s.filtering = clamp_f32(p[HDR_QUALITY_FILTERING],0.0,16.0) as! u32;
+    let mip: u32 = if s.filtering == 0 { 1 } else { 2 };
+    g_words(g,[G_SAMPLER,s.repeat,2,2,mip,0,s.filtering]);
+}
+
 fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet: const f32[:]) {
     mesh_layouts(g,s);
     s.meshes.resize(assets.meshes.len,MeshBuffers {});
@@ -386,8 +393,7 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.empty_storage = g_buffer(g,4096,G_BUF_STORAGE);
     s.comparison = g_sampler(g,1,2,1,G_LEQUAL);
     s.repeat = g_id(g);
-    let quality = clamp_f32(packet[HDR_QUALITY_FILTERING],1.0,16.0) as! u32;
-    g_words(g,[G_SAMPLER,s.repeat,2,2,2,0,quality]);
+    mesh_filtering(g,s,packet);
     s.empty_lights = g_bind_group(g,s.lights_layout,[
         s.empty_uniform,s.empty_storage,s.empty_storage,s.empty_storage,
         s.blank_array,s.comparison,s.empty_storage,s.empty_storage]);
@@ -1539,6 +1545,11 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
             g_words(g,[G_SUBMISSION]);
         }
         if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
+        else if p[HDR_QUALITY_FILTERING] != (s.filtering as f32) {
+            mesh_filtering(g,s,p);
+            // Existing bind groups retain the old sampler. Rebind on next use.
+            for &binding in s.materials { binding.field = 0xffffffff; }
+        }
         if s.color == 0 { scene_targets(g,s); }
         mesh_fields(g,s);
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;

@@ -190,6 +190,39 @@ def check_sparse_mesh(pen, tmp):
     print("[PASS] software rendering of sparse and densely indexed quads")
 
 
+def filtering_fixture(game):
+    prepare_mesh(game)
+    assets = game / "assets"
+    # One red texel, three green. Level one is predominantly green.
+    red, green = bytes([255, 0, 0, 255]), bytes([0, 255, 0, 255])
+    (assets / "colors.png").write_bytes(png(2, 2, 8, 6, b"\0" + red + green + b"\0" + green * 2))
+    (assets / "mesh.material.json").write_text(lit_material(texture="colors.png"))
+    (assets / "mesh.wgsl").write_text(MESH.split("@fragment")[0] + """
+@group(1) @binding(1) var colors: texture_2d<f32>;
+@group(1) @binding(2) var filtering: sampler;
+@fragment fn fragment() -> @location(0) vec4f {
+  return textureSampleLevel(colors, filtering, vec2f(0.25), 1.0);
+}
+""")
+    header = frame_header()
+    header[3] = 1
+    header[20:52] = 2 * IDENTITY
+    finest = [*header, 0, 0, *IDENTITY, 0, 0, 0, 0, 0, 0]
+    filtered = finest.copy()
+    filtered[70] = 1
+    make_frames(game, finest, filtered, finest)
+
+
+def check_filtering(tmp, run):
+    game = tmp / "filtering"
+    filtering_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    colors = [tuple(shot_pixels(game / f"{name}.png")[(120*320+160)*4:][:3]) for name in "abc"]
+    a, b, c = colors
+    assert a == c and a[0] > a[1] and b[0] < b[1], colors
+    print("[PASS] mesh filtering switches between level zero and mipmapped sampling during play")
+
+
 def check_mesh(tmp, run):
     game = tmp / "mesh"
     prepare_mesh(game)

@@ -796,7 +796,9 @@ fn gpu_make_sampler(d: const GpuDevice&, r: GpuReader&) -> u64 {
     };
     desc.mipmapFilter = next_word(r);
     desc.compare = next_word(r);
-    desc.maxAnisotropy = next_word(r) as! u16;
+    let quality = next_word(r);
+    if quality == 0 { desc.lodMaxClamp = 0.0; }
+    desc.maxAnisotropy = if quality == 0 { 1 } else { quality as! u16 };
     return wgpuDeviceCreateSampler(d.device,desc);
 }
 

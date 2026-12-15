@@ -26,6 +26,7 @@ const G_FEATURE_MULTI_DRAW: u32 = 0x80000000;
 const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;
 const G_TEXTURE: u32 = 2;
+// The last sampler word is the anisotropy limit, or zero to clamp to mip 0.
 const G_SAMPLER: u32 = 3;
 const G_SHADER: u32 = 4;
 const G_LAYOUT: u32 = 5;

@@ -5,6 +5,8 @@
 import std;
 import plugin_abi;
 import plugin_child;
+import plugin_io;
+import wasi.context;
 import plugin_core;
 import types.error;
 import generator;
@@ -29,7 +31,7 @@ struct GeneratorGraph {
     guest: GuestTypes = GuestTypes {},
     process: ChildTypes = ChildTypes {},
     files: FileTypes = FileTypes {},
-    date: i64 = 0,
+    io: wwasi::Preview2&,
     bytes: i64 = 0,
     seed: i64 = 0,
     component: StrSpan = StrSpan {0,0},
@@ -90,18 +92,14 @@ fn generation_type(link: const wcomp::ComponentLinker&, result: i64) -> bool {
 
 // Generator imports use explicit host bindings and the same checkout
 // read grants as compiler sessions.
-const GRAPH_NOW: u32 = 1;
-const GRAPH_RESOLUTION: u32 = 2;
-const GRAPH_WALL: u32 = 3;
-const GRAPH_WALL_RESOLUTION: u32 = 4;
-const GRAPH_LOG: u32 = 5;
+const GRAPH_LOG: u32 = 1005;
 
-const GRAPH_GUEST: u32 = 6;
-const GRAPH_READ: u32 = 7;
-const GRAPH_DIRECTORY: u32 = 8;
-const GRAPH_CANONICAL: u32 = 9;
-const GRAPH_EXISTS: u32 = 10;
-const GRAPH_IS_FILE: u32 = 11;
+const GRAPH_GUEST: u32 = 1006;
+const GRAPH_READ: u32 = 1007;
+const GRAPH_DIRECTORY: u32 = 1008;
+const GRAPH_CANONICAL: u32 = 1009;
+const GRAPH_EXISTS: u32 = 1010;
+const GRAPH_IS_FILE: u32 = 1011;
 
 struct FileTypes {
     names: i64 = 0,
@@ -247,23 +245,23 @@ fn graph_file_call<Resolve>(graph: const GeneratorGraph&, inst: wcomp::Component
 fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const ForwardRoute&) -> bool {
     let l = &graph.host;
     let unit: i64[0] = [];
-    let clock = wcomp::linker_instance(l,0,"wasi:clocks/monotonic-clock@0.2.0");
-    wcomp::bind_member(l,clock,"instant",3,wcomp::U64);
-    wcomp::bind_member(l,clock,"duration",3,wcomp::U64);
-    let wall = wcomp::linker_instance(l,0,"wasi:clocks/wall-clock@0.2.0");
-    graph.date = graph_type(l,0x72,[wcomp::U64,wcomp::U32],["seconds","nanoseconds"]);
-    wcomp::bind_member(l,wall,"datetime",3,graph.date);
+    let none: const u8[:][0] = [];
+    let s = wcomp::STRING;
+    let opt = graph_type(l,0x6b,[s],none);
+    let u = wcomp::U32;
+    let types = wcomp::linker_instance(l,0,"pen:plugin/types@0.4.0");
+    wcomp::bind_member(l,types,"overlay",3,graph_type(l,0x72,[s,opt],["path","contents"]));
+    wcomp::bind_member(l,types,"program",3,graph_type(l,0x72,[s,s,s],["root","entry","settings"]));
+    let diag = graph_type(l,0x72,[s,s,s,u,u,s,opt,opt,opt],
+                          ["file","stage","code","start","end","message","details","fix","doc"]);
+    wcomp::bind_member(l,types,"diagnostic",3,diag);
     let log_group = wcomp::linker_instance(l,0,"pen:plugin/log@0.4.0");
     let level = graph_type(l,0x6d,[0,0],["info","error"]);
     wcomp::bind_member(l,log_group,"level",3,level);
-    let none: const u8[:][0] = [];
     graph.bytes = graph_type(l,0x70,[wcomp::U8],none);
     if !graph_process(l,graph.bytes,graph.process) { return false; }
     if !graph_files(l,graph.bytes,graph.files) || !graph_guest_type(l,graph.bytes,graph.guest) { return false; }
-    if wcomp::linker_func(l,clock,"now",unit,wcomp::U64,GRAPH_NOW).kind != wcomp::ComponentErrorKind.None ||
-       wcomp::linker_func(l,clock,"resolution",unit,wcomp::U64,GRAPH_RESOLUTION).kind != wcomp::ComponentErrorKind.None ||
-       wcomp::linker_func(l,wall,"now",unit,graph.date,GRAPH_WALL).kind != wcomp::ComponentErrorKind.None ||
-       wcomp::linker_func(l,wall,"resolution",unit,graph.date,GRAPH_WALL_RESOLUTION).kind != wcomp::ComponentErrorKind.None ||
+    if !graph_wasi_services(l,graph.io,graph.bytes) ||
        wcomp::linker_func(l,log_group,"write",[level,wcomp::STRING],0,GRAPH_LOG).kind != wcomp::ComponentErrorKind.None ||
        wwasi::add_random(l,graph.bytes,graph.seed).kind != wcomp::ComponentErrorKind.None { return false; }
     if graph.component.start == 0 { return true; }
@@ -299,12 +297,12 @@ fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, ins
                   deadline: i64, event: wcomp::ComponentHostCall, args: const wcomp::ComponentVal[:],
                   out: wcomp::ComponentVal&) -> wcomp::ComponentError {
     let id = event.id;
-    if id == GRAPH_NOW || id == GRAPH_RESOLUTION {
+    if id == wwasi::P2_NOW || id == wwasi::P2_MONO_RES {
         out.ty = wcomp::U64;
-        out.bits = if id == GRAPH_NOW { clock_ns() as u64 } else { 1 };
-    } else if id == GRAPH_WALL || id == GRAPH_WALL_RESOLUTION {
-        let ns: u64 = if id == GRAPH_WALL { time_ns() as u64 } else { 1 };
-        out.ty = graph.date;
+        out.bits = if id == wwasi::P2_NOW { clock_ns() as u64 } else { 1 };
+    } else if id == wwasi::P2_WALL || id == wwasi::P2_WALL_RES {
+        let ns: u64 = if id == wwasi::P2_WALL { time_ns() as u64 } else { 1 };
+        out.ty = graph.io.datetime;
         out.first = inst.children.len;
         out.length = 2;
         inst.children.push(wcomp::ComponentVal {ty:wcomp::U64,bits:ns/1000000000,..});
@@ -320,7 +318,7 @@ fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, ins
         write_stderr("\n");
     } else if id >= wwasi::P2_RANDOM_BYTES && id <= wwasi::P2_INSECURE_SEED {
         return wwasi::p2_random(store,inst,graph.bytes,graph.seed,id,args,out);
-    } else { return wcomp::link_error("unsupported generator import"); }
+    } else { return graph_wasi_call(graph.io,inst,deadline,event,args,out); }
     return wcomp::ComponentError {};
 }
 

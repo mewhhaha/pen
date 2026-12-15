@@ -15,6 +15,7 @@ import plugin_abi;
 import plugin_lifts;
 import plugin_core;
 import plugin_component;
+import wasi.context;
 import component.linker;
 import plugin_wasi;
 import plugin_json;
@@ -345,7 +346,7 @@ fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path:
 
 // Each public operation starts in a fresh store. Reuse the VM's backing
 // storage and the compiled module, never resources from a previous store.
-fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
+fn reset_plugin_resources(timeout: i64) {
     // The launcher keeps exit statuses by id. Do not reuse ids across stores.
     while compiler.first_child < compiler.children.len {
         let i = compiler.first_child;
@@ -358,6 +359,10 @@ fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
     }
     compiler.has_session = false;
     reset_wasi();
+}
+
+fn start_reactor(vm: WasmVm&, m: const WasmModule&, timeout: i64) -> bool {
+    reset_plugin_resources(timeout);
     vm.deadline_ns = clock_ns()+timeout*1000000000;
     if m.graph_start >= 0 {
         vm.mem.clear();
@@ -393,7 +398,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var vm = WasmVm {};
     let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
     var host = wcomp::ComponentLinker {};
-    var graph = GeneratorGraph {host:host,..};
+    var io = wwasi::Preview2 {};
+    var graph = GeneratorGraph {host:host,io:io,..};
     if !plugin_decode(bytes,iface,m,graph) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
@@ -465,6 +471,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
     if graph.component.len > 0 {
+        reset_plugin_resources(timeout);
         let ok = graph_generate(bytes,graph,schema,extensions,settings,timeout,pool,files) { input, path =>
             readable_path(input,path)
         };
@@ -1280,7 +1287,8 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     if mem_r32(plugin,4) == 0x1000d {
         var finder = WasmModule {};
         var host = wcomp::ComponentLinker {};
-        var unused = GeneratorGraph {host:host,..};
+        var io = wwasi::Preview2 {};
+        var unused = GeneratorGraph {host:host,io:io,..};
         if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder,unused) ||
            !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
     } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }

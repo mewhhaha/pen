@@ -26,15 +26,15 @@ fn graph_type(l: wcomp::ComponentLinker&, tag: u8, fields: const i64[:], names: 
     return wcomp::intern_type(l,wcomp::RuntimeType {tag:tag,first:first,end:l.fields.len,..});
 }
 
-const GRAPH_SPAWN: u32 = 12;
-const GRAPH_CACHE: u32 = 13;
-const GRAPH_WRITE: u32 = 14;
-const GRAPH_CLOSE: u32 = 15;
-const GRAPH_RECEIVE: u32 = 16;
-const GRAPH_TAIL: u32 = 17;
-const GRAPH_WAIT: u32 = 18;
-const GRAPH_KILL: u32 = 19;
-const GRAPH_DROP: u32 = 20;
+const GRAPH_SPAWN: u32 = 1012;
+const GRAPH_CACHE: u32 = 1013;
+const GRAPH_WRITE: u32 = 1014;
+const GRAPH_CLOSE: u32 = 1015;
+const GRAPH_RECEIVE: u32 = 1016;
+const GRAPH_TAIL: u32 = 1017;
+const GRAPH_WAIT: u32 = 1018;
+const GRAPH_KILL: u32 = 1019;
+const GRAPH_DROP: u32 = 1020;
 
 struct ChildTypes {
     child: u32 = 0,

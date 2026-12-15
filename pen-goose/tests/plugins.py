@@ -442,6 +442,33 @@ def compile_core(source):
         return module.read_bytes()
 
 
+def environment_generators(wat, consumer):
+    """The provider must see an empty WASI environment, even under the launcher."""
+    def string(s):
+        return leb(len(s)) + s.encode()
+
+    ns = "wasi:cli/environment@0.2.0"
+    for method, result, check in [
+        ("get-environment", b"\x01\x6f\x02ss\x01\x70\0", 324),
+        ("get-arguments", b"\x01\x70s", 324),
+        ("initial-cwd", b"\x01\x6bs", 320),
+    ]:
+        n = 2 if method == "get-environment" else 1
+        interface = (bytes([1, 0x42, n+2]) + result + bytes([1, 0x40, 0, 0, n-1, 4, 0])
+                     + string(method) + bytes([1, n]))
+        provider = f"""(module
+          (import "{ns}" "{method}" (func $get (param i32)))
+          (import "{ns}" "memory" (memory 8))
+          (global $n (mut i64) (i64.const 40))
+          (func (export "query") (result i64)
+            i32.const {check} i32.const -1 i32.store
+            i32.const 320 call $get
+            i32.const {check} {"i32.load8_u" if check == 320 else "i32.load"} if unreachable end
+            global.get $n i64.const 1 i64.add global.set $n global.get $n))"""
+        yield composed_import(lifted_codegen(consumer), compile_core(provider), compile_core(wat),
+                              string(ns), string(method), interface)
+
+
 def process_generators(wat, consumer):
     """Use the compiler fixture's echo protocol from a generator, then a sibling."""
     def string(s):
@@ -727,6 +754,10 @@ def check_plugins(pen, tmp):
         wasm.write_bytes(graph)
         invoke("--check")
     print("[PASS] host-backed sibling generator and projected clock")
+    for graph in environment_generators(wat, consumer):
+        wasm.write_bytes(graph)
+        invoke("--check")
+    print("[PASS] sibling generator gets empty environment, arguments and no initial directory")
     shared = Path(tmp) / "shared" / "template"
     shared.parent.mkdir()
     shared.write_bytes(b"protocol template")

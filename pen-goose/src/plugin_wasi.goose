@@ -38,7 +38,7 @@ fn reset_wasi() {
     wasi.seeded = false;
 }
 
-fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0, parent: i64 = -1) -> bool {
+fn wasi_allocate(kind: i64, wake: i64, parent: i64) -> i64 {
     let record = WasiHandle { kind, wake, parent };
     var slot = wasi.handles.len;
     if wasi.free.len != 0 {
@@ -46,10 +46,25 @@ fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0, parent: i64 = -1) -> bool 
         wasi.free.resize(wasi.free.len-1,0);
         wasi.handles[slot] = record;
     } else {
-        if slot >= 65536 { return false; }
+        if slot >= 65536 { return -1; }
         wasi.handles.push(record);
     }
     if parent >= 0 { wasi.handles[parent].subscriptions += 1; }
+    return slot;
+}
+
+fn wasi_release(slot: i64) -> bool {
+    if slot < 0 || wasi.handles[slot].subscriptions != 0 { return false; }
+    let parent = wasi.handles[slot].parent;
+    if parent >= 0 { wasi.handles[parent].subscriptions -= 1; }
+    wasi.handles[slot].kind = 0;
+    wasi.free.push(slot);
+    return true;
+}
+
+fn wasi_handle(vm: WasmVm&, kind: i64, wake: i64 = 0, parent: i64 = -1) -> bool {
+    let slot = wasi_allocate(kind,wake,parent);
+    if slot < 0 { return false; }
     vm_push(vm,(slot+1) as u64);
     return true;
 }
@@ -93,10 +108,7 @@ fn wasi_stream(vm: WasmVm&, name: const u8[:], a: const u64[:]) -> bool {
            (!input && name == "[method]output-stream.subscribe") { return wasi_handle(vm,WASI_POLL,0,slot); }
         if (input && (name == "[resource-drop]input-stream" || name == "input-stream_drop")) ||
            (!input && (name == "[resource-drop]output-stream" || name == "output-stream_drop")) {
-            if wasi.handles[slot].subscriptions != 0 { return false; }
-            wasi.handles[slot].kind = 0;
-            wasi.free.push(slot);
-            return true;
+            return wasi_release(slot);
         }
         return false;
     }
@@ -143,15 +155,15 @@ fn wasi_stream(vm: WasmVm&, name: const u8[:], a: const u64[:]) -> bool {
     return true;
 }
 
-fn wasi_wait(vm: const WasmVm&, target: i64) -> bool {
+fn wasi_wait(deadline: i64, target: i64) -> bool {
     loop {
         let now = clock_ns();
-        if vm.deadline_ns > 0 && now >= vm.deadline_ns {
+        if deadline > 0 && now >= deadline {
             write_stderr("plugin: execution deadline exceeded\n");
             return false;
         }
         if target <= now { return true; }
-        let end = if vm.deadline_ns > 0 { min(target,vm.deadline_ns) } else { target };
+        let end = if deadline > 0 { min(target,deadline) } else { target };
         sleep_ms(min((end-now-1)/1000000+1,1000));
     }
 }
@@ -161,17 +173,13 @@ fn wasi_poll(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[
         let slot = wasi_index(a[0]);
         if slot < 0 || wasi.handles[slot].kind != WASI_POLL { return false; }
         let wake = wasi.handles[slot].wake;
-        if name == "[method]pollable.block" { return wasi_wait(vm,wake); }
+        if name == "[method]pollable.block" { return wasi_wait(vm.deadline_ns,wake); }
         if name == "[method]pollable.ready" {
             vm_push(vm,if wake <= clock_ns() { 1 } else { 0 });
             return true;
         }
         if name == "[resource-drop]pollable" || name == "pollable_drop" {
-            let parent = wasi.handles[slot].parent;
-            if parent >= 0 { wasi.handles[parent].subscriptions -= 1; }
-            wasi.handles[slot].kind = 0;
-            wasi.free.push(slot);
-            return true;
+            return wasi_release(slot);
         }
     }
     if name != "poll" || a.len != 3 { return false; }
@@ -187,7 +195,7 @@ fn wasi_poll(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[
         first = min(first,wasi.handles[slot].wake);
         wake.push(wasi.handles[slot].wake);
     }
-    if !wasi_wait(vm,first) { return false; }
+    if !wasi_wait(vm.deadline_ns,first) { return false; }
     let now = clock_ns();
     var ready: u8[>..] = [];
     for time,i in wake {

@@ -474,6 +474,13 @@ fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
     return g_read_bytes(g,width*height*4,pixels);
 }
 
+// Request the last submitted color target without drawing again. The
+// previous submission already advanced temporal effects and GPU timers.
+fn g_read_target(g: GpuFrame&, pixels: u8[>..]&) -> bool {
+    g_words(g,[G_READ,g.target,g.width,g.height]);
+    return g_finish(g,g.width,g.height,pixels);
+}
+
 fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     g_chunk(g,false);
     flush_stdout();

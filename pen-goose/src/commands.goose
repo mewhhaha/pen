@@ -321,6 +321,15 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
     return true;
 }
 
+fn read_picture(graphics: GpuFrame&, fb: Framebuffer&, svcs: const HostServices&) -> bool {
+    if !g_read_target(graphics,fb.rgba) {
+        write_stderr("error: could not read WebGPU picture\n");
+        return false;
+    }
+    display_filter(fb,svcs);
+    return true;
+}
+
 fn draw_tools<Display>(dst: Framebuffer&,clean: const Framebuffer&,tools: const ToolsGuest&,g: GpuFrame&,atlas: const ToolAtlas&,
               dir: const u8[:],assets: AssetStore&,svcs: const HostServices&,opts: const RunOpts&,
               game: LiveGame&,renderer: GpuScene&,running: bool,inspect: bool) -> bool {
@@ -1007,6 +1016,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let live_window = !opts.headless && !opts.browser && local && !debugging && !driven &&
         !developing && !has_script && !making_movie;
     let desktop = !opts.headless && !opts.browser && !driven;
+    // The native GPU retains the last game target. Developer views and
+    // scenario drivers may use that same target for a different picture.
+    let retain_target = opts.gpu && !opts.browser && !driven && !debugging && (opts.headless || !inspectable);
     let realtime = !opts.headless && !driven && !opts.steady_fps && !making_movie && !networking;
     let paced = desktop || (opts.headless && interface.dir.len > 0);
     var clock = GameClock {};
@@ -2030,7 +2042,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
             let need_cpu_pixels = making_movie || thumbnail >= 0 || graphics.timing.enabled || profile.active ||
-                sc.has_shot || tool_shot || audit_due || opts.shot_file.len > 0 || opts.overlay_file.len > 0 ||
+                sc.has_shot || tool_shot || audit_due || (!retain_target && (opts.shot_file.len > 0 || opts.overlay_file.len > 0)) ||
                 svcs.simulate >= 0 || svcs.pref_color_filter != 0;
             graphics.local_picture = (desktop || opts.browser) && opts.gpu && presenting &&
                 (!pictured || overlay) && !need_cpu_pixels;
@@ -2046,8 +2058,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 closed = !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                                   graphics,gpu_scene,asset_store,active.scene);
             }
-            graphics.timing.skip_pixels = (graphics.timing.enabled || profile.active) && picture_due && !making_movie &&
-                opts.headless && !driven && !debugging && !sc.has_shot && !audit_due && opts.shot_file.len == 0 && opts.overlay_file.len == 0;
+            graphics.timing.skip_pixels = retain_target && opts.headless && picture_due &&
+                (graphics.timing.enabled || profile.active) && !making_movie &&
+                !sc.has_shot && !tool_shot && !audit_due && thumbnail < 0;
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
@@ -2056,6 +2069,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // render both targets when both are needed. Neither pass calls
             // the guest again, including while inspecting a paused frame.
             if graphics.local_picture { fb.rgba.clear(); }
+            // A paused script may request pixels of an earlier submission.
+            if retain_target && pictured && fb.rgba.len == 0 && !graphics.local_picture &&
+               !graphics.timing.skip_pixels && !read_picture(graphics,fb,svcs) { return 1; }
             let clean = !inspect || opts.headless || making_movie || thumbnail >= 0 || audit_due ||
                         (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
             let need_clean = !pictured || (!graphics.local_picture && fb.rgba.len == 0);
@@ -2071,6 +2087,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 startup_mark(opts.startup,"first complete frame");
                 first_picture = false;
             }
+            if opts.headless && graphics.timing.skip_pixels { fb.rgba.clear(); }
             graphics.timing.submission = false;
             graphics.timing.skip_pixels = false;
             pictured = !inspect;
@@ -2233,10 +2250,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         write_stderr("error: failed to finish stream\n"); return 1;
     }
     if (opts.shot_file.len > 0 || opts.overlay_file.len > 0) && last_lay.valid {
+        graphics.local_picture = false;
         if !pictured {
             if !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                       graphics,gpu_scene,replacement,events,active.cat) { return 1; }
             if first_picture { startup_mark(opts.startup,"first complete frame"); }
+        } else if retain_target && fb.rgba.len == 0 {
+            if !read_picture(graphics,fb,svcs) { return 1; }
         }
         if opts.shot_file.len > 0 {
             if !save_fb_png(fb,opts.shot_file) { write_stderr(str("cannot write ",opts.shot_file,"\n")); return 1; }

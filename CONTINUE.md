@@ -2134,5 +2134,16 @@ Both games matched Rust traces and recordings over 45 frames and with
 184 frames of keyboard and mouse input at 1280×720. The scripted run
 used `wait=20 key=Enter wait=30 down=ArrowRight wait=60 up=ArrowRight move=640,360 wait=70`.
 Final RGB mean/peak errors in levels were 0.023/36 on Gdev and
-0.103/22 on Wchair. The final screenshot option triggers readback
-every frame. Measure the effect of delaying it until the last frame.
+0.103/22 on Wchair.
+
+### Native GPU final capture
+
+With PEN_FRAME_TIMES=1, PEN_KERNELS=0 and --screenshot, the 184-frame
+script above now needs two readbacks including startup, down from 185.
+On the RTX 4080 SUPER, median frame times over frames 11–184 fell from
+5.71/5.61 to 1.88/1.69 ms on Gdev and 23.81/23.93 to 13.69/14.27 ms
+on Wchair. The final CLI 859fa1a3 with desktop capture enabled matched
+the Rust traces and recordings again. Gdev's PNG matched the earlier
+Goose run. Three Wchair channels differed by one level, also observed
+between baseline runs. Paused and final shots matched in a separate
+21-frame run. The GPU, desktop and ARM64 tests passed 65 checks.

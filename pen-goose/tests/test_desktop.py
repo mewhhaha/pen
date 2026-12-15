@@ -451,12 +451,13 @@ def check_local_picture(tmp):
     shots = game / "mixed-shots"
     mixed = subprocess.run(
         [PEN_GOOSE, "desktop", *common, "--fps", "60", "--frames", "15", "--mute",
-         "--shots", shots, "--script", "wait=5 shot=mid wait=5"],
+         "--shots", shots, "--script", "wait=5 shot=mid wait=5", "--shot", game / "final.png"],
         env=env, capture_output=True, text=True, timeout=30, check=True,
     )
     assert Image.open(shots / "mid.png").convert("RGB").tobytes() == expected.tobytes()
+    assert (game / "final.png").read_bytes() == shot.read_bytes()
     if "surface=1 " in mixed.stderr:
-        assert "readbacks=1 presented=15" in mixed.stderr, mixed.stderr
+        assert "readbacks=2 presented=15" in mixed.stderr, mixed.stderr
     rep = subprocess.run(
         [PEN_GOOSE, "desktop", *common, "--fps", "60", "--replay", rec, "--mute"],
         env=env, capture_output=True, text=True, timeout=30, check=True,

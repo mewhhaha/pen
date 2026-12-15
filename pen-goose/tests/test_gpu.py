@@ -207,6 +207,18 @@ if __name__ == "__main__":
             times = [int(ms) for _, ms in marks]
             assert times == sorted(times), result.stderr
         print("[PASS] startup phases through first picture with and without settling")
+        # Profiling submits each frame, but only the final screenshot
+        # should cross the GPU device pipe. Compare with the untimed run.
+        timed = tmp / "timed.png"
+        result = subprocess.run(
+            [PEN_GOOSE, "run", bundle, "--gpu", "--headless", "--frames", "3", "--size", "320x240",
+             "--no-settle", "--screenshot", timed],
+            env=dict(os.environ, PEN_FRAME_TIMES="1", PEN_GPU_SURFACE_LOG="1"),
+            text=True, capture_output=True, check=True,
+        )
+        assert "readbacks=1 " in result.stderr and result.stderr.count("frame ") >= 3, result.stderr
+        assert timed.read_bytes() == (tmp / "boot.png").read_bytes()
+        print("[PASS] profiled final screenshot reads back only the last picture")
         check_shader_backtrace()
         # Query the same adapter the player will use. An adapter with
         # no block compression must select the uncompressed fallback.

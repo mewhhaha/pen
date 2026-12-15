@@ -3,7 +3,7 @@
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=8a51818a35b7161bd454916e64ea9d8a6e985da8
+rev=69b13286aabfd75f238fd1aa50f3355b822c6d1b
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -55,6 +55,14 @@ PYTHON
     python3 -B "$tmp/src/scripts/build.py" --target wtime-aot --backend "$backend" \
         --goosew "$goosew" --wtime-aot "$tmp/bootstrap" >&2
     mkdir -p "$dest"
-    mv "$tmp/src/build/wtime-aot.elf" "$tmp/src/build/wtime-aot" "$dest/"
+    # The x64 build emits a parallel compiler alongside its bootstrap.
+    # Publish just the selected binary so the guest cache hashes what runs.
+    compiler="$tmp/src/build/wtime-aot"
+    if [[ -x $compiler.host.elf ]]; then
+        mv "$compiler.host.elf" "$dest/wtime-aot.elf"
+    else
+        mv "$compiler.elf" "$dest/wtime-aot.elf"
+    fi
+    mv "$compiler" "$dest/wtime-aot"
 fi
 printf '%s\n' "$dest/wtime-aot"

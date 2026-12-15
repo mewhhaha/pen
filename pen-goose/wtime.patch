@@ -1,6 +1,6 @@
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
-@@ -639,3 +639,51 @@
+@@ -647,3 +647,51 @@
  export fn gs_find_pair(ptr: i64, len: i64, first: i64, distance: i64, second: i64) -> i64 {
      return search(ptr, len, first, distance, second, true);
  }
@@ -54,15 +54,15 @@
 +}
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
-@@ -25,6 +25,7 @@
+@@ -26,6 +26,7 @@
          name == "wt_cache_dir" || name == "wt_cache_entry" ||
-         name == "wt_cli_input" || name == "wt_preopen" || name == "wt_open" || name == "wt_mutate" ||
+         name == "wt_cli_input" || name == "wt_command_output" || name == "wt_preopen" || name == "wt_open" || name == "wt_mutate" ||
          name == "wt_read" || name == "wt_write" || name == "wt_ctl" ||
 +        name == "gs_os_read_file_range" || name == "gs_os_realpath" || name == "gs_os_flush_stdout" ||
          name == "gs_os_poll_stdio" || name == "gs_os_read_available" || name == "gs_os_is_terminal" ||
          name == "gs_os_random_u64" || name == "gs_os_random_bytes" || name == "gs_os_sleep_ms" ||
          name == "gs_trim_memory" || name == "gs_os_read_line" || name == "gs_os_read_stdin" ||
-@@ -275,6 +276,7 @@
+@@ -355,6 +356,7 @@
      else if name == "sys_fsync" { process_syscall(a, 74, 1, 0); }
      else if name == "sys_getdents" { process_syscall(a, 217, 3, 2); }
      else if name == "read_buffer" { process_syscall(a, 0, 3, 0); }
@@ -80,33 +80,3 @@
      else if name == "sys_read" { a64_process_syscall(a,63,2); }
      else if name == "sys_write" { a64_process_syscall(a,64,2); }
      else if name == "sys_close" { a64_syscall(a,57); }
---- a/src/aot/x64_codegen.goose
-+++ b/src/aot/x64_codegen.goose
-@@ -1677,7 +1677,7 @@
-             // need larger regions for Store images and native component frames.
-             if m.memories[0].limits.has_max {
-                 max_pages = m.memories[0].limits.max;
--                let cap = (if private_host { 549755813888 as u64 } else { 17179869184 as u64 })>>shift;
-+                let cap = (if private_host { 549755813888 as u64 } else { 68719476736 as u64 })>>shift;
-                 if max_pages > cap { max_pages = cap; }
-             }
-             if init_pages > ((0xffffffffffffffff as u64)-131072)>>shift {
-@@ -1698,7 +1698,10 @@
-     x64_mov_ri32(a, RAX, 9);
-     x64_xor_rr(a, false, RDI, RDI);
-     x64_mov_ri32(a, RDX, if guards { 0 } else { 3 });
--    x64_mov_ri32(a, R10, if private_host { 0x4022 } else { 0x22 }); // MAP_NORESERVE for sparse host regions
-+    // Standalone Goose programs also place sparse regions far apart.
-+    // Reserve virtual addresses without charging every intervening page.
-+    let sparse = !library && m.memories.len > 0 && m.memories[0].index_type == wtype::IndexType.I64;
-+    x64_mov_ri32(a, R10, if private_host || sparse { 0x4022 } else { 0x22 });
-     x64_mov_ri64(a, R8, 0xFFFFFFFFFFFFFFFF);
-     x64_xor_rr(a, false, R9, R9);
-     x64_syscall(a);
---- a/scripts/build.py
-+++ b/scripts/build.py
-@@ -24,2 +24,2 @@
--# partition. Reserve 32 GiB virtually for the public and private AOT compilers.
--AOT_PAGES = "524288"
-+# partition. The Pen CLI at -O2 needs a 64 GiB virtual reservation.
-+AOT_PAGES = "1048576"

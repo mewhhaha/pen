@@ -1939,7 +1939,7 @@ from zero to six after resolving each host method through its original
 interface. Both hosts passed three starter tests and produced c580d222
 with the nested file wrapper a91ec791. General component linking is open.
 
-Current wtime pin for PR #5 is rewrite/goose
+Initial self-hosted wtime pin for PR #5 was rewrite/goose
 8a51818a35b7161bd454916e64ea9d8a6e985da8. The earlier v0.10.0 bootstrap
 is gone. On a clean build goosew v2026.6-2 emits a temporary compiler
 through cc from that pin. It compiles the Goose wtime-aot Wasm. Local
@@ -2058,7 +2058,7 @@ with identical traces and recordings. Keep the smaller -O1 default.
 
 The exporter recognizes all 39 feature names in pen-web. Native
 and browser WebGPU now use Pen’s YUV shader for bundled Y4M. The
-wtime Goose pin remains 8a51818. With bounded file reads, its x64
+wtime Goose pin for this test was 8a51818. With bounded file reads, its x64
 compiler ELF starts 50001060 (cold, local and self-rebuild match).
 See pen-goose/QUALIFICATION.md for complete hashes. Native x64 and
 QEMU ARM64 passed the video fixture, Chromium matched x64 with and
@@ -2175,3 +2175,17 @@ packet is consumed. On two CPU cores the scheduled output and worklet
 matched all 4,800 desktop samples for WAV, synth buses and streaming
 Opus, including the no-JSPI mix and stream paths. Tested sound.js
 f6529d70, with the player binaries unchanged.
+
+### Goose wtime compiler and plugin runtime
+
+Pinned rewrite/goose 69b13286aabfd75f238fd1aa50f3355b822c6d1b.
+With goosew v2026.6-2 the compiler rebuilt itself byte for byte
+(04aa83f7). The x64 CLI fell from 56,072,992 to 45,080,288 bytes.
+Both -O1 and -O2 built. With the default -O1 CLI 644e1fbc all 165
+host and session checks passed. QEMU passed all four ARM64 checks.
+With this wtime compiling both hosts’ guests, 184-frame traces and
+recordings matched Rust 11402b7 for Gdev and Wchair. The final RGB
+mean/peak differences were 0.000001/1 and 0.097/22. On a shared RTX
+4080 SUPER with concurrent CPU work, median frame times were 2.27/2.37
+and 23.28/8.89 ms (Goose/Rust), with 20.30/6.70 ms in Wchair rendering.
+See pen-goose/QUALIFICATION.md for artifact identities.

@@ -2347,3 +2347,13 @@ only the `frame N` lines for host medians. On Wchair the profiled figure
 is 5.71 ms vs 3.18 ms for Rust. See pen-goose/QUALIFICATION.md for
 conditions and digests. Remaining profiler differences include retained
 slots, local lights, ray buffers and DDGI.
+
+## Linux asset paths on PR #5
+
+A full-root CLI run now follows absolute checkout links and resolves
+parent components after symlinks. All six layouts matched Rust 11402b7
+on the same one-frame trace. The scoped launcher still refused all
+three outside paths. CLI 9a4450fa36972de5bbf02acb750722b562fcb4104f0f1ab123066b6696f3a36c
+passed 167 host/session checks and ARM64 passed all four QEMU checks.
+Linked and direct wtime source caches built identical compilers and
+remained identical to the archived source after bootstrapping.

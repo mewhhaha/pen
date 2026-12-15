@@ -24,6 +24,12 @@ Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for t
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
+The Linux development launcher grants the CLI access to the filesystem
+root. It accepts absolute asset links and paths such as `../game/assets`.
+The packaged launcher keeps its directory grants. To test a scoped run
+directly, use `pen-bin --allow-files DIR -- --game DIR --headless --frames 1`.
+Include the game's data directory in the grants when it is outside DIR.
+
 The default build targets the Linux host. The full device suite is tested on x86-64. AArch64 tests use QEMU user emulation.
 
 It produces:

@@ -12,7 +12,8 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
-The 1280×720 input script has 184 frames. With guest AOT and both
+The 1280×720 input script has 184 frames. These measurements used the
+CLI at `0f3f2b2` before the host file path change. With guest AOT and both
 `PEN_FRAME_TIMES` and `PEN_GPU_TIMES` enabled, Gdev and Wchair matched
 Rust `11402b7` byte for byte on traces and recordings. Draws, instanced
 draws, instance counts, triangles and shadow faces matched on all 182
@@ -38,17 +39,17 @@ The recording and trace stayed identical.
 
 ```text
 39c25b844fbaf7cb5b2f4fb1f21976c5e3d62607d8822f8770e318c8f99ba127  wtime-aot
-04aa83f7d92b9cce3851831a4ff6192e99d9d6704670d1a3ec82d52825a44959  wtime-aot.elf
+64a5a6148efa1e44600b105d88de65be3b2d8225817806baae7bde71d60334be  wtime-aot.elf
 9e379e0ecb6fa60c24a6cf84308cffec30996645a22d63f87d1e398fd8ea4d19  pen
-ecb22b7effbfc9c2db50d250560083d72ac869b64f8e10a3cb249fbdc7d3c89c  pen-bin
-cd1735e550a6d7dd22a6d821d8f4f963e1c8cf8c37cf7029a4955979b193cf8a  session-bin
+9a4450fa36972de5bbf02acb750722b562fcb4104f0f1ab123066b6696f3a36c  pen-bin
+2b7330f4304732008b533ed49c2cde87bac0a0723f2cd5f976126ff2a49afd5e  session-bin
 2a65fc725ae32de6c0174c9b13753f0e961e5f74a040dee278860d215e061c18  session.wasm
 2333461a06d614a239a3cc604739d41c0d8dc5eb3a7b215bc10ec6674617242e  pen-socket
 0e4cc66c34f0d308a6af847643144fb48f6c4e0064f03c77c84a5d47ba1530fc  pen-access
 8d17d8f38ac5cb00c00f2835c5efc16c1bbae4c18bdba1ecb2c86a2185031048  access.sh
 81e87a1893556b9c378a8dd97d1a56e62d1e3f12421908b9f2f7fafb549ac12d  aot.sh
 cca729772076fc7e9e79f1b8801cb2166ea64c58f02d2d528ec72864e782f602  pen-audio
-b1dcd7a72c18d6422786f10dadc143e3bb0a7ce23e972eaee03c416fce1f833e  player-bin
+d77728d260a368bf1eb5074d138a89b4c1c1d93d7cdd614ca8810944298bc9e4  player-bin
 9a0b848abfc3c2e009204c4139883da1124e404497d33136163c75054bc07c47  browser/player.wasm
 880f7e27f4a685416bfd5e2214728b32d7ec5e600a53426292f50b8c280ce887  browser/player_compact.wasm
 011307314590bf895c7605eb047c3409fc757977fe9793b95f6a02be5fe401a0  browser/player_2d.wasm
@@ -79,8 +80,8 @@ f73d7798236984453c518d1a016f7df65e8f9006bf95f06ea4b4b9ea52982856  pen-guest
 Cross-built on x86-64. The player and packaged devices ran under QEMU user emulation with Debian 12 libraries and Mesa lavapipe.
 
 ```text
-a67bec8f0d696178c737858f06a26c311b34289ccf749753e302bcb21d2f83e7  aarch64/pen-bin
-9aa4cb84b55d10d00ba936ea5403c859a237b5e56993a4166a93b8ce08495edd  aarch64/player-bin
+024439cd0db314ab0fef84d7c5a0028f313c27f7fdc24924739c596411bb0de4  aarch64/pen-bin
+03421be4b185bdacac1e0ce0db248e34ef2fbde58d59672cc99c99e86a1af8e7  aarch64/player-bin
 9de6953cc283e3a999bf60319b21a179d25ed7fdcc6ca36b11eeef77ed913fb3  aarch64/pen-window
 5028e54adef64b6dacc2890e6395be756c20b0e90391a3799a051764b8b20cd2  aarch64/pen-access
 fc09c373c952f054cf7e4cd66238a1e33bdc199ee7466301bf0ebce561c5c12d  aarch64/pen-audio

@@ -217,6 +217,32 @@ def make_squid_tests_wasm(path, *, fail=False, export="t_pass", label="check pas
         f.write(b"\x00asm\x01\x00\x00\x00" + type_sec + func_sec + exp_sec + code_sec + custom_sec)
 
 
+def check_development_paths(tmp, bundle):
+    # A linked asset checkout and a path relative to the working directory
+    # should boot exactly the same game as the bundle's own assets.
+    root = Path(tmp) / "linked checkout"
+    root.mkdir()
+    bundle = Path(bundle)
+    assets = bundle / "assets"
+    shutil.copyfile(bundle / "game.wasm", root / "game.wasm")
+    (root / "assets").symlink_to(assets, target_is_directory=True)
+    (root / "relative").symlink_to(Path("..") / bundle.name / "assets", target_is_directory=True)
+    (root / "local").mkdir()
+    shutil.copytree(assets, root / "local" / "assets")
+    args = ["--game", root, "--frames", "2", "--headless", "--data", root / "data"]
+    expected = root / "expected"
+    scoped = [PEN_GOOSE_BIN, "--allow-files", root, "--"]
+    run([*scoped, *args, "--assets", "local/assets", "--trace", expected], cwd=root)
+    assert len(expected.read_text().splitlines()) == 2
+    for i, path in enumerate(["assets", "relative", Path("..") / bundle.name / "assets"]):
+        trace = root / f"result-{i}"
+        run([PEN_GOOSE, *args, "--assets", path, "--trace", trace], cwd=root)
+        assert trace.read_bytes() == expected.read_bytes(), path
+        denied = run([*scoped, *args, "--assets", path], cwd=root, check=False)
+        assert denied.returncode and "cannot read catalog" in denied.stderr, (path, denied)
+    print("[PASS] linked assets and parent paths in development, scoped player grants")
+
+
 def check_player(tmp, bundle):
     # Package a checkout, including a nested asset whose path needs the ustar prefix.
     project = Path(tmp) / "player-project"
@@ -373,6 +399,7 @@ def main():
         for variable in ("PEN_COLOR_FILTER", "PEN_TEXT_SCALE", "PEN_REDUCED_MOTION"):
             os.environ.pop(variable, None)
         bundle_dir, mod_path = ensure_rust_guest_bundle(tmp)
+        check_development_paths(tmp, bundle_dir)
         game_wasm = os.path.join(bundle_dir, "game.wasm")
 
         # Rust Pen, a fresh data directory with both preference files,

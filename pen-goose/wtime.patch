@@ -1,6 +1,55 @@
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
-@@ -647,3 +647,51 @@
+@@ -168,6 +168,19 @@
+     return n;
+ }
+-
++
++// Developer launchers explicitly grant the full root. Only these
++// paths may contain parent components. Pass them to the kernel so a
++// preceding symlink is resolved before the parent is selected.
++fn full_root() -> bool {
++    var root: u8[4096] = [0; 4096];
++    for i in 32 {
++        let fd = grant_fd(i);
++        if fd < 0 { break; }
++        if descriptor_path(fd, root) == 1 && root[0] == '/' { return true; }
++    }
++    return false;
++}
++
+ fn normalize(ptr: i64, len: i64, directory: bool, path: u8[4096]&) -> i64 {
+     guest_check(ptr, len);
+     if len <= 0 || len >= path.len { return -1; }
+@@ -190,7 +203,7 @@
+         }
+         let size = i - start;
+         if size == 1 && raw[start] == '.' { continue; }
+-        if size == 2 && raw[start] == '.' && raw[start + 1] == '.' { return -1; }
++        if size == 2 && raw[start] == '.' && raw[start + 1] == '.' && !full_root() { return -1; }
+         if size > 255 || pos + size + 1 >= path.len { return -1; }
+         if pos > 1 { path[pos] = '/'; pos += 1; }
+         for j in size { path[pos + j] = raw[start + j]; }
+@@ -203,7 +216,6 @@
+ fn open_granted(path: const u8[4096]&, length: i64, flags: i64, mode: i64, parent: bool) -> i64 {
+     var root: u8[4096] = [0; 4096];
+     var relative: u8[4096] = [0; 4096];
+-    var how: i64[3] = [flags, mode, 8]; // RESOLVE_BENEATH
+     for i in 32 {
+         let fd = grant_fd(i);
+         if fd < 0 { break; }
+@@ -212,6 +224,10 @@
+         var matched = true;
+         for j in n { if root[j] != path[j] { matched = false; break; } }
+         if !matched || (length > n && n > 1 && path[n] != '/') { continue; }
++        // For / use RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS. An absolute
++        // asset link then has the same root as its lexical path. Keep
++        // RESOLVE_BENEATH for every scoped file grant.
++        var how: i64[3] = [flags, mode, if n == 1 && root[0] == '/' { 18 } else { 8 }];
+         var start = n;
+         if length > n && path[n] == '/' { start += 1; }
+         var end = length;
+@@ -647,3 +663,51 @@
  export fn gs_find_pair(ptr: i64, len: i64, first: i64, distance: i64, second: i64) -> i64 {
      return search(ptr, len, first, distance, second, true);
  }

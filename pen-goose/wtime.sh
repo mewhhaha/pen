@@ -49,7 +49,7 @@ key=$({
 dest="$root/wtime-$rev-${key%% *}"
 if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then
     echo "pen-goose: bootstrapping wtime rewrite/goose at $rev" >&2
-    cp -R "$sources" "$tmp/src"
+    cp -R "$sources/." "$tmp/src"
     for file in "${patches[@]}"; do
         patch -s -d "$tmp/src" -p1 --fuzz=0 <"$file" >&2
     done

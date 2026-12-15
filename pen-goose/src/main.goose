@@ -125,7 +125,8 @@ fn print_usage() {
     print("    --cpu PRESET                Compile the shipping guest for a wtime-aot CPU target");
     print("    --no-optimize               Ship the original guest without wasm-opt");
     print("    --runtime EXE               Ship a matching Goose player from another build");
-    print("    --target TRIPLE             Check the native player's Linux target");
+    print("    --target TRIPLE             Select a Linux, Windows or macOS player");
+    print("    --bundle-id ID              Set the macOS app identifier (default pen.NAME)");
     print("  compile --project DIR         Build game.wasm through the checkout compiler plugin");
     print("    --watch                     Rebuild on changes to plugin-reported paths");
     print("    --devtools                  Build the optional developer tools entry");
@@ -225,6 +226,7 @@ fn cli_main() -> i64 {
     var stores = StoreBuild {};
     var runtime: u8[>..] = [];
     var target: u8[>..] = [];
+    var bundle_id: u8[>..] = [];
     var archive: u8[>..] = [];
     var desktop = false;
     var deadlines = false;
@@ -358,13 +360,15 @@ fn cli_main() -> i64 {
             }
         }
         if cmd[..] == "build" && cur[..] == "--no-optimize" { optimize = false; i += 1; continue; }
-        if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target" || cur[..] == "--cpu") {
+        if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target" ||
+                                cur[..] == "--bundle-id" || cur[..] == "--cpu") {
             if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 2; }
             var value: u8[>..] = [];
             arg(i+1,value);
             if value.len == 0 { write_stderr(str("empty value for ",cur,"\n")); return 2; }
             if cur[..] == "--runtime" { runtime.clear(); runtime.append(value); }
             else if cur[..] == "--target" { target.clear(); target.append(value); }
+            else if cur[..] == "--bundle-id" { bundle_id.clear(); bundle_id.append(value); }
             else {
                 if cpu.len > 0 { write_stderr("build: expected one --cpu PRESET\n"); return 2; }
                 for b in value {
@@ -795,6 +799,7 @@ fn cli_main() -> i64 {
         if has_features && !web { write_stderr("--web-features goes with --web\n"); return 2; }
         var plan = WebPlan { compact:compact, gpu:opts.gpu };
         if web && !web_plan(plan,opts.game_dir,opts.checkout,has_features,feature_list) { return 2; }
+        if web && bundle_id.len > 0 { write_stderr("--bundle-id requires a macOS build\n"); return 2; }
         if web && (runtime.len > 0 || target.len > 0) {
             write_stderr("--runtime and --target require a native build\n"); return 2;
         }
@@ -817,6 +822,7 @@ fn cli_main() -> i64 {
         };
         package_out.runtime.append(runtime);
         package_out.target.append(target);
+        package_out.bundle_id.append(bundle_id);
         package_out.cpu.append(cpu);
         let built = compiled && package_game(package_out,opts.game_dir,out_path,archive,opts.checkout,store);
         let published = built && publish_stores(stores,out_path);

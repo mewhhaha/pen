@@ -1,0 +1,168 @@
+"""Cross-link a Goose player translated by the pinned Goose wtime-aot."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+import argparse
+import fcntl
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+
+from player_libs import opus_device, sdl_device
+from player_gpu import gpu_window
+
+
+PEN = Path(__file__).resolve().parents[1]
+PORT = PEN / "platform" / "portable"
+CACHE = PEN / "toolchain" / "portable"
+TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0", "macos-x64": "x86_64-macos.11.0"}
+
+
+def units(source):
+    """Split only at complete functions. Each outlined body stays with its wrappers."""
+    yield source / "sh0.c"
+    yield source / "rt_exports.c"
+    code = (source / "sc0.c").read_bytes()
+    boundary = re.compile(rb'(?m)^(?:#include "f\d+_st.h"\n)?static (?:NOINLINE )?uint8_t body\d+\(')
+    start = 0
+    for end in [m.start() for m in boundary.finditer(code)] + [len(code)]:
+        if end - start < 1_800_000 and end < len(code):
+            continue
+        file = source / f"part{start}.c"
+        file.write_bytes((b'#include "types.h"\n' if start else b"") + code[start:end])
+        yield file
+        start = end
+
+
+def translate(args, source, cc, jobs):
+    subprocess.run([args.compiler, args.out / "player.wasm", "--backend", "c", "-o", source], check=True)
+    objects = args.out / ".objects"
+    objects.mkdir(exist_ok=True)
+    build = sha256(subprocess.check_output(["zig", "version"]) + repr(cc).encode())
+    for header in sorted(source.glob("*.h")):
+        build.update(header.name.encode() + b"\0" + header.read_bytes())
+
+    def compile_unit(file):
+        # Optimizing either specialization of the session loop can
+        # take over half an hour in LLVM. Keep these outliers separate.
+        flags = ["-O0" if args.baseline or file.stat().st_size > 4_000_000 else "-O1"]
+        digest = build.copy()
+        digest.update(repr(flags).encode() + file.read_bytes())
+        obj = objects / (digest.hexdigest() + ".o")
+        if not obj.exists():
+            pending = file.with_suffix(".o")
+            subprocess.run([*cc, *flags, "-w", "-c", file, "-o", pending], check=True)
+            pending.replace(obj)
+        return obj
+
+    files = sorted(units(source), key=lambda f: -f.stat().st_size)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return list(pool.map(compile_unit, files))
+
+
+def goose(args, src, dest, host=False):
+    if args.check:
+        subprocess.run([args.goosew, "--check", src], check=True)
+        return
+    flags = ["--shared", "--standalone"] if host else []
+    subprocess.run([args.goosew, src, "--target", "c", "-O1", *flags, "-o", dest], check=True)
+
+
+def link(args, root, cc, files, role, mark):
+    windows = args.platform == "windows"
+    name = role + (".exe" if windows else "")
+    stack = ["-s", "-Wl,--stack,67108864"] if windows else ["-Wl,-stack_size,0x4000000"]
+    binary = root / name
+    subprocess.run([*cc, "-O1", *files, *stack, "-o", binary], check=True)
+    if mark.encode() not in binary.read_bytes():
+        raise ValueError(f"{name} lost its source stamp")
+    binary.replace(args.out / name)
+
+
+def device_sources(root, platform, windows):
+    # The window loop uses the same SDL ABI and wire protocol on all three
+    # systems. Only shared library names and the OS entry point change.
+    names = {
+        "libwgpu_native.so": "wgpu_native.dll" if windows else "@executable_path/libwgpu_native.dylib",
+        "libpen-gpu-callbacks.so": "pen-gpu-callbacks.dll" if windows else "@executable_path/libpen-gpu-callbacks.dylib",
+        "libc.so.6": "ucrtbase.dll" if windows else "libSystem.B.dylib",
+        "libSDL2-2.0.so.0": "SDL2.dll" if windows else "@executable_path/SDL2",
+        "libopusfile.so.0": "libopusfile-0.dll" if windows else "@executable_path/libopusfile.dylib",
+        "libsteam_api.so": "steam_api64.dll" if windows else "@executable_path/libsteam_api.dylib",
+    }
+    folder = root / "device"
+    folder.mkdir()
+    for src in (PEN / "src").glob("*.goose"):
+        text = src.read_text()
+        for lib, target in names.items():
+            text = text.replace(lib, target)
+        (folder / src.name).write_text(text)
+    shutil.copy(PEN / "platform" / "native" / "engine.goose", folder)
+    shutil.copy(PORT / "player_stamp.goose", folder)
+    for src in platform.glob("*.goose"):
+        shutil.copy(src, folder)
+    return folder
+
+
+def build(args, root):
+    windows = args.platform == "windows"
+    platform = PORT / ("windows" if windows else "macos")
+    jobs = max(1, int(os.getenv("PEN_PORTABLE_JOBS", "4")))
+    cc = ["zig", "cc", "-target", TARGETS[args.platform], "-g0", "-DNDEBUG", "-fno-sanitize=all",
+          "-fno-strict-aliasing", "-ffp-contract=off"]
+    host = root / "host"
+    host.mkdir()
+    for src in PORT.glob("*.goose"):
+        shutil.copy(src, host)
+    shutil.copy(platform / "transport.goose", host)
+    shutil.copy(args.sources / "types" / "decimal.goose", host)
+    player = f"pen-goose-player-v1:{args.stamp}"
+    (host / "version.txt").write_text(player)
+    family = "windows" if windows else "macos"
+    (host / "platform.txt").write_text(f"{family} {TARGETS[args.platform].split('-')[0]}")
+    goose(args, host / "native.goose", root / "host.c", host=True)
+    if args.desktop:
+        device = device_sources(root, platform, windows)
+        window = f"pen-goose-window-v1:{args.stamp}"
+        (device / "version.txt").write_text(window)
+        goose(args, device / "window_device.goose", root / "window.c")
+    if args.gpu:
+        gpu_window(args, CACHE, root, device, cc, goose, link)
+    if args.check:
+        return
+    objects = translate(args, root / "wasm", cc, jobs)
+    if args.desktop:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with (CACHE / ".lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            sdl_device(CACHE, args.out, windows)
+            opus_device(CACHE, args.out, cc, jobs, windows)
+        link(args, root, cc, [root / "window.c"], "pen-window", window)
+    link(args, root, cc, [root / "host.c", *objects], "player", player)
+    print(f"pen-goose: built {args.platform} player in {args.out}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=TARGETS)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("goosew")
+    parser.add_argument("sources", type=Path)
+    parser.add_argument("stamp")
+    parser.add_argument("--desktop", action="store_true")
+    parser.add_argument("--gpu", action="store_true")
+    parser.add_argument("--baseline", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--compiler")
+    args = parser.parse_args()
+    if args.gpu:
+        args.desktop = True
+    with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+        build(args, Path(tmp))
+
+
+if __name__ == "__main__":
+    main()

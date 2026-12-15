@@ -2219,3 +2219,22 @@ On this shared machine total medians with hardware enabled were
 1.31–1.44 ms for Gdev and 15.36–20.46 ms for Wchair vs Rust
 0.99–1.12 and 4.49–4.70 ms. Wchair compute took 14.99–15.30 ms.
 Hardware support is optional. No consistent speedup from traversal alone.
+
+## Goose Windows and macOS players on PR #5
+
+Build from Linux with `bash pen-goose/build.sh`, then use `--windows`,
+`--macos-arm64` or `--macos-x64` plus `--desktop --gpu`. See the [package
+commands](pen-goose/README.md#windows-and-macos-players) and [candidate
+hashes](pen-goose/QUALIFICATION.md#windows-and-macos-players). All three
+start from Wasm64 `9fcb3e8560f4eab6eda2b1cf3010e39e2946a18a45d162df99ecac848057a09e`.
+The portable compiler ELF was
+`c5132726906c0c46a62086acc2fcfe826b86f359623c7992bfe275f3e22b321e`
+from wtime rewrite/goose `69b1328` with the process backend patch.
+
+`test_portable.py prepare` passed on all three baseline builds. Under Wine
+the Windows game matched Linux's example recording and software and
+Vulkan screenshots. SDL played the reference voice and Opus fixture.
+A 60-frame Windows example with the default optimization split took
+76–80 ms vs 396–474 ms at baseline in a separate build experiment.
+Native Windows and Apple execution is checked separately by CI.
+Guest AOT and socket devices are still Linux-only in these packages.

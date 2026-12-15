@@ -82,6 +82,61 @@ jobs:
           client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
           node "$client/cli.js" install --only-shell chromium
           PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
+      - uses: mlugg/setup-zig@v2
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Cross-build native game packages with the Goose wtime compiler
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: |
+          for target in windows macos-arm64 macos-x64; do
+            bash pen-goose/build.sh "--$target" --desktop --gpu --baseline
+            python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --gpu
+            tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
+          done
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        with:
+          name: goose-players
+          path: ${{ runner.temp }}/player-*.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  goose-players:
+    name: Goose packaged player on ${{ matrix.os }}
+    needs: goose
+    if: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: goose-players
+          path: players
+      - name: Launch the exported game outside its folder, replay and check device samples
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            targets=(windows)
+          else
+            targets=(macos-arm64)
+            if arch -x86_64 /usr/bin/true; then targets+=(macos-x64); fi
+          fi
+          for target in "${targets[@]}"; do
+            mkdir "$target"
+            tar -xzf "players/player-$target.tar.gz" -C "$target"
+            flags=()
+            if [[ "$RUNNER_OS" == macOS ]] && system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
+              flags+=(--gpu)
+            fi
+            python3 pen-goose/tests/test_portable.py run "$target" "$target" "${flags[@]}"
+          done
 
   linux:
     name: Linux build, clippy and tests

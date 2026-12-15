@@ -193,6 +193,17 @@ fn services_load_captions(svcs: HostServices&, path: const u8[:]) {
     svcs.has_captions = svcs.cap_defs.len > 0;
 }
 
+// Native players set the same OS and architecture string for reports
+// and platform queries. A standalone Linux ELF needs no launcher.
+fn platform_os() -> const u8[:] {
+    var system: u8[>..] = [];
+    if env("PEN_REPORT_SYSTEM",system) {
+        if starts_with(system,"windows ") { return "windows"; }
+        if starts_with(system,"macos ") { return "macos"; }
+    }
+    return "linux";
+}
+
 fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     svcs.calls = 0;
     svcs.replay_preferences = true;
@@ -200,7 +211,7 @@ fn services_init(svcs: HostServices&, assets_dir: const u8[:], browser: bool) {
     svcs.log_enabled = env("PEN_SERVICES_LOG", env_log);
 
     svcs.os_name.clear();
-    svcs.os_name.append(if browser { "web" } else { "linux" });
+    svcs.os_name.append(if browser { "web" } else { platform_os() });
     var deck: u8[>..] = [];
     svcs.handheld = env("SteamDeck", deck) && str_eq(deck, "1");
     if browser { svcs.device_name.append("browser"); }

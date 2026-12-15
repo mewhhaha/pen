@@ -8,7 +8,7 @@ for word in "$@"; do
     if ((!literal)) && [[ $word == --*=* ]]; then
         key=${word%%=*}
         case "$key" in
-            --against|--assets|--audio-buffer|--bounces|--broadcast|--cache|--ceiling|--chars|\
+            --against|--assets|--audio-buffer|--bounces|--broadcast|--bundle-id|--cache|--ceiling|--chars|\
             --compare|--cpu|--data|--deadline|--devtools-listen|--dir|--em|--entry|--filter|\
             --fps|--frame-budget|--frames|--game|--golden|--jobs|--label|--listen|--lufs|\
             --mod|--name|--net|--only|--out|--overlay-shot|--package|--plugin|--port|\

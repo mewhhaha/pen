@@ -1,0 +1,157 @@
+// Parent ends of the two device pipes are never inherited by the child.
+import std;
+import os;
+
+const DEVICE: const u8[:] = "pen-window.exe";
+const DEVICE_GPU: const u8[:] = "pen-window-gpu.exe";
+const GAME_PATH: const u8[:] = "game";
+struct Connection { read: u64 = 0, write: u64 = 0, process: u64 = 0 }
+
+extern "kernel32.dll" {
+    fn MultiByteToWideChar(cp:u32, flags:u32, p:const u8&, len:i32, out:u16&, n:i32) -> i32;
+    fn WideCharToMultiByte(cp:u32, flags:u32, p:const u16&, len:i32, out:u8&, n:i32, replacement:u64, changed:u64) -> i32;
+    fn GetFullPathNameW(name:const u16&, n:u32, out:u16&, last:u64) -> u32;
+    fn CreatePipe(reader:u64&, writer:u64&, attr:const u64&, size:u32) -> i32;
+    fn SetHandleInformation(handle:u64, mask:u32, value:u32) -> i32;
+    fn GetStdHandle(id:u32) -> u64;
+    fn CreateProcessW(path:const u16&, cmd:u16&, process:u64, thread:u64, inherit:i32,
+                      flags:u32, envp:u64, cwd:u64, start:u64&, info:u64&) -> i32;
+    fn ReadFile(handle:u64, p:u8&, n:u32, count:u32&, async_op:u64) -> i32;
+    fn WriteFile(handle:u64, p:const u8&, n:u32, count:u32&, async_op:u64) -> i32;
+    fn CloseHandle(handle:u64) -> i32;
+    fn WaitForSingleObject(handle:u64, ms:u32) -> u32;
+    fn GetExitCodeProcess(handle:u64, status:u32&) -> i32;
+}
+
+fn wide(text:const u8[:], out:u16[>..]&) -> bool {
+    if text.len == 0 || text.len >= 32767 { return false; }
+    for ch in text { if ch == 0 { return false; } }
+    out.resize(text.len+1,0);
+    let used = MultiByteToWideChar(65001,8,text[0],text.len as! i32,out[0],text.len as! i32);
+    if used <= 0 { return false; }
+    out.resize(used+1,0);
+    return true;
+}
+
+fn canonical(path:const u8[:], out:u8[>..]&) -> bool {
+    var p:u16[>..] = [];
+    if !wide(path,p) { return false; }
+    var buf:u16[>..] = [];
+    buf.resize(32768,0);
+    let n=GetFullPathNameW(p[0],32768,buf[0],0);
+    if n==0 || n>=32768 { return false; }
+    out.resize((n as i64)*3,0);
+    let size=WideCharToMultiByte(65001,0,buf[0],n as! i32,out[0],out.len as! i32,0,0);
+    if size<=0 { return false; }
+    out.resize(size,0);
+    for i in out.len { if out[i]==92 { out[i]='/'; } }
+    return true;
+}
+
+fn close_handle(value:u64) { if value!=0 { let _=CloseHandle(value); } }
+
+fn open_device(conn:Connection&, path:const u8[:], headless:bool) -> bool {
+    var file:u16[>..] = [];
+    var cmd:u16[>..] = [];
+    if !wide(path,file) || !wide(if headless { "pen-window --headless" } else { "pen-window" },cmd) { return false; }
+    let security:u64[3] = [24,0,1];
+    var input:u64=0;
+    var output:u64=0;
+    var startup:u64[13] = [0;13];
+    var info:u64[3] = [0;3];
+    let pipes=CreatePipe(input,conn.write,security[0],65536)!=0 &&
+              SetHandleInformation(conn.write,1,0)!=0 &&
+              CreatePipe(conn.read,output,security[0],65536)!=0 &&
+              SetHandleInformation(conn.read,1,0)!=0;
+    startup[0]=104;
+    startup[7]=0x10000000000; // STARTF_USESTDHANDLES at byte 60.
+    startup[10]=input;
+    startup[11]=output;
+    startup[12]=GetStdHandle(0xfffffff4);
+    let started=pipes && CreateProcessW(file[0],cmd[0],0,0,1,0x08000000,0,0,startup[0],info[0])!=0;
+    close_handle(input);
+    close_handle(output);
+    if !started {
+        close_handle(conn.read);
+        close_handle(conn.write);
+        return false;
+    }
+    conn.process=info[0];
+    close_handle(info[1]);
+    return true;
+}
+
+fn device_read(conn:Connection, out:u8[>..]&, size:i64) -> bool {
+    if size<=0 { return false; }
+    out.resize(min(size,65536),0);
+    var n:u32=0;
+    if ReadFile(conn.read,out[0],out.len as! u32,n,0)==0 { out.clear(); return false; }
+    out.resize(n,0);
+    return n!=0;
+}
+
+fn device_write(conn:Connection, bytes:const u8[:]) -> bool {
+    var pos:i64=0;
+    while pos<bytes.len {
+        var n:u32=0;
+        if WriteFile(conn.write,bytes[pos],min(1048576,bytes.len-pos) as! u32,n,0)==0 || n==0 { return false; }
+        pos+=n;
+    }
+    return true;
+}
+
+fn close_device(conn:Connection) -> bool {
+    close_handle(conn.write);
+    close_handle(conn.read);
+    var status:u32=1;
+    let ended=WaitForSingleObject(conn.process,15000)==0 && GetExitCodeProcess(conn.process,status)!=0;
+    close_handle(conn.process);
+    return ended && status==0;
+}
+
+// The C process entry supplies argv in the active code page. Read the
+// UTF-16 command line directly so paths survive on non-UTF-8 systems.
+extern "kernel32.dll" {
+    fn GetCommandLineW() -> u64;
+    fn LocalFree(handle:u64) -> u64;
+    fn GetUserDefaultLocaleName(p:u16&, n:i32) -> i32;
+    fn argument_utf8(cp:u32, flags:u32, p:u64, len:i32, out:u8&, n:i32, replacement:u64, changed:u64) -> i32 = "WideCharToMultiByte";
+}
+extern "shell32.dll" { fn CommandLineToArgvW(cmd:u64, count:i32&) -> u64; }
+extern "ucrtbase.dll" { fn copy_arg(dst:u64&, src:u64, n:u64) -> u64 = "memcpy"; }
+
+var command_bytes:u8[>..]=[];
+
+fn host_args() -> u8[:][>..] {
+    var count:i32=0;
+    let words=CommandLineToArgvW(GetCommandLineW(),count);
+    if words==0 { exit(1); }
+    var out:u8[:][>..]=[];
+    for i in count as i64 {
+        var address:u64=0;
+        var probe:u8=0;
+        let _=copy_arg(address,words+(i as u64)*8,8);
+        let n=argument_utf8(65001,0,address,-1,probe,0,0,0);
+        if n<=0 { exit(1); }
+        let start=command_bytes.len;
+        var text:u8[>..]=[];
+        text.resize(n as i64,0);
+        if argument_utf8(65001,0,address,-1,text[0],n,0,0)!=n { exit(1); }
+        command_bytes.append(text[..text.len-1]);
+        out.push(command_bytes[start..]);
+    }
+    let _=LocalFree(words);
+    return out;
+}
+
+fn host_env(name:const u8[:], out:u8[>..]&) -> bool {
+    if name=="LC_ALL" || name=="LC_MESSAGES" || name=="LANG" {
+        if name!="LC_ALL" { return false; }
+        var locale:u16[85]=[0;85];
+        let n=GetUserDefaultLocaleName(locale[0],85);
+        if n<=1 || n>85 { return false; }
+        for i in (n as i64)-1 { out.push(locale[i] as! u8); }
+        return true;
+    }
+    return env(name,out);
+}

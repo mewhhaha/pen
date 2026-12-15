@@ -1,4 +1,5 @@
-// A small WebGPU command consumer for Linux. Only Goose's native FFI
+import native_library;
+// A small native WebGPU command consumer. Only Goose's native FFI
 // touches handles. It receives data and WGSL, never game file paths.
 import std;
 import os;
@@ -11,9 +12,6 @@ import window_wire;
 
 extern "libc.so.6" {
     fn copy_pixels(out: u8&, address: u64, count: u64) -> u64 = "memcpy";
-    fn dlopen(name: const u8&, mode: i32) -> u64;
-    fn dlsym(lib: u64, name: const u8&) -> u64;
-    fn dlclose(lib: u64) -> i32;
 }
 extern "libpen-gpu-callbacks.so" {
     fn gpu_init_callbacks(argc: i32, argv: u64) = "goose_init";
@@ -188,6 +186,7 @@ root struct GpuDevice {
     objects: DeviceResource[>..] = [],
     // Optional direct window swapchain presentation (Linux X11 / Wayland).
     window_sub: u32 = 0,
+    metal_view: u64 = 0,
     window_display: u64 = 0,
     window_handle: u64 = 0,
     surface: u64 = 0,
@@ -217,7 +216,7 @@ root struct GpuDevice {
 fn gpu_attach_window(d: GpuDevice&, sub: u32, display: u64, handle: u64, w: u32, h: u32) {
     var setting: u8[>..] = [];
     if env("PEN_GPU_SURFACE",setting) && setting[..] == "0" { return; }
-    if (sub == 2 || sub == 6) && display != 0 && handle != 0 && w > 0 && h > 0 {
+    if (sub == 1 || sub == 2 || sub == 4 || sub == 6) && display != 0 && handle != 0 && w > 0 && h > 0 {
         d.window_sub = sub;
         d.window_display = display;
         d.window_handle = handle;
@@ -228,6 +227,22 @@ fn gpu_attach_window(d: GpuDevice&, sub: u32, display: u64, handle: u64, w: u32,
 
 fn gpu_create_surface(d: const GpuDevice&) -> u64 {
     if d.instance == 0 || d.window_display == 0 || d.window_handle == 0 { return 0; }
+    if d.window_sub == 1 {
+        let src = WGPUSurfaceSourceWindowsHWND {
+            chain: WGPUChainedStruct { sType: WGPUSType_SurfaceSourceWindowsHWND },
+            hinstance: d.window_display, hwnd: d.window_handle,
+        };
+        let desc = WGPUSurfaceDescriptor { nextInChain: gpu_address(src) };
+        return wgpuInstanceCreateSurface(d.instance,desc);
+    }
+    if d.window_sub == 4 {
+        let src = WGPUSurfaceSourceMetalLayer {
+            chain: WGPUChainedStruct { sType: WGPUSType_SurfaceSourceMetalLayer },
+            layer: d.window_handle,
+        };
+        let desc = WGPUSurfaceDescriptor { nextInChain: gpu_address(src) };
+        return wgpuInstanceCreateSurface(d.instance,desc);
+    }
     if d.window_sub == 2 {
         let src = WGPUSurfaceSourceXlibWindow {
             chain: WGPUChainedStruct { sType: WGPUSType_SurfaceSourceXlibWindow },
@@ -606,10 +621,16 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     var result: u64[2] = [0;2];
     var software: u8[>..] = [];
     let fallback = env("PEN_SOFTWARE",software) && software[..] == "1";
+    var backend: u8[>..] = [];
+    let _ = env("WGPU_BACKEND",backend);
+    let preferred = if backend[..] == "metal" { WGPUBackendType_Metal }
+                    else if backend[..] == "dx12" { WGPUBackendType_D3D12 }
+                    else if backend[..] == "vulkan" { WGPUBackendType_Vulkan }
+                    else { WGPUBackendType_Undefined };
     var opts = WGPURequestAdapterOptions {
         forceFallbackAdapter: if fallback { 1 } else { 0 },
         powerPreference: WGPUPowerPreference_HighPerformance,
-        backendType: WGPUBackendType_Vulkan,
+        backendType: preferred,
         compatibleSurface: d.surface,
     };
     let cb = WGPURequestAdapterCallbackInfo {

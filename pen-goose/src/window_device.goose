@@ -1,9 +1,11 @@
+import device_entry;
 import window;
 import steam_device;
 import opus_device;
 import os;
 
 fn main() {
+    prepare_device();
     if arg_count() == 2 {
         var mode: u8[>..] = [];
         arg(1,mode);

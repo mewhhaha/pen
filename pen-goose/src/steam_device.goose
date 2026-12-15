@@ -1,3 +1,4 @@
+import native_library;
 // Optional Steamworks flat API from the SDL process. Keep native handles
 // and callback memory here. The player exchanges only copied service data.
 import std;
@@ -61,7 +62,7 @@ fn steam_symbols(lib: u64) -> bool {
 
 fn steam_library() -> u64 {
     let name = "libsteam_api.so\0";
-    return steam_open(name[0],2);
+    return dlopen(name[0],2);
 }
 
 // Only accept unambiguous app IDs. The SDK may read the development
@@ -96,7 +97,7 @@ fn steam_restart() {
     if steam_symbol(lib,"SteamAPI_RestartAppIfNecessary") && SteamAPI_RestartAppIfNecessary(id as u32) != 0 {
         write_stdout("restarted\n");
     }
-    let _ = steam_close(lib);
+    let _ = dlclose(lib);
 }
 
 fn steam_init(s: SteamDevice&, workshop: Workshop&) {
@@ -118,7 +119,7 @@ fn steam_init(s: SteamDevice&, workshop: Workshop&) {
     var error: u8[1024] = [0;1024];
     if !steam_symbols(lib) || SteamAPI_InitFlat(error[0]) != 0 {
         if debug { write_stderr("PEN_STEAM_DEBUG: no achievements or stats without Steam\n"); }
-        let _ = steam_close(lib);
+        let _ = dlclose(lib);
         return;
     }
     s.stats = SteamAPI_SteamUserStats_v013();
@@ -126,7 +127,7 @@ fn steam_init(s: SteamDevice&, workshop: Workshop&) {
     s.pipe = SteamAPI_GetHSteamPipe();
     if s.stats == 0 || s.friends == 0 || s.pipe == 0 {
         SteamAPI_Shutdown();
-        let _ = steam_close(lib);
+        let _ = dlclose(lib);
         return;
     }
     SteamAPI_ManualDispatch_Init();
@@ -150,7 +151,7 @@ fn steam_shutdown(s: SteamDevice&, workshop: Workshop&) {
     if s.input.api != 0 { let _ = SteamAPI_ISteamInput_Shutdown(s.input.api); }
     SteamAPI_Shutdown();
     for job in workshop.jobs { workshop_cleanup(job); }
-    let _ = steam_close(s.lib);
+    let _ = dlclose(s.lib);
     s.lib = 0;
 }
 

@@ -12,6 +12,17 @@ import services;
 import script;
 
 fn data_directory(out: u8[>..]&) {
+    let family = platform_os();
+    if family == "windows" {
+        if !env("APPDATA",out) || out.len == 0 { out.append("."); }
+        for i in out.len { if out[i] == 92 { out[i] = '/'; } }
+        return;
+    }
+    if family == "macos" {
+        if !env("HOME",out) || out.len == 0 { out.append("."); }
+        else { out.append("/Library/Application Support"); }
+        return;
+    }
     if !env("XDG_DATA_HOME", out) || out.len == 0 || out[0] != '/' {
         out.clear();
         if !env("HOME", out) || out.len == 0 { out.append("."); }

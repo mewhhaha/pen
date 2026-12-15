@@ -152,7 +152,7 @@ fn add_member(out: u8[>..]&, index: i64, data: const u8[:], timestamp: i64) {
     let _ = tar_member(out,report_name(index),data,420,timestamp);
 }
 
-fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, timestamp: i64) -> bool {
+fn tar_header(out: u8[>..]&, name: const u8[:], size: i64, mode: i64, timestamp: i64) -> bool {
     var header: u8[512] = [0; 512];
     var start: i64 = 0;
     if name.len > 100 {
@@ -166,7 +166,7 @@ fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, ti
     put_octal(header[100..108], mode);
     put_octal(header[108..116], 0);
     put_octal(header[116..124], 0);
-    put_octal(header[124..136], data.len);
+    put_octal(header[124..136], size);
     put_octal(header[136..148], timestamp);
     header[156] = '0';
     for ch, i in "ustar" { header[257+i] = ch; }
@@ -176,6 +176,11 @@ fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, ti
     put_octal(header[148..155], checksum);
     header[155] = ' ';
     out.append(header);
+    return true;
+}
+
+fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, timestamp: i64) -> bool {
+    if !tar_header(out,name,data.len,mode,timestamp) { return false; }
     out.append(data);
     out.resize((out.len + 511) / 512 * 512, 0);
     return true;

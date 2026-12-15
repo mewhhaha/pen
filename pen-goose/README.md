@@ -1,6 +1,6 @@
 # Pen in Goose (`pen-goose`)
 
-A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)) for Linux. The CLI and standalone player are static ELF executables. The optional desktop device and web host use the platform dependencies below.
+A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)). The Linux CLI and player are static ELF executables. The same player also builds for Windows and macOS. The optional desktop device and web host use the platform dependencies below.
 
 ## Compilation pipeline
 
@@ -63,6 +63,26 @@ After both full builds, set `QEMU_LD_PREFIX` to an ARM64 glibc sysroot with the 
 python3 pen-goose/tests/test_aarch64.py --desktop --gpu --aot
 python3 pen-goose/tests/test_atspi.py --aarch64
 ```
+
+## Windows and macOS players
+
+On Linux x86-64, build the CLI and the players you want to ship. Cross-compilation uses Zig 0.17, a host C compiler, Python 3.12+, curl and 7-Zip (`7z` or `7zz` for macOS). For example, with `GAME` set to a game directory containing `game.wasm`, run
+
+```sh
+bash pen-goose/build.sh
+bash pen-goose/build.sh --windows --desktop --gpu
+bash pen-goose/build.sh --macos-arm64 --desktop --gpu
+bash pen-goose/build.sh --macos-x64 --desktop --gpu
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --target x86_64-pc-windows-gnu --out dist/windows
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --target aarch64-apple-darwin --bundle-id com.studio.game --out dist/apple
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --target x86_64-apple-darwin --out dist/intel
+```
+
+All players start from the same `goosew` Direct Wasm64 module. The Goose version of `wtime-aot` emits C for these three targets. Zig compiles that output and links a native Goose host for arguments, files, clocks and device pipes. The portable backend additions live in `platform/wtime-process.patch`. Set `PEN_PORTABLE_JOBS` to change the default of four parallel compiles. The default uses `-O1` except for translation units over 4 MB, where optimization can take tens of minutes. Add `--baseline` to the build script for a quicker build and larger executable.
+
+The CLI finds `out/windows/player.exe`, `out/macos-arm64/player` or `out/macos-x64/player` by target. Use `--runtime PATH` to supply a matching binary and its sibling libraries. Windows packages contain a game-named executable. macOS packages contain an application bundle with the game under `Contents/Resources`. The output is ready for local testing. Distribution signing and notarization are separate steps. Omit `--gpu` for SDL alone, or omit both device flags to ship a headless game. The build downloads SHA-256-checked SDL2, Ogg, Opus, opusfile and optional wgpu-native dependencies.
+
+Launch the game from any directory. The window uses WebGPU when packaged, with an SDL software path via `--software`. Use `--headless` for a software capture or `--headless --gpu` for a WebGPU capture. The portable player interprets guest Wasm. Guest `--aot` and `--network` packages currently require Linux.
 
 ## Embedding the session runtime
 
@@ -392,7 +412,7 @@ pen-goose/out/pen build --game "$GAME/dist/loose" --out "$GAME/dist/player"
 
 `export` writes the guest, loose assets including unused files, game metadata, scene, translations and presets for verification. The game metadata excludes plugin settings and compiler grants. Neither exporting nor packaging sends reports to a configured endpoint.
 
-`build` defaults to the current checkout and writes a Linux player to `.pen/package`. The browser default is `.pen/web-export`. A native folder has a `play` launcher and a second launcher named after the game when the name is available. Both start in the package directory. Choose an output under `.pen`, `dist` or `target` inside a checkout, or choose a separate directory outside. Pen stages the output alongside its destination and replaces it on success. A rebuild keeps the player's `data` directory. Keep other personal files outside the output tree.
+`build` defaults to the current checkout and writes a Linux player to `.pen/package`. The browser default is `.pen/web-export`. A Linux folder has a `play` launcher and a second launcher named after the game when the name is available. Both start in the package directory. Choose an output under `.pen`, `dist` or `target` inside a checkout, or choose a separate directory outside. Pen stages the output alongside its destination and replaces it on success. A rebuild keeps the player's `data` directory. Keep other personal files outside the output tree.
 
 A native folder includes a version manifest in `game/files.json`. A checkout build saves the version under `.pen/store`. Use `--store DIR` to choose another store or to retain versions when packaging prebuilt bundles. The patch command accepts two native folders or stored version IDs (including unique prefixes).
 
@@ -418,7 +438,7 @@ With your own IDs, `pen build --steam --itch --label "beta 2"` writes Steam app 
 
 Only add `--upload` when you intend to publish. Choose a clean output folder without player data. Steam uses the account in `STEAM_BUILD_USER` with an existing steamcmd login. Butler reads `BUTLER_API_KEY` from its environment. Set `PEN_STEAMCMD` or `PEN_BUTLER` to override the executable. If the first tool fails, Pen stops before running the second.
 
-An output ending in `.tar` creates a Linux ustar archive. The build uses the local `out/player-bin` and targets its architecture.
+An output ending in `.tar` creates a ustar archive for any native target. By default the build uses the local `out/player-bin` and targets its architecture.
 
 ```sh
 pen-goose/out/pen build --game "$GAME" --out game.tar
@@ -431,7 +451,7 @@ cd dist/game
 
 When Binaryen is installed, `build` optimizes the packaged copy of `game.wasm` with `wasm-opt -O3 --all-features --debuginfo`. The plugin output and loose `export` stay unchanged. Pen checks the guest ABI, keeps Squid metadata and remaps embedded base64 JSON source maps. A digest and tool version prevent a second optimization of the same bytes. Use `--no-optimize` to preserve the original bytes or ship an external source map. Without `wasm-opt`, the build warns and keeps the original module. CI uses Binaryen 133.
 
-To ship a separate player, use `build --runtime PATH` with a `player-bin` built from the same Goose sources and launcher scripts. The CLI checks a source fingerprint and the Linux ELF architecture before publishing. The fingerprint is a compatibility check. Use trusted builds. `--target x86_64-unknown-linux-gnu` checks the target without cross-compiling. Platform devices and launcher scripts come from the CLI installation.
+To ship a separate Linux player, use `build --runtime PATH` with a `player-bin` built from the same Goose sources and launcher scripts. The CLI checks a source fingerprint and the Linux ELF architecture before publishing. The fingerprint is a compatibility check. Use trusted builds. `--target x86_64-unknown-linux-gnu` checks the target without cross-compiling. Platform devices and launcher scripts come from the CLI installation.
 
 The extracted executable runs from the package root with access to that directory. It needs no development launcher, compiler or plugins. Keep private files out of the assets directory. The packager follows the catalog, nested JSON strings and WGSL includes. It also keeps files named in guest Wasm, `captions.json`, `saved.json` and files of unknown types. The packager writes batches to a temporary file and renames the completed archive. Each source file must fit in memory.
 
@@ -1096,4 +1116,4 @@ Workshop requests use the same Steam service. Items are decimal strings so IDs s
 
 ## Scope and limitations
 
-Software rendering is the default. Each software draw reuses up to 65,536 transformed vertices. The cache is local to the draw so changes to the camera, lighting, material and geometry take effect immediately. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Hardware ray queries and non-Linux desktop targets remain open. Steam support has been exercised against a local SDK fixture only. The pinned AOT runtime lacks device and process APIs, so desktop play uses an additional native Goose executable and external compiler launch uses Bash. Neither player links the Rust Pen crates.
+Software rendering is the default. Each software draw reuses up to 65,536 transformed vertices. The cache is local to the draw so changes to the camera, lighting, material and geometry take effect immediately. The fallback recognizes common sprite shader patterns, including red-channel distance fields. Linux builds with `--ray-query` can use hardware traversal on supported Vulkan devices. Steam support has been exercised against a local SDK fixture only. Desktop play uses a separate native Goose device. The Linux development launcher uses Bash to start external compilers. None of the players link the Rust Pen crates.

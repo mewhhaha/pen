@@ -1,3 +1,4 @@
+import device_entry;
 import window;
 import steam_device;
 import binary;
@@ -7,6 +8,10 @@ import gpu_loop;
 import gpu_native;
 
 extern "libSDL2-2.0.so.0" {
+    fn sdl_version(version: u8&) = "SDL_GetVersion";
+    fn SDL_Metal_CreateView(window: u64) -> u64;
+    fn SDL_Metal_GetLayer(view: u64) -> u64;
+    fn SDL_Metal_DestroyView(view: u64);
     fn upload_mapped(texture: u64, rect: u64, address: u64, pitch: i32) -> i32 = "SDL_UpdateTexture";
 }
 
@@ -14,16 +19,29 @@ fn handle_gpu_event(device: GpuDevice&, pixels: u8[>..]&, action: i64, bytes: u8
                     surf: const WindowSurface&, picture: const u8[:]) -> bool {
     if action == WIN_EV_SETUP {
         var wm: u8[72] = [0; 72];
-        wm[0] = 2;
+        sdl_version(wm[0]);
         if SDL_GetWindowWMInfo(surf.window,wm[0]) != 0 {
             let sub = binary::u32le(wm,4);
-            let disp = binary::u64le(wm,8);
-            let handle = binary::u64le(wm,16);
+            var disp = binary::u64le(wm,8);
+            var handle = binary::u64le(wm,16);
+            if sub == 1 {
+                // SDL's Win32 union contains HWND, HDC and HINSTANCE.
+                handle = disp;
+                disp = binary::u64le(wm,24);
+            } else if sub == 4 {
+                device.metal_view = SDL_Metal_CreateView(surf.window);
+                if device.metal_view == 0 { return true; }
+                handle = SDL_Metal_GetLayer(device.metal_view);
+            }
             gpu_attach_window(device,sub,disp,handle,surf.w as u32,surf.h as u32);
         }
         return true;
     }
     if action == WIN_EV_NEEDS_SDL {
+        if device.surface == 0 && device.metal_view != 0 {
+            SDL_Metal_DestroyView(device.metal_view);
+            device.metal_view = 0;
+        }
         return device.surface == 0;
     }
     if action == WIN_EV_GPU {
@@ -72,14 +90,16 @@ fn handle_gpu_event(device: GpuDevice&, pixels: u8[>..]&, action: i64, bytes: u8
         return true;
     }
     if action == WIN_EV_CLOSE {
-        // Release the WGPUSurface and device before SDL_DestroyWindow destroys the X11/Wayland handle.
+        // Release the WGPUSurface and device before destroying the native window or Metal layer.
         if device.callbacks != 0 { gpu_device_close(device); }
+        if device.metal_view != 0 { SDL_Metal_DestroyView(device.metal_view); }
         return true;
     }
     return false;
 }
 
 fn main() {
+    prepare_device();
     if arg_count() == 2 {
         var mode: u8[>..] = [];
         arg(1,mode);

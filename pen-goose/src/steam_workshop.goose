@@ -1,3 +1,4 @@
+import native_library;
 // Steam Workshop on Linux64. The SDK may keep reading an upload until
 // its submit callback. Every in-flight upload owns a private directory.
 import std;
@@ -9,7 +10,6 @@ import window_wire;
 import steam_native;
 
 extern "libc.so.6" {
-    fn workshop_dir(pattern: u8&) -> u64 = "mkdtemp";
     fn workshop_name(text: const u8&, c: i32) -> u64 = "strchr";
     fn workshop_tag(out: u64&, item: const u64&, n: u64) -> u64 = "memcpy";
 }
@@ -50,7 +50,7 @@ struct WorkshopJob {
     item: u64 = 0,
     visibility: i32 = 0,
     title: u8[513] = [0;513],
-    directory: u8[64] = [0;64],
+    directory: u8[4096] = [0;4096],
     length: i64 = 0,
 }
 
@@ -149,10 +149,8 @@ fn workshop_cleanup(job: const WorkshopJob&) {
 }
 
 fn workshop_stage(job: WorkshopJob&, data: const u8[:]) -> bool {
-    let pattern = "/var/tmp/pen-workshop-XXXXXX";
-    for i in pattern.len { job.directory[i] = pattern[i]; }
-    if workshop_dir(job.directory[0]) == 0 { return false; }
-    job.length = pattern.len;
+    job.length = workshop_temp(job.directory[..]);
+    if job.length == 0 { return false; }
     if !write_file(str(job.directory[..job.length],"/main.scene"),data) {
         workshop_cleanup(job);
         return false;

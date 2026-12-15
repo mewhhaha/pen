@@ -34,12 +34,25 @@ if [[ ${2:-} == --sources ]]; then
     printf '%s\n' "$sources/src"
     exit 0
 fi
-key=$({ printf '%s\n' "$backend"; sha256sum <"$goosew"; sha256sum <"$here/wtime.sh"; sha256sum <"$here/wtime.patch"; } | sha256sum)
+patches=("$here/wtime.patch")
+if [[ ${2:-} == --portable ]]; then
+    # Extend only the portable compiler's C emitter. Native ELF and
+    # guest library builds use the ordinary rewrite/goose backend.
+    patches+=("$here/platform/wtime-process.patch")
+fi
+key=$({
+    printf '%s\n' "$backend"
+    sha256sum <"$goosew"
+    sha256sum <"$here/wtime.sh"
+    for file in "${patches[@]}"; do sha256sum <"$file"; done
+} | sha256sum)
 dest="$root/wtime-$rev-${key%% *}"
 if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then
     echo "pen-goose: bootstrapping wtime rewrite/goose at $rev" >&2
     cp -R "$sources" "$tmp/src"
-    patch -s -d "$tmp/src" -p1 --fuzz=0 <"$here/wtime.patch" >&2
+    for file in "${patches[@]}"; do
+        patch -s -d "$tmp/src" -p1 --fuzz=0 <"$file" >&2
+    done
     # Reuse wtime's staging of embedded number and process support. The
     # native bootstrap only compiles wtime-aot.wasm, never Pen or a guest.
     (

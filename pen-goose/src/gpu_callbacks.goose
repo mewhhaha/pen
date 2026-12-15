@@ -1,3 +1,4 @@
+import gpu_trace;
 // Device callback ABI. A separate Goose library lets wgpu-native deliver
 // responses without re-entering the Goose caller. The device requests only
 // synchronous operations or completions dispatched by its own poll thread.
@@ -9,10 +10,6 @@ struct GpuMessage {
 
 extern "libc.so.6" {
     fn copy_value(dest: u64, src: const u64&, count: u64) -> u64 = "memcpy";
-    fn trace_frames(frames: u64&, count: i32) -> i32 = "backtrace";
-    fn trace_write(frames: const u64&, count: i32, fd: i32) = "backtrace_symbols_fd";
-    fn trace_label(fd: i32, message: const u8&, count: u64) -> i64 = "write";
-    fn report(fd: i32, message: u64, count: u64) -> i64 = "write";
 }
 
 // Goose passes a fixed record reference as one machine address. The
@@ -39,15 +36,7 @@ export fn pen_gpu_map(status: u32, message: GpuMessage, dst: u64, unused: u64) {
 
 export fn pen_gpu_error(device: u64, kind: u32, message: GpuMessage, dst: u64, trace: u64) {
     gpu_report(message);
-    if trace != 0 {
-        var frames: u64[64] = [0;64];
-        let count = trace_frames(frames[0],64);
-        if count > 0 {
-            let label = "\nGPU backtrace\n";
-            let _ = trace_label(2,label[0],label.len as u64);
-            trace_write(frames[0],count,2);
-        }
-    }
+    if trace != 0 { gpu_trace(); }
     let result = kind as u64;
     let _ = copy_value(dst,result,8);
 }

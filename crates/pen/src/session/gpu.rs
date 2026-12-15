@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
@@ -29,6 +29,8 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
     pub renderer: pen_render::Renderer,
     pub format: wgpu::TextureFormat,
+    display: pen_render::Display,
+    capture_pipeline: OnceLock<wgpu::ComputePipeline>,
     pub size: (u32, u32),
     pub draw_timings: DrawTimings,
     #[cfg(feature = "devtools")]
@@ -184,6 +186,8 @@ impl Gpu {
             queue,
             renderer,
             format,
+            display: shown,
+            capture_pipeline: OnceLock::new(),
             capture: None,
             overlay_capture: None,
             still: None,
@@ -206,6 +210,8 @@ impl Gpu {
             queue,
             renderer,
             format,
+            display: pen_render::Display::SDR,
+            capture_pipeline: OnceLock::new(),
             size,
             draw_timings: DrawTimings::default(),
             surface: None,
@@ -251,7 +257,14 @@ impl Gpu {
     /// The texture's pixels as BGRA (or RGBA for an RGBA format), rows
     /// packed, waited for.
     pub(super) fn read(&self, texture: &wgpu::Texture) -> Result<Vec<u8>> {
-        let (buffer, row, _) = copy_out(&self.device, &self.queue, texture, None);
+        let converted;
+        let texture = if byte_color(texture.format()) {
+            texture
+        } else {
+            converted = self.sdr_capture(texture);
+            &converted
+        };
+        let (buffer, row, _) = copy_out(&self.device, &self.queue, texture, None)?;
         let slice = buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely())?;
@@ -259,9 +272,70 @@ impl Gpu {
         Ok(packed(&mapped, texture.width(), texture.height(), row))
     }
 
+    // Convert only the captured copy. The live surface stays in its native
+    // color space and ordinary 8-bit shots need no additional GPU work.
+    fn sdr_capture(&self, texture: &wgpu::Texture) -> wgpu::Texture {
+        let pipeline = self.capture_pipeline.get_or_init(|| {
+            let mode = match self.display.color_space {
+                wgpu::SurfaceColorSpace::ExtendedSrgbLinear => 1.0,
+                wgpu::SurfaceColorSpace::Bt2100Pq => 2.0,
+                _ => 0.0, // already sRGB encoded
+            };
+            let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("SDR capture"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("capture.wgsl").into()),
+            });
+            self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("SDR capture"),
+                layout: None,
+                module: &module,
+                entry_point: None,
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("mode", mode), ("white_nits", f64::from(self.display.white_nits))],
+                    ..Default::default()
+                },
+                cache: None,
+            })
+        });
+        let result = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("SDR capture"),
+            size: texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let input = texture.create_view(&Default::default());
+        let output = result.create_view(&Default::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("SDR capture"),
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&input) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&output) },
+            ],
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(texture.width().div_ceil(8), texture.height().div_ceil(8), 1);
+        }
+        self.queue.submit([encoder.finish()]);
+        result
+    }
+
     pub(super) fn bgra(&self) -> bool {
         matches!(self.format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb)
     }
+}
+
+fn byte_color(format: wgpu::TextureFormat) -> bool {
+    use wgpu::TextureFormat::*;
+    matches!(format, Bgra8Unorm | Bgra8UnormSrgb | Rgba8Unorm | Rgba8UnormSrgb)
 }
 
 /// Copies `texture` into `buffer` (or a new one) for reading back, its rows
@@ -272,7 +346,12 @@ fn copy_out(
     queue: &wgpu::Queue,
     texture: &wgpu::Texture,
     buffer: Option<wgpu::Buffer>,
-) -> (wgpu::Buffer, u32, wgpu::SubmissionIndex) {
+) -> Result<(wgpu::Buffer, u32, wgpu::SubmissionIndex)> {
+    anyhow::ensure!(
+        byte_color(texture.format()),
+        "expected 8-bit RGBA or BGRA for readback, got {:?}",
+        texture.format()
+    );
     let (width, height) = (texture.width(), texture.height());
     let row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
     let size = u64::from(row * height);
@@ -294,7 +373,7 @@ fn copy_out(
         texture.size(),
     );
     let submitted = queue.submit([encoder.finish()]);
-    (buffer, row, submitted)
+    Ok((buffer, row, submitted))
 }
 
 /// A mapped readback's pixels with their rows packed: one copy when the
@@ -344,7 +423,7 @@ impl Readback {
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,
     ) -> Result<Vec<Pixels>> {
-        let (buffer, row, _) = copy_out(device, queue, texture, self.spare.pop());
+        let (buffer, row, _) = copy_out(device, queue, texture, self.spare.pop())?;
         let (sender, mapped) = channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
@@ -553,7 +632,10 @@ pub(super) fn write_overlay_shot(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: texture.format(),
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -607,5 +689,52 @@ pub(super) fn settle(gpu: &mut Gpu, frame: &RenderFrame, catalog: &Catalog) -> R
     }
     eprintln!("settled in {:.0} ms ({draws} draws)", started.elapsed().as_secs_f64() * 1000.0);
     crate::startup::mark("settled");
+    Ok(())
+}
+
+#[test]
+fn hdr_review_shot() -> Result<()> {
+    let path = std::env::temp_dir().join(format!("pen-review-{}.png", std::process::id()));
+    let mut gpu = Gpu::headless((1920, 2), Path::new("."), false)?;
+    use wgpu::SurfaceColorSpace::{Bt2100Pq, ExtendedSrgb, ExtendedSrgbLinear};
+    use wgpu::TextureFormat::{Rgb10a2Unorm, Rgba16Float};
+
+    // Exercise both tightly packed and padded rows, including a resize
+    // while the same capture pipeline is in use. PQ 0.508 is 100 nits.
+    let color = wgpu::Color { r: 0.5, g: 0.25, b: 2.0, a: 1.0 };
+    let gray = wgpu::Color { r: 0.508, g: 0.508, b: 0.508, a: 1.0 };
+    for (space, format, white, width, clear, expected) in [
+        (ExtendedSrgb, Rgba16Float, 203.0, 1920, color, [128, 64, 255, 255]),
+        (ExtendedSrgb, Rgba16Float, 203.0, 1919, color, [128, 64, 255, 255]),
+        (ExtendedSrgbLinear, Rgba16Float, 160.0, 1279, color, [137, 99, 255, 255]),
+        (Bt2100Pq, Rgb10a2Unorm, 200.0, 1280, gray, [188, 188, 188, 255]),
+    ] {
+        if gpu.display.color_space != space {
+            gpu.capture_pipeline.take();
+        }
+        gpu.display.color_space = space;
+        gpu.display.white_nits = white;
+        gpu.format = format;
+        gpu.size = (width, 2);
+        let (texture, view) = gpu.capture_texture();
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        });
+        gpu.queue.submit([encoder.finish()]);
+        write_overlay_shot(&gpu, &texture, None, &path)?;
+        let image = image::open(&path)?.into_rgba8();
+        std::fs::remove_file(&path)?;
+        assert_eq!(gpu.take_fault(), None);
+        assert_eq!(image.dimensions(), gpu.size);
+        let pixel = image.get_pixel(width - 1, 1).0;
+        assert!(pixel.into_iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1), "{space:?}: {pixel:?}");
+    }
     Ok(())
 }

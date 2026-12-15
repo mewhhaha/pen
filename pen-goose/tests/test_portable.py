@@ -15,7 +15,7 @@ import tarfile
 import tempfile
 import wave
 
-from services import make_guest, recorded_events
+from services import kernel_context, make_guest, recorded_events
 
 TARGETS = {"windows": "x86_64-pc-windows-gnu", "macos-arm64": "aarch64-apple-darwin",
            "macos-x64": "x86_64-apple-darwin"}
@@ -156,16 +156,17 @@ def prepare(root, platform, gpu, aot, network):
     audio_game(root, False)
     audio_game(root, True)
     if aot:
-        # Keep only the second game's library and digest in the test artifact.
-        # Both sound fixtures use the same Wasm with different assets.
-        voice = root / "voice"
-        (voice / "game.json").write_text(json.dumps({"name": NAME}))
-        with tempfile.TemporaryDirectory(dir=root) as temp:
-            dist = Path(temp)
-            subprocess.run([pen, "build", "--no-optimize", "--game", voice, "--out", dist / "export",
-                            "--aot", "--target", target], check=True)
-            for filename in (library, "module.sha256"):
-                shutil.copyfile(executable(dist, platform).parent / filename, voice / filename)
+        # These fixtures reuse the player binary. Keep only the changed
+        # library and module identity for each guest in the test artifact.
+        kernel, _, _ = kernel_context(root)
+        for fixture in (root / "voice", kernel):
+            (fixture / "game.json").write_text(json.dumps({"name": NAME}))
+            with tempfile.TemporaryDirectory(dir=root) as temp:
+                dist = Path(temp)
+                subprocess.run([pen, "build", "--no-optimize", "--game", fixture, "--out", dist / "export",
+                                "--aot", "--target", target], check=True)
+                for filename in (library, "module.sha256"):
+                    shutil.copyfile(executable(dist, platform).parent / filename, fixture / filename)
     print(f"[PASS] {platform} layout, metadata, source/target checks, manifest, staging and patch with saves")
 
 
@@ -176,9 +177,11 @@ def run(root, platform, gpu, aot, network, movie):
     cwd = root / "outside the app"
     cwd.mkdir(exist_ok=True)
 
-    def play(*args, audio=None, refuse=None):
+    def play(*args, audio=None, refuse=None, workers=0):
         device = dict(SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software", PEN_KERNELS="0", PEN_STEAM="0",
                       SDL_AUDIODRIVER="disk" if audio else "dummy", SDL_DISKAUDIOFILE="output.raw")
+        if workers:
+            device.update(PEN_KERNELS="1", PEN_KERNEL_WORKERS=str(workers))
         env = dict(os.environ, **device)
         for key in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_DISKAUDIODELAY", "SteamAppId", "SteamGameId"):
             env.pop(key, None)
@@ -218,6 +221,7 @@ def run(root, platform, gpu, aot, network, movie):
                     gain = (1 if i < 800 else -1) * 0.25 * (1 + math.exp(-i / 960))
                     assert abs(samples[start + 2*i] - gain) < 0.000002, i
                     assert samples[start + 2*i + 1] == 0, i
+        return log
 
     size = ("--size", "160x128")
     play("--headless", *size, "--frames", "4", "--screenshot", "off.png", "--record-input", "off.rec")
@@ -265,6 +269,23 @@ def run(root, platform, gpu, aot, network, movie):
         rows = [e for frame in recorded_events(cwd / "audio.rec") for e in frame if e[0] == 14 and e[1] == 42]
         name = bytes(int(x) for row in rows for x in row[2:] if x)
         assert name.startswith(b"windows" if windows else b"macos"), name
+    if aot:
+        from netplay import digest
+        for file in (root / "kernel-context").iterdir():
+            if file.name == "module.sha256" or file.name in ("guest.dll", "libguest.dylib"):
+                shutil.copyfile(file, exe.parent / file.name)
+        kernel_args = ("--game", "../kernel-context", "--size", "80x64", "--data", "worker-data", "--mute")
+        # Each isolated interpreter adds nine to the first value of its own slice.
+        for workers, expected in ((2, [42, 51, 55]), (3, [42, 51, 64])):
+            live = play("--window", *kernel_args, "--fps", "60", "--frames", "60",
+                        "--record-input", "workers.rec", workers=workers)
+            events = [event for frame in recorded_events(cwd / "workers.rec")
+                      for event in frame if event[0] in (13, 14)]
+            at = events.index((13, 0, 0, 12, 16))
+            assert [v for row in events[at+1:] for v in row[2:]][13:16] == expected, events
+        replay = play("--headless", *kernel_args, "--replay", "workers.rec")
+        assert digest(live.decode(errors="replace")) == digest(replay.decode(errors="replace"))
+        print(f"[PASS] {platform} isolated kernel replies with two and three workers and headless replay")
     print(f"[PASS] {platform} packaged player, SDL, Linux pixels and recording, replay, platform, PCM and Opus")
 
 

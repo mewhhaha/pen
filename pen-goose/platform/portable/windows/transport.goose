@@ -224,9 +224,9 @@ const PROGRAM_SUFFIX:const u8[:] = ".exe";
 
 extern "kernel32.dll" { fn CreateDirectoryW(path:const u16&, attr:u64) -> i32; }
 
-fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
+fn temporary_folder(parent:const u8[:], prefix:const u8[:], dir:u8[>..]&) -> bool {
     for _ in 8 {
-        let path=str(parent,"/.pen-record-",random_seed());
+        let path=str(parent,"/",prefix,random_seed());
         var native:u16[>..]=[];
         if !wide(path,native) { return false; }
         if CreateDirectoryW(native[0],0)!=0 { dir.append(path); return true; }
@@ -254,4 +254,26 @@ fn release_worker(conn:Connection) {
     close_handle(conn.write);
     close_handle(conn.read);
     close_handle(conn.process);
+}
+
+extern "kernel32.dll" {
+    fn GetProcessAffinityMask(process:u64, process_mask:u64&, system_mask:u64&) -> i32;
+    fn GetCurrentProcess() -> u64;
+}
+
+fn available_cpus() -> i64 {
+    var active:u64=0;
+    var all:u64=0;
+    if GetProcessAffinityMask(GetCurrentProcess(),active,all)!=0 && active!=0 {
+        return popcount(active) as i64;
+    }
+    return 2;
+}
+fn temporary_root(folder:u8[>..]&) -> bool {
+    return host_env("TEMP",folder) && folder.len!=0;
+}
+fn worker_running(conn:Connection) -> bool { return WaitForSingleObject(conn.process,0)==258; }
+fn stop_worker(conn:Connection) {
+    let _=TerminateProcess(conn.process,0);
+    let _=close_device(conn);
 }

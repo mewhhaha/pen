@@ -8,6 +8,7 @@ import program;
 root struct Delivery {
     worker:Connection=Connection {},
     background:bool=false,
+    next_poll:i64=0,
     sending:bool=false,
     ready:bool=false,
     request:u8[>..]=[],
@@ -30,6 +31,17 @@ fn start_delivery(request:const u8[:]) -> bool {
     }
     delivery.background=true;
     return true;
+}
+
+// Reap a finished sender while a long game runs. Exiting never
+// waits on a transfer and this check is inactive outside that window.
+fn poll_delivery(now:i64) {
+    if !delivery.background || now<delivery.next_poll { return; }
+    delivery.next_poll=now+1000000000;
+    if !worker_running(delivery.worker) {
+        release_worker(delivery.worker);
+        delivery.background=false;
+    }
 }
 
 fn post_report(message:const u8[:]) -> bool {

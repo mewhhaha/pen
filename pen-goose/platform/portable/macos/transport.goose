@@ -139,8 +139,8 @@ const PROGRAM_SUFFIX:const u8[:] = "";
 
 extern "libSystem.B.dylib" { fn mkdtemp(pattern:u8&) -> u64; }
 
-fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
-    var pattern=str(parent,"/.pen-record-XXXXXX\0");
+fn temporary_folder(parent:const u8[:], prefix:const u8[:], dir:u8[>..]&) -> bool {
+    var pattern=str(parent,"/",prefix,"XXXXXX\0");
     if mkdtemp(pattern[0])==0 { return false; }
     dir.append(pattern[..pattern.len-1]);
     return true;
@@ -161,4 +161,32 @@ fn release_worker(conn:Connection) {
     let _=shut(conn.write); let _=shut(conn.read);
     var status:i32=0;
     let _=wait_child(conn.pid,status,1); // WNOHANG at player shutdown
+}
+
+extern "libSystem.B.dylib" {
+    fn sysctlbyname(name:const u8&, dst:i32&, n:u64&, src:u64, len:u64) -> i32;
+    fn stop_child(pid:i32, sig:i32) -> i32 = "kill";
+}
+fn available_cpus() -> i64 {
+    let name="hw.activecpu\0";
+    var n:u64=4;
+    var active:i32=0;
+    if sysctlbyname(name[0],active,n,0,0)==0 && active>0 { return active as i64; }
+    return 2;
+}
+
+fn temporary_root(folder:u8[>..]&) -> bool {
+    if !host_env("TMPDIR",folder) || folder.len==0 { folder.append("/var/tmp"); }
+    return true;
+}
+
+fn worker_running(conn:Connection) -> bool {
+    var status:i32=0;
+    var id=wait_child(conn.pid,status,1);
+    while id<0 && interrupted() { id=wait_child(conn.pid,status,1); }
+    return id==0;
+}
+fn stop_worker(conn:Connection) {
+    let _=stop_child(conn.pid,15);
+    let _=close_device(conn);
 }

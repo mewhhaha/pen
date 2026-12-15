@@ -4,6 +4,7 @@ import transport;
 import binary;
 import codec;
 import delivery;
+import worker_pool;
 
 // A packaged AOT guest has two independent slots so a checkpoint can
 // be tried in a spare process. The host writes one request, then reads
@@ -67,6 +68,7 @@ fn guest_read(worker:GuestWorker&, out:u8[>..]&, size:i64) -> bool {
 }
 
 fn player_write(path:const u8[:], data:const u8[:]) -> bool {
+    if pool_path(path) { return wake_worker(path,data); }
     if path=="pen:reports" { return start_delivery(data); }
     if desktop.network_path.len>0 {
         for channel,i in LINKS {
@@ -120,6 +122,8 @@ fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
         out.append(desktop.directory);
         return true;
     }
+    if name=="PEN_KERNEL_DIR" { return kernel_directory(out); }
+    if name=="PEN_KERNEL_WORKERS" && pool.count>0 { format(out,pool.count); return true; }
     if name=="PEN_REPORTS_PIPE" {
         if delivery.sending { return false; }
         out.append("pen:reports");
@@ -142,6 +146,11 @@ fn start_player() {
     var dir = resource_dir();
     for i in dir.len { if dir[i]==92 { dir[i]='/'; } }
     let argv = host_args();
+    if argv.len==4 && argv[1]=="--kernel-worker" {
+        pool.child_root.append(argv[3]);
+        for word in argv[..3] { push_arg(word); }
+        return;
+    }
     if argv.len==4 && argv[1]=="send-reports" {
         delivery.sending=true;
         for word in argv { push_arg(word); }
@@ -184,6 +193,7 @@ fn start_player() {
         push_arg("--aot");
     }
     if !window && !installed_gpu && !file_exists(sdl_path) { headless=true; }
+    configure_workers(!headless);
     desktop.gpu=request || (!headless && installed_gpu && !software);
     if !headless { push_arg("--window"); }
     if desktop.gpu { push_arg("--gpu"); }
@@ -207,6 +217,7 @@ fn start_player() {
 }
 
 fn stop_player(status: i64) {
+    stop_workers();
     if delivery.background { release_worker(delivery.worker); }
     for i in 2 {
         if desktop.guest[i].running { let _=close_device(desktop.guest[i].process); }

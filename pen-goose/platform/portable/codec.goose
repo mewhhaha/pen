@@ -44,7 +44,7 @@ fn recording_work(out:u8[>..]&) -> bool {
             if c=='/' && i>0 && !is_dir(dir[..i+1]) && !make_dir(dir[..i+1]) { return false; }
         }
         var parent:u8[>..]=[];
-        if !canonical(dir,parent) || !temporary_folder(parent,recording.work) { return false; }
+        if !canonical(dir,parent) || !temporary_folder(parent,".pen-record-",recording.work) { return false; }
         let ext=path[rfind(path,".")..];
         format(recording.pipe,recording.work,"/rgba");
         format(recording.video,recording.work,"/video",ext);

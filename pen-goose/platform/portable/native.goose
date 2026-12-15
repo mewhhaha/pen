@@ -10,6 +10,7 @@ import launch;
 import transport;
 import codec;
 import delivery;
+import worker_pool;
 
 extern fn wt_load(dst: u8&, src: u64, n: i64);
 extern fn wt_store(dst: u64, src: const u8&, n: i64);
@@ -91,7 +92,11 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
     var path: u8[>..] = [];
     var buf: u8[>..] = [];
     if name == "gs_os_arg_count" { s[0] = desktop.ends.len as u64; }
-    else if name == "gs_os_clock_ns" { s[0] = clock_ns() as u64; }
+    else if name == "gs_os_clock_ns" {
+        let now=clock_ns();
+        if delivery.background { poll_delivery(now); }
+        s[0] = now as u64;
+    }
     else if name == "gs_os_time_ns" { s[0] = time_ns() as u64; }
     else if name == "gs_os_sleep_ms" { sleep_ms(s[0] as! i64); }
     else if name == "gs_os_random_u64" { s[0] = random_seed(); }
@@ -110,6 +115,14 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         s[0] = flag(ok);
     } else if name == "write" || name == "abort" || (name.len >= 6 && name[..6] == "gs_os_") {
         if !read_slice(view,s[0],s[2],path) { return 2; }
+        // The worker opens only the private module and numbered jobs,
+        // and atomically publishes its numbered result in the same folder.
+        if pool.child_root.len>0 && (name=="gs_os_read_file" || name=="gs_os_write_file_atomic") {
+            if contains(path,'/') || contains(path,92 as u8) || contains(path,0 as u8) { return 1; }
+            let child=str(pool.child_root,"/",path);
+            path.clear();
+            path.append(child);
+        }
         if name=="gs_os_write_stdout" && delivery.sending {
             delivery.request.append(path);
         } else if name=="gs_os_write_stdout" && desktop.connected {
@@ -118,7 +131,7 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         } else if name == "write" || name == "gs_os_write_stdout" { write_stdout(path); }
         else if name == "gs_os_write_stderr" { write_stderr(path); }
         else if name == "abort" { write_stderr(str(path," at line ",s[4],"\n")); return 1; }
-        else if name == "gs_os_file_exists" { s[0] = flag(file_exists(path)); }
+        else if name == "gs_os_file_exists" { s[0] = flag(player_file_exists(path)); }
         else if name == "gs_os_remove_file" { s[0] = flag(delete_file(path)); }
         else if name == "gs_os_is_dir" { s[0] = flag(is_dir(path)); }
         else if name == "gs_os_make_dir" { s[0] = flag(make_dir(path)); }

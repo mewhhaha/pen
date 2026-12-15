@@ -2304,3 +2304,23 @@ curl protocol. All 166 host/session checks, three package checks and
 the combined Windows run under Wine passed. Delivery tests used only
 loopback with synthetic reports.
 All four AArch64 checks and 76 browser checks passed on the same sources.
+
+## Goose wtime plugin signatures and native kernel pools on PR #5
+
+Pinned rewrite/goose 4b1487f3d79502886589f92d6cb28fdad72bc3af.
+The CLI now uses wtime's signature comparison for compiler and discovery
+methods. Function parameter labels may change. A changed variant label
+fails before publication. With CLI 4ec6b3f0b70064e50619fd0d7d5829e8daff80c8eada25df6024ca833a83ef0d,
+all 166 host/session checks passed. Windows under Wine returned distinct
+results with two and three kernel workers, then matched live play using
+recorded answers. Both macOS packages built and the ARM64 Linux package
+passed four checks under QEMU.
+
+Reused the composed Squid plugin 3bbf684c and compiler 6b173286 from
+the source pair above. After moving the checkouts, Goose and Rust
+11402b7 built identical modules at the same paths. Gdev produced
+19d031b584e8538b670a60dcaabe9b3fca4e53179333894bd7e2431d97190598 and
+Wchair 77c6f465ebd277a4216e3670d758ba0ca29d48baa27afa39df115a07bf9b55bd.
+Devtools hashes stayed 776a2b66 and 737b9e7c. The 184-frame traces and
+recordings matched. Median frame times on this run at 1280×720 were
+1.22/0.85 ms for Gdev and 9.16/3.19 ms for Wchair (Goose/Rust).

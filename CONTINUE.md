@@ -2,6 +2,14 @@
 
 ## Current status
 
+HDR review captures (15 December 2026) reproduced a short readback
+row on a 1920-wide RGBA16F frame. The GPU now converts HDR copies to
+8-bit sRGB before PNG readback. The headless RTX 4080 SUPER test covers
+extended sRGB, scRGB, HDR10 and padded rows. The local release host
+(SHA-256 `db6d9c5b8c334b5efca9ec89bf9caa3640db2b120ece99b996118fe75a457134`,
+including local display and migration edits) passed Wchair review playback
+at 1920 × 1080. Gdev's generated `pen/protocol.sq` still reports stale.
+
 Regenerate `protocol_render.sq` together with the Ink adapter update.
 UI, services, buses and probes project by index. The UI text writer
 appends directly to the destination. The header and UI rows use grouped

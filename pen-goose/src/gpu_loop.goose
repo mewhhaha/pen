@@ -8,6 +8,10 @@ import window_wire;
 // Serve offscreen GPU and Opus requests without initializing SDL.
 fn gpu_loop() {
     var device = GpuDevice {};
+    gpu_serve(device);
+}
+
+fn gpu_serve(device: GpuDevice&) {
     var opus = OpusDevice {};
     var input: u8[>..] = [];
     var output: u8[>..] = [];

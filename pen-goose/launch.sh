@@ -49,6 +49,10 @@ fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
   local mods=0 net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
+  local hdr=${PEN_HDR:-0}
+  for arg in "$@"; do
+    case "$arg" in --record|--shot|--screenshot|--script|--script-file) hdr=0 ;; esac
+  done
   case "${1:-}" in
     run|packets|bench|test|-*)
       for arg in "$@"; do if [[ $arg == --mod ]]; then mods=$((mods+1)); fi; done ;;
@@ -419,7 +423,7 @@ run_cli() {
   # After closing the compiler, the host may run a game or package it.
   if ((audio)); then "$dir/pen-audio" <&3 >&4 || exit 1; fi
   if ((show)); then
-    PEN_SOFTWARE="$software" "$screen" <&3 >&4 || { kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit 1; }
+    PEN_HDR="$hdr" PEN_SOFTWARE="$software" "$screen" <&3 >&4 || { kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit 1; }
   elif ((gpu && !window)); then
     PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1
   fi

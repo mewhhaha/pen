@@ -29,7 +29,7 @@ struct GpuPost {
     pipeline: u32 = 0,
 }
 
-fn display_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
+fn display_shader(peak: f32, source: const u8[:], samples: u32, code: u8[>..]&) {
     var pos: i64 = 0;
     while pos < source.len {
         let start = find(source[pos..],"${");
@@ -49,7 +49,17 @@ fn display_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
         else if key == "grade" { code.append(embed_file("../../crates/pen-render/src/shaders/grade.wgsl")); }
         else if key == "fxaa" { code.append(embed_file("../../crates/pen-render/src/shaders/fxaa.wgsl")); }
         else if key == "tonedWgsl" {
-            code.append(embed_file("../../crates/pen-render/src/shaders/toned.wgsl"));
+            if peak <= 1.0 {
+                code.append(embed_file("../../crates/pen-render/src/shaders/toned.wgsl"));
+            } else {
+                // pen-render's HDR shoulder is expressed in encoded light.
+                let rounded = floor((peak as f64)*100000.0+0.5)/100000.0;
+                format(code,"fn toned(color: vec3f) -> vec3f {\n",
+                       "  let shoulder = 0.9;\n  let peak: f32 = ",rounded,";\n",
+                       "  let d = peak - shoulder;\n",
+                       "  let rolled = peak - d*d / (max(color,vec3f(shoulder))+d-shoulder);\n",
+                       "  return select(color,rolled,color > vec3f(shoulder));\n}\n");
+            }
             code.append("\n");
             code.append(embed_file("../out/tonemap-suite.wgsl"));
         } else { abort("unknown display shader replacement"); }
@@ -59,7 +69,7 @@ fn display_shader(source: const u8[:], samples: u32, code: u8[>..]&) {
 
 fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u32, samples: u32) {
     var code: u8[>..] = [];
-    display_shader(embed_file("../../crates/pen-render/src/shaders/present.wgsl"),samples,code);
+    display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/present.wgsl"),samples,code);
     let fs = g_shader(g,code);
     let layout = g_id(g);
     let tables = g_id(g);
@@ -88,14 +98,14 @@ fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
     g_blob(g,"vertex");
     g_words(g,[fs]);
     g_blob(g,"fragment");
-    g_words(g,[2,layout,tables,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_REPLACE,15]);
+    g_words(g,[2,layout,tables,0,4,G_CULL_NONE,1,1,0,1,g.drawing,G_REPLACE,15]);
 }
 
 // Grade the unfiltered scene before running FXAA over it.
 fn display_tone(g: GpuFrame&, post: GpuPost&, source: u32) {
     if post.tone_pipeline == 0 {
         var code: u8[>..] = [];
-        display_shader(embed_file("../../crates/pen-render/src/shaders/tonemap.wgsl"),1,code);
+        display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/tonemap.wgsl"),1,code);
         let fs = g_shader(g,code);
         let layout = g_id(g);
         g_words(g,[G_LAYOUT,layout,6,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
@@ -151,7 +161,7 @@ fn post_present(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
         g_floats(g,p[pos..pos+3]);
         g_floats(g,[0.0]);
     }
-    g_floats(g,[0.0,0.0,0.0,grade_active(p),p[HDR_GRADE_VIGNETTE],p[HDR_GRADE_VIGNETTE_RADIUS],p[HDR_GRADE_TONEMAP],1.0]);
+    g_floats(g,[0.0,0.0,0.0,grade_active(p),p[HDR_GRADE_VIGNETTE],p[HDR_GRADE_VIGNETTE_RADIUS],p[HDR_GRADE_TONEMAP],g.peak]);
     meter_picture(g,post.meter,source,post.exposure,p);
     if share > 0.0 { bloom_pass(g,post.bloom); }
     var group = post.group;
@@ -170,7 +180,7 @@ fn post_filtered(g: GpuFrame&, post: GpuPost&, p: const f32[:]) {
        (p[HDR_BLUR] == 0.0 && p[HDR_ABERRATION] == 0.0 && p[HDR_ABERRATION+1] == 0.0) { return; }
     if post.filtered == 0 {
         post.filtered = g_buffer(g,64,G_BUF_UNIFORM);
-        post.filtered_source = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_UPLOAD|G_TEX_SAMPLE);
+        post.filtered_source = g_texture(g,g.width,g.height,g.drawing,G_TEX_UPLOAD|G_TEX_SAMPLE);
         post.filtered_group = g_bind_group(g,post.layout,[
             post.filtered,post.filtered_source,g.linear,post.marks,post.bloom.images[0],post.grade,post.exposure]);
     }
@@ -200,7 +210,7 @@ struct Metering {
 
 fn init_meter(g: GpuFrame&, m: Metering&, image: u32, state: u32) {
     var code: u8[>..] = [];
-    display_shader(embed_file("../../crates/pen-render/src/shaders/meter.wgsl"),1,code);
+    display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/meter.wgsl"),1,code);
     let measure = g_shader(g,code);
     let adapt = g_shader(g,embed_file("../../crates/pen-render/src/shaders/adapt.wgsl"));
     m.histogram = g_buffer(g,256*4,G_BUF_STORAGE);

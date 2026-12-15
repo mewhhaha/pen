@@ -10,7 +10,7 @@
 #   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
-#   bash pen-goose/build.sh --ray-query  # WebGPU with native acceleration structure support
+#   bash pen-goose/build.sh --ray-query  # WebGPU with native ray queries and HDR (also --hdr)
 #   bash pen-goose/build.sh --windows --desktop  # Cross-compile the Windows x64 player
 #   bash pen-goose/build.sh --macos-arm64 --desktop  # Also --macos-x64
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
@@ -52,7 +52,7 @@ for arg in "$@"; do
     --desktop) desktop=1; audio=1 ;;
     --audio) audio=1 ;;
     --gpu) gpu=1 ;;
-    --ray-query) gpu=1; ray_query=1 ;;
+    --ray-query|--hdr) gpu=1; ray_query=1 ;;
     --http) http=1 ;;
     --guest-aot) guest_aot=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the

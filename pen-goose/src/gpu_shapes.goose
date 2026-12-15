@@ -26,7 +26,7 @@ fn shape_init(g: GpuFrame&, s: ShapePass&) {
                G_PIPELINE,s.pipeline,shader]);
     g_blob(g,"vs_main");
     g_words(g,[shader]); g_blob(g,"fs_main");
-    g_words(g,[1,s.layout,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_PREMULTIPLIED,15,G_DROP,shader]);
+    g_words(g,[1,s.layout,0,4,G_CULL_NONE,1,1,0,1,g.drawing,G_PREMULTIPLIED,15,G_DROP,shader]);
     g.unused_ids.push(shader);
 }
 

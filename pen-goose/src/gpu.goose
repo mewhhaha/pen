@@ -1,5 +1,7 @@
 // The renderer records a frame as ordinary WebGPU operations. Only the
 // device consumes these instructions. No guest receives a resource ID.
+import engine;
+import math_ext;
 import asset_data;
 import tool_atlas;
 import std;
@@ -94,7 +96,23 @@ struct DrawStats {
     shadow_faces: i64 = 0,
 }
 
+struct DisplayCopy {
+    encoded: u32 = 0,
+    decode_layout: u32 = 0,
+    decode_pipeline: u32 = 0,
+    decode_groups: u32[2] = [0;2],
+    settings: u32 = 0,
+    pixels: u32 = 0,
+    capture_layout: u32 = 0,
+    capture_pipeline: u32 = 0,
+    capture_groups: u32[2] = [0;2],
+}
+
 root struct GpuFrame {
+    output_display: GpuDisplay = GpuDisplay {},
+    drawing: u32 = G_RGBA8,
+    peak: f32 = 1.0,
+    capture: DisplayCopy = DisplayCopy {},
     video: VideoCache = VideoCache {},
     video_streams: VideoStream[>..] = [],
     video_bytes: u8[>..] = [],
@@ -361,7 +379,11 @@ fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
     g.programs.resize(assets.dependencies.len,GpuProgram {});
     g.images.resize(assets.dependencies.len,GpuImage {});
     g.sprite_groups.resize(assets.materials.len,0);
-    g.target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD|G_TEX_SAMPLE);
+    g.capture = DisplayCopy {};
+    g.drawing = if g.output_display.space == 0 { G_RGBA8 } else { G_RGBA16F };
+    g.peak = if g.output_display.space == 0 { 1.0 }
+             else { (1.055*pow_pure(g.output_display.headroom as f64,1.0/2.4)-0.055) as! f32 };
+    g.target = g_texture(g,g.width,g.height,g.drawing,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD|G_TEX_SAMPLE);
     g.white = g_texture(g,1,1,G_RGBA8,G_TEX_SAMPLE|G_TEX_UPLOAD);
     g_texels(g,g.white,0,1,1,4,[255,255,255,255]);
     g.linear = g_sampler(g,1,2,2,0);
@@ -392,12 +414,12 @@ fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetSt
         g_words(g,[shader]);
         g_blob(g,"fragment");
         // Sprite shaders generate triangles from vertex and instance IDs.
-        g_words(g,[1,g.sprite_layout,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_ALPHA,15]);
+        g_words(g,[1,g.sprite_layout,0,4,G_CULL_NONE,1,1,0,1,g.drawing,G_ALPHA,15]);
         g.programs[mat.shader_id].sprite = pipeline;
     }
     let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,g.white);
     if mat.scene_filter && g.previous == 0 {
-        g.previous = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_SAMPLE|G_TEX_UPLOAD);
+        g.previous = g_texture(g,g.width,g.height,g.drawing,G_TEX_SAMPLE|G_TEX_UPLOAD);
     }
     let scene = if mat.scene_filter { g.previous } else { g.white };
     let group = g_bind_group(g,g.sprite_layout,[g.screen,g.sprites,image,g.linear,scene]);
@@ -475,10 +497,65 @@ fn g_finish(g: GpuFrame&, width: i64, height: i64, pixels: u8[>..]&) -> bool {
     return g_read_bytes(g,width*height*4,pixels);
 }
 
+// The device scales and encodes direct presentation. For captures, encode
+// the same picture offscreen, preserving scRGB precision or HDR10 packing.
+// Only the converted sRGB copy crosses the four-byte-per-pixel boundary.
+fn g_picture(g: GpuFrame&) {
+    var image = g.target;
+    const if !WEB_GUEST {
+        if g.output_display.space != 0 && !g.local_picture { image = g_display_copy(g); }
+    }
+    g_words(g,[G_READ,image,g.width,g.height]);
+}
+
+fn g_display_copy(g: GpuFrame&) -> u32 {
+    let mode = g.output_display.space-1;
+    let overlay: i64 = if g.target == g.console_target { 1 } else { 0 };
+    var image = g.target;
+    if mode != 0 {
+        if g.capture.encoded == 0 {
+            let fmt = if g.output_display.space == G_HDR10 { G_RGB10A2 } else { G_RGBA16F };
+            g.capture.encoded = g_texture(g,g.width,g.height,fmt,G_TEX_DRAW|G_TEX_SAMPLE);
+            let layout = g_id(g);
+            g.capture.decode_layout = layout;
+            g_words(g,[G_LAYOUT,layout,2,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0]);
+            let source = embed_file("../../crates/pen-render/src/shaders/decode.wgsl");
+            let tag = "${fullscreen}";
+            let at = find(source,tag);
+            let shader = g_shader(g,str(source[..at],embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl"),
+                                        source[at+tag.len..]));
+            g.capture.decode_pipeline = g_screen_pipeline(g,shader,layout,fmt,1,G_REPLACE);
+            g.capture.settings = g_buffer(g,16,G_BUF_UNIFORM);
+            g_words(g,[G_UPLOAD,g.capture.settings,0,16]);
+            g_floats(g,[g.output_display.white,if g.output_display.space == G_HDR10 { 1.0 } else { 0.0 },0.0,0.0]);
+        }
+        if g.capture.decode_groups[overlay] == 0 {
+            g.capture.decode_groups[overlay] = g_bind_group(g,g.capture.decode_layout,[g.capture.settings,image]);
+        }
+        g_fullscreen(g,g.capture.encoded,g.capture.decode_pipeline,g.capture.decode_groups[overlay]);
+        image = g.capture.encoded;
+    }
+    if g.capture.pixels == 0 {
+        g.capture.pixels = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_STORAGE|G_TEX_READ);
+        let layout = g_id(g);
+        g.capture.capture_layout = layout;
+        g_words(g,[G_LAYOUT,layout,2,0,G_CS,G_BIND_IMAGE,G_D2,0,1,G_CS,G_BIND_WRITE,G_D2,G_RGBA8]);
+        let source = embed_file("../../crates/pen/src/session/capture.wgsl");
+        let shader = g_shader(g,str("const mode = ",mode,"u;\nconst white_nits: f32 = ",g.output_display.white,";\n",
+                                    source[find(source,"@group")..]));
+        g.capture.capture_pipeline = g_compute(g,shader,"main",[layout]);
+    }
+    if g.capture.capture_groups[overlay] == 0 {
+        g.capture.capture_groups[overlay] = g_bind_group(g,g.capture.capture_layout,[image,g.capture.pixels]);
+    }
+    g_words(g,[G_DISPATCH,g.capture.capture_pipeline,1,g.capture.capture_groups[overlay],(g.width+7)/8,(g.height+7)/8,1]);
+    return g.capture.pixels;
+}
+
 // Request the last submitted color target without drawing again. The
 // previous submission already advanced temporal effects and GPU timers.
 fn g_read_target(g: GpuFrame&, pixels: u8[>..]&) -> bool {
-    g_words(g,[G_READ,g.target,g.width,g.height]);
+    g_picture(g);
     return g_finish(g,g.width,g.height,pixels);
 }
 
@@ -531,11 +608,11 @@ fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets
     if g.target == 0 { return false; }
     g.bytes.clear();
     if lay.sprites_count == 0 {
-        g_words(g,[G_READ,g.target,g.width,g.height]);
+        g_picture(g);
         return true;
     }
     if g.console_target == 0 {
-        g.console_target = g_texture(g,g.width,g.height,G_RGBA8,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD|G_TEX_SAMPLE);
+        g.console_target = g_texture(g,g.width,g.height,g.drawing,G_TEX_DRAW|G_TEX_READ|G_TEX_UPLOAD|G_TEX_SAMPLE);
     }
     let clean = g.target;
     g.target = g.console_target;
@@ -554,7 +631,7 @@ fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets
         }
         g_sprite_range(g,assets,p,lay,0,lay.sprites_count);
         if active { g.sprite_groups[id] = original; }
-        g_words(g,[G_READ,g.target,g.width,g.height]);
+        g_picture(g);
     }
     g.target = clean;
     if !ready { g.bytes.clear(); }

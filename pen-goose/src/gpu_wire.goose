@@ -21,6 +21,17 @@ const G_CHECK_SHADER: u32 = 0x3ffffffe;
 // Pen requests WebGPU's default limit, clamped to the available capacity.
 const G_STORAGE_BUDGET: u32 = 134217728;
 const G_QUERY_FEATURES: u32 = 0x3fffffff;
+// HDR devices additionally return the selected color space, headroom
+// and SDR white in nits. All values are copied as 32-bit words.
+const G_FEATURE_HDR: u32 = 0x20000000;
+const G_EXTENDED_SRGB: u32 = 1;
+const G_SCRGB: u32 = 2;
+const G_HDR10: u32 = 3;
+struct GpuDisplay {
+    space: u32 = 0,
+    headroom: f32 = 1.0,
+    white: f32 = 203.0,
+}
 // The low bits describe KTX compression families.
 const G_FEATURE_RAY_QUERY: u32 = 0x40000000;
 const G_FEATURE_MULTI_DRAW: u32 = 0x80000000;
@@ -88,6 +99,7 @@ const G_R32F: u32 = 14;
 const G_R32UINT: u32 = 15;
 const G_RG16F: u32 = 21;
 const G_RGBA8: u32 = 22;
+const G_RGB10A2: u32 = 30;
 const G_SRGBA8: u32 = 23;
 // Allow both a linear attachment and a sampling view over the same RGBA8 bytes.
 const G_SRGB_VIEW: u32 = 0x80000000;

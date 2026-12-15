@@ -2238,3 +2238,19 @@ A 60-frame Windows example with the default optimization split took
 76–80 ms vs 396–474 ms at baseline in a separate build experiment.
 Native Windows and Apple execution is checked separately by CI.
 Guest AOT and socket devices are still Linux-only in these packages.
+
+## Goose HDR and Windows memory on PR #5
+
+`bash pen-goose/build.sh --hdr --desktop --guest-aot --http` builds
+the optional Linux display and ray-query APIs with wgpu-core 30.0.1.
+Use `PEN_HDR=1` on an HDR window. All 53 GPU and seven desktop GPU
+checks passed on the RTX 4080 SUPER. Synthetic display capabilities
+covered extended sRGB, scRGB, HDR10 and padded PNG output. Real Gdev
+and Wchair recordings and packet traces matched Rust over 184 frames
+in both scRGB and HDR10. Physical HDR output remains unverified.
+
+Both Mac architectures passed native CI on `46385c2`. Windows exhausted
+its commit limit on the audio test. The portable backend now commits
+only touched Wasm pages (36.1 MiB vs 27.4 GiB under Wine).
+Portable compiler ELF `46513f1509e8ccfe084c4e98848c53cc6e469f189a7fc351915042f3e5ff92b2`,
+player Wasm `b902180904a746135688bba6b9a8a3ba7b95dec24c4996a2f61eb65426b0d30f`.

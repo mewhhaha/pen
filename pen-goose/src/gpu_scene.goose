@@ -1371,7 +1371,19 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         let features = binary::u32le(answer,0);
         g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
         g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
-        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY);
+        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR);
+        g.output_display = GpuDisplay {};
+        if (features&G_FEATURE_HDR) != 0 {
+            if !read_exact(answer,12) { return false; }
+            if !g.preview {
+                g.output_display.space = binary::u32le(answer,0);
+                g.output_display.headroom = binary::f32_of_bits(binary::u32le(answer,4));
+                g.output_display.white = binary::f32_of_bits(binary::u32le(answer,8));
+                if g.output_display.space < G_EXTENDED_SRGB || g.output_display.space > G_HDR10 ||
+                   !is_finite_f32(g.output_display.headroom) || g.output_display.headroom <= 1.0 ||
+                   !is_finite_f32(g.output_display.white) || g.output_display.white <= 0.0 { return false; }
+            }
+        }
     }
     g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
@@ -1497,7 +1509,7 @@ fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: cons
     }
     g_stamp(g,G_OVERLAY_MS);
     if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
-    else { g_words(g,[G_READ,g.target,g.width,g.height]); }
+    else { g_picture(g); }
     return true;
 }
 

@@ -8,6 +8,7 @@ from material_panel import check_materials
 from tool_pictures import check_tool_pictures
 from viewport import check_viewport
 from visual import check_visual_history
+from hdr import check_hdr
 import json
 import os
 import re
@@ -223,6 +224,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        check_hdr(tmp, PEN_GOOSE, bundle)
         # Observe both device setup and the accepted first picture over
         # the same command pipe as ordinary drawing.
         phases = ["program loaded", "GPU adapter found", "GPU device open", "GPU ready",

@@ -158,24 +158,20 @@
 
 --- a/src/aot/templates/c_types.in
 +++ b/src/aot/templates/c_types.in
-@@ -24,7 +24,14 @@
+@@ -24,7 +24,10 @@
  PRIVATE uint8_t host_call(Ctx *,uint32_t,uint64_t,uint64_t,V *,int,int);
 
 +#ifdef WT_PROCESS
 +extern uint8_t wt_import(Ctx *, uint8_t *, size_t, const char *, size_t, V *, size_t);
-+extern uint8_t wt_commit(uint8_t *, size_t, size_t);
 +#endif
  static inline uint64_t grow(Ctx *ctx, uint64_t extra) {
      uint64_t old = ctx->mem[0].len >> 16;
      if (extra > ctx->max_pages-old) return UINT64_MAX;
-+#ifdef WT_PROCESS
-+    if (extra && !wt_commit(ctx->mem[0].base,ctx->mem[0].len,extra << 16)) return UINT64_MAX;
-+#endif
  #ifdef WT_GUARD_ACTIVE
      if (extra && mprotect(ctx->mem[0].base + ctx->mem[0].len, (size_t)(extra << 16), PROT_READ | PROT_WRITE) != 0)
 --- /dev/null
 +++ b/src/aot/templates/c_process.in
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,69 @@
 +/* Process entry for a memory64 bundled-host program. */
 +#include <stdio.h>
 +#ifdef _WIN32
@@ -187,13 +183,25 @@
 +#endif
 +extern void goose_init(int,char **);
 +extern void goose_exit(void);
-+uint8_t wt_commit(uint8_t *base, size_t offset, size_t n) {
 +#ifdef _WIN32
-+    return VirtualAlloc(base+offset,n,MEM_COMMIT,PAGE_READWRITE) != NULL;
-+#else
-+    return 1;
-+#endif
++/* The process contains one Wasm instance. Goose regions can be far
++   apart. Match mmap's sparse backing without charging Windows for
++   every untouched page between them on each memory.grow. */
++static volatile Memory *linear;
++static LONG CALLBACK demand_page(EXCEPTION_POINTERS *fault) {
++    const EXCEPTION_RECORD *r = fault->ExceptionRecord;
++    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
++        r->ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
++    uintptr_t addr = r->ExceptionInformation[1];
++    if (addr - (uintptr_t)linear->base >= linear->len) return EXCEPTION_CONTINUE_SEARCH;
++    MEMORY_BASIC_INFORMATION info;
++    void *page = (void *)(addr & ~(uintptr_t)65535);
++    if (!VirtualQuery(page,&info,sizeof(info)) || info.State != MEM_RESERVE ||
++        info.AllocationBase != linear->base) return EXCEPTION_CONTINUE_SEARCH;
++    return VirtualAlloc(page,65536,MEM_COMMIT,PAGE_READWRITE)
++        ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 +}
++#endif
 +void wt_load(void *dst, const void *src, size_t n) { memcpy(dst,src,n); }
 +void wt_store(void *dst, const void *src, size_t n) { memcpy(dst,src,n); }
 +uint64_t wt_length(Ctx *ctx) { return ctx->mem[0].len; }
@@ -216,11 +224,20 @@
 +    ctx.mem[0].base = base;
 +    ctx.max_pages = MAX_PAGES;
 +    if (grow(&ctx,MIN_PAGES) != 0) return 1;
++#ifdef _WIN32
++    linear = &ctx.mem[0];
++    void *pager = AddVectoredExceptionHandler(1,demand_page);
++    if (!pager) return 1;
++#endif
 +    goose_init(argc,argv);
 +    uint8_t trap = initialize(&ctx,&a);
 +    if (!trap) trap=WT_START(&ctx,&a);
 +    if (trap) fprintf(stderr,"wtime process trap %u\n",trap);
 +    goose_exit();
++#ifdef _WIN32
++    RemoveVectoredExceptionHandler(pager);
++    VirtualFree(base,0,MEM_RELEASE);
++#endif
 +    return trap ? 1 : 0;
 +}
 +const void *host_address(const void *src) { return src; }

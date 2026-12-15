@@ -140,7 +140,7 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
     let empty = r.tiles == 0 && r.sprites == 0;
     if !lit && empty { return true; }
     let surface: i64 = if lit { 1 } else { 0 };
-    let format = if lit { G_RGBA16F } else { G_RGBA8 };
+    let format = if lit { G_RGBA16F } else { g.drawing };
     if world.layout == 0 {
         world.layout = g_id(g);
         world.sampler = g_sampler(g,1,2,1,0);

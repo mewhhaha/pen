@@ -49,8 +49,8 @@ fn radiance_init(g: GpuFrame&, rc: Radiance2d&) {
                G_LAYOUT,output,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0]);
     rc.raster = radiance_pipeline(g,raster,embed_file("../out/light-emitters.wgsl"),G_RGBA16F,G_PREMULTIPLIED);
     rc.raster_group = g_bind_group(g,raster,[g.screen,rc.emitters]);
-    rc.copy = radiance_pipeline(g,output,embed_file("../out/light-copy.wgsl"),G_RGBA8,G_REPLACE);
-    rc.overlay = radiance_pipeline(g,output,embed_file("../out/light-overlay.wgsl"),G_RGBA8,G_PREMULTIPLIED);
+    rc.copy = radiance_pipeline(g,output,embed_file("../out/light-copy.wgsl"),g.drawing,G_REPLACE);
+    rc.overlay = radiance_pipeline(g,output,embed_file("../out/light-overlay.wgsl"),g.drawing,G_PREMULTIPLIED);
     rc.output_group = g_bind_group(g,output,[rc.result,g.linear]);
     rc.trace_layout = g_id(g);
     rc.resolve_layout = g_id(g);

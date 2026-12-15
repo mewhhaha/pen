@@ -34,6 +34,8 @@ PY
 # Use a private import directory for the generated records. The regular
 # CLI, browser and software player never import the native FFI declarations.
 cp "$here"/src/*.goose "$src/"
+cp "$here/../crates/pen-render/src/shaders/decode.wgsl" "$src/"
+ln -sfn "$(realpath "$GOOSEW")" "$src/goosew"
 python3 "$here/tools/webgpu_abi.py" "$src/wgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
 devices=(gpu_device)
 if [[ $desktop == 1 ]]; then devices+=(window_gpu); fi

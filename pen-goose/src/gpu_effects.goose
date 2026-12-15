@@ -48,7 +48,7 @@ fn effects_blit(g: GpuFrame&, fx: GpuEffects&, image: u32) -> u32 {
         var code: u8[>..] = [];
         sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),1,code);
         let shader = g_shader(g,code);
-        fx.blit_pipeline = g_screen_pipeline(g,shader,fx.blit_layout,G_RGBA8,1,G_REPLACE);
+        fx.blit_pipeline = g_screen_pipeline(g,shader,fx.blit_layout,g.drawing,1,G_REPLACE);
     }
     return g_bind_group(g,fx.blit_layout,[image]);
 }

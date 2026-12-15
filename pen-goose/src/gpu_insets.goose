@@ -51,7 +51,7 @@ fn inset_init(g: GpuFrame&, ir: InsetRenderer&) {
     g_blob(g,"vertex");
     g_words(g,[shader]);
     g_blob(g,"fragment");
-    g_words(g,[1,ir.layout,0,4,G_CULL_NONE,1,1,0,1,G_RGBA8,G_PREMULTIPLIED,15]);
+    g_words(g,[1,ir.layout,0,4,G_CULL_NONE,1,1,0,1,g.drawing,G_PREMULTIPLIED,15]);
 }
 
 fn inset_target(g: GpuFrame&, ir: const InsetRenderer&, t: InsetTarget&, p: const f32[:],

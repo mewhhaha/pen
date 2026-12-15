@@ -18,6 +18,8 @@ extern "libpen-gpu-callbacks.so" {
     fn gpu_exit_callbacks() = "goose_exit";
 }
 extern "libwgpu_native.so" {
+    fn wgpuExtSurfaceDisplayCapabilities(surface: u64, adapter: u64, caps: DisplayCapabilities&) -> bool;
+    fn wgpuExtSurfaceConfigureColorSpace(surface: u64, config: const WGPUSurfaceConfiguration&, space: u32);
     // Optional wgpu-native extension. Goose resolves symbols on first
     // use, after wgpuAdapterHasFeature confirms support.
     fn wgpuExtDeviceCreateTriangleBlas(device: u64, vertices: u32, flags: u8, geometry: u8) -> u64;
@@ -184,13 +186,14 @@ root struct GpuDevice {
     readback: u64 = 0,
     capacity: u64 = 0,
     objects: DeviceResource[>..] = [],
-    // Optional direct window swapchain presentation (Linux X11 / Wayland).
+    // Optional direct window swapchain presentation.
     window_sub: u32 = 0,
     metal_view: u64 = 0,
     window_display: u64 = 0,
     window_handle: u64 = 0,
     surface: u64 = 0,
     surface_format: u32 = 0,
+    screen: GpuDisplay = GpuDisplay {},
     surface_alpha: u32 = 0,
     surface_present: u32 = 0,
     surface_w: u32 = 0,
@@ -306,6 +309,42 @@ fn gpu_read_u32_array(address: u64, count: u64, out: u32[>..]&) {
     for i in n { out.push(binary::u32le(raw,i*4)); }
 }
 
+struct DisplayCapabilities {
+    float_spaces: u32 = 0,
+    ten_bit_spaces: u32 = 0,
+    headroom: f32 = 0.0,
+    white: f32 = 0.0,
+}
+
+// Keep the same preference order and fallback luminance as pen-render.
+// The display reports the color spaces separately for each pixel format.
+fn gpu_display(caps: DisplayCapabilities) -> GpuDisplay {
+    var screen = GpuDisplay {};
+    if caps.headroom > 0.0 && caps.headroom <= 1.0 { return screen; }
+    if (caps.float_spaces & 32) != 0 { screen.space = G_EXTENDED_SRGB; }
+    else if (caps.float_spaces & 2) != 0 { screen.space = G_SCRGB; }
+    else if (caps.ten_bit_spaces & 8) != 0 { screen.space = G_HDR10; }
+    else { return screen; }
+    if caps.white > 0.0 && binary::bits_of_f32(caps.white) < 0x7f800000 { screen.white = caps.white; }
+    screen.headroom = if caps.headroom > 1.0 && binary::bits_of_f32(caps.headroom) < 0x7f800000 {
+        caps.headroom
+    } else { 1000.0/203.0 };
+    return screen;
+}
+
+fn gpu_native_display(d: const GpuDevice&) -> GpuDisplay {
+    var value: u8[>..] = [];
+    if !env("PEN_HDR",value) || value[..] != "1" { return GpuDisplay {}; }
+    let lib = dlopen("libwgpu_native.so\0"[0],2);
+    if lib == 0 { return GpuDisplay {}; }
+    let available = dlsym(lib,"wgpuExtSurfaceDisplayCapabilities\0"[0]) != 0 &&
+                    dlsym(lib,"wgpuExtSurfaceConfigureColorSpace\0"[0]) != 0;
+    let _ = dlclose(lib);
+    var caps = DisplayCapabilities {};
+    if available && wgpuExtSurfaceDisplayCapabilities(d.surface,d.adapter,caps) { return gpu_display(caps); }
+    return GpuDisplay {};
+}
+
 fn gpu_surface_choose_caps(d: GpuDevice&) -> bool {
     var caps = WGPUSurfaceCapabilities {};
     if wgpuSurfaceGetCapabilities(d.surface,d.adapter,caps) != WGPUStatus_Success { return false; }
@@ -328,6 +367,9 @@ fn gpu_surface_choose_caps(d: GpuDevice&) -> bool {
     for fmt in preferred {
         if gpu_list_contains(formats,fmt) { chosen = fmt; break; }
     }
+    d.screen = gpu_native_display(d);
+    if d.screen.space == G_HDR10 { chosen = WGPUTextureFormat_RGB10A2Unorm; }
+    else if d.screen.space != 0 { chosen = WGPUTextureFormat_RGBA16Float; }
     if chosen == 0 { return false; }
     d.surface_format = chosen;
     d.surface_alpha = if gpu_list_contains(alphas,WGPUCompositeAlphaMode_Opaque) {
@@ -352,14 +394,15 @@ fn gpu_surface_configure(d: GpuDevice&, width: u32, height: u32) {
         alphaMode: d.surface_alpha,
         presentMode: d.surface_present,
     };
-    wgpuSurfaceConfigure(d.surface,cfg);
+    if d.screen.space == 0 { wgpuSurfaceConfigure(d.surface,cfg); }
+    else { wgpuExtSurfaceConfigureColorSpace(d.surface,cfg,d.screen.space); }
     d.surface_w = width;
     d.surface_h = height;
     d.surface_configured = true;
 }
 
-fn gpu_surface_init(d: GpuDevice&) -> bool {
-    let wgsl = str(
+fn gpu_surface_pipeline(d: GpuDevice&) -> bool {
+    var wgsl = str(
         "struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };\n",
         "@vertex fn vs(@builtin(vertex_index) i: u32) -> Out {\n",
         "  let x = f32((i & 1u) << 2u) - 1.0;\n",
@@ -379,6 +422,22 @@ fn gpu_surface_init(d: GpuDevice&) -> bool {
         "  let c = textureSampleLevel(src_tex, src_smp, in.uv, 0.0);\n",
         "  return vec4<f32>(srgb_lin(c.r), srgb_lin(c.g), srgb_lin(c.b), 1.0);\n",
         "}\n");
+    if d.screen.space == G_SCRGB || d.screen.space == G_HDR10 {
+        // Use the display transfer and primaries from Pen's decode shader
+        // after scaling the picture to the visible area of the window.
+        let decode = embed_file("decode.wgsl");
+        let conversion = find(decode,"fn linear(");
+        let fragment = find(decode,"@fragment fn fragment(");
+        let body = find(decode,"  let white = decode.settings.x;");
+        if conversion < 0 || fragment <= conversion || body <= fragment { return false; }
+        wgsl.append(decode[conversion..fragment]);
+        wgsl.append("@fragment fn fs_hdr(in: Out) -> @location(0) vec4f {\n");
+        wgsl.append("  let light = linear(textureSampleLevel(src_tex, src_smp, in.uv, 0.0).rgb);\n");
+        wgsl.append("  let decode = Decode(vec4f(");
+        format(wgsl,d.screen.white,", ",if d.screen.space == G_HDR10 { "1.0" } else { "0.0" },", 0.0, 0.0));\n");
+        wgsl.append(decode[body..]);
+        wgsl.append("struct Decode { settings: vec4f };\n");
+    }
     let code = WGPUShaderSourceWGSL {
         chain: WGPUChainedStruct { sType: WGPUSType_ShaderSourceWGSL },
         code: WGPUStringView { data: gpu_address(wgsl[0]), length: wgsl.len as u64 },
@@ -418,7 +477,8 @@ fn gpu_surface_init(d: GpuDevice&) -> bool {
     let vs_name: const u8[:] = "vs";
     let is_srgb = d.surface_format == WGPUTextureFormat_BGRA8UnormSrgb ||
                   d.surface_format == WGPUTextureFormat_RGBA8UnormSrgb;
-    let fs_name: const u8[:] = if is_srgb { "fs_srgb" } else { "fs_unorm" };
+    let fs_name: const u8[:] = if d.screen.space >= G_SCRGB { "fs_hdr" }
+                               else if is_srgb { "fs_srgb" } else { "fs_unorm" };
     let target = WGPUColorTargetState {
         format: d.surface_format,
         writeMask: WGPUColorWriteMask_All as u64,
@@ -443,12 +503,17 @@ fn gpu_surface_init(d: GpuDevice&) -> bool {
     d.blit_pipeline = wgpuDeviceCreateRenderPipeline(d.device,pdesc);
     wgpuPipelineLayoutRelease(playout);
     wgpuShaderModuleRelease(shader);
-    if d.blit_pipeline == 0 || d.blit_sampler == 0 || d.error != 0 { return false; }
+    return d.blit_pipeline != 0 && d.blit_sampler != 0 && d.error == 0;
+}
+
+fn gpu_surface_init(d: GpuDevice&) -> bool {
+    if !gpu_surface_pipeline(d) { return false; }
     gpu_surface_configure(d,d.surface_w,d.surface_h);
     return d.surface_configured && d.error == 0;
 }
 
 fn gpu_surface_close(d: GpuDevice&) {
+    d.screen = GpuDisplay {};
     if d.upload_view != 0 { wgpuTextureViewRelease(d.upload_view); d.upload_view = 0; }
     if d.upload_tex != 0 { wgpuTextureRelease(d.upload_tex); d.upload_tex = 0; }
     if d.blit_pipeline != 0 { wgpuRenderPipelineRelease(d.blit_pipeline); d.blit_pipeline = 0; }
@@ -1662,7 +1727,17 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         gpu_adapter(d,output,size == G_QUERY_HARDWARE);
         return true;
     }
-    if size == G_QUERY_FEATURES { send_word(d.features); send_word(d.storage_budget); return true; }
+    if size == G_QUERY_FEATURES {
+        let hdr = d.screen.space != 0;
+        send_word(d.features | (if hdr { G_FEATURE_HDR } else { 0 }));
+        send_word(d.storage_budget);
+        if hdr {
+            send_word(d.screen.space);
+            send_word(binary::bits_of_f32(d.screen.headroom));
+            send_word(binary::bits_of_f32(d.screen.white));
+        }
+        return true;
+    }
     if (size & G_TRIAL) != 0 {
         send_word(if gpu_trial(d,input,output,size) { 1 } else { 0 });
         return true;

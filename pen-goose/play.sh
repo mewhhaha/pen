@@ -101,6 +101,7 @@ fi
 for arg in "$@"; do
     case "$arg" in
       --headless) window=0 ;;
+      --record|--shot|--screenshot|--script|--script-file) export PEN_HDR=0 ;;
       --aot) aot=1 ;;
       --mod) mods=$((mods+1)) ;;
       --net) net=1 ;;

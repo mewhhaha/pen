@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Build the platform library only. Keep the public WebGPU ABI and add
-# the six entry points missing from wgpu-native v29.0.1.1.
+# Keep the public C ABI of wgpu-native v29.0.1.1 and build it with
+# Pen's wgpu-core 30 for display color spaces and acceleration structures.
 set -euo pipefail
 cache=$1
 src=$2
 arch=$3
 here=$(cd "$(dirname "$0")" && pwd)
 rev=6aed50955d934ac36049ba8d002034841633ae02
-patch_file="$here/wgpu-ray-query.patch"
+patches=("$here/wgpu-ray-query.patch" "$here/wgpu-display.patch")
 target="$arch-unknown-linux-gnu"
-digest=$(sha256sum <"$patch_file")
+digest=$(cat "${patches[@]}" | sha256sum)
 tree="$cache/ray-$rev-${digest%% *}"
 exec 9>"$cache/ray.lock"
 flock 9
@@ -25,7 +25,9 @@ if [[ ! -d $tree ]]; then
     cmp "$src/wgpu.h" "$tmp/source/ffi/wgpu.h"
     mkdir -p "$tmp/source/ffi/webgpu-headers"
     cp "$src/webgpu.h" "$tmp/source/ffi/webgpu-headers/"
-    patch -s -d "$tmp/source" -p1 --fuzz=0 <"$patch_file"
+    for file in "${patches[@]}"; do
+        patch -s -d "$tmp/source" -p1 --fuzz=0 <"$file"
+    done
     mv "$tmp/source" "$tree"
 fi
 build=(cargo build --target "$target")

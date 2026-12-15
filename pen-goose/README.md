@@ -500,14 +500,22 @@ field counts inputs to the compute pass, including offscreen geometry.
 
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
-To use hardware ray queries on supported Vulkan adapters, build with
-`just pen-goose --ray-query --desktop` and run with `--gpu`. This includes
-the WebGPU device. The stock v29.0.1.1 C API lacks acceleration structures,
-so this build applies [a C ABI extension](platform/wgpu-ray-query.patch)
-to the pinned wgpu-native source. Building that platform library requires
-Cargo, libclang, Git and patch. Cross-compiling it for ARM64 also needs
-the Rust target and an ARM linker or cargo-zigbuild. The ordinary `--gpu`
-build uses the release binary.
+For hardware ray queries and HDR output on Linux, build with
+`just pen-goose --hdr --desktop` and run with `--gpu`. The `--ray-query`
+flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch)
+and [display](platform/wgpu-display.patch) extensions keep the public
+wgpu-native v29.0.1.1 headers and link wgpu-core 30.0.1. Building that
+platform library requires Cargo, libclang, Git and patch. Cross-compiling
+it for ARM64 also needs the Rust target and an ARM linker or cargo-zigbuild.
+The ordinary `--gpu` build uses the release binary.
+
+Set `PEN_HDR=1` for a window on a compatible display. For example,
+`PEN_HDR=1 pen-goose/out/pen desktop "$GAME" --gpu` asks the window
+for extended sRGB, scRGB or HDR10 in that order. Goose uses the reported
+headroom and reference white when available. Without HDR support, the
+window stays in SDR. Scripts, screenshots and video recording select SDR
+at startup. Pictures requested during HDR play use Pen's display decoder
+to convert to sRGB before PNG readback.
 
 Goose selects the shared Pen hardware traversal shader for shadows,
 reflections, ReSTIR and DDGI when supported. It builds each mesh once,

@@ -59,7 +59,7 @@ fn line_pipeline(g: GpuFrame&, lines: LinePass&, pass: i64, samples: u32) {
     g_words(g,[G_PIPELINE,id,lines.shader]); g_blob(g,"vs_line");
     g_words(g,[lines.shader]); g_blob(g,if pass == 0 { "fs_xray" } else { "fs_line" });
     g_words(g,[1,lines.layout,0,5,G_CULL_NONE,1]);
-    if pass == 3 { g_words(g,[1,0,1,G_RGBA8,G_ALPHA,15]); }
+    if pass == 3 { g_words(g,[1,0,1,g.drawing,G_ALPHA,15]); }
     else {
         let compare = if pass == 0 { g_farther(g) } else if pass == 1 { g_nearer_equal(g) } else { G_ALWAYS };
         g_words(g,[samples,G_DEPTH_STENCIL,compare,0,0,0,0,1,G_RGBA16F,G_ALPHA,15]);

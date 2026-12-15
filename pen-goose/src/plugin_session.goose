@@ -9,6 +9,7 @@ import plugin_child;
 import runtime.store;
 import runtime.budget;
 import component.linker;
+import component.instance;
 import component.resource;
 import component.canonical;
 import component.indirect;
@@ -24,6 +25,14 @@ fn graph_program(inst: wcomp::ComponentInstance&, ty: i64, settings: const u8[:]
 fn graph_ok(inst: const wcomp::ComponentInstance&, result: wcomp::ComponentVal) -> bool {
     if result.bits == 0 { return true; }
     return plugin_error(wcomp::byte_contents(inst,inst.children[result.first]));
+}
+
+// Function parameter labels are diagnostic metadata in wtime. Use the
+// linker's compatibility rule, preserving nested record and variant names,
+// resource identity and the distinction between sync and async functions.
+fn graph_method(l: wcomp::ComponentLinker&, id: i64, params: const i64[:], result: i64) -> bool {
+    let expected = wcomp::function_type(l,params,result);
+    return wcomp::compatible_signature(l,l.funcs[id].signature,expected);
 }
 
 fn graph_open(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
@@ -47,10 +56,10 @@ fn graph_open(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentIn
     let built = graph_type(l,0x6a,[variant,wcomp::STRING],none);
     let closed = graph_type(l,0x6a,[0,wcomp::STRING],none);
     if output_field(l,result,0x6a,2,1,"") != wcomp::STRING ||
-       signature != wcomp::function_type(l,[rec.program],result) ||
-       l.funcs[rt.build_id].signature != wcomp::function_type(l,[borrow,rec.overlays],built) ||
-       l.funcs[rt.watch_id].signature != wcomp::function_type(l,[borrow],rec.paths) ||
-       l.funcs[rt.close_id].signature != wcomp::function_type(l,[borrow],closed) {
+       !graph_method(l,open,[rec.program],result) ||
+       !graph_method(l,rt.build_id,[borrow,rec.overlays],built) ||
+       !graph_method(l,rt.watch_id,[borrow],rec.paths) ||
+       !graph_method(l,rt.close_id,[borrow],closed) {
         return plugin_error("invalid compiler signature");
     }
     rt.overlays = rec.overlays;

@@ -1468,7 +1468,9 @@ fn graph_find(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentIn
     if find < 0 { return plugin_error("missing tests.find"); }
     let rec = plugin_records(inst.bindings);
     let signature = graph_find_type(inst.bindings,rec);
-    if inst.bindings.funcs[find].signature != signature { return plugin_error("invalid test discovery signature"); }
+    if !wcomp::compatible_signature(inst.bindings,inst.bindings.funcs[find].signature,signature) {
+        return plugin_error("invalid test discovery signature");
+    }
     let program = graph_program(inst,rec.program,settings);
     let paths = wcomp::ComponentVal {ty:rec.paths,first:inst.children.len,length:tests_request.paths.len,..};
     for span in tests_request.paths {

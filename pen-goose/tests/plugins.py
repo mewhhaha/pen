@@ -1174,7 +1174,22 @@ def check_resources(pen, tmp, component, checkout):
     assert output.read_bytes() == expected
     print("[PASS] private compiler handles, guest tests and session destructor trap")
 
-    module.write_bytes(forwarding_component(original, sibling=True))
+    # The linker can retain parameter labels for diagnostics. A change to
+    # a function's parameter label is compatible. A renamed variant case
+    # in the result is a different public interface.
+    def relabel(before, after):
+        updated = bytearray(original)
+        for kind, a, b in core_sections(original):
+            if kind == 7:
+                updated[a:b] = original[a:b].replace(before, after)
+        assert updated != original and len(updated) == len(original)
+        return forwarding_component(updated, sibling=True)
+
+    module.write_bytes(relabel(b"\x05built", b"\x05wrong"))
+    result = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=60)
+    assert result.returncode and "mismatch" in result.stderr, result
+    assert output.read_bytes() == expected
+    module.write_bytes(relabel(b"\x40\x01\x07program", b"\x40\x01\x07project"))
     output.unlink()
     subprocess.run(cmd, check=True, env=env, timeout=60)
     assert output.read_bytes() == expected

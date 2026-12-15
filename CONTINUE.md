@@ -2075,3 +2075,13 @@ including five components compared with Rust 11402b7. Six sibling
 generators passed under QEMU ARM64. The x64 plugin suite passed
 21 checks with the documented Squid pair. See pen-goose/QUALIFICATION.md
 for the tested compiler, CLI and player digests.
+
+### Generator process imports
+
+Bare generators, sibling components and a wrapped Squid plugin passed
+the helper round trip using the compiler's named grants and child
+transport. Rust 11402b7 passed the wrapped case. The x64 suite passed
+163 checks and QEMU ARM64 passed both generator fixtures and all four
+package checks. WABT 1.0.34 rejected stdout in the fixture builder.
+Using a named file fixed both affected tests locally with that version
+and all 22 plugin checks passed. Digests are in pen-goose/QUALIFICATION.md.

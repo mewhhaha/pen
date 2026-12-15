@@ -4,6 +4,7 @@
 // their original instance state, memory ownership and post-return hooks.
 import std;
 import plugin_abi;
+import plugin_child;
 import plugin_core;
 import types.error;
 import generator;
@@ -26,6 +27,7 @@ import component.indirect;
 struct GeneratorGraph {
     host: wcomp::ComponentLinker&,
     guest: GuestTypes = GuestTypes {},
+    process: ChildTypes = ChildTypes {},
     files: FileTypes = FileTypes {},
     date: i64 = 0,
     bytes: i64 = 0,
@@ -86,12 +88,6 @@ fn generation_type(link: const wcomp::ComponentLinker&, result: i64) -> bool {
            output_field(link,file,0x72,2,1,"contents") == wcomp::STRING;
 }
 
-fn generator_input(inst: wcomp::ComponentInstance&, value: const u8[:]) -> wcomp::ComponentVal {
-    let start = inst.bytes.len;
-    inst.bytes.append(value);
-    return wcomp::ComponentVal {ty:wcomp::STRING,bits:start as u64,length:value.len,..};
-}
-
 // Generator imports use explicit host bindings and the same checkout
 // read grants as compiler sessions.
 const GRAPH_NOW: u32 = 1;
@@ -131,15 +127,6 @@ struct GuestTypes {
     failure: i64 = 0,
     words: i64 = 0,
     result: i64 = 0,
-}
-
-fn graph_type(l: wcomp::ComponentLinker&, tag: u8, fields: const i64[:], names: const u8[:][:]) -> i64 {
-    let first = l.fields.len;
-    for ty,i in fields {
-        let name = wcomp::save_name(l,if names.len > 0 { names[i] } else { "" });
-        l.fields.push(wcomp::TypeField {name:name,ty:ty});
-    }
-    return wcomp::intern_type(l,wcomp::RuntimeType {tag:tag,first:first,end:l.fields.len,..});
 }
 
 // WIT guest types are local to the linker. The variant and record field
@@ -271,6 +258,7 @@ fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const For
     wcomp::bind_member(l,log_group,"level",3,level);
     let none: const u8[:][0] = [];
     graph.bytes = graph_type(l,0x70,[wcomp::U8],none);
+    if !graph_process(l,graph.bytes,graph.process) { return false; }
     if !graph_files(l,graph.bytes,graph.files) || !graph_guest_type(l,graph.bytes,graph.guest) { return false; }
     if wcomp::linker_func(l,clock,"now",unit,wcomp::U64,GRAPH_NOW).kind != wcomp::ComponentErrorKind.None ||
        wcomp::linker_func(l,clock,"resolution",unit,wcomp::U64,GRAPH_RESOLUTION).kind != wcomp::ComponentErrorKind.None ||
@@ -321,6 +309,8 @@ fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, ins
         out.length = 2;
         inst.children.push(wcomp::ComponentVal {ty:wcomp::U64,bits:ns/1000000000,..});
         inst.children.push(wcomp::ComponentVal {ty:wcomp::U32,bits:ns%1000000000,..});
+    } else if id >= GRAPH_SPAWN && id <= GRAPH_DROP {
+        return graph_child(graph.process,inst,deadline,event,args,out);
     } else if id >= GRAPH_READ && id <= GRAPH_IS_FILE {
         out = graph_file_call<Resolve>(graph,inst,id,args[0]);
     } else if id == GRAPH_GUEST {

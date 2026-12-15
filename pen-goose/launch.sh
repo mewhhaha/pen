@@ -93,7 +93,7 @@ run_cli() {
   fi
   if [[ -n ${PEN_MOVIE_WORK:-} && -x "$dir/pen-audio" ]] && ((!gpu)); then audio=1; fi
   case "${1:-}" in
-    remote|serve|push|relay|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
+    remote|serve|push|relay|codegen|compile|build|export|assets|loudness|bake-lightmaps|clean|apply|tool|check|test|test-guest|test-squid) ;;
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.

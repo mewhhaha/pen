@@ -22,6 +22,7 @@ import diverge;
 import bench;
 import bugreport;
 import plugins;
+import plugin_process;
 import new_project;
 import launcher;
 import relay;
@@ -831,6 +832,7 @@ fn cli_main() -> i64 {
             write_stderr("error: --rust exports the built-in protocol, omit --schema and --out\n");
             return 2;
         }
+        if opts.game_dir.len == 0 { finish_compilation(); }
         if opts.game_dir.len > 0 {
             if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 2; }
             if !run_plugin(opts.game_dir,schema_path,"",check_flag,false) { return 1; }

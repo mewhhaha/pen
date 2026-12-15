@@ -9,6 +9,7 @@ import signal
 import struct
 import subprocess
 import tarfile
+import tempfile
 import time
 
 from packing import check_publication
@@ -433,13 +434,81 @@ def project_clock(component, source, exposed, target):
             + section(11, bytes([1, 0]) + api + bytes([5, 3, 0])))
 
 
+def compile_core(source):
+    # WABT 1.0.34 accepts stdin but requires a named output file.
+    with tempfile.TemporaryDirectory() as work:
+        module = Path(work) / "core.wasm"
+        subprocess.run(["wat2wasm", "-", "-o", module], input=source, text=True, check=True)
+        return module.read_bytes()
+
+
+def process_generators(wat, consumer):
+    """Use the compiler fixture's echo protocol from a generator, then a sibling."""
+    def string(s):
+        return leb(len(s)) + s.encode()
+
+    ns = "pen:plugin/process@0.4.0"
+    worker = Path(__file__).with_name("compiler.wat").read_text()
+    imports = worker[worker.index('  (import "' + ns):worker.index('  (memory')]
+    echo = worker[worker.index("  ;; Exercise the process transport"):worker.index('  (data (i32.const 480)')]
+    echo = echo.replace("i32.const 2 i32.const 660 i32.load i32.const 664 i32.load call $log", "")
+    imports += f'  (import "{ns}" "cache-directory" (func $cache (param i32)))\n'
+    check = '''i32.const 800 call $cache
+       i32.const 804 i32.load i32.eqz if unreachable end
+       call $denied
+       i32.const 255 call $echo i32.const 255 call $check_echo'''
+    bare = wat.replace("(module", "(module\n" + imports + echo)
+    bare = bare.replace("i32.const 40 local.get", check + "\n    i32.const 40 local.get")
+    provider = f'''(module {imports} (import "{ns}" "memory" (memory 8))
+        {echo}
+        (global $n (mut i64) (i64.const 40))
+        (func (export "query") (result i64)
+          {check}
+          global.get $n i64.const 1 i64.add global.set $n global.get $n))'''
+    # Single imported resource and the child methods of pen:plugin/process.
+    # The canonical resource.drop is a core function, not an interface export.
+    def method(name, params, result, index):
+        args = b"".join(string(label) + bytes([ty]) for label, ty in params)
+        returns = bytes([0, result]) if result else b"\x01\0"
+        return (b"\x01\x40" + leb(len(params)) + args + returns
+                + b"\x04\0" + string(name) + bytes([1, index]))
+
+    names = ["[method]child." + name for name in ("error-tail", "write", "read", "close-input", "wait")]
+    names += ["spawn", "cache-directory"]
+    own = [("self", 3)]
+    interface = (b"\x01\x42\x1c\x04\0" + string("child") + b"\x03\x01\x01\x71\x03"
+                 + string("closed") + b"\0\0" + string("timeout") + b"\0\0" + string("other") + b"\x01\x73\0"
+                 + b"\x04\0" + string("read-error") + b"\x03\0\x01\x01\x68\0\x01\x70\x7d\x01\x6a\0\x01\x73"
+                 + method(names[1], own + [("bytes", 4)], 5, 6)
+                 + method(names[3], own, None, 7) + b"\x01\x6b\x79\x01\x6a\x01\x04\x01\x02"
+                 + method(names[2], own + [("max", 0x79), ("timeout-ms", 8)], 9, 10)
+                 + method(names[0], own, 0x73, 11) + b"\x01\x6b\x7a"
+                 + method(names[4], own + [("timeout-ms", 8)], 12, 13)
+                 + b"\x01\x70\x73\x01\x6f\x02\x73\x73\x01\x70\x0f\x01\x69\0\x01\x6a\x01\x11\x01\x73"
+                 + method("spawn", [("name", 0x73), ("args", 14), ("env", 16)], 18, 19)
+                 + method("cache-directory", [], 0x73, 20))
+    child = lifted_codegen(consumer)
+    prefix = child[:8] + section(7, interface) + section(10, b"\x01\0" + string(ns) + b"\x05\0")
+    aliases = b"".join(b"\x01\0\0" + string(name) for name in names)
+    lowers = b"".join(bytes([1, 0, i, 2, 3, 0, 4, 0]) for i in range(len(names)))
+    funcs = b"".join(string(name) + bytes([0, i+1]) for i, name in enumerate(names + ["[resource-drop]child"]))
+    clock = (prefix + section(1, compile_core(wat)) + section(1, compile_core(provider))
+             + section(2, bytes([1, 0, 0, 0]))
+             + section(6, bytes([10, 0, 2, 1, 0]) + string("memory")
+                       + bytes([0, 0, 1, 0]) + string("cabi_realloc") + b"\x03\0\0" + string("child") + aliases)
+             + section(8, b"\x08" + lowers + b"\x03\x01")
+             + section(2, bytes([2, 1, 9]) + funcs + string("memory") + bytes([2, 0, 0, 1, 1]) + string(ns) + b"\x12\x01")
+             + section(6, bytes([1, 0, 0, 1, 2]) + string("query"))
+             + section(7, bytes([1, 0x40, 0, 0, 0x77]))
+             + section(8, bytes([1, 0, 0, 9, 0, 2]))
+             + section(11, bytes([1, 0]) + string("resolution") + bytes([1, 7, 0])))
+    return compile_core(bare), clock_pair(prefix, clock, child, string(ns))
+
+
 def file_generators(root, consumer, wat, shared=None):
     """Call files through both the bare reactor and an independent component."""
     def string(s):
         return leb(len(s)) + s.encode()
-
-    def compile_core(module):
-        return subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=module.encode())
 
     allocator = compile_core(wat)
     files = "pen:plugin/files@0.4.0"
@@ -676,6 +745,18 @@ def check_plugins(pen, tmp):
         result = subprocess.run([pen, "codegen", "--project", root, "--check"], capture_output=True, timeout=15)
         assert result.returncode and b"unreachable" in result.stderr, result
     print("[PASS] reactor and sibling generator file reads, sorted directory, paths and errors")
+    project["plugins"]["sample"]["run"] = {"echo": "/bin/cat"}
+    manifest.write_text(json.dumps(project))
+    cache = Path(tmp) / "generator cache"
+    for plugin in process_generators(wat, consumer):
+        wasm.write_bytes(plugin)
+        result = subprocess.run([pen, "codegen", "--project", root, "--check"], capture_output=True,
+                                env=dict(os.environ, XDG_CACHE_HOME=str(cache)), timeout=15)
+        assert result.returncode == 0, result
+        assert (cache / "pen/plugins/sample").is_dir()
+    del project["plugins"]["sample"]["run"]
+    manifest.write_bytes(original_manifest)
+    print("[PASS] generator process grants, child resources, pipes, cache and post-close errors")
     # Malformed output types and missing exports must leave files alone.
     (output / "schema").write_text("keep")
     wasm.write_bytes(project_clock(mixed, "resolution", "resolution", "clock-rate"))

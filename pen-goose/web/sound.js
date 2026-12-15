@@ -288,7 +288,11 @@ async function startMixer(program, output, events) {
     }
     if (stopped) return -1;
     if (!queue.length) return 0;
-    const packet = queue.shift();
+    // A scheduled packet can arrive between two lead queries while
+    // the mixer is still rendering the previous packet. Advance the
+    // device clock only when its matching voice changes take effect.
+    const {packet, clock} = queue.shift();
+    output.syncClock?.(clock);
     new Float32Array(memory(), Number(dest), Number(length)).set(packet);
     events.consumed();
     return packet.length;
@@ -304,7 +308,7 @@ async function startMixer(program, output, events) {
     if (!stopped) throw new Error(result.abortReason || result.stderr || 'Mixer stopped');
   }).catch(events.error);
   return {
-    send(packet) { queue.push(packet); wake?.(); },
+    send(packet, clock) { queue.push({packet, clock}); wake?.(); },
     async stop() { stopped = true; wake?.(); await running; await mixer.dispose(); },
   };
 }
@@ -371,10 +375,7 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
     try {
       if (data.received) { reporting = false; return; }
       if (data.files && device) { workerFs = new MemoryFS({files: data.files}); return; }
-      if (data.packet) {
-        syncClock(data.clock);
-        return device.send(data.packet);
-      }
+      if (data.packet) return device.send(data.packet, data.clock);
       if ('id' in data && 'reply' in data) {
         const resolve = waiting.get(data.id);
         waiting.delete(data.id);
@@ -431,6 +432,7 @@ if (typeof DedicatedWorkerGlobalScope !== 'undefined' && self instanceof Dedicat
             postMessage({pcm, cushion, seq: ++sentSeq}, [pcm.buffer]);
           },
           lead: () => schedNext === undefined ? 0 : Math.round((schedNext - schedNow) * sampleRate),
+          syncClock,
           async syncTime() { syncClock(await ask({pollTime: true})); },
           decode: decodeOpus,
         }, events);

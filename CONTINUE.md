@@ -2164,3 +2164,14 @@ three frames with and without JSPI, plus native temporal and reflection
 captures. The isolated two-frame backdrop test still differed during
 startup while history converged. Rust settled over 62 draws in the
 eight-frame capture test. Goose uses a fixed warmup.
+
+### Browser audio timing
+
+An 80 ms delay before the third mixer packet reproduced the Chromium
+CI mismatch at sample 3,328. The 60 Hz test clock now advances at the
+send. An 80 ms delay after the first scheduled PCM block reproduced a
+second mismatch at sample 1,806. Apply each clock snapshot when its
+packet is consumed. On two CPU cores the scheduled output and worklet
+matched all 4,800 desktop samples for WAV, synth buses and streaming
+Opus, including the no-JSPI mix and stream paths. Tested sound.js
+f6529d70, with the player binaries unchanged.

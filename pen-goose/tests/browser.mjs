@@ -580,7 +580,6 @@ async function exercise() {
       window.requestAnimationFrame = callback => raf(function tick(timestamp) {
         if (clock.held) { clock.parked = true; return; }
         if (clock.published > clock.starts.length) return raf(tick);
-        if (WebAssembly.Suspending) clock.time = clock.starts.length / 60;
         callback(timestamp);
       });
       // A worker can take several tasks to return from a repaint or mix a
@@ -592,19 +591,20 @@ async function exercise() {
           super(...args);
           this.addEventListener('message', ({data}) => {
             if (data && (data.path || data.segment)) window.pageAudioHops++;
-            if (!WebAssembly.Suspending && data?.name === 'pen_audio_publish') {
-              clock.time = clock.published++ / 60;
-            }
           });
         }
+        postMessage(msg, ...args) {
+          // A repaint or a publish request can precede the mixer packet
+          // by several tasks. If a timer sees the new time in that gap it
+          // fills the next block with the previous frame's voice settings.
+          // Advance the test clock and its snapshot together on both paths.
+          if (msg?.packet && msg.clock) {
+            clock.time = clock.published++ / 60;
+            msg.clock.time = clock.time;
+          }
+          return super.postMessage(msg, ...args);
+        }
       };
-      if (WebAssembly.Suspending) {
-        const send = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (msg, ...args) {
-          if (msg?.packet) clock.published++;
-          return send.call(this, msg, ...args);
-        };
-      }
       window.AudioContext = class extends AudioContext {
         constructor(options) {
           super(options);

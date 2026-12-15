@@ -218,6 +218,8 @@ fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
     let encoding,encoded = json::as_string(json::member(obj,"atlasEncoding"));
     m.indexed = encoded && encoding == "indexed-oct";
     m.cutoff = material_num(obj,"alphaCutoff",0.0);
+    let values = json::member(obj,"instanceParameters");
+    m.parameterized = values && json_is_arr(values);
     material_values(obj,"instanceParameters",m.parameters);
     let source,ok = json::as_string(json::member(obj,"fieldSource"));
     if ok {

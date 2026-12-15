@@ -2,6 +2,7 @@
 // uniform packing and draw order in the AOT host.
 import asset_data;
 import std;
+import dictionary;
 import math;
 import os;
 import binary;
@@ -701,6 +702,20 @@ fn mesh_geometry(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, id: i64)
     return true;
 }
 
+// The instance stream already carries the four parameter lanes. Only
+// materials that opt in can share a batch across catalog entries. The
+// active field can differ even when the authored materials are identical.
+struct InstanceState {
+    material: MaterialRec,
+    field: u32,
+}
+
+fn hash(key: InstanceState) -> u64 {
+    let m = key.material;
+    return hash(m.shader_id) ^ hash(m.texture_id) ^ hash(m.r) ^ hash(m.g) ^
+           hash(m.b) ^ hash(bytes_of(m.tile_sources[..])) ^ hash(bytes_of(m.surface[..])) ^ hash(key.field);
+}
+
 fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, id: i64) {
     let m = assets.materials[id];
     let field_id = if m.field_source < 0 { id } else { m.field_source };
@@ -904,6 +919,41 @@ fn mesh_draw_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
     return a.offset < b.offset;
 }
 
+// Before the first sort, draw offsets are increasing packet slots. Stable
+// bins preserve that tiebreaker for opaque, filtered and overlay draws.
+// Only the unfiltered translucent draws need the camera depth comparison.
+fn draw_bin(d: const MeshDraw&, materials: i64) -> i64 {
+    if d.visible != 0 { return 8*materials+2; }
+    if d.translucent { return 8*materials+(if d.filter { 0 } else { 1 }); }
+    return (d.marks as i64)*materials+d.material;
+}
+
+fn mesh_sort(s: GpuScene&) {
+    let count = s.materials.len;
+    // Keep sparse catalogs proportional to the number of submitted items.
+    if count > s.draws.len {
+        sort(s.main_order) { a,b => mesh_draw_before(s.draws[a],s.draws[b]) };
+        return;
+    }
+    var cursors: i64[>..] = [];
+    cursors.resize(8*count+3,0);
+    for draw in s.draws { cursors[draw_bin(draw,count)] += 1; }
+    var total: i64 = 0;
+    for &cursor in cursors {
+        let n = cursor;
+        cursor = total;
+        total += n;
+    }
+    for draw,i in s.draws {
+        let bin = draw_bin(draw,count);
+        s.main_order[cursors[bin]] = i;
+        cursors[bin] += 1;
+    }
+    sort(s.main_order[cursors[8*count]..cursors[8*count+1]]) { a,b =>
+        mesh_draw_before(s.draws[a],s.draws[b])
+    };
+}
+
 // The previous permutation is a hint only. Check it against the current
 // material flags, view depths and packet slots before applying it.
 fn mesh_order(s: GpuScene&) {
@@ -918,7 +968,7 @@ fn mesh_order(s: GpuScene&) {
     }
     for i in 1..n {
         if mesh_draw_before(s.draws[s.main_order[i]],s.draws[s.main_order[i-1]]) {
-            sort(s.main_order) { a,b => mesh_draw_before(s.draws[a],s.draws[b]) };
+            mesh_sort(s);
             break;
         }
     }
@@ -1317,6 +1367,11 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 g.stats.triangles += ((draw.count as i64)/3)*(r.count as i64);
                 instance_draw(g,mesh,draw,buffer,r);
             } else if draw.indirect != 0 {
+                // A second visibility pass recovers previously occluded
+                // triangles from the same draw. Only the first phase
+                // contributes to the logical scene draw count.
+                let count = mesh.clusters[draw.cluster_kind].count as i64;
+                g.stats.calls += if g.multi_draw { 1 } else { count };
                 g.stats.triangles += (draw.count as i64)/3;
                 cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
             } else {
@@ -1552,7 +1607,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
     let temporal = passes.temporal;
     let world_lines = passes.world_lines;
     if passes.scene {
-        let measure = g.timing.submission && !g.local_picture && !g.preview && !g.trial && !g.history_only;
+        let measure = g.timing.submission && !g.preview && !g.trial && !g.history_only;
         if measure {
             g.stats.boundaries[0] = clock_ns();
             g_words(g,[G_SUBMISSION]);
@@ -1593,6 +1648,8 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         let masked = if combined.len != 0 { combined[..] } else if inspected.len != 0 { inspected[..] } else { targets[..] };
         if measure { g.stats.boundaries[2] = clock_ns(); }
         g_stamp(g,G_SCENE_MS);
+        var shared = dictionary<InstanceState,i64> {};
+        var resolved: i64[>..] = [];
         for i in s.main_count {
             let draw = s.draws[i];
             if draw.batch_shader == 0 || draw.vertex != s.meshes[draw.mesh].vertex { continue; }
@@ -1602,11 +1659,24 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
             }
             let color = mesh_pipeline(g,s,draw.batch_shader,false,false,false,-1,false,0,true);
             s.draws[i].batch = color;
+            let mat = draw.material;
+            s.draws[i].batch_material = mat;
+            if assets.materials[mat].parameterized {
+                if resolved.len == 0 { resolved.resize(s.materials.len,-1); }
+                if resolved[mat] < 0 {
+                    var m = assets.materials[mat];
+                    m.parameters = [0.0;4];
+                    m.sprite_checked = false;
+                    resolved[mat] = shared.get_or_insert(InstanceState {material:m,field:s.materials[mat].field},mat);
+                }
+                s.draws[i].batch_material = resolved[mat];
+            }
             if draw.depth_pipeline != 0 {
                 let depth = mesh_pipeline(g,s,draw.batch_shader,false,false,false,-1,true,0,true);
                 s.draws[i].batch_depth = depth;
             }
         }
+        instance_partitions(s.draws[..s.main_count],lay.retained_after,retained.order.len,s.materials.len);
         cluster_prepare<Prepare,Flush>(g,s.clusters,s.pyramid,assets,p,lay,retained,masked,s.draws[..s.main_count],s.meshes,s.uniforms);
         var records: LocalShadow[>..] = [];
         records.resize(lay.lights_count,LocalShadow {});

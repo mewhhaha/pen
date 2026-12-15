@@ -45,6 +45,10 @@ fn target_lists(p: const f32[:], offsets: const i64[:], first: i64, count: i64, 
     }
 }
 
+const IDENTITY_JOINT: f32[16] = [
+    1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0,
+];
+
 fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&, assets: const AssetStore&,
                  p: const f32[:], lay: const PacketLayout&, layout: u32, groups: u32[>..]&) -> bool {
     frames.epoch += 1;
@@ -81,7 +85,6 @@ fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&,
         let start = (bones.len+63)/64*64;
         let end = start+n*16;
         if end > 33554432 { return false; }
-        bones.resize(end,0.0);
         layers.clear();
         var index = first_pose[draw];
         while index >= 0 {
@@ -90,20 +93,27 @@ fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&,
                                     time: p[at+LANE_POSE_TIME], weight: p[at+LANE_POSE_WEIGHT] });
             index = next_pose[index];
         }
-        if layers.len > 0 { animation_palette(raw,layers,bones[start..end]); }
-        else {
-            // With explicit matrices alone, untouched joints stay at identity.
-            for j in n { for k in 4 { bones[start+16*j+5*k] = 1.0; } }
-        }
+        if layers.len > 0 {
+            bones.resize(end,0.0);
+            animation_palette(raw,layers,bones[start..end]);
+        } else { bones.resize(start,0.0); }
+        // A full explicit palette normally arrives in joint order. Copy
+        // each submitted matrix once and fill only gaps with identities.
+        // Repeated or out-of-order joints still override previous values.
         index = first_bone[draw];
         while index >= 0 {
             let at = lay.bones_start+index*BONE_MATRIX_FLOATS;
             let joint = p[at+LANE_BONE_MATRIX_JOINT] as! i64;
             if joint < n {
-                for k in 16 { bones[start+joint*16+k] = p[at+LANE_BONE_MATRIX_MATRIX+k]; }
+                let dest = start+joint*16;
+                let src = at+LANE_BONE_MATRIX_MATRIX;
+                while bones.len < dest { bones.append(IDENTITY_JOINT); }
+                if bones.len == dest { bones.append(p[src..src+16]); }
+                else { copy_from(bones[dest..dest+16],p[src..src+16]); }
             }
             index = next_bone[index];
         }
+        while bones.len < end { bones.append(IDENTITY_JOINT); }
         var slot = palettes[draw];
         frames.slot = frame;
         if slot.groups[frame] == 0 { slot.groups[frame] = g_id(g); }

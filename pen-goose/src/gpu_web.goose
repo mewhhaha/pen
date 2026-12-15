@@ -471,11 +471,18 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[>..]&, finish: bool
             if data.len > 0 { w_texels(id,mip,x,y,z,w,h,stride,data); }
         } else if op == G_COPY {
             w_copy(next_word(r),next_word(r),next_word(r),next_word(r),next_word(r),next_word(r));
-        } else if op == G_DISPATCH {
+        } else if op == G_DISPATCH || op == G_DISPATCH_BATCH {
             w_compute_pass();
             if !w_set_pipeline(next_word(r)) { return false; }
-            for i in next_count(r,16) { w_set_group(i as u32,next_word(r),offsets[..0]); }
-            w_dispatch(next_word(r),next_word(r),next_word(r));
+            if op == G_DISPATCH_BATCH {
+                for _ in next_count(r,(r.bytes.len-r.pos)/8) {
+                    w_set_group(0,next_word(r),offsets[..0]);
+                    w_dispatch(next_word(r),1,1);
+                }
+            } else {
+                for i in next_count(r,16) { w_set_group(i as u32,next_word(r),offsets[..0]); }
+                w_dispatch(next_word(r),next_word(r),next_word(r));
+            }
             w_end();
         } else if op == G_BEGIN { web_pass(r); }
         else if op == G_END { w_end(); }

@@ -394,8 +394,10 @@ def check_local_picture(tmp):
         assert "readbacks=2 presented=15" in mixed.stderr, mixed.stderr
     rep = subprocess.run(
         [PEN_GOOSE, "desktop", *common, "--fps", "60", "--replay", rec, "--mute"],
-        env=env, capture_output=True, text=True, timeout=30, check=True,
+        env=dict(env, PEN_GPU_TIMES="1", PEN_FRAME_TIMES="1"),
+        capture_output=True, text=True, timeout=30, check=True,
     )
+    assert rep.stderr.count("gpu at ") == 45 and "frame 45:" in rep.stderr, rep.stderr
     if "surface=1 " in rep.stderr:
         assert "readbacks=0 presented=45" in rep.stderr, rep.stderr
     fb_cmd = [PEN_GOOSE, "desktop", *common, "--overlap", "--fps", "60", "--frames", "20", "--mute"]

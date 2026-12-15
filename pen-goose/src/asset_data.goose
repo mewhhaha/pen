@@ -66,6 +66,7 @@ struct MaterialRec {
     indexed: bool = false,
     scene_filter: bool = false,
     cutoff: f32 = 0.0,
+    parameterized: bool = false,
     parameters: f32[4] = [0.0;4],
     surface: f32[20] = [
         0.0,0.0,0.0,0.0, 0.0,0.0,0.0,0.0, 0.0,1.5,0.0,0.0,

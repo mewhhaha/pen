@@ -84,6 +84,8 @@ const G_MULTI_INDEXED: u32 = 35;
 // TLAS contains a BLAS register and a row-major 3x4 matrix per instance.
 const G_BLAS: u32 = 36;
 const G_TLAS: u32 = 37;
+// One pipeline, followed by (bind group 0, workgroups x) pairs, y = z = 1.
+const G_DISPATCH_BATCH: u32 = 38;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;

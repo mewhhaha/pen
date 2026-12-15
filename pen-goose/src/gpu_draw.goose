@@ -40,6 +40,7 @@ struct MeshDraw {
     radius: f64 = -1.0,
     solid: bool = false,
     batch_shader: u32 = 0,
+    batch_material: i64 = 0,
     batch: u32 = 0,
     batch_depth: u32 = 0,
     gpu_batch: bool = false,

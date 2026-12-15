@@ -2,6 +2,7 @@
 // directional cascades and local shadow faces. Pack cull.wgsl's input
 // tables here, alongside the small-batch fallback in gpu_instances.
 import std;
+import dictionary;
 import binary;
 import packets;
 import asset_data;
@@ -72,6 +73,33 @@ fn resident_upload(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:],
     return end-first;
 }
 
+fn instance_key(mesh: i64, mat: i64) -> u64 {
+    return ((mesh as u64)<<32) | (mat as u64);
+}
+
+// A retained batch with fixed GPU slots cannot grow. A smaller batch
+// accepts immediate draws of the same (mesh, catalog material), without
+// folding in a different material by parameter equivalence alone.
+fn instance_partitions(draws: MeshDraw[:], start: i64, count: i64, materials: i64) {
+    if count == 0 { return; }
+    var sizes = dictionary<u64,i64> {};
+    var members = dictionary<u64,bool> {};
+    for d in draws {
+        if d.batch == 0 || d.source < start || d.source >= start+count { continue; }
+        members.insert(instance_key(d.mesh,d.material),true);
+        if d.radius >= 0.0 {
+            sizes.update(instance_key(d.mesh,d.batch_material),0) { n => n += 1; };
+        }
+    }
+    for &d in draws {
+        if d.batch == 0 || (d.source >= start && d.source < start+count) { continue; }
+        let size = sizes.get(instance_key(d.mesh,d.batch_material));
+        if !members.contains(instance_key(d.mesh,d.material)) || (size && size >= INSTANCE_THRESHOLD) {
+            d.batch_material += materials;
+        }
+    }
+}
+
 fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
                  lay: const PacketLayout&, local: const LightFace[:], draws: MeshDraw[:],
                  meshes: const MeshBuffers[:], uniforms: const f32[:],
@@ -86,7 +114,7 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     sort(order) { i,j =>
         let a = draws[i];
         let b = draws[j];
-        if a.material != b.material { a.material < b.material }
+        if a.batch_material != b.batch_material { a.batch_material < b.batch_material }
         else if a.mesh != b.mesh { a.mesh < b.mesh }
         else { a.offset < b.offset }
     };
@@ -103,7 +131,7 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         cursor += 1;
         while cursor < order.len {
             let other = draws[order[cursor]];
-            if other.mesh != d.mesh || other.material != d.material { break; }
+            if other.mesh != d.mesh || other.batch_material != d.batch_material { break; }
             cursor += 1;
         }
         let count = cursor-start;

@@ -160,6 +160,14 @@ struct DeviceResource {
     view: u64 = 0,
 }
 
+// Own the callback word and section order until device polling has
+// delivered the map. A busy GPU can skip a sample without blocking play.
+struct GpuSample {
+    buffer: u64 = 0, status: u64 = 0,
+    serial: u64 = 0, marks: i64 = 0,
+    sections: u32[8] = [0;8],
+}
+
 root struct GpuDevice {
     callbacks: u64 = 0,
     on_map: u64 = 0,
@@ -168,7 +176,9 @@ root struct GpuDevice {
     resolved: u64 = 0,
     marks: i64 = 0,
     sections: u32[8] = [0;8],
-    times: f32[6] = [0.0;6],
+    times: f32[6] = [-1.0;6],
+    samples: GpuSample[4] = [GpuSample {};4],
+    serial: u64 = 0, latest: u64 = 0,
     encoding: i64 = 0,
     submission: f32[5] = [0.0;5],
     // One bit per (shadow view, joint buffer) pair.
@@ -822,6 +832,16 @@ fn gpu_device_close(d: GpuDevice&) {
     for view in d.shadows { if view.bundle != 0 { wgpuRenderBundleRelease(view.bundle); } }
     for obj in d.objects { release_resource(obj); }
     gpu_surface_close(d);
+    if d.serial > 0 {
+        // Drain callbacks before freeing their result words or library.
+        let _ = wgpuDevicePoll(d.device,1,0);
+        for sample in d.samples {
+            if sample.buffer != 0 {
+                if sample.status == WGPUMapAsyncStatus_Success { wgpuBufferUnmap(sample.buffer); }
+                wgpuBufferRelease(sample.buffer);
+            }
+        }
+    }
     if d.readback != 0 { wgpuBufferRelease(d.readback); }
     if d.queries != 0 { wgpuQuerySetRelease(d.queries); }
     if d.resolved != 0 { wgpuBufferRelease(d.resolved); }
@@ -1136,21 +1156,29 @@ fn gpu_make_compute(d: const GpuDevice&, r: GpuReader&) -> u64 {
     return id;
 }
 
-fn gpu_dispatch(d: const GpuDevice&, r: GpuReader&) -> bool {
+fn gpu_dispatch(d: const GpuDevice&, r: GpuReader&, batch: bool) -> bool {
     if d.pass != 0 { return false; }
     let pipeline = gpu_handle(d,next_word(r),G_COMPUTE);
     let pass = wgpuCommandEncoderBeginComputePass(d.encoder,0);
     if pass == 0 { return false; }
     wgpuComputePassEncoderSetPipeline(pass,pipeline);
-    let count = next_count(r,16);
-    for i in count {
-        let group = gpu_handle(d,next_word(r),G_GROUP);
-        wgpuComputePassEncoderSetBindGroup(pass,i as u32,group,0,0);
+    if batch {
+        for _ in next_count(r,(r.bytes.len-r.pos)/8) {
+            let group = gpu_handle(d,next_word(r),G_GROUP);
+            wgpuComputePassEncoderSetBindGroup(pass,0,group,0,0);
+            wgpuComputePassEncoderDispatchWorkgroups(pass,next_word(r),1,1);
+        }
+    } else {
+        let count = next_count(r,16);
+        for i in count {
+            let group = gpu_handle(d,next_word(r),G_GROUP);
+            wgpuComputePassEncoderSetBindGroup(pass,i as u32,group,0,0);
+        }
+        let x = next_word(r);
+        let y = next_word(r);
+        let z = next_word(r);
+        wgpuComputePassEncoderDispatchWorkgroups(pass,x,y,z);
     }
-    let x = next_word(r);
-    let y = next_word(r);
-    let z = next_word(r);
-    wgpuComputePassEncoderDispatchWorkgroups(pass,x,y,z);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
     return true;
@@ -1444,21 +1472,19 @@ fn gpu_stamp(d: GpuDevice&, section: u32) -> bool {
     return true;
 }
 
-// The timestamps follow the last padded row in the same readback. The
-// fallback measures queue completion before the CPU copies any pixels.
-fn gpu_times(d: GpuDevice&, address: u64, elapsed: i64) {
+fn gpu_times(d: GpuDevice&, address: u64, elapsed: i64, sections: const u32[:]) {
     for i in d.times.len { d.times[i] = -1.0; }
     d.times[5] = (elapsed/1000000.0) as f32;
-    if d.period <= 0.0 || d.marks < 2 { return; }
+    if d.period <= 0.0 || sections.len < 2 { return; }
     var ticks: u8[64] = [0;64];
-    let _ = copy_pixels(ticks[0],address,(d.marks*8) as u64);
+    let _ = copy_pixels(ticks[0],address,(sections.len*8) as u64);
     var values: f32[6] = [0.0;6];
     var last = binary::u64le(ticks,0);
-    for i in 1..d.marks {
+    for i in 1..sections.len {
         let tick = binary::u64le(ticks,i*8);
         if tick < last { return; }
         let ms = ((tick-last) as f32)*d.period*0.000001;
-        values[d.sections[i]] += ms;
+        values[sections[i]] += ms;
         values[5] += ms;
         last = tick;
     }
@@ -1482,6 +1508,54 @@ fn gpu_submit(d: GpuDevice&) -> bool {
     return d.error == 0;
 }
 
+// Copy timestamps to a free staging buffer. Resolves share a single
+// query set and GPU buffer, ordered by command submission. The host can
+// consume the last completed result while later frames are still in flight.
+fn gpu_sample(d: GpuDevice&) -> bool {
+    if d.serial != 0 { let _ = wgpuDevicePoll(d.device,0,0); }
+    var free: i64 = -1;
+    for &slot,i in d.samples {
+        if slot.marks != 0 {
+            if slot.status == 0 { continue; }
+            if slot.status != WGPUMapAsyncStatus_Success { return false; }
+            if slot.serial > d.latest {
+                let ptr = wgpuBufferGetConstMappedRange(slot.buffer,0,(slot.marks*8) as u64);
+                if ptr == 0 { return false; }
+                gpu_times(d,ptr,0,slot.sections[..slot.marks]);
+                d.latest = slot.serial;
+            }
+            wgpuBufferUnmap(slot.buffer);
+            slot.marks = 0;
+            slot.status = 0;
+        }
+        if free < 0 { free = i; }
+    }
+    if free < 0 { return gpu_submit(d); }
+    if d.samples[free].buffer == 0 {
+        let desc = WGPUBufferDescriptor {
+            usage: (WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst) as u64,
+            size: (8*d.sections.len) as u64,
+        };
+        d.samples[free].buffer = wgpuDeviceCreateBuffer(d.device,desc);
+        if d.samples[free].buffer == 0 { return false; }
+    }
+    let buffer = d.samples[free].buffer;
+    let size = (d.marks*8) as u64;
+    wgpuCommandEncoderResolveQuerySet(d.encoder,d.queries,0,d.marks as u32,d.resolved,0);
+    wgpuCommandEncoderCopyBufferToBuffer(d.encoder,d.resolved,0,buffer,0,size);
+    if !gpu_submit(d) { return false; }
+    d.serial += 1;
+    d.samples[free].serial = d.serial;
+    d.samples[free].marks = d.marks;
+    d.samples[free].sections = d.sections;
+    let cb = WGPUBufferMapCallbackInfo {
+        mode: WGPUCallbackMode_AllowProcessEvents, callback: d.on_map,
+        userdata1: gpu_address(d.samples[free].status),
+    };
+    let _ = wgpuBufferMapAsync(buffer,WGPUMapMode_Read as u64,0,size,cb);
+    return true;
+}
+
 // A headless frame can return only the timestamps, with no pixel copy.
 fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     var id: u64 = 0;
@@ -1499,9 +1573,12 @@ fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
         d.present_id = tex_reg;
         d.present_w = width;
         d.present_h = height;
-        return gpu_submit(d);
+        if d.marks == 0 { return gpu_submit(d); }
+        width = 0;
+        height = 0;
     }
-    if op != G_SUBMIT { d.readback_count += 1; }
+    if height == 0 && d.period > 0.0 && d.marks > 0 { return gpu_sample(d); }
+    if height > 0 { d.readback_count += 1; }
     let bytes: u32 = if op == G_READ_RGBA32F { 16 } else { 4 };
     let stride = (width*bytes + 255) & 0xffffff00;
     let end = (stride as u64)*(height as u64);
@@ -1511,7 +1588,7 @@ fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
         let start = clock_ns();
         if !gpu_submit(d) { return false; }
         let _ = wgpuDevicePoll(d.device,1,0);
-        gpu_times(d,0,clock_ns()-start);
+        gpu_times(d,0,clock_ns()-start,d.sections[..d.marks]);
         return d.error == 0;
     }
     if extra > 0 {
@@ -1545,7 +1622,10 @@ fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     if result != WGPUMapAsyncStatus_Success { return false; }
     let address = wgpuBufferGetConstMappedRange(d.readback,0,length);
     let ok = address != 0;
-    if ok && d.marks > 0 { gpu_times(d,address+end,clock_ns()-submitted); }
+    if ok && d.marks > 0 {
+        d.latest = d.serial;
+        gpu_times(d,address+end,clock_ns()-submitted,d.sections[..d.marks]);
+    }
     // Consume the mapped rows synchronously. Nothing can refer to
     // this address after the buffer is unmapped, including on failure.
     let consumed = ok && (op == G_SUBMIT || Read(address,width,height,bytes,stride));
@@ -1579,8 +1659,8 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
             if data.len > 0 { wgpuQueueWriteBuffer(d.queue,buffer,offset as u64,data[0],data.len as u64); }
         } else if op == G_TEXELS {
             gpu_write_texels(d,r);
-        } else if op == G_DISPATCH {
-            if !gpu_dispatch(d,r) { return false; }
+        } else if op == G_DISPATCH || op == G_DISPATCH_BATCH {
+            if !gpu_dispatch(d,r,op == G_DISPATCH_BATCH) { return false; }
         } else if op == G_SHADOW_PASS {
             if !replay_shadow(d,r) { return false; }
         } else if op == G_BEGIN {
@@ -1757,8 +1837,14 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     }
     if output.len == 0 { send_word(1); }
     else { send_word(output.len as u32); write_stdout(output); }
-    if d.marks > 0 { write_stdout(bytes_of(d.times[..])); }
-    if d.encoding != 0 { write_stdout(bytes_of(d.submission[..])); }
+    gpu_write_metrics(d);
     flush_stdout();
     return true;
+}
+
+// The same payload follows an offscreen reply or a window submission.
+// An untimed device-local frame has no reply.
+fn gpu_write_metrics(d: const GpuDevice&) {
+    if d.marks > 0 { write_stdout(bytes_of(d.times[..])); }
+    if d.encoding != 0 { write_stdout(bytes_of(d.submission[..])); }
 }

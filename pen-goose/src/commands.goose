@@ -2041,7 +2041,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
-            let need_cpu_pixels = making_movie || thumbnail >= 0 || graphics.timing.enabled || profile.active ||
+            let need_cpu_pixels = making_movie || thumbnail >= 0 ||
                 sc.has_shot || tool_shot || audit_due || (!retain_target && (opts.shot_file.len > 0 || opts.overlay_file.len > 0)) ||
                 svcs.simulate >= 0 || svcs.pref_color_filter != 0;
             graphics.local_picture = (desktop || opts.browser) && opts.gpu && presenting &&
@@ -2064,7 +2064,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
-            graphics.timing.submission = profile.log && timing.checked != 0;
+            graphics.timing.submission = !opts.browser && profile.log && timing.checked != 0;
             // Captures, history and audits consume the clean frame. Only
             // render both targets when both are needed. Neither pass calls
             // the guest again, including while inspecting a paused frame.

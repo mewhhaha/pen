@@ -69,6 +69,10 @@ fn handle_gpu_event(device: GpuDevice&, pixels: u8[>..]&, action: i64, bytes: u8
             }
         }
         if !ok { write_stderr("WebGPU window submission failed\n"); }
+        else if device.marks != 0 || device.encoding != 0 {
+            gpu_write_metrics(device);
+            flush_stdout();
+        }
         return ok;
     }
     if action == WIN_EV_SHOW || action == WIN_EV_SHOW_LOCAL {

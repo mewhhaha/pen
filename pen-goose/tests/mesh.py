@@ -1864,10 +1864,12 @@ def check_loose_clusters(tmp, pen, multi_draw):
         slots = [int(n) for _,n,_ in counts[-3:]]
         assert slots[0] == 0 and slots[2] > slots[1] > 1, result.stderr
         assert all((flag == "true") == (grouped and multi_draw) for _, _, flag in counts), result.stderr
+        # The third frame retests previously occluded meshlets. Both
+        # phases submit slots, but they describe one logical draw.
         if grouped and multi_draw:
-            assert draws[0] == 1 and all(0 < d < n for d, n in zip(draws[1:], slots[1:])), result.stderr
+            assert draws == [1, 1, 1], result.stderr
         else:
-            assert draws == [1, *slots[1:]], result.stderr
+            assert draws[0] == 1 and slots == [0, draws[1], 2 * draws[2]], result.stderr
         a,b,c = [shot_pixels(game / (name+".png")) for name in "abc"]
         assert a == b and a[4*(120*320+160)] > 90 and c[4*(120*320+160)] > 90
         return slots, b, c

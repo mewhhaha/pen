@@ -333,8 +333,26 @@ async function pageSaves(page, url, errors) {
     assert.ok(Date.now() < deadline, 'missing periodic snapshot');
     await new Promise(resolve => setTimeout(resolve, 250));
   }
-  await page.keyboard.press('Control+Shift+p');
-  await page.waitForFunction(() => document.querySelector('canvas').dataset.paused === 'true');
+  // A slow worker can still be processing the snapshot when the key
+  // arrives. Record delivery separately from the player's acknowledgement.
+  await page.evaluate(() => {
+    window.pauseKey = null;
+    window.addEventListener('keydown', event => {
+      if (event.code === 'KeyP') {
+        window.pauseKey = {ctrl: event.ctrlKey, shift: event.shiftKey, handled: event.defaultPrevented};
+      }
+    });
+  });
+  await page.locator('canvas').press('Control+Shift+p');
+  try {
+    await page.waitForFunction(() => document.querySelector('canvas').dataset.paused === 'true');
+  } catch (error) {
+    const state = await page.evaluate(() => ({
+      key: window.pauseKey, frame: document.querySelector('canvas').dataset.frame,
+      status: document.querySelector('#status').textContent, visibility: document.visibilityState,
+    }));
+    throw new Error('Pause after autosave failed ' + JSON.stringify({state, errors}), {cause: error});
+  }
   const [, start, last] = await page.evaluate(() => snapshot('/:pen.autosave'));
   assert.ok(start >= 102);
   assert.equal(last, 23);

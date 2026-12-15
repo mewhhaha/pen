@@ -487,7 +487,11 @@ Run `pen check-workers DIR` on a native package or its game directory, or run `.
 
 The renderer groups opaque draws that support `vertex_instanced` by mesh,
 material and selected detail level. Each instance supplies a transform
-and four parameters. Poses, morph targets, outlined geometry, mesh-owned
+and four parameters. Two materials that declare `instanceParameters`
+can share a batch if all other render state and the active field match.
+Retained batches with fixed GPU slots keep those slots. Smaller retained
+batches can accept immediate draws with the same mesh and catalog material.
+Poses, morph targets, outlined geometry, mesh-owned
 instance streams and custom uniform data stay separate. Each directional
 cascade and local shadow face uses its own visibility test. A mesh outside
 the main camera can still cast a shadow.
@@ -560,7 +564,17 @@ For profiled headless WebGPU runs, `--screenshot FILE` reads the last accepted p
 
 Set `PEN_GPU_BACKTRACE=1` to append the Linux device's native call stack to a WebGPU validation error. The stack covers the device process. A shader rejected during a live edit still leaves the last working shader active.
 
-Set `PEN_GPU_TIMES=1` for render scale and pass times in milliseconds. Vulkan devices with timestamp queries report shadow, cluster culling, scene, post, overlay and total times. On other devices the total measures queue completion and pass values are -1. Timed headless runs submit every accepted frame. Frames without a picture consumer can return just the timing data. The developer tools support `gpu` for the adapter name and `frame 1` to enable measurement.
+Set `PEN_GPU_TIMES=1` for render scale and pass times in milliseconds.
+With timestamp queries the native device reports the latest completed
+sample. Up to four samples can be in flight. If all slots are busy, the
+renderer skips sampling that frame and keeps drawing. Until the first
+result arrives, unavailable times are -1. On devices without timestamp
+queries the total measures queue completion and individual times are -1.
+Direct window presentation can report CPU and GPU timings without
+reading pixels. Captures still return the requested frame. To measure
+host frame time, read `total` from the `frame N` lines. The `gpu at N`
+lines report separate device timings. The developer tools support
+`gpu` for the adapter name and `frame 1` to enable measurement.
 
 The physical sky path builds transmittance and scattering tables, then draws clouds against scene depth. Terrain heightmaps, water and foliage arrive through packet extensions 65001–65003. Automatic exposure meters the HDR image before the HUD. Headless runs that request pictures also submit intermediate frames when the meter or camera history needs them. These submissions stay on the GPU and do not read pixels back. Camera cuts reset adaptation.
 
@@ -778,7 +792,13 @@ The packager writes PMSH v2 with byte-plane compression or PMSH v1 when smaller.
 
 The GPU renderer detects forward and reversed depth from the perspective projection, including infinite far planes. Orthographic views keep the current convention. Insets can use a different direction from the main camera. Changing depth direction rebuilds the affected pipelines and discards temporal history. The renderer waits for the required material pipelines on a switch, so it can show geometry while Rust is still compiling that variant.
 
-On Linux, adapters with the WebGPU native `MultiDrawIndirectCount` feature can submit each set of meshlets in one indexed draw command. For a hierarchy, the GPU writes the number of selected clusters directly into the count buffer. Browsers and other adapters issue individual indirect draws. Set `PEN_GPU_MULTI_DRAW=0` to compare that fallback on Linux. With `PEN_GPU_TIMES=1`, `meshlet_slots` counts the available draw records across both passes, `multi_draw` reports the active device feature and `draws` includes the commands used to retest occluded geometry.
+On Linux, adapters with the WebGPU native `MultiDrawIndirectCount` feature can submit each set of meshlets in one indexed draw command. For a hierarchy, the GPU writes the number of selected clusters directly into the count buffer. Browsers and other adapters issue individual indirect draws. Set `PEN_GPU_MULTI_DRAW=0` to compare that fallback on Linux.
+
+Each visibility phase groups meshlet dispatches by pipeline and uploads
+camera uniforms in pages of 64 draws. With `PEN_GPU_TIMES=1`, `meshlet_slots`
+counts the available records across both phases, `multi_draw` reports the
+active device feature and `draws` counts each scene draw once, even when
+the second phase retests occluded geometry.
 
 GPU players reuse per-draw uniforms when the transform, material binding, parameters and extra shader inputs match the preceding frame. If a shader receives fewer extra inputs, unused lanes return to zero. The renderer combines adjacent changes into at most 32 buffer writes per scene and retests visibility against the current camera.
 
@@ -788,7 +808,7 @@ For source meshes of 64 KiB or more, `pen build` caches the packed result under 
 
 For nonplanar meshes with at least 256 triangles and no embedded instances, omitting `lods` enables automatic detail generation. The packer tries errors of 0.25%, 1% and 4% of the largest axis and keeps each level that saves at least a quarter of the preceding triangles. Set `"lods": []` to opt out. The Goose simplifier adapts [meshopt-rs 0.1.2](LICENSE-meshopt-rs). Run `pen --licenses` for its notice.
 
-The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
+The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The GPU path supports levels of detail, morph targets and animation clips. Explicit joint matrices override the animated pose in packet order.
 
 ## Recording movies on native platforms
 

@@ -17,10 +17,18 @@ import scene_lights;
 import scene_data;
 import gpu_wire;
 
+// Both phases execute after queue writes. Keep distinct 256-byte-aligned
+// uniform ranges for their cameras, with one write per page of slots.
+const CLUSTER_PAGE: i64 = 64;
+const CLUSTER_PARAMS: i64 = 80; // f32 lanes per camera
+const CLUSTER_CAMERA: i64 = 128; // stride rounded up to 256-byte alignment
+const CLUSTER_SLOT: i64 = 2*CLUSTER_CAMERA*4;
+const CLUSTER_LANES: i64 = CLUSTER_PAGE*2*CLUSTER_CAMERA;
+
 struct ClusterSlot {
     params: u32 = 0, group: u32 = 0, draws: u32 = 0, stats: u32 = 0,
     selected: u32 = 0, capacity: u32 = 0, descriptors: u32 = 0,
-    deferred: u32 = 0, retry_params: u32 = 0, retry_group: u32 = 0,
+    deferred: u32 = 0, retry_group: u32 = 0,
     depth: u32 = 0, count: u32 = 0, kind: i64 = 0,
 }
 
@@ -71,16 +79,19 @@ fn cluster_upload(g: GpuFrame&, data: const u8[:], c: ClusterRange) -> ClusterBu
     return ClusterBuffers { descriptors: descriptors, indices: indices, bytes: c.size as u32, count: c.count as u32 };
 }
 
-fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: u32, kind: i64, depth: u32) {
+fn cluster_group(g: GpuFrame&, group: u32, layout: u32, ids: const u32[:], offset: u32) {
+    g_words(g,[G_GROUP,group,layout,ids.len as u32,0,ids[0],offset,(CLUSTER_PARAMS*4) as u32]);
+    for i in 1..ids.len { g_words(g,[i as u32,ids[i],0,0]); }
+}
+
+fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: u32, kind: i64, depth: u32, offset: u32) {
     let dag = kind == 1;
     if slot.group == 0 {
         slot.group = g_id(g);
-        slot.params = g_buffer(g,320,G_BUF_UNIFORM);
         slot.stats = g_buffer(g,16,G_BUF_STORAGE|G_BUF_INDIRECT);
         slot.selected = g_id(g);
         slot.draws = g_id(g);
         slot.deferred = g_id(g);
-        slot.retry_params = g_buffer(g,320,G_BUF_UNIFORM);
         slot.retry_group = g_id(g);
     }
     if slot.capacity < mesh.count {
@@ -93,11 +104,10 @@ fn cluster_bind(g: GpuFrame&, slot: ClusterSlot&, mesh: ClusterBuffers, layout: 
         slot.descriptors = mesh.descriptors;
         slot.depth = depth;
         slot.kind = kind;
-        var ids = [slot.params,mesh.descriptors,slot.draws,slot.stats,depth,if dag { slot.selected } else { slot.deferred },slot.deferred];
+        let ids = [slot.params,mesh.descriptors,slot.draws,slot.stats,depth,if dag { slot.selected } else { slot.deferred },slot.deferred];
         let count = if dag { 7 } else { 6 };
-        g_bind(g,slot.group,layout,ids[..count]);
-        ids[0] = slot.retry_params;
-        g_bind(g,slot.retry_group,layout,ids[..count]);
+        cluster_group(g,slot.group,layout,ids[..count],offset);
+        cluster_group(g,slot.retry_group,layout,ids[..count],offset+((CLUSTER_CAMERA*4) as u32));
     }
     slot.count = mesh.count;
     // A compacted cut may shrink between views. Only the fallback
@@ -147,6 +157,7 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
        abs_f64(proj.m[5]) > 1.0e-5 && abs_f64(denom) > 1.0e-6 {
         near = proj.m[14]/denom;
     }
+    var page: f32[CLUSTER_LANES] = [0.0;CLUSTER_LANES];
     for &draw in draws {
         // A transform batch owns its instance ranges and culling. Only
         // standalone mesh draws can use a separate cluster index stream.
@@ -172,11 +183,17 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
         }
         if pass.used == pass.slots.len { pass.slots.push(ClusterSlot {}); }
         var slot = pass.slots[pass.used];
-        cluster_bind(g,slot,mesh,pass.layout[kind],kind,if z.ready { z.image } else { g.white });
+        let row = pass.used%CLUSTER_PAGE;
+        if slot.params == 0 {
+            slot.params = if row == 0 { g_buffer(g,CLUSTER_PAGE*CLUSTER_SLOT,G_BUF_UNIFORM) }
+                          else { pass.slots[pass.used-row].params };
+        }
+        let offset = row*CLUSTER_SLOT;
+        cluster_bind(g,slot,mesh,pass.layout[kind],kind,if z.ready { z.image } else { g.white },offset as u32);
         pass.slots[pass.used] = slot;
         pass.used += 1;
 
-        var values: f32[80] = [0.0;80];
+        var values: f32[CLUSTER_PARAMS] = [0.0;CLUSTER_PARAMS];
         let model = mat4_from_f32(uniforms,(draw.offset as i64)/4);
         let inv = mat4_inverse(model);
         let m = model.m;
@@ -209,15 +226,39 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
             values[flags+2] = binary::f32_of_bits(z.levels as u32);
             let matrix = if dag { 16 } else { 32 };
             write_matrix(values,matrix,vp);
-            g_upload(g,slot.retry_params,0,bytes_of(values[..]));
+            let retry = offset/4+CLUSTER_CAMERA;
+            page[retry..retry+values.len].copy_from(values[..]);
             copy_lanes(values,matrix,z.matrix);
         }
-        g_upload(g,slot.params,0,bytes_of(values[..]));
-        g_words(g,[G_DISPATCH,pass.pipeline[kind],1,slot.group,(mesh.count+63)/64,1,1]);
+        page[offset/4..offset/4+values.len].copy_from(values[..]);
+        if row+1 == CLUSTER_PAGE { g_upload(g,slot.params,0,bytes_of(page[..])); }
         draw.indirect = slot.draws;
         draw.indirect_count = if dag { slot.stats } else { 0 };
         draw.cluster_kind = kind;
         if g.bytes.len >= G_CHUNK { Flush(g); }
+    }
+    let tail = pass.used%CLUSTER_PAGE;
+    if tail > 0 {
+        g_upload(g,pass.slots[pass.used-1].params,0,bytes_of(page[..tail*(CLUSTER_SLOT/4)]));
+    }
+    cluster_dispatch(g,pass,false);
+}
+
+// The two kinds use different pipelines. Slots own disjoint scratch
+// buffers, so all clears can precede both runs in each phase.
+fn cluster_dispatch(g: GpuFrame&, pass: const ClusterPass&, retry: bool) {
+    var counts: u32[2] = [0;2];
+    for slot in pass.slots[..pass.used] { counts[slot.kind] += 1; }
+    for kind in 2 {
+        if counts[kind] == 0 { continue; }
+        let pipeline = if retry { pass.retry[kind] } else { pass.pipeline[kind] };
+        g_words(g,[G_DISPATCH_BATCH,pipeline,counts[kind]]);
+        for slot in pass.slots[..pass.used] {
+            if slot.kind == kind {
+                let group = if retry { slot.retry_group } else { slot.group };
+                g_words(g,[group,(slot.count+63)/64]);
+            }
+        }
     }
 }
 
@@ -229,8 +270,8 @@ fn cluster_retry(g: GpuFrame&,pass: const ClusterPass&) {
             g_words(g,[G_CLEAR_BUFFER,slot.stats,0,16]);
             if !g.multi_draw { g_words(g,[G_CLEAR_BUFFER,slot.draws,0,slot.count*20]); }
         }
-        g_words(g,[G_DISPATCH,pass.retry[slot.kind],1,slot.retry_group,(slot.count+63)/64,1,1]);
     }
+    cluster_dispatch(g,pass,true);
 }
 
 fn cluster_draw(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&, size: u32) {
@@ -239,10 +280,8 @@ fn cluster_draw(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&, s
                G_INDEX,2,c.indices,0,c.bytes]);
     g.stats.meshlet_slots += c.count as i64;
     if g.multi_draw {
-        g.stats.calls += 1;
         g_words(g,[G_MULTI_INDEXED,draw.indirect,draw.indirect_count,c.count]);
     } else {
-        g.stats.calls += c.count as i64;
         for i in c.count { g_words(g,[G_DRAW_INDEXED_INDIRECT,draw.indirect,(i as u32)*20]); }
     }
 }

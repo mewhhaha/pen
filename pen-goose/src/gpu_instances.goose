@@ -26,7 +26,7 @@ struct InstanceRange {
 }
 
 fn instance_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
-    if a.material != b.material { return a.material < b.material; }
+    if a.batch_material != b.batch_material { return a.batch_material < b.batch_material; }
     if a.mesh != b.mesh { return a.mesh < b.mesh; }
     if a.first != b.first { return a.first < b.first; }
     return a.offset < b.offset;
@@ -67,7 +67,7 @@ fn instance_ranges(g: GpuFrame&, views: InstanceViews&, draws: const MeshDraw[:]
     for i in order {
         let d = draws[i];
         let first = draws[head];
-        if d.mesh != first.mesh || d.material != first.material || d.first != first.first {
+        if d.mesh != first.mesh || d.batch_material != first.batch_material || d.first != first.first {
             head = i;
             ranges[i].offset = (4*data.len) as u32;
         }

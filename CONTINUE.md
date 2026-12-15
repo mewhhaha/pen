@@ -2335,3 +2335,15 @@ input and offline replay. These checks use a local library only. Linux
 passed 17 SDL and seven GPU desktop checks, QEMU passed four ARM64 checks.
 Window devices were 6f20133b27be8f35427e94f9e0fe36c288c621abed6881419088eeada8add3a7 on Linux
 and 129fb4335d690f9d933f415d33eadfcd6dd9448eee8f3ef32c497b68ed10d805 on Windows.
+
+## Main-camera draws and asynchronous GPU profiling on PR #5
+
+CLI ecb22b7effbfc9c2db50d250560083d72ac869b64f8e10a3cb249fbdc7d3c89c
+and offscreen device 76cc5cf738aa1ea3f223a3156fb6b2745de72e53e713d1af14d1dab2bba16a79
+matched both 184-frame traces and recordings against Rust 11402b7. All
+182 shared frames per game matched on draws, instanced draws, instances,
+triangles and shadow faces. Profiles now keep pictures on the GPU. Use
+only the `frame N` lines for host medians. On Wchair the profiled figure
+is 5.71 ms vs 3.18 ms for Rust. See pen-goose/QUALIFICATION.md for
+conditions and digests. Remaining profiler differences include retained
+slots, local lights, ray buffers and DDGI.

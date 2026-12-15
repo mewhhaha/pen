@@ -9,7 +9,7 @@ from pathlib import Path
 from mesh import IDENTITY, MESH, make_frames, scale_fixture, scene_packet, shot_pixels
 
 
-def instance_fixture(game, count=3):
+def instance_assets(game):
     picture = scale_fixture(game)
     assets = game / "assets"
     path = assets / "quad.mesh.json"
@@ -33,7 +33,11 @@ def instance_fixture(game, count=3):
     }
     @fragment fn fragment(input: V) -> @location(0) vec4f { return input.color; }
     """)
-    header = scene_packet(picture, 1)[:266]
+    return picture
+
+
+def instance_fixture(game, count=3):
+    header = scene_packet(instance_assets(game), 1)[:266]
     header[3] = count
     header[128:144] = IDENTITY
     header[140] = -4
@@ -60,7 +64,70 @@ def check_frame_batches(tmp, pen):
         instance_fixture(game, count)
         check_counts(game, pen, count)
     print("[PASS] direct and indirect batches, independent shadow culling and resident transforms")
+    check_material_batches(tmp, pen)
     check_shadow_bundles(tmp, pen)
+
+
+def material_batches(game):
+    picture = instance_assets(game)
+    assets = game / "assets"
+    # Same shader, different instance defaults. A change to the material
+    # surface is significant even when this particular shader ignores it.
+    colors = [[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1]]
+    names = []
+    for i, tint in enumerate(colors):
+        material = dict(shader="mesh.wgsl", lighting="unlit", color=[1, 1, 1, 1],
+                        instanceParameters=tint)
+        if i == 2:
+            material["surface"] = {"clearcoat": 0.3}
+        names.append(f"{i}.material.json")
+        (assets / names[-1]).write_text(json.dumps(material))
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"], "materials": names, "sounds": [],
+    }))
+
+    def pose(x):
+        model = IDENTITY.copy()
+        model[0] = model[5] = model[10] = 0.19
+        model[12] = x
+        return model
+
+    def packet(resident):
+        p = picture(1, 1, 0)[:266]
+        p[3] = 2 if resident else 3
+        p[176:181] = [1, 1, 0, resident, 0]
+        if not resident:
+            p.extend([0, 0, *pose(-0.5), 0, 0, 0, 0, 0, 0])
+        if resident == 32:
+            # A matching material cannot extend a fixed GPU allocation.
+            p.extend([0, 0, *pose(0), 4, *colors[1], 0])
+        else:
+            p.extend([0, 1, *pose(0), 0, 0, 0, 0, 0, 0])
+        p.extend([0, 2, *pose(0.5), 0, 0, 0, 0, 0, 0])
+        for i in range(resident):
+            p.extend([i + 1, 0, i, 0, 0, *pose(-0.5 if i == 0 else i + 3), 0, 0, 0, 0, 0])
+        return p
+
+    make_frames(game, packet(0), packet(1), packet(32), startup=packet(0), save_clock=True)
+
+
+def check_material_batches(tmp, pen):
+    game = Path(tmp) / "material-batches"
+    material_batches(game)
+    result = subprocess.run(
+        [pen, "run", "--game", game, "--gpu", "--headless", "--size", "320x240",
+         "--shots", game, "--script", "shot=a shot=b shot=c"],
+        text=True, capture_output=True, env=dict(os.environ, PEN_GPU_TIMES="1"), check=True,
+    )
+    counts = re.findall(r"draws (\d+) instanced (\d+).* gpu_instances (\d+)", result.stderr)
+    assert counts[-3:] == [("2", "2", "0"), ("3", "3", "0"), ("3", "3", "32")], result.stderr
+    for name in "abc":
+        data = shot_pixels(game / (name + ".png"))
+        for channel, x in enumerate([80, 160, 240]):
+            start = (120 * 320 + x) * 4
+            pixel = data[start:start + 3]
+            assert pixel[channel] > 150 and sum(pixel) - pixel[channel] < 10, (name, x, pixel)
+    print("[PASS] per-material instance colors, surface changes and retained GPU slots")
 
 
 def check_counts(game, pen, count):

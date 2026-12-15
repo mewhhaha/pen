@@ -51,7 +51,7 @@ just pen-goose --aarch64 --desktop --gpu --http --guest-aot
 pen-goose/out/pen build --target aarch64-unknown-linux-gnu --desktop --gpu --network --aot --game GAME --out arm.tar
 ```
 
-Omit `--aot` to interpret the guest. The `--network` package option needs the `--http` build. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
+Omit `--aot` to interpret the guest. Use `--network` when building the player and the game to ship the socket device. The Linux build flag `--http` also enables it. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
 
 Both targets build the player at `-O2` and use the standard Goose directory listing and atomic write imports directly.
 
@@ -86,7 +86,9 @@ Launch the game from any directory. The window uses WebGPU when packaged, with a
 
 With `--guest-aot`, the CLI builds a second copy of the pinned Goose compiler with the portable C backend patches. When you select `pen build --aot`, it compiles the chosen guest Wasm into `guest.dll` on Windows or `libguest.dylib` on macOS. Zig is needed on the build machine. The package includes a Goose worker, its exchange callback, the original guest module and its SHA-256 digest. The player verifies the module before calling the guest. Restoring a checkpoint starts a fresh worker against the same immutable library, so a failed restore leaves the previous session intact. On x64 the default guest target is `x86-64-v2`. ARM64 builds use their target defaults.
 
-The C emitter supports the game's numeric exchange ABI and the extra reference tables used by Squid. Unsupported Wasm features produce a build error. Leave off `--aot` for games that need the interpreter, including games that modify the primary function table. Packaged `--network` still requires Linux.
+The C emitter supports the game's numeric exchange ABI and the extra reference tables used by Squid. Unsupported Wasm features produce a build error. Leave off `--aot` for games that need the interpreter, including games that modify the primary function table.
+
+To ship online play, add `--network` to the target build and to `pen build`. The player starts a separate Goose socket worker only when a game uses UDP, the TCP relay, a devtools connection or a WebSocket stream. A game can broadcast and use netplay together. The same packet, rollback and spectator code runs on Linux, Windows and macOS.
 
 ## Embedding the session runtime
 
@@ -1065,7 +1067,7 @@ The AOT host manages room discovery, membership, routing, fragmented messages an
 
 ### Network games
 
-Declare the player count with `players` in the checkout's `game` object or the bundle's `game.json`. Build the Linux socket device with `just pen-goose --http`. Add `--network` to a Linux package for the same support in `./play`.
+Declare the player count with `players` in the checkout's `game` object or the bundle's `game.json`. Build the socket device with `just pen-goose --network`. Include `--network` when packaging a native game for the same support in the exported player.
 
 For a two-player loopback game run these commands in separate terminals.
 
@@ -1080,14 +1082,14 @@ The host checks the game build and sends its starting checkpoint to peers that n
 
 ### Watching a game
 
-With the same socket device, broadcast a live game or a replay and watch it from another Linux player running the same game.
+With the same socket device, broadcast a live game or a replay and watch it from another native player running the same game.
 
 ```sh
 pen-goose/out/pen desktop --game DIR --broadcast 127.0.0.1:7814
 pen-goose/out/pen desktop --game DIR --spectate ws://127.0.0.1:7814
 ```
 
-For headless playback use `pen run --game DIR` with these flags. Add `--network` to `pen build` to include the device in a Linux package. A viewer can use `--record-input` to keep a replay from its joining checkpoint. A host rewind replaces the viewer's timeline. For an uninterrupted live broadcast without recording or scripted input the host retains the latest checkpoint and the input since then.
+For headless playback use `pen run --game DIR` with these flags. Add `--network` to `pen build` to include the device in a native package. A viewer can use `--record-input` to keep a replay from its joining checkpoint. A host rewind replaces the viewer's timeline. For an uninterrupted live broadcast without recording or scripted input the host retains the latest checkpoint and the input since then.
 
 The stream includes player input, typed text, game state and scene edits. Only broadcast where you want these shared. Use numeric IP addresses or localhost. This implementation limits a single stream message to 32 MiB. A browser export can also join as a viewer with `?spectate=ws://127.0.0.1:7814` (or `wss://...`): it opens a binary WebSocket, validates and restores the broadcaster's checkpoint, resizes its canvas to the streamed viewport, follows host rewinds, leaves browser saves untouched, and pauses cleanly when the stream ends.
 

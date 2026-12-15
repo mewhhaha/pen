@@ -1,21 +1,22 @@
 import engine from "../platform/native";
-// Linux byte transport for the AOT host. The host chooses the
+// Byte transport for the AOT host. The host chooses the
 // port and interprets requests. This process has no paths or HTTP routes.
 import std;
 import os;
 import binary;
 import window_wire;
 
-import socket_linux;
+import device_entry;
+import socket_options;
+import socket_link;
 import socket_api;
 import socket_stream;
 
 // Forward a chunk. A reply of all ones asks for more input. Otherwise
 // the reply is a sequence of output chunks ending with an empty chunk.
 fn transfer(fd: i32, buffer: u8[>..]&) -> bool {
-    var timeout: i64[2] = [5,0];
-    setsockopt(fd,1,20,timeout[0],16);
-    setsockopt(fd,1,21,timeout[0],16);
+    socket_timeout(fd,5,true);
+    socket_timeout(fd,5,false);
     var writing = false;
     var connected = true;
     while true {
@@ -38,7 +39,7 @@ fn transfer(fd: i32, buffer: u8[>..]&) -> bool {
             if !read_exact(buffer,bytes) { return false; }
             var i: i64 = 0;
             while connected && i < bytes {
-                let sent = send(fd,buffer[i],(bytes-i) as u64,16384); // MSG_NOSIGNAL
+                let sent = send(fd,buffer[i],(bytes-i) as u64,NO_SIGPIPE);
                 if sent <= 0 { connected = false; break; }
                 i += sent;
             }
@@ -49,6 +50,13 @@ fn transfer(fd: i32, buffer: u8[>..]&) -> bool {
 }
 
 fn main() {
+    prepare_worker();
+    if !start_sockets() { exit(1); }
+    serve();
+    stop_sockets();
+}
+
+fn serve() {
     if arg_count() > 1 {
         var mode: u8[>..] = [];
         arg(1,mode);
@@ -70,7 +78,7 @@ fn main() {
     while true {
         // Two pollfd records. Stop on EOF from the owning host.
         var fds: i32[4] = [0,1,listener,1];
-        if socket_poll(fds[0],2,-1) <= 0 || fds[1] != 1 { break; }
+        if socket_poll(fds,-1) <= 0 || fds[1] != 1 { break; }
         let fd = accept(listener,0,0);
         if fd < 0 { break; }
         let ok = transfer(fd,buf);

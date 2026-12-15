@@ -3,6 +3,7 @@ import os;
 
 const DEVICE: const u8[:] = "pen-window";
 const DEVICE_GPU: const u8[:] = "pen-window-gpu";
+const NETWORK_DEVICE: const u8[:] = "pen-socket";
 const GUEST: const u8[:] = "pen-guest";
 const GUEST_LIBRARY: const u8[:] = "libguest.dylib";
 const GAME_PATH: const u8[:] = "../Resources/game";

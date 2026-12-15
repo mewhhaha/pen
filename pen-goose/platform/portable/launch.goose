@@ -12,11 +12,19 @@ struct GuestWorker {
     copied: bool = false,
 }
 
+// These names only identify in-process request channels. Each channel
+// has one outstanding request. Netplay and a broadcast may run together.
+const LINKS: const u8[:][2] = ["pen:link","pen:network"];
+const LINK_FIRST: i64 = 2;
+
 root struct Desktop {
     process: Connection = Connection {},
     connected: bool = false,
     gpu: bool = false,
     guest: GuestWorker[2] = [GuestWorker {}; 2],
+    network_path: u8[>..] = [],
+    links: Connection[2] = [Connection {}; 2],
+    linked: bool[2] = [false; 2],
     active: i64 = -1,
     directory: u8[>..] = [],
     words: u8[>..] = [],
@@ -56,6 +64,17 @@ fn guest_read(worker:GuestWorker&, out:u8[>..]&, size:i64) -> bool {
 }
 
 fn player_write(path:const u8[:], data:const u8[:]) -> bool {
+    if desktop.network_path.len>0 {
+        for channel,i in LINKS {
+            if path!=channel { continue; }
+            if !desktop.linked[i] {
+                if !open_device(desktop.links[i],desktop.network_path,"--link") { return false; }
+                desktop.linked[i]=true;
+            }
+            desktop.active=LINK_FIRST+i;
+            return device_write(desktop.links[i],data);
+        }
+    }
     if desktop.directory.len>0 {
         for i in 2 {
             if path==str(desktop.directory,"/",i+1,"/requests") {
@@ -68,6 +87,7 @@ fn player_write(path:const u8[:], data:const u8[:]) -> bool {
 }
 
 fn player_read(buf:u8[>..]&, size:i64) -> bool {
+    if desktop.active>=LINK_FIRST { return device_read(desktop.links[desktop.active-LINK_FIRST],buf,size); }
     if desktop.active>=0 { return guest_read(desktop.guest[desktop.active],buf,size); }
     if desktop.connected { return device_read(desktop.process,buf,size); }
     return read_stdin(buf,size);
@@ -85,6 +105,11 @@ fn player_arg(index:i64, out:u8[>..]&) {
 }
 
 fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
+    if name=="PEN_LINK_PIPE" || name=="PEN_NET_PIPE" {
+        if desktop.network_path.len==0 { return false; }
+        out.append(LINKS[if name=="PEN_LINK_PIPE" { 0 } else { 1 }]);
+        return true;
+    }
     if name=="PEN_GUEST_AOT" {
         if desktop.directory.len==0 { return false; }
         out.append(desktop.directory);
@@ -122,6 +147,8 @@ fn start_player() {
     if argv.len==0 { exit(1); }
     push_arg(argv[0]);
     if help { push_arg("--help"); return; }
+    let sockets=str(dir,NETWORK_DEVICE);
+    if file_exists(sockets) { desktop.network_path.append(sockets); }
     if file_exists(str(dir,"module.sha256")) {
         if !file_exists(str(dir,GUEST)) || !file_exists(str(dir,GUEST_LIBRARY)) {
             write_stderr("packaged AOT worker or guest library missing\n");
@@ -155,6 +182,7 @@ fn start_player() {
 fn stop_player(status: i64) {
     for i in 2 {
         if desktop.guest[i].running { let _=close_device(desktop.guest[i].process); }
+        if desktop.linked[i] { let _=close_device(desktop.links[i]); }
     }
     if desktop.connected {
         desktop.connected=false;

@@ -57,12 +57,15 @@ def audio_game(root, opus):
     """)
 
 
-def prepare(root, platform, gpu, aot):
+def prepare(root, platform, gpu, aot, network):
     from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
     root.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         game = Path(ensure_rust_guest_bundle(scratch)[0])
-        (game / "game.json").write_text(json.dumps({"name": NAME, "title": TITLE}))
+        metadata = {"name": NAME, "title": TITLE}
+        if network:
+            metadata["players"] = 2
+        (game / "game.json").write_text(json.dumps(metadata))
         pen = Path(PEN_GOOSE).resolve()
         target = TARGETS[platform]
         windows = platform == "windows"
@@ -74,6 +77,8 @@ def prepare(root, platform, gpu, aot):
             options.append("--gpu")
         if aot:
             options.append("--aot")
+        if network:
+            options.append("--network")
         if platform == "macos-arm64":
             options.append("--bundle-id=com.pen.gather")
         # Staging and storing the baseline player crosses 256 MiB in one command.
@@ -135,7 +140,7 @@ def prepare(root, platform, gpu, aot):
         # Apply an update with an unchanged player, keeping the installed saves.
         from patches import manifest as verify_folder
         installed = Path(scratch) / "installed"
-        (game / "game.json").write_text(json.dumps({"name": NAME, "title": "Earlier title"}))
+        (game / "game.json").write_text(json.dumps(dict(metadata, title="Earlier title")))
         subprocess.run([*build[:-1], installed, *options], check=True)
         save = installed / "data" / "slot"
         save.parent.mkdir(exist_ok=True)
@@ -164,7 +169,7 @@ def prepare(root, platform, gpu, aot):
     print(f"[PASS] {platform} layout, metadata, source/target checks, manifest, staging and patch with saves")
 
 
-def run(root, platform, gpu, aot):
+def run(root, platform, gpu, aot, network):
     windows = platform == "windows"
     wine = windows and sys.platform != "win32"
     exe = executable(root, platform)
@@ -228,6 +233,9 @@ def run(root, platform, gpu, aot):
         assert (cwd / "gpu.rec").read_bytes() == (root / "linux.rec").read_bytes()
         assert (cwd / "gpu.png").read_bytes() == (cwd / "device.png").read_bytes()
         print(f"[PASS] {platform} WebGPU recording and offscreen/SDL pixels")
+    if network:
+        from portable_net import check_network
+        check_network(exe, cwd, wine)
     if aot:
         # A restore starts the spare worker while the old one is still alive.
         play("--headless", *size, "--script", "down=ArrowRight wait=20 up=ArrowRight wait=4 rewind=21 resume wait=4",
@@ -262,8 +270,9 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--aot", action="store_true")
+    parser.add_argument("--network", action="store_true")
     args = parser.parse_args()
     if args.mode != "run":
-        prepare(args.root.resolve(), args.platform, args.gpu, args.aot)
+        prepare(args.root.resolve(), args.platform, args.gpu, args.aot, args.network)
     if args.mode != "prepare":
-        run(args.root.resolve(), args.platform, args.gpu, args.aot)
+        run(args.root.resolve(), args.platform, args.gpu, args.aot, args.network)

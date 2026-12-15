@@ -387,7 +387,6 @@ fn package_cross_gpu(out: Package&, cli: const u8[:], target: const u8[:], bin: 
 fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:],
                  name: const u8[:], metadata: const u8[:], wasm: const u8[:]) -> bool {
     let win = target == WINDOWS_X64;
-    if out.network { return package_error(str("--network requires Linux devices, got ",target)); }
     var bin: u8[>..] = [];
     if !win {
         let contents = str(name,".app/Contents/");
@@ -400,10 +399,11 @@ fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:]
         format(out.resources,contents,"Resources/");
     } else if out.bundle_id.len > 0 { return package_error("--bundle-id requires a macOS build"); }
     let desktop = out.desktop;
-    if desktop || out.aot {
+    if desktop || out.aot || out.network {
         var key: u8[>..] = [];
         for b in name { key.push(ascii_lower_byte(b)); }
-        if (out.aot && (key[..] == "pen-guest" || (!win && (key[..] == "module.sha256" ||
+        if (out.network && key[..] == "pen-socket") ||
+           (out.aot && (key[..] == "pen-guest" || (!win && (key[..] == "module.sha256" ||
            key[..] == "libguest.dylib" || key[..] == "libpen-aot-callback.dylib")))) ||
            key[..] == "pen-window" || key[..] == "pen-window-gpu" ||
            (!win && (key[..] == "sdl2" || key[..] == "libopusfile.dylib" ||
@@ -412,6 +412,8 @@ fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:]
         }
     }
     if !package_player(out,cli,str(bin,name,if win { ".exe" } else { "" }),size) { return false; }
+    if out.network && !package_cross_device(out,cli,target,bin,
+       if win { "pen-socket.exe" } else { "pen-socket" },"socket") { return false; }
     if out.aot {
         let files: const u8[:][1] = [if win { "pen-aot-callback.dll" } else { "libpen-aot-callback.dylib" }];
         if !package_cross_worker(out,cli,target,bin,"guest",files) ||
@@ -533,7 +535,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             if !package_file(out,str(path_dir(exe),"/LICENSE.WGPU"),"LICENSE.WGPU",false) { return false; }
         }
     }
-    if out.network {
+    if out.network && !cross {
         if !arm_devices && !package_file(out,str(path_dir(exe),"/pen-socket"),"pen-socket",true) { return false; }
         if !package_file(out,str(path_dir(exe),"/link.sh"),"link.sh",false) { return false; }
     }

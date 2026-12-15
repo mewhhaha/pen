@@ -2276,3 +2276,12 @@ checks plus the Linux, ARM64 and browser suites. Under Wine, Gdev and
 Wchair matched Rust recordings and packet traces for all 184 frames.
 See pen-goose/QUALIFICATION.md for the guest DLLs and pixel differences.
 The interpreter passed on native Windows and both Macs at `381c657`.
+
+## Native network play on PR #5
+
+CLI `d566759fa7abb239689f4faba9844fee21d67892071795a502de0c4d1f15b992`,
+player Wasm `90722c2589706c1524b4b3a95c4024a4aec0a9e2b5f05e978dc964047b1214c5`.
+Use `--network` on the target build and `pen build`. Windows under
+Wine and Linux agreed over UDP, a TCP relay and a live broadcast.
+The 360-frame peer and viewer check passed, as did the three cross
+packages, four ARM64 checks and 166 host/session checks.

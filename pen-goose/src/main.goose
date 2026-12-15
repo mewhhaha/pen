@@ -113,7 +113,7 @@ fn print_usage() {
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");
     print("  build --desktop --game DIR --out TAR  Include the SDL2 device and play launcher");
     print("  check-workers DIR             Verify a package's isolated kernel worker");
-    print("    --network                   Include the Linux socket device for netplay and streams");
+    print("    --network                   Include the socket device for netplay and streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
     print("  build --aot --game DIR --out TAR  Precompile the guest for the selected player");
     print("  build --web [--gpu] [--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
@@ -803,7 +803,7 @@ fn cli_main() -> i64 {
         if web && (runtime.len > 0 || target.len > 0) {
             write_stderr("--runtime and --target require a native build\n"); return 2;
         }
-        if web && network { write_stderr("--network requires a Linux build\n"); return 2; }
+        if (web || loose) && network { write_stderr("--network requires a native build\n"); return 2; }
         if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
         if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
         compiler.check_devtools = web && opts.checkout;

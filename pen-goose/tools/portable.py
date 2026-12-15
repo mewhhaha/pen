@@ -88,6 +88,7 @@ def device_sources(root, platform, windows):
     # The window loop uses the same SDL ABI and wire protocol on all three
     # systems. Only shared library names and the OS entry point change.
     names = {
+        'import engine from "../platform/native";': "import engine;",
         "libwgpu_native.so": "wgpu_native.dll" if windows else "@executable_path/libwgpu_native.dylib",
         "libpen-gpu-callbacks.so": "pen-gpu-callbacks.dll" if windows else "@executable_path/libpen-gpu-callbacks.dylib",
         "./guest.so": "guest.dll" if windows else "@executable_path/libguest.dylib",
@@ -149,8 +150,14 @@ def build(args, root):
     family = "windows" if windows else "macos"
     (host / "platform.txt").write_text(f"{family} {TARGETS[args.platform].split('-')[0]}")
     goose(args, host / "native.goose", root / "host.c", host=True)
-    if args.desktop or args.guest_aot:
+    if args.desktop or args.guest_aot or args.network:
         device = device_sources(root, platform, windows)
+    if args.network:
+        socket = f"pen-goose-socket-v1:{args.stamp}"
+        (device / "version.txt").write_text(socket)
+        goose(args, device / "socket_device.goose", root / "socket.c")
+        if not args.check:
+            link(args, root, cc, [root / "socket.c"], "pen-socket", socket)
     if args.guest_aot:
         guest_device(args, root, device, cc)
     if args.desktop:
@@ -182,6 +189,7 @@ def main():
     parser.add_argument("stamp")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--guest-aot", action="store_true")
+    parser.add_argument("--network", action="store_true")
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--baseline", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)

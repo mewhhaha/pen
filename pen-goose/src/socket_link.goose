@@ -1,4 +1,4 @@
-// Linux byte transport. Only the device needs these platform calls.
+// TCP transport. Only the device needs these platform calls.
 import std;
 import os;
 import binary;
@@ -6,17 +6,16 @@ import socket_stream;
 import window_wire;
 
 import socket_api;
-import datagram_linux;
+import socket_address;
+import socket_options;
+import datagram;
 
 fn bind_stream(host: const u8[:],family: i32,port: u32,local: bool) -> i32,u32 {
-    let fd = socket(family,1,0); // SOCK_STREAM
+    let fd = socket(address_family(family),1,0); // SOCK_STREAM
     if fd < 0 { return -1,0; }
     var addr: u8[28] = [0;28];
     if !socket_address(host,family,port,addr) { socket_close(fd); return -1,0; }
-    let one: i64 = 1;
-    setsockopt(fd,1,2,one,4); // SO_REUSEADDR
-    // Browsers can open speculative connections and never use them.
-    if local { setsockopt(fd,6,9,one,4); } // TCP_DEFER_ACCEPT
+    listener_options(fd,local);
     var len: u32 = if family == 2 { 16 } else { 28 };
     if socket_bind(fd,addr[0],len) != 0 || listen(fd,64) != 0 || getsockname(fd,addr[0],len) != 0 {
         socket_close(fd);
@@ -133,7 +132,7 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
             if p.again || (p.closing && p.start == p.end) { delay = 0; }
         }
         fds[3] = 1;
-        if socket_poll(fds[0],(count+2) as u64,delay) < 0 || fds[1] != 1 { return; }
+        if socket_poll(fds[..4+count*2],delay) < 0 || fds[1] != 1 { return; }
         let now = clock_ns();
         for i in count {
             let p = dev.peers[i];
@@ -143,7 +142,7 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
             var drop = (events&56) != 0 || ((!dev.paced || !p.ready) && now-p.last >= timeout);
             let base = if dev.paced { 0 } else { i*STREAM_PENDING };
             if !drop && (events&4) != 0 && p.start < p.end {
-                let sent = send(p.fd,dev.output[base+p.start],(p.end-p.start) as u64,16448);
+                let sent = send(p.fd,dev.output[base+p.start],(p.end-p.start) as u64,NO_SIGPIPE|NONBLOCK);
                 if sent <= 0 { drop = true; }
                 else {
                     dev.peers[i].start += sent;
@@ -156,7 +155,7 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
                     if !stream_exchange(dev,i,STREAM_AGAIN) { return; }
                 } else if (events&1) != 0 {
                     dev.buf.resize(8192,0);
-                    let n = recv(p.fd,dev.buf[0],8192,64);
+                    let n = recv(p.fd,dev.buf[0],8192,NONBLOCK);
                     if n <= 0 { drop = true; }
                     else {
                         if p.ready { dev.peers[i].last = now; }
@@ -189,8 +188,8 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
                     var sent = p.start;
                     while sent < p.end && clock_ns() < deadline {
                         var wait: i32[2] = [p.fd,4];
-                        if socket_poll(wait[0],1,10) <= 0 { continue; }
-                        let n = send(p.fd,dev.output[sent],(p.end-sent) as u64,16448);
+                        if socket_poll(wait,10) <= 0 { continue; }
+                        let n = send(p.fd,dev.output[sent],(p.end-sent) as u64,NO_SIGPIPE|NONBLOCK);
                         if n <= 0 { break; }
                         sent += n;
                     }
@@ -205,8 +204,7 @@ fn stream_poll(listener: i32,dev: StreamDevice&) {
             while i < count && dev.peers[i].fd >= 0 { i += 1; }
             if i == STREAM_CLIENTS { socket_close(fd); }
             else if fd >= 0 {
-                let one: i64 = 1;
-                setsockopt(fd,6,1,one,4); // TCP_NODELAY
+                socket_nodelay(fd);
                 dev.peers[i] = StreamPeer { fd: fd, last: now };
                 count = max(count,i+1);
                 if !stream_exchange(dev,i,STREAM_OPEN) { return; }
@@ -242,14 +240,12 @@ fn link_connect(buf: const u8[:]) -> i32 {
     if family != 2 && family != 10 { return -1; }
     var addr: u8[28] = [0;28];
     if !socket_address(buf[..48],family,binary::u32le(buf,48),addr) { return -1; }
-    let fd = socket(family,1,0);
+    let fd = socket(address_family(family),1,0);
     if fd < 0 { return -1; }
-    var timeout: i64[2] = [3,0];
-    setsockopt(fd,1,21,timeout[0],16);
+    socket_timeout(fd,3,false);
     let len: u32 = if family == 2 { 16 } else { 28 };
     if socket_connect(fd,addr[0],len) < 0 { socket_close(fd); return -1; }
-    let one: i64 = 1;
-    setsockopt(fd,6,1,one,4);
+    socket_nodelay(fd);
     return fd;
 }
 
@@ -276,13 +272,10 @@ fn link_device() {
             send_word(port);
         } else if op == LINK_ACCEPT && listener >= 0 {
             var fds: i32[4] = [0,1,listener,1];
-            if socket_poll(fds[0],2,-1) <= 0 || fds[1] != 1 { break; }
+            if socket_poll(fds,-1) <= 0 || fds[1] != 1 { break; }
             if fd >= 0 { socket_close(fd); }
             fd = accept(listener,0,0);
-            if fd >= 0 {
-                var timeout: i64[2] = [120,0];
-                setsockopt(fd,1,21,timeout[0],16);
-            }
+            if fd >= 0 { socket_timeout(fd,120,false); }
             send_word(if fd < 0 { LINK_FAILED } else { 0 });
         } else if op == LINK_CLOSE {
             if fd >= 0 { socket_close(fd); fd = -1; }
@@ -294,17 +287,17 @@ fn link_device() {
         } else if fd >= 0 && op == LINK_SEND {
             var sent: i64 = 0;
             while sent < buf.len {
-                let n = send(fd,buf[sent],(buf.len-sent) as u64,16384);
+                let n = send(fd,buf[sent],(buf.len-sent) as u64,NO_SIGPIPE);
                 if n <= 0 { break; }
                 sent += n;
             }
             send_word(if sent == buf.len { 0 } else { LINK_FAILED });
         } else if fd >= 0 && (op == LINK_RECV || op == LINK_TRY_READ) {
             var fds: i32[2] = [fd,1];
-            let ready = socket_poll(fds[0],1,if op == LINK_TRY_READ { 0 } else { 10 });
+            let ready = socket_poll(fds,if op == LINK_TRY_READ { 0 } else { 10 });
             if ready == 0 { send_word(0); continue; }
             buf.resize(65536,0);
-            let n = recv(fd,buf[0],65536,64);
+            let n = recv(fd,buf[0],65536,NONBLOCK);
             if n <= 0 { send_word(LINK_FAILED); continue; }
             send_word(n as u32);
             write_stdout(buf[..n]);

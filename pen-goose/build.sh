@@ -15,6 +15,7 @@
 #   bash pen-goose/build.sh --macos-arm64 --desktop  # Also --macos-x64
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
 #   bash pen-goose/build.sh --http       # Linux socket device for web, visual review and relay
+#   bash pen-goose/build.sh --network    # Include the socket worker for packaged players
 #   bash pen-goose/build.sh --web        # WebGL2 and Web Audio via stdlib-web
 #   bash pen-goose/build.sh --aarch64    # ARM64 CLI and player, optionally with --desktop, --gpu, --http or --guest-aot
 #   bash pen-goose/build.sh --session    # native and web session module
@@ -53,7 +54,7 @@ for arg in "$@"; do
     --audio) audio=1 ;;
     --gpu) gpu=1 ;;
     --ray-query|--hdr) gpu=1; ray_query=1 ;;
-    --http) http=1 ;;
+    --http|--network) http=1 ;;
     --guest-aot) guest_aot=1 ;;
     # V8 supports a maximum of 262144 memory64 pages. Use exactly the
     # same module for the browser adapter and the native worker.
@@ -69,7 +70,7 @@ for arg in "$@"; do
 done
 
 if [[ -n $portable ]]; then
-  if [[ $entry != main && $entry != player ]] || ((arm || ray_query || http)); then
+  if [[ $entry != main && $entry != player ]] || ((arm || ray_query)); then
     echo "pen-goose: select one player platform. Linux device options cannot be cross-linked." >&2
     exit 2
   fi
@@ -299,6 +300,7 @@ if [[ -n $portable ]]; then
   cross=(python3 "$here/tools/portable.py" "$portable" "$bin" "$GOOSEW" "$sources" "${stamp%% *}")
   if ((desktop)); then cross+=(--desktop); fi
   if ((guest_aot)); then cross+=(--guest-aot); fi
+  if ((http)); then cross+=(--network); fi
   if ((gpu)); then cross+=(--gpu); fi
   if ((${#aot_extra[@]})); then cross+=(--baseline); fi
   if ((check_only)); then "${cross[@]}" --check; fi

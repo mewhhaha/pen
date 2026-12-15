@@ -4,6 +4,7 @@ import os;
 
 const DEVICE: const u8[:] = "pen-window.exe";
 const DEVICE_GPU: const u8[:] = "pen-window-gpu.exe";
+const NETWORK_DEVICE: const u8[:] = "pen-socket.exe";
 const GUEST: const u8[:] = "pen-guest.exe";
 const GUEST_LIBRARY: const u8[:] = "guest.dll";
 const GAME_PATH: const u8[:] = "game";

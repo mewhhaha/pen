@@ -85,7 +85,7 @@ fn main() {
             print("  --net SPEC  Play over UDP or a TCP relay.");
             print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
-            print("  --spectate ADDRESS  Watch a live WebSocket stream with the Linux socket device.");
+            print("  --spectate ADDRESS  Watch a live WebSocket stream with the socket device.");
             if !opts.headless { print("  --overlap  Poll input one frame early to overlap simulation with presentation."); }
             print("  --aot  Run the compiled guest in a separate worker.");
             print("  --gpu  Use WebGPU in a window or with --headless in GPU builds.");

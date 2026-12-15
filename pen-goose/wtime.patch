@@ -52,3 +52,10 @@
      x64_mov_ri64(a, R8, 0xFFFFFFFFFFFFFFFF);
      x64_xor_rr(a, false, R9, R9);
      x64_syscall(a);
+--- a/scripts/build.py
++++ b/scripts/build.py
+@@ -24,2 +24,2 @@
+-# partition. Reserve 32 GiB virtually for the public and private AOT compilers.
+-AOT_PAGES = "524288"
++# partition. The Pen CLI at -O2 needs a 64 GiB virtual reservation.
++AOT_PAGES = "1048576"

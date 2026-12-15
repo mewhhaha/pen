@@ -2039,3 +2039,17 @@ Mesh uniforms and bounds. x64 f327cf04, ARM64 08c4cdd6 and browser
 vs 2.92 ms for Rust. Traces and recordings matched for 45 Wchair
 and 14 Gdev frames. The desktop overlap fixture now replies with
 both the feature mask and storage budget.
+
+Host services in composed code generators. CLI 7d1411c0 on x64
+and 84b7f86e on ARM64 link WASI clocks, randomness, Pen log and
+run-u32-packet through Goose wtime. All 20 plugin checks passed
+on x64. Rust 11402b7 and Goose agreed on all five wrapped guest
+fixtures. Direct QEMU runs passed with 30 seconds per invocation
+(the fixture's one second expired under emulation). Arbitrary
+resource composition and sibling compiler services remain open.
+
+The same pin now reserves 64 GiB of virtual space for wtime-aot
+itself (2f45e1c2, self-rebuild identical). The larger CLI exhausted
+the previous 32 GiB reservation at -O2. Both optimization levels now
+build. Wchair -O1/-O2 medians were 8.86/9.20 and 9.38/8.12 ms
+with identical traces and recordings. Keep the smaller -O1 default.

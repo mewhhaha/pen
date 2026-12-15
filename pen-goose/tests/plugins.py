@@ -93,23 +93,79 @@ def method_group(owner, first_type, method, source, exposed):
     return section(6, aliases) + section(5, members)
 
 
-def composed_clock(child, core):
+def composed_clock(child, core, host=False):
     """Lower a sibling component's clock into the code generator."""
     def string(name):
         return leb(len(name)) + name.encode()
     header = child[:8]
     label = string("resolution")
     interface = string("wasi:clocks/monotonic-clock@0.2.0")
-    codegen = string("pen:plugin/codegen@0.4.0")
-    clock = (header + section(1, core) + section(2, bytes([1, 0, 0, 0]))
-             + section(6, bytes([1, 0, 0, 1, 0]) + string("query"))
+    # Optionally feed the provider a real host clock. Its own resolution
+    # export must still win when the consumer asks for the same interface.
+    prefix = header
+    if host:
+        for tag, start, end in core_sections(child):
+            if tag not in (7, 10):
+                break
+            prefix += section(tag, child[start:end])
+    clock = prefix + section(1, core)
+    if host:
+        clock += (section(6, bytes([1, 1, 0, 0]) + label)
+                  + section(8, bytes([1, 1, 0, 0, 0]))
+                  + section(2, bytes([2, 1, 1]) + string("tick") + bytes([0, 0, 0, 0, 1])
+                            + string("host") + bytes([0x12, 0])))
+    else:
+        clock += section(2, bytes([1, 0, 0, 0]))
+    i = int(host)
+    clock += (section(6, bytes([1, 0, 0, 1, i]) + string("query"))
+              + section(7, bytes([1, 0x40, 0, 0, 0x77]))
+              + section(8, bytes([1, 0, 0, i, 0, i]))
+              + section(11, bytes([1, 0]) + label + bytes([1, i, 0])))
+    return clock_pair(prefix, clock, child, interface if host else b"")
+
+
+def clock_pair(prefix, clock, child, host):
+    i = int(bool(host))
+    interface = b"\x21wasi:clocks/monotonic-clock@0.2.0"
+    codegen = b"\x18pen:plugin/codegen@0.4.0"
+    argument = host + bytes([5, 0]) if host else b""
+    return (prefix + section(4, clock) + section(4, child)
+            + section(5, bytes([2, 0, 0, i]) + argument + bytes([0, 1, 1]) + interface + bytes([5, i]))
+            + section(6, bytes([1, 5, 0, i+1]) + codegen)
+            + section(11, bytes([1, 0]) + codegen + bytes([5, i+2, 0])))
+
+
+def composed_stage(child, provider, allocator):
+    """Pass the guest interface to a stateful provider with its own allocator."""
+    def string(s):
+        return leb(len(s)) + s.encode()
+    guest = string("pen:plugin/guest@0.4.0")
+    run = string("run-u32-packet")
+    # trap-info, call-error and run-u32-packet from pen-plugin.wit.
+    interface = (b"\x01\x42\x0b\x01\x72\x05" + string("kind") + b"\x73" + string("message") + b"\x73"
+                 + b"".join(string(k) + b"\x79" for k in ("unit", "start", "end"))
+                 + b"\x04\0" + string("trap-info") + b"\x03\0\0"
+                 + b"\x01\x6b\x01\x01\x6f\x02\x73\x02\x01\x71\x03"
+                 + string("invalid") + b"\x01\x73\0" + string("trapped") + b"\x01\x03\0"
+                 + string("timeout") + b"\0\0\x04\0" + string("call-error") + b"\x03\0\x04"
+                 + b"\x01\x70\x7d\x01\x70\x79\x01\x6a\x01\x07\x01\x05\x01\x40\x03"
+                 + string("wasm") + b"\x06" + string("export-name") + b"\x73" + string("input")
+                 + b"\x07\0\x08\x04\0" + run + b"\x01\x09")
+    prefix = child[:8] + section(7, interface) + section(10, b"\x01\0" + guest + b"\x05\0")
+    # Lower the host call into the allocator's memory and pass both to
+    # the provider, which checks the U32 packet before advancing its clock.
+    clock = (prefix + section(1, allocator) + section(1, provider)
+             + section(2, bytes([1, 0, 0, 0]))
+             + section(6, bytes([3, 0, 2, 1, 0]) + string("memory")
+                       + bytes([0, 0, 1, 0]) + string("cabi_realloc") + bytes([1, 0, 0]) + run)
+             + section(8, bytes([1, 1, 0, 0, 2, 3, 0, 4, 0]))
+             + section(2, bytes([2, 1, 2]) + run + bytes([0, 1]) + string("memory")
+                       + bytes([2, 0, 0, 1, 1]) + guest + bytes([0x12, 1]))
+             + section(6, bytes([1, 0, 0, 1, 2]) + string("query"))
              + section(7, bytes([1, 0x40, 0, 0, 0x77]))
-             + section(8, bytes([1, 0, 0, 0, 0, 0]))
-             + section(11, bytes([1, 0]) + label + bytes([1, 0, 0])))
-    return (header + section(4, clock) + section(4, child)
-            + section(5, bytes([2, 0, 0, 0, 0, 1, 1]) + interface + bytes([5, 0]))
-            + section(6, bytes([1, 5, 0, 1]) + codegen)
-            + section(11, bytes([1, 0]) + codegen + bytes([5, 2, 0])))
+             + section(8, bytes([1, 0, 0, 2, 0, 1]))
+             + section(11, bytes([1, 0]) + string("resolution") + bytes([1, 1, 0])))
+    return clock_pair(prefix, clock, child, guest)
 
 
 def lifted_codegen(core, other_memory=False, module="system", field="query", encoding=0, forwarding=None, regroup=False, providers=(), alias_query=False, project=False, shared=None, list_provider=None):
@@ -520,8 +576,22 @@ def check_plugins(pen, tmp):
     (output / "schema").unlink()
     invoke()
     assert (output / "schema").read_bytes() == Path("protocol/schema.json").read_bytes()
+    # Resolve the host import inside one child, then supply that child's
+    # stateful clock to the other. Direct host dispatch would return 1, 1.
+    compile_wat("""(module (import "host" "tick" (func $tick (result i64)))
+      (global $n (mut i64) (i64.const 40))
+      (func (export "query") (result i64)
+        global.get $n call $tick i64.add global.set $n global.get $n))""")
+    mixed = composed_clock(lifted_codegen(consumer), wasm.read_bytes(), host=True)
+    for graph in (mixed, regroup_codegen(mixed, "generate", "generate"),
+                  project_clock(mixed, "resolution", "resolution", "resolution")):
+        wasm.write_bytes(graph)
+        invoke("--check")
+    print("[PASS] host-backed sibling generator and projected clock")
     # Malformed output types and missing exports must leave files alone.
     (output / "schema").write_text("keep")
+    wasm.write_bytes(project_clock(mixed, "resolution", "resolution", "clock-rate"))
+    invoke(failure="plugin:")
     wasm.write_bytes(nested.replace(b"contents", b"unusable"))
     invoke(failure="invalid codegen signature")
     wasm.write_bytes(composed_clock(lifted_codegen(consumer), provider.replace(b"query", b"wrong")))
@@ -752,12 +822,28 @@ def check_plugins(pen, tmp):
         compile_wat(reactor.replace("i32.const 40 local.get", call + "\n i32.const 40 local.get"))
         invoke()
 
+        # Reuse the same result checks across a second WIT boundary.
+        # Each read of the sibling clock calls the nested guest.
+        compile_wat(wat)
+        allocator = wasm.read_bytes()
+        provider = reactor[:reactor.index('  (func (export "pen:plugin/codegen')]
+        provider = provider.replace('(memory (export "memory") 8)',
+                                    '(import "pen:plugin/guest@0.4.0" "memory" (memory 8))')
+        compile_wat(provider + """
+          (global $n (mut i64) (i64.const 40))
+          (func (export "query") (result i64)
+          """ + call + """
+            global.get $n i64.const 1 i64.add global.set $n global.get $n))""")
+        wasm.write_bytes(composed_stage(lifted_codegen(consumer), wasm.read_bytes(), allocator))
+        invoke("--check")
+
     generator("local.get 0")
     generator("local.get 0", imports='(import "env" "no" (func))', error=0)
     generator("local.get 0", tag=6, error=0)
     generator("i32.const 65532 i32.const 3 i32.store i32.const 65532", error=0)
+    generator("unreachable", error=1)
     generator("i32.const 772 i32.const 1 i32.store unreachable", error=1, trap=True)
-    print("[PASS] Stage-0 guest isolation, U32 round trip, ABI checks and trap provenance")
+    print("[PASS] Stage-0 U32 packets, guest isolation, ABI and trap provenance in a reactor and sibling graph")
 
     component = os.getenv("PEN_TEST_COMPONENT")
     if component:

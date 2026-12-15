@@ -98,6 +98,7 @@ struct ForwardMethod {
 }
 
 root struct ForwardRoute {
+    composed: bool = false,
     methods: ForwardMethod[>..] = [],
     // Keep method names across nested instances. Owner indices are local
     // to the wrapper, so rebind them when importing an argument.
@@ -267,7 +268,7 @@ fn forwarding_component(src: const u8[:], base: i64, limit: i64, iface: const u8
                         let from = r_uleb(src,part);
                         if part.bad || from >= instances.len as u64 { return 0,0; }
                         var source = instances[from as i64];
-                        if !source.imported { return 0,0; }
+                        if !source.imported { route.composed = true; return 0,0; }
                         source.first = end-name.len;
                         source.end = end;
                         bindings.push(source);

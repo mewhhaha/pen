@@ -15,6 +15,7 @@ import plugin_abi;
 import plugin_lifts;
 import plugin_core;
 import plugin_component;
+import component.linker;
 import plugin_wasi;
 import plugin_json;
 import packed_program;
@@ -31,7 +32,7 @@ fn plugin_version(name: const u8[:]) -> bool {
 
 // Resolve the reactor implementing the requested interface and its
 // private core dependencies before instantiating any of them.
-fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, closed: ClosedGenerator&) -> bool {
+fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, graph: GeneratorGraph&) -> bool {
     if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
     var end = data.len;
@@ -73,20 +74,26 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, closed: 
             r.pos = next;
         }
         if !exported { return plugin_error(str("component does not expose ",iface)); }
-        // An import-free generator may compose sibling components. Its
-        // internal arguments are WIT values, not forwarded Pen bindings.
-        if nested && !imports && iface == "pen:plugin/codegen@0.4.0" {
-            closed.component = StrSpan {base,end-base};
-            closed.iface = route.iface;
+        // A forwarding wrapper can pass its host arguments directly.
+        // Sibling dependencies require instantiating the whole graph.
+        let codegen = iface == "pen:plugin/codegen@0.4.0";
+        var first: i64 = 0;
+        var last: i64 = 0;
+        if !has_core_instance && !(codegen && nested && !imports) {
+            first,last = forwarding_component(data,base,end,local,compiler_name,route);
+        }
+        if codegen && nested && (!imports || route.composed) {
+            graph.component = StrSpan {base,end-base};
+            graph.iface = route.iface;
             if route.methods.len != 0 {
                 let generate = forwarded_method(data,route.methods,"generate");
                 if generate.owner < 0 { return plugin_error("missing generate method"); }
-                closed.method = generate.inner;
+                graph.method = generate.inner;
             }
+            if imports && !generator_services(graph,data,route) { return plugin_error("unsupported generator services"); }
             return true;
         }
         if !has_core_instance {
-            let first,last = forwarding_component(data,base,end,local,compiler_name,route);
             if last-first < 8 || mem_r32(data,first) != 0x6d736100 || mem_r32(data,first+4) != 0x1000d {
                 return plugin_error(str("invalid or unsupported component forwarding for ",iface));
             }
@@ -384,8 +391,9 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var m = WasmModule {};
     var vm = WasmVm {};
     let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
-    var closed = ClosedGenerator {};
-    if !plugin_decode(bytes,iface,m,closed) { return plugin_error("cannot decode plugin reactor"); }
+    var host = wcomp::ComponentLinker {};
+    var graph = GeneratorGraph {host:host,..};
+    if !plugin_decode(bytes,iface,m,graph) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
     if limit {
@@ -443,8 +451,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     else if !plugin_json(raw_field(manifest,"protocol"),extensions) { return plugin_error("invalid protocol extensions"); }
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
-    if closed.component.len > 0 {
-        if !closed_generate(bytes,closed,schema,extensions,settings,timeout,pool,files) { return false; }
+    if graph.component.len > 0 {
+        if !graph_generate(bytes,graph,schema,extensions,settings,timeout,pool,files) { return false; }
     } else {
         if mod_find_export(m,GENERATE,0) < 0 { return plugin_error(str("missing export ",GENERATE)); }
         if !start_reactor(vm,m,timeout) { return false; }
@@ -1342,7 +1350,8 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     // tests.find may live in a different core instance with its own memory.
     if mem_r32(plugin,4) == 0x1000d {
         var finder = WasmModule {};
-        var unused = ClosedGenerator {};
+        var host = wcomp::ComponentLinker {};
+        var unused = GeneratorGraph {host:host,..};
         if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder,unused) ||
            !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
     } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }

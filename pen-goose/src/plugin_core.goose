@@ -75,13 +75,17 @@ fn private_name(src: const u8[:], name: StrSpan) -> StrSpan {
     return StrSpan {at,name.len};
 }
 
+fn plugin_config(base: wtype::Config) -> wtype::Config {
+    var config = base;
+    config.limits.max_memory_pages = MAX_MEM_PAGES as u64;
+    config.limits.max_memory_bytes = (MAX_MEM_PAGES as u64)<<16;
+    config.limits.max_store_memory_bytes = config.limits.max_memory_bytes;
+    return config;
+}
+
 fn compile_provider(bytes: const u8[:], first: i64) -> bool {
     if private_modules.providers.len == 0 {
-        var config = wtype::config_default();
-        config.limits.max_memory_pages = MAX_MEM_PAGES as u64;
-        config.limits.max_memory_bytes = (MAX_MEM_PAGES as u64)<<16;
-        config.limits.max_store_memory_bytes = config.limits.max_memory_bytes;
-        let err = wrt::engine_init(private_engine,config);
+        let err = wrt::engine_init(private_engine,plugin_config(wtype::config_default()));
         if !wtype::err_is_ok(err) { return core_error(err.msg); }
     }
     let id,err = wrt::engine_compile_module(private_engine,bytes);

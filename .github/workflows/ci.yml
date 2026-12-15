@@ -119,6 +119,16 @@ jobs:
         with:
           name: goose-players
           path: players
+      - name: Install FFmpeg for the recording checks
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/movie tools"
+          python3 -m pip install --no-deps --only-binary=:all: --require-hashes --target "$tools" -r pen-goose/tests/ffmpeg.txt
+          exe=ffmpeg
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=ffmpeg.exe; fi
+          cp "$tools/imageio_ffmpeg/binaries/"ffmpeg-* "$tools/$exe"
+          chmod +x "$tools/$exe"
+          echo "$tools" >> "$GITHUB_PATH"
       - name: Launch the exported game outside its folder, replay and check device samples
         shell: bash
         run: |
@@ -131,7 +141,7 @@ jobs:
           for target in "${targets[@]}"; do
             mkdir "$target"
             tar -xzf "players/player-$target.tar.gz" -C "$target"
-            flags=(--aot --network)
+            flags=(--aot --network --movie)
             if [[ "$RUNNER_OS" == macOS ]] && system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
               flags+=(--gpu)
             fi

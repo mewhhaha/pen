@@ -2,6 +2,7 @@ import std;
 import os;
 import transport;
 import binary;
+import codec;
 
 // A packaged AOT guest has two independent slots so a checkpoint can
 // be tried in a spare process. The host writes one request, then reads
@@ -21,6 +22,7 @@ root struct Desktop {
     process: Connection = Connection {},
     connected: bool = false,
     gpu: bool = false,
+    audio: bool = false,
     guest: GuestWorker[2] = [GuestWorker {}; 2],
     network_path: u8[>..] = [],
     links: Connection[2] = [Connection {}; 2],
@@ -115,6 +117,11 @@ fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
         out.append(desktop.directory);
         return true;
     }
+    if name=="PEN_MOVIE_WORK" { return recording_work(out); }
+    if name=="PEN_AUDIO_PIPE" {
+        if desktop.audio { out.push('1'); return true; }
+        return false;
+    }
     if name=="PEN_GPU_PIPE" {
         if desktop.gpu { out.push('1'); return true; }
         return false;
@@ -147,6 +154,12 @@ fn start_player() {
     if argv.len==0 { exit(1); }
     push_arg(argv[0]);
     if help { push_arg("--help"); return; }
+    for word,i in argv {
+        if word=="--record" {
+            if i+1>=argv.len { write_stderr("expected --record FILE\n"); exit(2); }
+            select_recording(argv[i+1]);
+        }
+    }
     let sockets=str(dir,NETWORK_DEVICE);
     if file_exists(sockets) { desktop.network_path.append(sockets); }
     if file_exists(str(dir,"module.sha256")) {
@@ -169,9 +182,10 @@ fn start_player() {
         let v=argv[i];
         if v!="--headless" && v!="--window" && v!="--gpu" && v!="--software" { push_arg(v); }
     }
-    if !headless || desktop.gpu {
+    desktop.audio=headless && !desktop.gpu && recording.dest.len!=0 && file_exists(sdl_path);
+    if !headless || desktop.gpu || desktop.audio {
         let device=if desktop.gpu { gpu_path[..] } else { sdl_path[..] };
-        if !file_exists(device) || !open_device(desktop.process,device,if headless { "--headless" } else { "" }) {
+        if !file_exists(device) || !open_device(desktop.process,device,if desktop.audio { "--audio" } else if headless { "--headless" } else { "" }) {
             write_stderr(str("cannot start display device ",device,"\n"));
             exit(1);
         }
@@ -186,7 +200,7 @@ fn stop_player(status: i64) {
     }
     if desktop.connected {
         desktop.connected=false;
-        if close_device(desktop.process)!=0 && status==0 { exit(1); }
+        if close_device(desktop.process)!=0 && status==0 { exit(finish_recording(1)); }
     }
-    exit(status);
+    exit(finish_recording(status));
 }

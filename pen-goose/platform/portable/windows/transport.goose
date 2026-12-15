@@ -77,10 +77,32 @@ fn reply_pipe(conn:Connection&, output:u64&, security:const u64&) -> bool {
 }
 
 fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u32=0) -> bool {
+    let words:const u8[:][1]=[arg];
+    return open_command(conn,path,words[..if arg.len==0 { 0 } else { 1 }],timeout_ms);
+}
+
+fn open_command(conn:Connection&, path:const u8[:], words:const u8[:][:], timeout_ms:u32=0) -> bool {
     conn.timeout_ms=timeout_ms;
     var file:u16[>..] = [];
     var cmd:u16[>..] = [];
-    if !wide(path,file) || !wide(str("pen-device ",arg),cmd) { return false; }
+    // Give each argument its own quoted field using the Windows CRT
+    // rules for runs of backslashes before quotes and at the end.
+    var line:u8[>..]=[];
+    line.push(34); line.append(path); line.push(34);
+    for word in words {
+        line.push(32); line.push(34);
+        var slashes:i64=0;
+        for c in word {
+            if c==92 { slashes+=1; continue; }
+            if c==34 { slashes=2*slashes+1; }
+            for _ in slashes { line.push(92); }
+            slashes=0;
+            line.push(c);
+        }
+        for _ in 2*slashes { line.push(92); }
+        line.push(34);
+    }
+    if !wide(path,file) || !wide(line,cmd) { return false; }
     let security:u64[3] = [24,0,1];
     var input:u64=0;
     var output:u64=0;
@@ -141,11 +163,11 @@ fn device_write(conn:Connection, bytes:const u8[:]) -> bool {
     return true;
 }
 
-fn close_device(conn:Connection) -> i64 {
+fn close_device(conn:Connection, wait_ms:u32=15000) -> i64 {
     close_handle(conn.write);
     close_handle(conn.read);
     var status:u32=1;
-    let ended=WaitForSingleObject(conn.process,15000)==0 && GetExitCodeProcess(conn.process,status)!=0;
+    let ended=WaitForSingleObject(conn.process,wait_ms)==0 && GetExitCodeProcess(conn.process,status)!=0;
     close_handle(conn.process);
     return if ended { status as i64 } else { -1 };
 }
@@ -195,4 +217,20 @@ fn host_env(name:const u8[:], out:u8[>..]&) -> bool {
         return true;
     }
     return env(name,out);
+}
+
+const PATH_SEPARATOR:u8 = 59;
+const PROGRAM_SUFFIX:const u8[:] = ".exe";
+
+extern "kernel32.dll" { fn CreateDirectoryW(path:const u16&, attr:u64) -> i32; }
+
+fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
+    for _ in 8 {
+        let path=str(parent,"/.pen-record-",random_seed());
+        var native:u16[>..]=[];
+        if !wide(path,native) { return false; }
+        if CreateDirectoryW(native[0],0)!=0 { dir.append(path); return true; }
+        if GetLastError()!=183 { return false; }
+    }
+    return false;
 }

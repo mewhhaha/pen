@@ -78,7 +78,7 @@ fn main() {
         if flag[..] == "--headless" && opts.headless { i += 1; continue; }
         if flag[..] == "--help" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--screenshot FILE] [--script STEPS] [--data DIR] [--history] [--gpu --frame-budget MS] [--trace FILE] [--record-input FILE | --replay FILE]");
-            print("  --record FILE [--mute]        Record a movie through the play launcher and ffmpeg");
+            print("  --record FILE [--mute]        Record an MP4, MKV or WebM movie with ffmpeg");
             print("  --settle | --no-settle        Prepare assets before play or start immediately");
             print("  --fps RATE                    Fixed simulation rate and desktop pacing");
             print("  --audio-buffer N              Request an audio buffer in samples");

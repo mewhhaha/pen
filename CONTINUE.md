@@ -2285,3 +2285,12 @@ Use `--network` on the target build and `pen build`. Windows under
 Wine and Linux agreed over UDP, a TCP relay and a live broadcast.
 The 360-frame peer and viewer check passed, as did the three cross
 packages, four ARM64 checks and 166 host/session checks.
+
+## Native movie capture on PR #5
+
+CLI `5bd805a8b5a91c9e0f29b82dd6c18fa87a10310d46d9789d495c65e93b469592`,
+player Wasm `7909bf368bbfe2e503e3f3e3236f7f23ec49f3279c2cae0624d935225b2e9278`.
+All three package checks and the Windows run under Wine passed with
+FFmpeg, GPU readback, PCM, Opus, AOT restore, UDP peers and a viewer.
+The optimized Windows player at `d69f81d` matched both 184-frame Rust
+traces and recordings. See pen-goose/QUALIFICATION.md for startup.

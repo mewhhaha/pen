@@ -50,6 +50,11 @@ fn interrupted() -> bool {
 }
 
 fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u32=0) -> bool {
+    let words:const u8[:][1]=[arg];
+    return open_command(conn,path,words[..if arg.len==0 { 0 } else { 1 }],timeout_ms);
+}
+
+fn open_command(conn:Connection&, path:const u8[:], words:const u8[:][:], timeout_ms:u32=0) -> bool {
     var input:i32[2]=[-1,-1];
     var output:i32[2]=[-1,-1];
     if make_pipe(input[0])!=0 { return false; }
@@ -58,10 +63,18 @@ fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u
         return false;
     }
     let file=str(path,"\0");
-    let flag=str(arg,"\0");
+    var bytes:u8[>..]=[];
+    for word in words { bytes.append(word); bytes.push(0); }
     var environ:u64=0;
     let _=load_env(environ,environ_address(),8);
-    let argv:u64[3]=[host_address(file[0]), if arg.len!=0 { host_address(flag[0]) } else { 0 },0];
+    var argv:u64[>..]=[];
+    argv.push(host_address(file[0]));
+    var at:i64=0;
+    for word in words {
+        argv.push(host_address(bytes[at]));
+        at+=word.len+1;
+    }
+    argv.push(0);
     var actions:u64=0;
     var ready=posix_spawn_file_actions_init(actions)==0;
     if ready {
@@ -107,7 +120,7 @@ fn device_write(conn:Connection, bytes:const u8[:]) -> bool {
     return true;
 }
 
-fn close_device(conn:Connection) -> i64 {
+fn close_device(conn:Connection, wait_ms:u32=15000) -> i64 {
     let _=shut(conn.write); let _=shut(conn.read);
     var status:i32=1;
     var id=wait_child(conn.pid,status,0);
@@ -120,3 +133,15 @@ fn close_device(conn:Connection) -> i64 {
 fn host_args() -> u8[:][>..] { return args(); }
 
 fn host_env(name:const u8[:], out:u8[>..]&) -> bool { return env(name,out); }
+
+const PATH_SEPARATOR:u8 = 58;
+const PROGRAM_SUFFIX:const u8[:] = "";
+
+extern "libSystem.B.dylib" { fn mkdtemp(pattern:u8&) -> u64; }
+
+fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
+    var pattern=str(parent,"/.pen-record-XXXXXX\0");
+    if mkdtemp(pattern[0])==0 { return false; }
+    dir.append(pattern[..pattern.len-1]);
+    return true;
+}

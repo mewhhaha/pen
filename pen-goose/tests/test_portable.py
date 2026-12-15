@@ -169,7 +169,7 @@ def prepare(root, platform, gpu, aot, network):
     print(f"[PASS] {platform} layout, metadata, source/target checks, manifest, staging and patch with saves")
 
 
-def run(root, platform, gpu, aot, network):
+def run(root, platform, gpu, aot, network, movie):
     windows = platform == "windows"
     wine = windows and sys.platform != "win32"
     exe = executable(root, platform)
@@ -254,6 +254,9 @@ def run(root, platform, gpu, aot, network):
                 fixture = root / "voice" / file.name
                 shutil.copy2(fixture if fixture.exists() else file, test_dir / file.name)
         exe = test_dir / exe.name
+    if movie:
+        from portable_movie import check_movies
+        check_movies(play, cwd)
     for audio in ("voice", "opus"):
         play("--game", "../" + audio, "--window", "--size", "64x64", "--fps", "60", "--frames", "20",
              "--record-input", "audio.rec", audio=audio)
@@ -271,8 +274,9 @@ if __name__ == "__main__":
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--aot", action="store_true")
     parser.add_argument("--network", action="store_true")
+    parser.add_argument("--movie", action="store_true")
     args = parser.parse_args()
     if args.mode != "run":
         prepare(args.root.resolve(), args.platform, args.gpu, args.aot, args.network)
     if args.mode != "prepare":
-        run(args.root.resolve(), args.platform, args.gpu, args.aot, args.network)
+        run(args.root.resolve(), args.platform, args.gpu, args.aot, args.network, args.movie)

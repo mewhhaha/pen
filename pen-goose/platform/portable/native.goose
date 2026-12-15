@@ -8,6 +8,7 @@ import decimal;
 import player_stamp;
 import launch;
 import transport;
+import codec;
 
 extern fn wt_load(dst: u8&, src: u64, n: i64);
 extern fn wt_store(dst: u64, src: const u8&, n: i64);
@@ -139,7 +140,7 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
             if !read_slice(view,s[4],s[6],buf) { return 2; }
             if name == "gs_os_write_file" { s[0] = flag(player_write(path,buf)); }
             else if name == "gs_os_write_file_atomic" { s[0] = flag(write_file_atomic(path,buf)); }
-            else if name == "gs_os_append_file" { s[0] = flag(append_file(path,buf)); }
+            else if name == "gs_os_append_file" { s[0] = flag(recording_append(path,buf)); }
             else if name == "gs_os_rename_file" { s[0] = flag(rename_file(path,buf)); }
             else { return 1; }
         }

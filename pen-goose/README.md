@@ -790,14 +790,14 @@ For nonplanar meshes with at least 256 triangles and no embedded instances, omit
 
 The GPU renderer can draw meshes with persistent records. Use an opaque material and a WGSL `@vertex fn vertex_persistent` entry point. Locations 3 through 7 are the five `vec4f` values of one record. The player expands fixed-point data and seeded scalar graphs once per mesh. The software renderer draws the base geometry only. The reader checks authored levels of detail, morph targets, skeletons and animation curves. The renderer currently uses the base index range and caller-supplied bone palettes.
 
-## Recording movies on Linux
+## Recording movies on native platforms
 
 ```sh
 pen-goose/out/pen run --game "$GAME" --gpu --fps 29.97 --frames 300 --record clip.mp4
 pen-goose/out/pen run --game "$GAME" --replay demo.penrec --mute --record replay.webm
 ```
 
-The `pen` and packaged `play` launchers require FFmpeg on PATH for `--record`. They stream clean frames through a pipe. Goose mixes 48 kHz stereo up to each frame boundary. Pauses and the developer overlay stay out of the recording. The encoder pads odd dimensions to even sizes. MP4 and MKV use H.264 and AAC. WebM uses VP9 and Opus. Allow temporary space under `/var/tmp` for the encoded movie and uncompressed sound. Set `PEN_RECORD_PCM=audio.f32` to keep the interleaved little-endian float samples.
+Install FFmpeg on PATH for `--record`. Use the same flags on a Windows executable, the program inside a macOS application bundle or a Linux `play` launcher. On Windows and macOS the player starts FFmpeg directly, sends the frames over a pipe and places the finished movie in the requested location only after encoding succeeds. A folder with spaces is fine. For headless recording with Opus, include the desktop device when packaging. Goose mixes 48 kHz stereo up to each frame boundary. Pauses and the developer overlay stay out of the recording. The encoder pads odd dimensions to even sizes. MP4 and MKV use H.264 and AAC. WebM uses VP9 and Opus. Allow temporary space under `/var/tmp` for the encoded movie and uncompressed sound. Set `PEN_RECORD_PCM=audio.f32` to keep the interleaved little-endian float samples.
 
 Use `--mute` to omit the audio track and skip audio output on desktop. For Ogg Opus input, use a build with `--audio`, `--desktop` or the active GPU device and install libopusfile. On desktop, `--audio-buffer N` overrides `PEN_AUDIO_BUFFER`. The SDL2 device rounds up to a power of two from 64 to 32,768 samples. The default is 512.
 

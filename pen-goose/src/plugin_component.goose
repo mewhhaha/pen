@@ -26,6 +26,7 @@ import component.indirect;
 struct GeneratorGraph {
     host: wcomp::ComponentLinker&,
     guest: GuestTypes = GuestTypes {},
+    files: FileTypes = FileTypes {},
     date: i64 = 0,
     bytes: i64 = 0,
     seed: i64 = 0,
@@ -91,8 +92,8 @@ fn generator_input(inst: wcomp::ComponentInstance&, value: const u8[:]) -> wcomp
     return wcomp::ComponentVal {ty:wcomp::STRING,bits:start as u64,length:value.len,..};
 }
 
-// Install only the services available to generators. In particular these
-// graphs do not inherit process, filesystem, socket or environment access.
+// Generator imports use explicit host bindings and the same checkout
+// read grants as compiler sessions.
 const GRAPH_NOW: u32 = 1;
 const GRAPH_RESOLUTION: u32 = 2;
 const GRAPH_WALL: u32 = 3;
@@ -100,6 +101,28 @@ const GRAPH_WALL_RESOLUTION: u32 = 4;
 const GRAPH_LOG: u32 = 5;
 
 const GRAPH_GUEST: u32 = 6;
+const GRAPH_READ: u32 = 7;
+const GRAPH_DIRECTORY: u32 = 8;
+const GRAPH_CANONICAL: u32 = 9;
+const GRAPH_EXISTS: u32 = 10;
+const GRAPH_IS_FILE: u32 = 11;
+
+struct FileTypes {
+    names: i64 = 0,
+    data: i64 = 0,
+    directory: i64 = 0,
+    path: i64 = 0,
+}
+
+fn sorted_plugin_names(lines: const u8[:], names: StrSpan[>..]&) {
+    var start: i64 = 0;
+    for i in lines.len+1 {
+        if i < lines.len && lines[i] != '\n' { continue; }
+        if i > start { names.push(StrSpan { start,i-start }); }
+        start = i+1;
+    }
+    sort(names) { x,y => compare(lines[x.start..x.start+x.len],lines[y.start..y.start+y.len]) < 0 };
+}
 
 struct GuestTypes {
     info: i64 = 0,
@@ -184,6 +207,56 @@ fn graph_guest(inst: wcomp::ComponentInstance&, t: const GuestTypes&, deadline: 
     return wcomp::variant_value(inst,t.result,0,words);
 }
 
+fn graph_files(l: wcomp::ComponentLinker&, bytes: i64, t: FileTypes&) -> bool {
+    let group = wcomp::linker_instance(l,0,"pen:plugin/files@0.4.0");
+    let s = wcomp::STRING;
+    let none: const u8[:][0] = [];
+    t.names = graph_type(l,0x70,[s],none);
+    t.data = graph_type(l,0x6a,[bytes,s],none);
+    t.directory = graph_type(l,0x6a,[t.names,s],none);
+    t.path = graph_type(l,0x6a,[s,s],none);
+    return wcomp::linker_func(l,group,"read",[s],t.data,GRAPH_READ).kind == wcomp::ComponentErrorKind.None &&
+           wcomp::linker_func(l,group,"read-directory",[s],t.directory,GRAPH_DIRECTORY).kind == wcomp::ComponentErrorKind.None &&
+           wcomp::linker_func(l,group,"canonical",[s],t.path,GRAPH_CANONICAL).kind == wcomp::ComponentErrorKind.None &&
+           wcomp::linker_func(l,group,"exists",[s],wcomp::BOOL,GRAPH_EXISTS).kind == wcomp::ComponentErrorKind.None &&
+           wcomp::linker_func(l,group,"is-file",[s],wcomp::BOOL,GRAPH_IS_FILE).kind == wcomp::ComponentErrorKind.None;
+}
+
+fn graph_file_call<Resolve>(graph: const GeneratorGraph&, inst: wcomp::ComponentInstance&, id: u32,
+                            arg: wcomp::ComponentVal) -> wcomp::ComponentVal {
+    var path: u8[>..] = [];
+    let allowed = Resolve(wcomp::byte_contents(inst,arg),path);
+    if id == GRAPH_EXISTS || id == GRAPH_IS_FILE {
+        let ok = allowed && (id == GRAPH_EXISTS || file_exists(path));
+        return wcomp::ComponentVal {ty:wcomp::BOOL,bits:if ok { 1 } else { 0 },..};
+    }
+    let t = graph.files;
+    var data: u8[>..] = [];
+    if allowed && id == GRAPH_READ && read_file(path,data) {
+        let start = inst.bytes.len;
+        inst.bytes.append(data);
+        let value = wcomp::ComponentVal {ty:graph.bytes,bits:start as u64,length:data.len,..};
+        return wcomp::variant_value(inst,t.data,0,value);
+    }
+    if allowed && id == GRAPH_CANONICAL {
+        let value = generator_input(inst,path);
+        return wcomp::variant_value(inst,t.path,0,value);
+    }
+    if allowed && id == GRAPH_DIRECTORY && list_dir(path,data) {
+        var names: StrSpan[>..] = [];
+        sorted_plugin_names(data,names);
+        let list = wcomp::ComponentVal {ty:t.names,first:inst.children.len,length:names.len,..};
+        for span in names {
+            let item = generator_input(inst,data[span.start..span.start+span.len]);
+            inst.children.push(item);
+        }
+        return wcomp::variant_value(inst,t.directory,0,list);
+    }
+    let ty = if id == GRAPH_READ { t.data } else if id == GRAPH_DIRECTORY { t.directory } else { t.path };
+    let error = generator_input(inst,"path unavailable under plugin read grants");
+    return wcomp::variant_value(inst,ty,1,error);
+}
+
 fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const ForwardRoute&) -> bool {
     let l = &graph.host;
     let unit: i64[0] = [];
@@ -198,7 +271,7 @@ fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const For
     wcomp::bind_member(l,log_group,"level",3,level);
     let none: const u8[:][0] = [];
     graph.bytes = graph_type(l,0x70,[wcomp::U8],none);
-    if !graph_guest_type(l,graph.bytes,graph.guest) { return false; }
+    if !graph_files(l,graph.bytes,graph.files) || !graph_guest_type(l,graph.bytes,graph.guest) { return false; }
     if wcomp::linker_func(l,clock,"now",unit,wcomp::U64,GRAPH_NOW).kind != wcomp::ComponentErrorKind.None ||
        wcomp::linker_func(l,clock,"resolution",unit,wcomp::U64,GRAPH_RESOLUTION).kind != wcomp::ComponentErrorKind.None ||
        wcomp::linker_func(l,wall,"now",unit,graph.date,GRAPH_WALL).kind != wcomp::ComponentErrorKind.None ||
@@ -234,7 +307,7 @@ fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const For
     return true;
 }
 
-fn generator_host(graph: const GeneratorGraph&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
                   deadline: i64, event: wcomp::ComponentHostCall, args: const wcomp::ComponentVal[:],
                   out: wcomp::ComponentVal&) -> wcomp::ComponentError {
     let id = event.id;
@@ -248,6 +321,8 @@ fn generator_host(graph: const GeneratorGraph&, store: wrt::Store&, inst: wcomp:
         out.length = 2;
         inst.children.push(wcomp::ComponentVal {ty:wcomp::U64,bits:ns/1000000000,..});
         inst.children.push(wcomp::ComponentVal {ty:wcomp::U32,bits:ns%1000000000,..});
+    } else if id >= GRAPH_READ && id <= GRAPH_IS_FILE {
+        out = graph_file_call<Resolve>(graph,inst,id,args[0]);
     } else if id == GRAPH_GUEST {
         out = graph_guest(inst,graph.guest,deadline,args);
     } else if id == GRAPH_LOG {
@@ -259,7 +334,7 @@ fn generator_host(graph: const GeneratorGraph&, store: wrt::Store&, inst: wcomp:
     return wcomp::ComponentError {};
 }
 
-fn graph_generate(src: const u8[:], selected: const GeneratorGraph&, schema: const u8[:], extensions: const u8[:],
+fn graph_generate<Resolve>(src: const u8[:], selected: const GeneratorGraph&, schema: const u8[:], extensions: const u8[:],
                    settings: const u8[:], timeout: i64, pool: u8[>..]&, files: Generated[>..]&) -> bool {
     let part = selected.component;
     let iface = if selected.iface.len == 0 { "pen:plugin/codegen@0.4.0" }
@@ -278,7 +353,7 @@ fn graph_generate(src: const u8[:], selected: const GeneratorGraph&, schema: con
     var resources = wcomp::ResourceTable {};
     var inst = wcomp::ComponentInstance {bindings:bindings,resources:resources,..};
     let loaded = wcomp::instantiate_component(engine,store,selected.host,src[part.start..part.start+part.len],inst) { event, params, out =>
-        generator_host(selected,store,inst,deadline,event,params,out)
+        generator_host<Resolve>(selected,store,inst,deadline,event,params,out)
     };
     if loaded.kind != wcomp::ComponentErrorKind.None { return plugin_error(loaded.message); }
     let id,err = wcomp::get_func(inst,method,iface);
@@ -297,7 +372,7 @@ fn graph_generate(src: const u8[:], selected: const GeneratorGraph&, schema: con
     wrt::set_execution_limits(store,wrt::ExecutionLimits {timeout_ns:remaining});
     var result = wcomp::ComponentVal {};
     let called = wcomp::call_interface(engine,store,inst,iface,method,args,result) { event, params, out =>
-        generator_host(selected,store,inst,deadline,event,params,out)
+        generator_host<Resolve>(selected,store,inst,deadline,event,params,out)
     };
     if called.kind != wcomp::ComponentErrorKind.None { return plugin_error(called.message); }
     if clock_ns() >= deadline { return plugin_error("deadline exceeded"); }

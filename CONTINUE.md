@@ -2066,3 +2066,12 @@ without JSPI, and Rust 11402b7 matched the traces and recordings for
 45 Wchair and 14 Gdev frames. Over frames 11 onward, Wchair medians
 were 9.08 ms Goose and 2.93 ms Rust. Two ray tree experiments were
 discarded because whole-frame gains were inconsistent.
+
+### Generator file imports
+
+Codegen and compiler sessions share the checkout’s read roots.
+All 17 file cases that failed before the change now pass on x64,
+including five components compared with Rust 11402b7. Six sibling
+generators passed under QEMU ARM64. The x64 plugin suite passed
+21 checks with the documented Squid pair. See pen-goose/QUALIFICATION.md
+for the tested compiler, CLI and player digests.

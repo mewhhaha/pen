@@ -174,6 +174,7 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&, may_leave: bool = true) -> b
     if ns == "pen:plugin/guest@0.4.0" && name == "run-u32-packet" {
         return plugin_generator(encoding,vm,m,a);
     }
+    if ns == "pen:plugin/files@0.4.0" { return plugin_files(encoding,vm,m,name,a); }
     if compiler.enabled { return compiler_import(encoding,vm,m,ns,name); }
     return plugin_error(str("unsupported import ", ns, ".", name));
 }
@@ -401,6 +402,16 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         if !ok || value < 1 || value > 86400 { return plugin_error("invalid plugin timeout"); }
         timeout = value;
     }
+    let grants = raw_field(raw_field(manifest,"plugins"),name);
+    compiler.grants.clear();
+    compiler.root_dir.clear();
+    compiler.root_paths.clear();
+    compiler.roots.clear();
+    compiler.grants.append(grants);
+    if !resolve_path(dir,compiler.root_dir) || !is_dir(compiler.root_dir) {
+        return plugin_error("cannot resolve checkout directory");
+    }
+    if !configure_read_roots() { return false; }
     let choice = json::member(root,"compiler");
     var settings: u8[>..] = [];
     if !plugin_json(raw_field(raw_field(manifest,"compiler"),"settings"),settings) {
@@ -412,7 +423,6 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let entry_node = json::member(choice,"entry");
         let entry,has_entry = json::as_string(entry_node);
         if entry_node && !has_entry { return plugin_error("invalid compiler.entry"); }
-        let grants = raw_field(raw_field(manifest,"plugins"),name);
         var tools_entry: u8[>..] = [];
         if compiler.check_devtools || compiler.tools_only {
             let tools = json::member(choice,"devtools");
@@ -428,12 +438,12 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let target = str(dir,"/.pen/runtime/devtools.wasm");
         if compiler.tools_only {
             if tools_entry.len == 0 { return true; }
-            return compile_project(vm,m,bytes,dir,tools_entry,settings,grants,
+            return compile_project(vm,m,bytes,dir,tools_entry,settings,
                 if output.len == 0 { target } else { output },timeout);
         }
         let started = clock_ns();
         if !compile_project(vm,m,bytes,dir,if has_entry { entry } else { "src/main.sq" },
-            settings,grants,output,timeout) { return false; }
+            settings,output,timeout) { return false; }
         compiler.game_ms = (clock_ns()-started)/1000000;
         if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
             return plan_reference_checks(json::member(root,"tests"));
@@ -452,7 +462,10 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
     if graph.component.len > 0 {
-        if !graph_generate(bytes,graph,schema,extensions,settings,timeout,pool,files) { return false; }
+        let ok = graph_generate(bytes,graph,schema,extensions,settings,timeout,pool,files) { input, path =>
+            readable_path(input,path)
+        };
+        if !ok { return false; }
     } else {
         if mod_find_export(m,GENERATE,0) < 0 { return plugin_error(str("missing export ",GENERATE)); }
         if !start_reactor(vm,m,timeout) { return false; }
@@ -605,7 +618,6 @@ fn compiler_import(encoding: u8, vm: WasmVm&, m: const WasmModule&, ns: const u8
     }
     if a.len == 0 { return plugin_error(str("unsupported import ",ns,".",name)); }
     let at = u32v(a[a.len-1]) as i64;
-    if ns == "pen:plugin/files@0.4.0" { return plugin_files(encoding,vm,m,name,a); }
     if ns != "pen:plugin/process@0.4.0" { return plugin_error(str("unsupported import ",ns,".",name)); }
     if name == "cache-directory" && a.len == 1 {
         return return_string(vm,m,at,compiler.cache,encoding);
@@ -782,15 +794,10 @@ fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, dia
 }
 
 fn compile_project(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], dir: const u8[:], entry: const u8[:],
-    settings: const u8[:], grants: const u8[:], output: const u8[:], timeout: i64) -> bool {
+    settings: const u8[:], output: const u8[:], timeout: i64) -> bool {
     if !safe_relative(entry) { return plugin_error("invalid compiler.entry"); }
     compiler.enabled = true;
     compiler.timeout = timeout;
-    compiler.grants.append(grants);
-    if !resolve_path(dir,compiler.root_dir) || !is_dir(compiler.root_dir) {
-        return plugin_error("cannot resolve checkout directory");
-    }
-    if !configure_read_roots() { return false; }
     path_join(compiler.root_dir,entry,compiler.entry);
     path_join(compiler.root_dir,".pen/cache",compiler.cache);
     if !ensure_directory(compiler.cache) { return plugin_error("cannot create compiler cache"); }
@@ -1109,13 +1116,7 @@ fn under_checkout(path: const u8[:]) -> bool {
 
 fn return_names(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, lines: const u8[:]) -> bool {
     var names: StrSpan[>..] = [];
-    var start: i64 = 0;
-    for i in lines.len+1 {
-        if i < lines.len && lines[i] != '\n' { continue; }
-        if i > start { names.push(StrSpan { start,i-start }); }
-        start = i+1;
-    }
-    sort(names) { x,y => compare(lines[x.start..x.start+x.len],lines[y.start..y.start+y.len]) < 0 };
+    sorted_plugin_names(lines,names);
     let table = import_allocate(vm,m,4,names.len*8);
     if table < 0 || table%4 != 0 || table+names.len*8 > vm.mem.len { return false; }
     for span,i in names {

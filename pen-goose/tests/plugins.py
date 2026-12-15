@@ -151,9 +151,15 @@ def composed_stage(child, provider, allocator):
                  + b"\x01\x70\x7d\x01\x70\x79\x01\x6a\x01\x07\x01\x05\x01\x40\x03"
                  + string("wasm") + b"\x06" + string("export-name") + b"\x73" + string("input")
                  + b"\x07\0\x08\x04\0" + run + b"\x01\x09")
+    return composed_import(child, provider, allocator, guest, run, interface)
+
+
+def composed_import(child, provider, allocator, guest, run, interface):
+    def string(s):
+        return leb(len(s)) + s.encode()
     prefix = child[:8] + section(7, interface) + section(10, b"\x01\0" + guest + b"\x05\0")
     # Lower the host call into the allocator's memory and pass both to
-    # the provider, which checks the U32 packet before advancing its clock.
+    # the provider, which checks the result before advancing its clock.
     clock = (prefix + section(1, allocator) + section(1, provider)
              + section(2, bytes([1, 0, 0, 0]))
              + section(6, bytes([3, 0, 2, 1, 0]) + string("memory")
@@ -427,6 +433,70 @@ def project_clock(component, source, exposed, target):
             + section(11, bytes([1, 0]) + api + bytes([5, 3, 0])))
 
 
+def file_generators(root, consumer, wat, shared=None):
+    """Call files through both the bare reactor and an independent component."""
+    def string(s):
+        return leb(len(s)) + s.encode()
+
+    def compile_core(module):
+        return subprocess.check_output(["wat2wasm", "-", "-o", "-"], input=module.encode())
+
+    allocator = compile_core(wat)
+    files = "pen:plugin/files@0.4.0"
+    # The result discriminant is at 320. Check both the payload length
+    # and its first word, including names sorted by the host.
+    checks = [("read", root / "pen.json"), ("canonical", root / "gen"),
+              ("read-directory", root / "gen"), ("is-file", root / "pen.json"),
+              ("exists", root / "gen"), ("read", root / "missing")]
+    if shared:
+        checks.append(("read", shared))
+    for method, path in checks:
+        name = os.fsencode(path.resolve())
+        flag = method in ("exists", "is-file")
+        label = "directory" if method == "read-directory" else "path"
+        types = []
+        result = b"\x7f"
+        if not flag:
+            payload = b"\x73"
+            if method != "canonical":
+                types.append(b"\x01\x70" + (b"\x7d" if method == "read" else b"\x73"))
+                payload = b"\0"
+            result = leb(len(types))
+            types.append(b"\x01\x6a\x01" + payload + b"\x01\x73")
+        signature = b"\x01\x40\x01" + string(label) + b"\x73\0" + result
+        export = b"\x04\0" + string(method) + b"\x01" + leb(len(types))
+        interface = b"\x01\x42" + leb(len(types)+2) + b"".join(types) + signature + export
+        signature = "(param i32 i32) (result i32)" if flag else "(param i32 i32 i32)"
+        encoded = "".join(f"\\{b:02x}" for b in name)
+        load = f'(import "{files}" "{method}" (func $request {signature}))'
+        source = wat.replace("(module", "(module " + load)
+        source = source.replace("  (data (i32.const 4)", f'  (data (i32.const 512) "{encoded}")\n  (data (i32.const 4)')
+        request = f'i32.const 512 i32.const {len(name)} '
+        if flag:
+            request += 'call $request i32.eqz if unreachable end'
+        else:
+            request += 'i32.const 320 call $request i32.const 320 i32.load8_u '
+            if not path.exists():
+                request += 'i32.eqz if unreachable end'
+            else:
+                directory = method == "read-directory"
+                expected = b"extensions" if directory else name if method == "canonical" else path.read_bytes()
+                count = 3 if directory else len(expected)
+                word = int.from_bytes(expected[:4], "little")
+                ptr = 'i32.const 324 i32.load' + (' i32.load' if directory else '')
+                request += f'''if unreachable end
+                  i32.const 328 i32.load i32.const {count} i32.ne if unreachable end
+                  {ptr} i32.load i32.const {word} i32.ne if unreachable end'''
+        bare = compile_core(source.replace("i32.const 40 local.get", request + "\n i32.const 40 local.get"))
+        provider = source[:source.index('  (func (export "pen:plugin/codegen')]
+        provider = provider.replace('(memory (export "memory") 8)', f'(import "{files}" "memory" (memory 8))')
+        provider += f'''(global $n (mut i64) (i64.const 40))
+          (func (export "query") (result i64) {request}
+            global.get $n i64.const 1 i64.add global.set $n global.get $n))'''
+        yield bare, composed_import(lifted_codegen(consumer), compile_core(provider), allocator,
+                                    string(files), string(method), interface)
+
+
 def check_plugins(pen, tmp):
     root = Path(tmp) / "language"
     plugins = root / "plugins"
@@ -588,6 +658,24 @@ def check_plugins(pen, tmp):
         wasm.write_bytes(graph)
         invoke("--check")
     print("[PASS] host-backed sibling generator and projected clock")
+    shared = Path(tmp) / "shared" / "template"
+    shared.parent.mkdir()
+    shared.write_bytes(b"protocol template")
+    original_manifest = manifest.read_bytes()
+    project["plugins"]["sample"]["read"] = ["../shared"]
+    manifest.write_text(json.dumps(project))
+    for bare, sibling in file_generators(root, consumer, wat, shared):
+        for plugin in (bare, sibling):
+            wasm.write_bytes(plugin)
+            invoke("--check")
+    # Reuse the last modules, which require the granted template.
+    del project["plugins"]["sample"]["read"]
+    manifest.write_bytes(original_manifest)
+    for plugin in (bare, sibling):
+        wasm.write_bytes(plugin)
+        result = subprocess.run([pen, "codegen", "--project", root, "--check"], capture_output=True, timeout=15)
+        assert result.returncode and b"unreachable" in result.stderr, result
+    print("[PASS] reactor and sibling generator file reads, sorted directory, paths and errors")
     # Malformed output types and missing exports must leave files alone.
     (output / "schema").write_text("keep")
     wasm.write_bytes(project_clock(mixed, "resolution", "resolution", "clock-rate"))

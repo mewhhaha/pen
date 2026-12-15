@@ -5,6 +5,9 @@ import binary;
 import aot_sites;
 import os;
 import aot_wire;
+import aot_io;
+import device_entry;
+import native_library;
 import aot_meter;
 import wasm_vm;
 
@@ -15,13 +18,6 @@ extern "./guest.so" {
     fn wtime_aot_drop(handle: u64);
     fn wtime_aot_call_export(handle: u64, name: const u8&, len: i64, arg_bits: u64,
                              value: u64&, trap: u8&) -> i32;
-}
-
-extern "libc.so.6" {
-    fn alarm(seconds: u32) -> u32;
-    fn dlopen(name: const u8&, mode: i32) -> u64;
-    fn dlsym(lib: u64, name: const u8&) -> u64;
-    fn dlclose(lib: u64) -> i32;
 }
 
 extern "libpen-aot-callback.so" {
@@ -73,6 +69,7 @@ fn play(handle: u64, flags: i64, state: AotExchange&) -> bool {
 }
 
 fn main() {
+    prepare_worker();
     if arg_count() != 2 || wtime_aot_abi_version() != 1 || wtime_aot_import_count() == 0 {
         write_stderr("expected wtime library API 1 and game exchange imports\n"); exit(2);
     }

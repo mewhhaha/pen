@@ -69,7 +69,7 @@ for arg in "$@"; do
 done
 
 if [[ -n $portable ]]; then
-  if [[ $entry != main && $entry != player ]] || ((arm || ray_query || guest_aot || http)); then
+  if [[ $entry != main && $entry != player ]] || ((arm || ray_query || http)); then
     echo "pen-goose: select one player platform. Linux device options cannot be cross-linked." >&2
     exit 2
   fi
@@ -298,6 +298,7 @@ if [[ -n $portable ]]; then
   sources=$(bash "$here/wtime.sh" "$GOOSEW" --sources)
   cross=(python3 "$here/tools/portable.py" "$portable" "$bin" "$GOOSEW" "$sources" "${stamp%% *}")
   if ((desktop)); then cross+=(--desktop); fi
+  if ((guest_aot)); then cross+=(--guest-aot); fi
   if ((gpu)); then cross+=(--gpu); fi
   if ((${#aot_extra[@]})); then cross+=(--baseline); fi
   if ((check_only)); then "${cross[@]}" --check; fi
@@ -312,6 +313,11 @@ WTIME_AOT=$(bash "$here/wtime.sh" "$GOOSEW" ${portable:+--portable})
 if [[ $entry == main && $arm == 0 ]]; then
   # The compiler launcher finds wtime-aot.elf relative to its real path.
   ln -sfn "$WTIME_AOT" "$bin/test-compiler"
+  if ((guest_aot)); then
+    guest_compiler=$(bash "$here/wtime.sh" "$GOOSEW" --portable)
+    ln -sfn "$guest_compiler" "$bin/guest-compiler"
+    ln -sfn "$here/tools/guest.py" "$bin/guest.py"
+  fi
 fi
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"

@@ -30,7 +30,7 @@ def packet(lanes):
 
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
-               second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0)):
+               second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0), declarations=""):
     header = frame_header()
     header[52:55] = clear
     header[7] = len(sounds)
@@ -46,6 +46,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
         body.extend([rid, service, op, *numbers, len(values), *values])
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
+    source = source.replace("EXTRA_DECLARATIONS", declarations)
     source = source.replace("LIVE_TICK", live_tick)
     source = source.replace("FINISH", finish).replace("SECOND_LIVE_FRAME", second_frame)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))

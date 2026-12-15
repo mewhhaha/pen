@@ -55,7 +55,7 @@ else
         patch="$(realpath -e -- "$2")"
         parent="$(dirname "$dir")"
         coproc UPDATE {
-            PEN_LAUNCH_PIPE=1 exec "$dir/pen" --allow-files "$parent" --allow-files "$(dirname "$patch")" \
+            PEN_LAUNCH_PIPE=1 exec "$dir/pen" --output-limit 1099511627776 --allow-files "$parent" --allow-files "$(dirname "$patch")" \
                 --allow-env PEN_LAUNCH_PIPE -- apply "$patch"
         }
         pid=$UPDATE_PID

@@ -38,7 +38,10 @@ def units(source):
 
 def translate(args, source, cc, jobs):
     subprocess.run([args.compiler, args.out / "player.wasm", "--backend", "c", "-o", source], check=True)
-    objects = args.out / ".objects"
+    return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline)
+
+
+def compile_objects(source, objects, cc, jobs, baseline):
     objects.mkdir(exist_ok=True)
     build = sha256(subprocess.check_output(["zig", "version"]) + repr(cc).encode())
     for header in sorted(source.glob("*.h")):
@@ -47,7 +50,7 @@ def translate(args, source, cc, jobs):
     def compile_unit(file):
         # Optimizing either specialization of the session loop can
         # take over half an hour in LLVM. Keep these outliers separate.
-        flags = ["-O0" if args.baseline or file.stat().st_size > 4_000_000 else "-O1"]
+        flags = ["-O0" if baseline or file.stat().st_size > 4_000_000 else "-O1"]
         digest = build.copy()
         digest.update(repr(flags).encode() + file.read_bytes())
         obj = objects / (digest.hexdigest() + ".o")
@@ -87,6 +90,8 @@ def device_sources(root, platform, windows):
     names = {
         "libwgpu_native.so": "wgpu_native.dll" if windows else "@executable_path/libwgpu_native.dylib",
         "libpen-gpu-callbacks.so": "pen-gpu-callbacks.dll" if windows else "@executable_path/libpen-gpu-callbacks.dylib",
+        "./guest.so": "guest.dll" if windows else "@executable_path/libguest.dylib",
+        "libpen-aot-callback.so": "pen-aot-callback.dll" if windows else "@executable_path/libpen-aot-callback.dylib",
         "libc.so.6": "ucrtbase.dll" if windows else "libSystem.B.dylib",
         "libSDL2-2.0.so.0": "SDL2.dll" if windows else "@executable_path/SDL2",
         "libopusfile.so.0": "libopusfile-0.dll" if windows else "@executable_path/libopusfile.dylib",
@@ -106,12 +111,33 @@ def device_sources(root, platform, windows):
     return folder
 
 
+def guest_device(args, root, device, cc):
+    win = args.platform == "windows"
+    cb = "pen-aot-callback.dll" if win else "libpen-aot-callback.dylib"
+    goose(args, device / "aot_callback.goose", root / "callback.c", host=True)
+    identity = f"pen-goose-guest-v1:{args.stamp}"
+    if not args.check:
+        extra = ["-s"] if win else ["-Wl,-install_name,@rpath/" + cb]
+        subprocess.run([*cc, "-O1", "-shared", *extra, root / "callback.c", "-o", root / cb], check=True)
+        identity += sha256((root / cb).read_bytes()).hexdigest()
+    (device / "version.txt").write_text(identity)
+    src = device / "guest_aot.goose"
+    goose(args, src, root / "guest.c")
+    if not args.check:
+        link(args, root, cc, [root / "guest.c"], "pen-guest", identity)
+        (root / cb).replace(args.out / cb)
+
+
+def toolchain(target):
+    jobs = max(1, int(os.getenv("PEN_PORTABLE_JOBS", "4")))
+    return ["zig", "cc", "-target", TARGETS[target], "-g0", "-DNDEBUG", "-fno-sanitize=all",
+            "-fno-strict-aliasing", "-ffp-contract=off"], jobs
+
+
 def build(args, root):
     windows = args.platform == "windows"
     platform = PORT / ("windows" if windows else "macos")
-    jobs = max(1, int(os.getenv("PEN_PORTABLE_JOBS", "4")))
-    cc = ["zig", "cc", "-target", TARGETS[args.platform], "-g0", "-DNDEBUG", "-fno-sanitize=all",
-          "-fno-strict-aliasing", "-ffp-contract=off"]
+    cc, jobs = toolchain(args.platform)
     host = root / "host"
     host.mkdir()
     for src in PORT.glob("*.goose"):
@@ -123,8 +149,11 @@ def build(args, root):
     family = "windows" if windows else "macos"
     (host / "platform.txt").write_text(f"{family} {TARGETS[args.platform].split('-')[0]}")
     goose(args, host / "native.goose", root / "host.c", host=True)
-    if args.desktop:
+    if args.desktop or args.guest_aot:
         device = device_sources(root, platform, windows)
+    if args.guest_aot:
+        guest_device(args, root, device, cc)
+    if args.desktop:
         window = f"pen-goose-window-v1:{args.stamp}"
         (device / "version.txt").write_text(window)
         goose(args, device / "window_device.goose", root / "window.c")
@@ -152,6 +181,7 @@ def main():
     parser.add_argument("sources", type=Path)
     parser.add_argument("stamp")
     parser.add_argument("--desktop", action="store_true")
+    parser.add_argument("--guest-aot", action="store_true")
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--baseline", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)

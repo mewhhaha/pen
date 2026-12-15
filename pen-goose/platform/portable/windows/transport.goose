@@ -4,8 +4,10 @@ import os;
 
 const DEVICE: const u8[:] = "pen-window.exe";
 const DEVICE_GPU: const u8[:] = "pen-window-gpu.exe";
+const GUEST: const u8[:] = "pen-guest.exe";
+const GUEST_LIBRARY: const u8[:] = "guest.dll";
 const GAME_PATH: const u8[:] = "game";
-struct Connection { read: u64 = 0, write: u64 = 0, process: u64 = 0 }
+struct Connection { read: u64 = 0, write: u64 = 0, process: u64 = 0, timeout_ms:u32 = 0 }
 
 extern "kernel32.dll" {
     fn MultiByteToWideChar(cp:u32, flags:u32, p:const u8&, len:i32, out:u16&, n:i32) -> i32;
@@ -16,6 +18,13 @@ extern "kernel32.dll" {
     fn GetStdHandle(id:u32) -> u64;
     fn CreateProcessW(path:const u16&, cmd:u16&, process:u64, thread:u64, inherit:i32,
                       flags:u32, envp:u64, cwd:u64, start:u64&, info:u64&) -> i32;
+    fn CreateNamedPipeW(name:const u16&, mode:u32, access:u32, instances:u32, send:u32, receive:u32, wait:u32, attr:u64) -> u64;
+    fn CreateFileW(name:const u16&, access:u32, share:u32, attr:const u64&, creation:u32, flags:u32, template:u64) -> u64;
+    fn read_pending(fd:u64, p:u8&, n:u32, count:u32&, op:u64&) -> i32 = "ReadFile";
+    fn GetLastError() -> u32;
+    fn GetOverlappedResult(fd:u64, op:u64&, count:u32&, wait:i32) -> i32;
+    fn CancelIoEx(fd:u64, op:u64&) -> i32;
+    fn TerminateProcess(process:u64, status:u32) -> i32;
     fn ReadFile(handle:u64, p:u8&, n:u32, count:u32&, async_op:u64) -> i32;
     fn WriteFile(handle:u64, p:const u8&, n:u32, count:u32&, async_op:u64) -> i32;
     fn CloseHandle(handle:u64) -> i32;
@@ -50,10 +59,27 @@ fn canonical(path:const u8[:], out:u8[>..]&) -> bool {
 
 fn close_handle(value:u64) { if value!=0 { let _=CloseHandle(value); } }
 
-fn open_device(conn:Connection&, path:const u8[:], headless:bool) -> bool {
+// Anonymous Windows pipes are synchronous. For a deadline-bound worker,
+// make the parent's reply end overlapped so a stalled guest can be stopped
+// without interrupting the player. The child still sees ordinary stdout.
+fn reply_pipe(conn:Connection&, output:u64&, security:const u64&) -> bool {
+    if conn.timeout_ms==0 {
+        return CreatePipe(conn.read,output,security,65536)!=0 && SetHandleInformation(conn.read,1,0)!=0;
+    }
+    var name:u16[>..]=[];
+    if !wide(str("\\\\.\\pipe\\pen-",random_seed()),name) { return false; }
+    conn.read=CreateNamedPipeW(name[0],0x40080001,8,1,65536,65536,0,0);
+    if conn.read==0xffffffffffffffff { conn.read=0; return false; }
+    output=CreateFileW(name[0],0x40000000,0,security,3,128,0);
+    if output==0xffffffffffffffff { output=0; return false; }
+    return true;
+}
+
+fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u32=0) -> bool {
+    conn.timeout_ms=timeout_ms;
     var file:u16[>..] = [];
     var cmd:u16[>..] = [];
-    if !wide(path,file) || !wide(if headless { "pen-window --headless" } else { "pen-window" },cmd) { return false; }
+    if !wide(path,file) || !wide(str("pen-device ",arg),cmd) { return false; }
     let security:u64[3] = [24,0,1];
     var input:u64=0;
     var output:u64=0;
@@ -61,8 +87,7 @@ fn open_device(conn:Connection&, path:const u8[:], headless:bool) -> bool {
     var info:u64[3] = [0;3];
     let pipes=CreatePipe(input,conn.write,security[0],65536)!=0 &&
               SetHandleInformation(conn.write,1,0)!=0 &&
-              CreatePipe(conn.read,output,security[0],65536)!=0 &&
-              SetHandleInformation(conn.read,1,0)!=0;
+              reply_pipe(conn,output,security[0]);
     startup[0]=104;
     startup[7]=0x10000000000; // STARTF_USESTDHANDLES at byte 60.
     startup[10]=input;
@@ -85,7 +110,22 @@ fn device_read(conn:Connection, out:u8[>..]&, size:i64) -> bool {
     if size<=0 { return false; }
     out.resize(min(size,65536),0);
     var n:u32=0;
-    if ReadFile(conn.read,out[0],out.len as! u32,n,0)==0 { out.clear(); return false; }
+    if conn.timeout_ms==0 {
+        if ReadFile(conn.read,out[0],out.len as! u32,n,0)==0 { out.clear(); return false; }
+    } else {
+        var op:u64[4]=[0;4];
+        if read_pending(conn.read,out[0],out.len as! u32,n,op[0])==0 {
+            if GetLastError()!=997 { out.clear(); return false; }
+            if WaitForSingleObject(conn.read,conn.timeout_ms)!=0 {
+                let _=CancelIoEx(conn.read,op[0]);
+                let _=GetOverlappedResult(conn.read,op[0],n,1);
+                let _=TerminateProcess(conn.process,142);
+                out.clear();
+                return false;
+            }
+            if GetOverlappedResult(conn.read,op[0],n,0)==0 { out.clear(); return false; }
+        }
+    }
     out.resize(n,0);
     return n!=0;
 }
@@ -100,13 +140,13 @@ fn device_write(conn:Connection, bytes:const u8[:]) -> bool {
     return true;
 }
 
-fn close_device(conn:Connection) -> bool {
+fn close_device(conn:Connection) -> i64 {
     close_handle(conn.write);
     close_handle(conn.read);
     var status:u32=1;
     let ended=WaitForSingleObject(conn.process,15000)==0 && GetExitCodeProcess(conn.process,status)!=0;
     close_handle(conn.process);
-    return ended && status==0;
+    return if ended { status as i64 } else { -1 };
 }
 
 // The C process entry supplies argv in the active code page. Read the

@@ -80,19 +80,25 @@ fn mark_executable(path: const u8[:]) -> bool {
 }
 
 fn package_player(out: Package&, cli: const u8[:], key: const u8[:], size: i64) -> bool {
+    return package_binary(out,out.runtime,key,size,str("pen-goose-player-v1:",cli[cli.len-64..]),true);
+}
+
+// Stream large players and guest libraries directly to the staging area.
+fn package_binary(out: Package&, source: const u8[:], key: const u8[:], size: i64,
+                  marker: const u8[:], executable: bool) -> bool {
     if !safe_relative(key) { return package_error("invalid player name"); }
-    let marker = str("pen-goose-player-v1:",cli[cli.len-64..]);
     let archive = out.folder.len == 0;
     var dest: u8[>..] = [];
     if archive {
-        if !tar_header(out.bytes,key,size,493,0) || !package_flush(out) { return false; }
+        if !tar_header(out.bytes,key,size,if executable { 493 } else { 420 },0) || !package_flush(out) { return false; }
         dest.append(out.temp);
     } else {
         path_join(out.folder,key,dest);
         if !ensure_directory(path_dir(dest)) { return package_error("cannot create player directory"); }
     }
     var digest: u8[>..] = [];
-    if !copy_versioned(out.runtime,dest,size,archive,marker,digest) {
+    if !copy_versioned(source,dest,size,archive,marker,digest) {
+        if marker.len == 0 { return package_error(str("cannot copy ",key)); }
         return package_error("cannot copy or incompatible Goose player, build the CLI and player from the same sources");
     }
     out.written += size;
@@ -102,8 +108,8 @@ fn package_player(out: Package&, cli: const u8[:], key: const u8[:], size: i64) 
         out.bytes.resize((512-size%512)%512,0);
         if out.bytes.len > 0 && !package_flush(out) { return false; }
     } else {
-        if !mark_executable(dest) { return false; }
-        version_entry(out.entries,out.entry_pool,key,digest,size,true);
+        if executable && !mark_executable(dest) { return false; }
+        version_entry(out.entries,out.entry_pool,key,digest,size,executable);
     }
     return true;
 }
@@ -182,28 +188,41 @@ fn package_assets(out: Package&, dir: const u8[:], wasm: const u8[:]) -> bool {
     return true;
 }
 
-fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:], machine: u16) -> bool {
+fn package_aot(out: Package&, host: const u8[:], wasm: const u8[:], machine: u16,
+               target: const u8[:] = "", bin: const u8[:] = "") -> bool {
+    let cross = target.len > 0;
+    let win = target == WINDOWS_X64;
+    if machine == 183 || target == MAC_ARM64 {
+        if out.cpu.len > 0 { return package_error("--cpu requires the x64 backend"); }
+    } else if out.cpu.len == 0 { out.cpu.append("x86-64-v2"); }
     var session = PenSession { aot_slot: 1 };
     var module_data = WasmModule {};
     var bytes: u8[>..] = [];
     if !read_file(wasm,bytes) { return package_error("cannot read game.wasm"); }
     if !decode_wasm_module(bytes,module_data) { return package_error(module_data.err); }
-    if !aot_compile_target(session,bytes,module_data,out.cpu,machine) { return package_error(session.err); }
+    var backend: u8[>..] = [];
+    if cross {
+        backend.append(if win { "windows" } else if target == MAC_ARM64 { "macos-arm64" } else { "macos-x64" });
+    } else { format(backend,machine); }
+    if !aot_compile_target(session,bytes,module_data,out.cpu,backend) { return package_error(session.err); }
+    let filename = if win { "guest.dll" } else if cross { "libguest.dylib" } else { "guest.so" };
+    let path = str(path_dir(session.aot_pipe),"/",filename);
     var library: u8[>..] = [];
-    if !read_file(str(path_dir(session.aot_pipe),"/guest.so"),library) ||
-       library.len < 64 || binary::u32le(library,0) != 0x464c457f ||
-       binary::u16le(library,16) != 3 || binary::u16le(library,18) != machine {
-        return package_error("compiled guest does not match the Linux player");
+    let size = image_header(path,library);
+    if size < 64 || (cross && native_target(library,true) != target) ||
+       (!cross && (binary::u32le(library,0) != 0x464c457f || binary::u16le(library,16) != 3 ||
+                   binary::u16le(library,18) != machine)) {
+        return package_error("compiled guest does not match the player");
     }
-    if machine != 183 && (!package_file(out,str(host,"/pen-guest"),"pen-guest",true) ||
+    if machine == 62 && (!package_file(out,str(host,"/pen-guest"),"pen-guest",true) ||
        !package_file(out,str(host,"/libpen-aot-callback.so"),"libpen-aot-callback.so",false)) { return false; }
     var digest: u8[>..] = [];
     let sha = sha256_bytes(bytes);
     append_sha256_hex(digest,sha);
     return package_member(out,"game/game.wasm",bytes,420) &&
-           package_member(out,"module.sha256",digest,420) &&
-           package_member(out,"guest.so",library,420) &&
-           package_file(out,str(host,"/aot.sh"),"aot.sh",false);
+           package_member(out,str(bin,"module.sha256"),digest,420) &&
+           package_binary(out,path,str(bin,filename),size,"",false) &&
+           (cross || package_file(out,str(host,"/aot.sh"),"aot.sh",false));
 }
 
 fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
@@ -332,15 +351,13 @@ fn package_cross_device(out: Package&, cli: const u8[:], target: const u8[:],
     return package_member(out,str(bin,filename),image,if exe { 493 } else { 420 });
 }
 
-fn package_cross_gpu(out: Package&, cli: const u8[:], target: const u8[:], bin: const u8[:]) -> bool {
-    let win = target == WINDOWS_X64;
-    let device = if win { "pen-window-gpu.exe" } else { "pen-window-gpu" };
-    let files: const u8[:][2] = [
-        if win { "wgpu_native.dll" } else { "libwgpu_native.dylib" },
-        if win { "pen-gpu-callbacks.dll" } else { "libpen-gpu-callbacks.dylib" },
-    ];
+// Each worker's role stamp covers both the Goose sources and the ordered
+// list of its linked libraries. Keep the executable and its devices together.
+fn package_cross_worker(out: Package&, cli: const u8[:], target: const u8[:], bin: const u8[:],
+                        role: const u8[:], files: const u8[:][:]) -> bool {
+    let device = str("pen-",role,if target == WINDOWS_X64 { ".exe" } else { "" });
     let root = path_dir(out.runtime);
-    var mark = str("pen-goose-window-gpu-v1:",cli[cli.len-64..]);
+    var mark = str("pen-goose-",role,"-v1:",cli[cli.len-64..]);
     for file in files {
         var lib: u8[>..] = [];
         if !read_file(str(root,"/",file),lib) || native_target(lib,true) != target {
@@ -349,18 +366,28 @@ fn package_cross_gpu(out: Package&, cli: const u8[:], target: const u8[:], bin: 
         mark.append(asset_digest(lib));
         if !package_member(out,str(bin,file),lib,420) { return false; }
     }
-    var window: u8[>..] = [];
-    if !read_file(str(root,"/",device),window) || native_target(window,false) != target ||
-       !has_stamp(window,mark) { return package_error(str("incompatible WebGPU window or libraries for ",target)); }
+    var worker: u8[>..] = [];
+    if !read_file(str(root,"/",device),worker) || native_target(worker,false) != target ||
+       !has_stamp(worker,mark) { return package_error(str("incompatible ",role," worker or libraries for ",target)); }
+    return package_member(out,str(bin,device),worker,493);
+}
+
+
+fn package_cross_gpu(out: Package&, cli: const u8[:], target: const u8[:], bin: const u8[:]) -> bool {
+    let win = target == WINDOWS_X64;
+    let files: const u8[:][2] = [
+        if win { "wgpu_native.dll" } else { "libwgpu_native.dylib" },
+        if win { "pen-gpu-callbacks.dll" } else { "libpen-gpu-callbacks.dylib" },
+    ];
+    if !package_cross_worker(out,cli,target,bin,"window-gpu",files) { return false; }
     let notice = str(out.resources,"LICENSE.WGPU");
-    return package_member(out,str(bin,device),window,493) &&
-           package_file(out,str(root,"/LICENSE.WGPU"),notice,false);
+    return package_file(out,str(path_dir(out.runtime),"/LICENSE.WGPU"),notice,false);
 }
 
 fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:],
-                 name: const u8[:], metadata: const u8[:]) -> bool {
+                 name: const u8[:], metadata: const u8[:], wasm: const u8[:]) -> bool {
     let win = target == WINDOWS_X64;
-    if out.network || out.aot { return package_error(str("--network and --aot require Linux devices, got ",target)); }
+    if out.network { return package_error(str("--network requires Linux devices, got ",target)); }
     var bin: u8[>..] = [];
     if !win {
         let contents = str(name,".app/Contents/");
@@ -373,16 +400,23 @@ fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:]
         format(out.resources,contents,"Resources/");
     } else if out.bundle_id.len > 0 { return package_error("--bundle-id requires a macOS build"); }
     let desktop = out.desktop;
-    if desktop {
+    if desktop || out.aot {
         var key: u8[>..] = [];
         for b in name { key.push(ascii_lower_byte(b)); }
-        if key[..] == "pen-window" || key[..] == "pen-window-gpu" ||
+        if (out.aot && (key[..] == "pen-guest" || (!win && (key[..] == "module.sha256" ||
+           key[..] == "libguest.dylib" || key[..] == "libpen-aot-callback.dylib")))) ||
+           key[..] == "pen-window" || key[..] == "pen-window-gpu" ||
            (!win && (key[..] == "sdl2" || key[..] == "libopusfile.dylib" ||
                      key[..] == "libwgpu_native.dylib" || key[..] == "libpen-gpu-callbacks.dylib")) {
             return package_error("game name collides with a player device");
         }
     }
     if !package_player(out,cli,str(bin,name,if win { ".exe" } else { "" }),size) { return false; }
+    if out.aot {
+        let files: const u8[:][1] = [if win { "pen-aot-callback.dll" } else { "libpen-aot-callback.dylib" }];
+        if !package_cross_worker(out,cli,target,bin,"guest",files) ||
+           !package_aot(out,"",wasm,0,target,bin) { return false; }
+    }
     if !desktop { return true; }
     if !package_cross_device(out,cli,target,bin,if win { "pen-window.exe" } else { "pen-window" },"window") ||
        !package_cross_device(out,cli,target,bin,if win { "SDL2.dll" } else { "SDL2" },"") ||
@@ -468,7 +502,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
         let platform = native_target(player,false);
         cross = platform.len > 0;
         if cross {
-            if !package_cross(out,cli,size,platform,name,metadata) { return false; }
+            if !package_cross(out,cli,size,platform,name,metadata,wasm) { return false; }
         } else {
             if out.bundle_id.len > 0 { return package_error("--bundle-id requires a macOS build"); }
             machine = binary::u16le(player,18);
@@ -484,13 +518,6 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
                 if aot && (!package_arm_device(out,cli,"guest") ||
                            !package_arm_device(out,cli,"callback")) { return false; }
                 arm_devices = true;
-            }
-            if aot {
-                if machine == 62 {
-                    if out.cpu.len == 0 { out.cpu.append("x86-64-v2"); }
-                } else if out.cpu.len > 0 {
-                    return package_error("--cpu requires the x64 backend");
-                }
             }
             if !package_player(out,cli,"pen",size) { return false; }
         }
@@ -510,7 +537,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
         if !arm_devices && !package_file(out,str(path_dir(exe),"/pen-socket"),"pen-socket",true) { return false; }
         if !package_file(out,str(path_dir(exe),"/link.sh"),"link.sh",false) { return false; }
     }
-    if aot && !package_aot(out,path_dir(exe),wasm,machine) { return false; }
+    if aot && !cross && !package_aot(out,path_dir(exe),wasm,machine) { return false; }
     if !aot && !package_file(out,wasm,"game/game.wasm",false) { return false; }
 
     if !web && !out.loose && !cross && (desktop || aot || out.network || arm_devices || reports.len > 0 || out.folder.len > 0) &&

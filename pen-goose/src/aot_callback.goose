@@ -2,6 +2,7 @@
 // The only data crossing the process boundary are copied numeric packets.
 // No address into guest memory is retained across an allocation or return.
 import aot_wire;
+import aot_io;
 import aot_meter;
 
 extern "./guest.so" {
@@ -12,11 +13,7 @@ extern "./guest.so" {
 extern "libc.so.6" {
     fn copy_from_guest(dst: u32&, src: u64, n: u64) -> u64 = "memcpy";
     fn copy_to_guest(dst: u64, src: const u32&, n: u64) -> u64 = "memcpy";
-    fn read_name(fd: i32, dst: u8&, n: u64) -> i64 = "read";
-    fn read_size(fd: i32, out: u32&, n: u64) -> i64 = "read";
-    fn alarm(seconds: u32) -> u32;
     fn copy_body(dst: u64, src: const u8&, n: u64) -> u64 = "memcpy";
-    fn write_packet(fd: i32, src: u64, n: u64) -> i64 = "write";
 }
 
 // Read all length-prefixed names before writing so neither end can block

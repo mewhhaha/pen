@@ -115,7 +115,7 @@ fn print_usage() {
     print("  check-workers DIR             Verify a package's isolated kernel worker");
     print("    --network                   Include the Linux socket device for netplay and streams");
     print("    --worker-deadlines          Bound kernel batches to 500 ms in a build");
-    print("  build --aot --game DIR --out TAR  Include the compiled guest and play launcher");
+    print("  build --aot --game DIR --out TAR  Precompile the guest for the selected player");
     print("  build --web [--gpu] [--web-compact] [--zip FILE] --game DIR --out SITE  Export a static browser player");
     print("    --web-features LIST         Select a browser player, e.g. web-2d or render-3d,gamepad");
     print("  build --game DIR --out TAR    Package the native Goose player and built game");
@@ -793,7 +793,7 @@ fn cli_main() -> i64 {
         }
         if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
         if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 2; }
-        if (web || loose) && opts.aot { write_stderr("error: --aot requires a Linux build\n"); return 2; }
+        if (web || loose) && opts.aot { write_stderr("error: --aot requires a native build\n"); return 2; }
         if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 2; }
         if compact && !web { write_stderr("--web-compact goes with --web\n"); return 2; }
         if has_features && !web { write_stderr("--web-features goes with --web\n"); return 2; }

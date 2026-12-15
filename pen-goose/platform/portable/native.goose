@@ -103,12 +103,13 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         player_arg(s[0] as! i64,buf);
         if !append_slice(view,s[2],buf) { return 2; }
     } else if name == "gs_os_read_stdin_max" {
-        let ok = if desktop.connected { device_read(desktop.process,buf,s[2] as! i64) } else { read_stdin(buf,s[2] as! i64) };
+        let ok = player_read(buf,s[2] as! i64);
         if !append_slice(view,s[0],buf) { return 2; }
         s[0] = flag(ok);
     } else if name == "write" || name == "abort" || (name.len >= 6 && name[..6] == "gs_os_") {
         if !read_slice(view,s[0],s[2],path) { return 2; }
         if name=="gs_os_write_stdout" && desktop.connected {
+            desktop.active=-1;
             if !device_write(desktop.process,path) { return 1; }
         } else if name == "write" || name == "gs_os_write_stdout" { write_stdout(path); }
         else if name == "gs_os_write_stderr" { write_stderr(path); }
@@ -136,7 +137,7 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
             s[0] = flag(ok);
         } else {
             if !read_slice(view,s[4],s[6],buf) { return 2; }
-            if name == "gs_os_write_file" { s[0] = flag(write_file(path,buf)); }
+            if name == "gs_os_write_file" { s[0] = flag(player_write(path,buf)); }
             else if name == "gs_os_write_file_atomic" { s[0] = flag(write_file_atomic(path,buf)); }
             else if name == "gs_os_append_file" { s[0] = flag(append_file(path,buf)); }
             else if name == "gs_os_rename_file" { s[0] = flag(rename_file(path,buf)); }

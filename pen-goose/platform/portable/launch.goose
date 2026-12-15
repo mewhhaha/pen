@@ -1,16 +1,77 @@
 import std;
 import os;
 import transport;
+import binary;
+
+// A packaged AOT guest has two independent slots so a checkpoint can
+// be tried in a spare process. The host writes one request, then reads
+// the whole reply on the same connection before switching devices.
+struct GuestWorker {
+    process: Connection = Connection {},
+    running: bool = false,
+    copied: bool = false,
+}
 
 root struct Desktop {
     process: Connection = Connection {},
     connected: bool = false,
     gpu: bool = false,
+    guest: GuestWorker[2] = [GuestWorker {}; 2],
+    active: i64 = -1,
+    directory: u8[>..] = [],
     words: u8[>..] = [],
     ends: i64[>..] = [],
 }
 var desktop = Desktop {};
 let report_system = embed_file("platform.txt");
+
+fn guest_write(worker:GuestWorker&, dir:const u8[:], data:const u8[:]) -> bool {
+    if worker.running { return device_write(worker.process,data); }
+    // Both workers already point at the same immutable guest library.
+    if data=="copy 0\n" { worker.copied=true; return true; }
+    if data.len<8 || data[..6]!="reuse " || data[data.len-1]!='\n' { return false; }
+    let flags=data[6..data.len-1];
+    let code,ok=parse_int(flags);
+    if !ok || code<0 || (code>>8)>4294967 { return false; }
+    worker.process=Connection {};
+    worker.running=open_device(worker.process,str(dir,"/",GUEST),flags,((code>>8)*1000) as! u32);
+    return worker.running;
+}
+
+fn guest_read(worker:GuestWorker&, out:u8[>..]&, size:i64) -> bool {
+    if worker.copied {
+        worker.copied=false;
+        if size!=4 { return false; }
+        binary::write_u32le(out,0);
+        return true;
+    }
+    if !worker.running { return false; }
+    if device_read(worker.process,out,size) { return true; }
+    let status=close_device(worker.process);
+    worker.running=false;
+    // Match the final status word emitted by the Linux launcher.
+    if size!=4 { return false; }
+    binary::write_u32le(out,if status==0 { 0 } else if status==142 { 0xfffffffc } else { 0xffffffff });
+    return true;
+}
+
+fn player_write(path:const u8[:], data:const u8[:]) -> bool {
+    if desktop.directory.len>0 {
+        for i in 2 {
+            if path==str(desktop.directory,"/",i+1,"/requests") {
+                desktop.active=i;
+                return guest_write(desktop.guest[i],desktop.directory,data);
+            }
+        }
+    }
+    return write_file(path,data);
+}
+
+fn player_read(buf:u8[>..]&, size:i64) -> bool {
+    if desktop.active>=0 { return guest_read(desktop.guest[desktop.active],buf,size); }
+    if desktop.connected { return device_read(desktop.process,buf,size); }
+    return read_stdin(buf,size);
+}
 
 fn push_arg(word: const u8[:]) {
     desktop.words.append(word);
@@ -24,6 +85,11 @@ fn player_arg(index:i64, out:u8[>..]&) {
 }
 
 fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
+    if name=="PEN_GUEST_AOT" {
+        if desktop.directory.len==0 { return false; }
+        out.append(desktop.directory);
+        return true;
+    }
     if name=="PEN_GPU_PIPE" {
         if desktop.gpu { out.push('1'); return true; }
         return false;
@@ -56,6 +122,14 @@ fn start_player() {
     if argv.len==0 { exit(1); }
     push_arg(argv[0]);
     if help { push_arg("--help"); return; }
+    if file_exists(str(dir,"module.sha256")) {
+        if !file_exists(str(dir,GUEST)) || !file_exists(str(dir,GUEST_LIBRARY)) {
+            write_stderr("packaged AOT worker or guest library missing\n");
+            exit(1);
+        }
+        desktop.directory.append(dir[..dir.len-1]);
+        push_arg("--aot");
+    }
     if !window && !installed_gpu && !file_exists(sdl_path) { headless=true; }
     desktop.gpu=request || (!headless && installed_gpu && !software);
     if !headless { push_arg("--window"); }
@@ -70,7 +144,7 @@ fn start_player() {
     }
     if !headless || desktop.gpu {
         let device=if desktop.gpu { gpu_path[..] } else { sdl_path[..] };
-        if !file_exists(device) || !open_device(desktop.process,device,headless) {
+        if !file_exists(device) || !open_device(desktop.process,device,if headless { "--headless" } else { "" }) {
             write_stderr(str("cannot start display device ",device,"\n"));
             exit(1);
         }
@@ -79,9 +153,12 @@ fn start_player() {
 }
 
 fn stop_player(status: i64) {
+    for i in 2 {
+        if desktop.guest[i].running { let _=close_device(desktop.guest[i].process); }
+    }
     if desktop.connected {
         desktop.connected=false;
-        if !close_device(desktop.process) && status==0 { exit(1); }
+        if close_device(desktop.process)!=0 && status==0 { exit(1); }
     }
     exit(status);
 }

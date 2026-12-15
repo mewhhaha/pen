@@ -3,6 +3,7 @@
 (module
   (import "squid:host/1" "call_array_f32_array_f32"
     (func $exchange (param externref i32) (result i32)))
+  EXTRA_DECLARATIONS
   (memory (export "squid:memory") 2)
   (func (export "squid:allocate") (param i32) (result i32) i32.const 32768)
   (func (export "squid:reset") (param i32) (result i32) i32.const 0)

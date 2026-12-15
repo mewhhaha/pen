@@ -2265,3 +2265,14 @@ passed. The 210.5 MB Windows package previously exhausted a data region.
 A 3.6 KiB Goose patch and a 3.2 KiB Rust patch for edits to its 184 MiB
 executable both reproduced the target manifest in Goose. Rust also
 installed the Goose patch. No change to PENPATCH v1.
+
+## Windows and macOS guest compilation on PR #5
+
+CLI `80c41fbbdee6d09850fe69a823b769d95424bb59b40bc5cfc0b0be09a5449167`,
+portable wtime `5b136dfd50ee45444cb9787f5db3c4940a8676f5beec54a0527606886ebb7821`
+and player Wasm `975da1e6bc411031f7f368fc6ecdb3e63baa8a63be270c89a5178b9f249ddfa7`.
+The `--guest-aot` builds and `--aot` packages passed all three target
+checks plus the Linux, ARM64 and browser suites. Under Wine, Gdev and
+Wchair matched Rust recordings and packet traces for all 184 frames.
+See pen-goose/QUALIFICATION.md for the guest DLLs and pixel differences.
+The interpreter passed on native Windows and both Macs at `381c657`.

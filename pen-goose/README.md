@@ -69,20 +69,24 @@ python3 pen-goose/tests/test_atspi.py --aarch64
 On Linux x86-64, build the CLI and the players you want to ship. Cross-compilation uses Zig 0.17, a host C compiler, Python 3.12+, curl and 7-Zip (`7z` or `7zz` for macOS). For example, with `GAME` set to a game directory containing `game.wasm`, run
 
 ```sh
-bash pen-goose/build.sh
-bash pen-goose/build.sh --windows --desktop --gpu
-bash pen-goose/build.sh --macos-arm64 --desktop --gpu
-bash pen-goose/build.sh --macos-x64 --desktop --gpu
-pen-goose/out/pen build --game "$GAME" --desktop --gpu --target x86_64-pc-windows-gnu --out dist/windows
-pen-goose/out/pen build --game "$GAME" --desktop --gpu --target aarch64-apple-darwin --bundle-id com.studio.game --out dist/apple
-pen-goose/out/pen build --game "$GAME" --desktop --gpu --target x86_64-apple-darwin --out dist/intel
+bash pen-goose/build.sh --guest-aot
+bash pen-goose/build.sh --windows --desktop --gpu --guest-aot
+bash pen-goose/build.sh --macos-arm64 --desktop --gpu --guest-aot
+bash pen-goose/build.sh --macos-x64 --desktop --gpu --guest-aot
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --aot --target x86_64-pc-windows-gnu --out dist/windows
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --aot --target aarch64-apple-darwin --bundle-id com.studio.game --out dist/apple
+pen-goose/out/pen build --game "$GAME" --desktop --gpu --aot --target x86_64-apple-darwin --out dist/intel
 ```
 
 All players start from the same `goosew` Direct Wasm64 module. The Goose version of `wtime-aot` emits C for these three targets. Zig compiles that output and links a native Goose host for arguments, files, clocks and device pipes. The portable backend additions live in `platform/wtime-process.patch`. Set `PEN_PORTABLE_JOBS` to change the default of four parallel compiles. The default uses `-O1` except for translation units over 4 MB, where optimization can take tens of minutes. Add `--baseline` to the build script for a quicker build and larger executable.
 
 The CLI finds `out/windows/player.exe`, `out/macos-arm64/player` or `out/macos-x64/player` by target. Use `--runtime PATH` to supply a matching binary and its sibling libraries. Windows packages contain a game-named executable. macOS packages contain an application bundle with the game under `Contents/Resources`. The output is ready for local testing. Distribution signing and notarization are separate steps. Omit `--gpu` for SDL alone, or omit both device flags to ship a headless game. The build downloads SHA-256-checked SDL2, Ogg, Opus, opusfile and optional wgpu-native dependencies.
 
-Launch the game from any directory. The window uses WebGPU when packaged, with an SDL software path via `--software`. Use `--headless` for a software capture or `--headless --gpu` for a WebGPU capture. The portable player interprets guest Wasm. Guest `--aot` and `--network` packages currently require Linux.
+Launch the game from any directory. The window uses WebGPU when packaged, with an SDL software path via `--software`. Use `--headless` for a software capture or `--headless --gpu` for a WebGPU capture. Omit `--aot` to interpret guest Wasm.
+
+With `--guest-aot`, the CLI builds a second copy of the pinned Goose compiler with the portable C backend patches. When you select `pen build --aot`, it compiles the chosen guest Wasm into `guest.dll` on Windows or `libguest.dylib` on macOS. Zig is needed on the build machine. The package includes a Goose worker, its exchange callback, the original guest module and its SHA-256 digest. The player verifies the module before calling the guest. Restoring a checkpoint starts a fresh worker against the same immutable library, so a failed restore leaves the previous session intact. On x64 the default guest target is `x86-64-v2`. ARM64 builds use their target defaults.
+
+The C emitter supports the game's numeric exchange ABI and the extra reference tables used by Squid. Unsupported Wasm features produce a build error. Leave off `--aot` for games that need the interpreter, including games that modify the primary function table. Packaged `--network` still requires Linux.
 
 ## Embedding the session runtime
 

@@ -1,14 +1,11 @@
 // While a callback holds the guest, use wtime's active-call accessor.
 // After a trap, the worker can read the same counters on the idle instance.
 import aot_wire;
+import aot_io;
 
 extern "./guest.so" {
     fn wtime_aot_active_get_global(call: u64, name: const u8&, len: i64, value: u64&, kind: u8&) -> i32;
     fn wtime_aot_get_global(handle: u64, name: const u8&, len: i64, value: u64&, kind: u8&) -> i32;
-}
-
-extern "libc.so.6" {
-    fn write_words(fd: i32, src: const u32&, n: u64) -> i64 = "write";
 }
 
 fn trace_counters(handle: u64, phase: u32, active: bool) -> bool {

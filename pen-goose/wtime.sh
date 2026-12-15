@@ -37,8 +37,8 @@ fi
 patches=("$here/wtime.patch")
 if [[ ${2:-} == --portable ]]; then
     # Extend only the portable compiler's C emitter. Native ELF and
-    # guest library builds use the ordinary rewrite/goose backend.
-    patches+=("$here/platform/wtime-process.patch")
+    # Linux guest builds use the ordinary rewrite/goose backend.
+    patches+=("$here/platform/wtime-process.patch" "$here/platform/wtime-guest.patch")
 fi
 key=$({
     printf '%s\n' "$backend"

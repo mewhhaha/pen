@@ -81,6 +81,15 @@ aot_serve() {
       continue
     fi
     if [[ $mode == build ]]; then
+      case "$flags" in
+        windows|macos-x64|macos-arm64)
+          if [[ -n $guest_compiler ]] && python3 "$dir/guest.py" "$flags" "$dir/guest-compiler" "$cpu" </dev/null >&2; then
+            printf '\0\0\0\0'
+          else
+            printf '\377\377\377\377'
+          fi
+          continue ;;
+      esac
       backend=$guest_backend
       if [[ $flags == 183 ]]; then backend=aarch64; fi
       target=()

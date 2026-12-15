@@ -57,11 +57,15 @@ run_cli() {
     run|packets|bench|test|-*)
       for arg in "$@"; do if [[ $arg == --mod ]]; then mods=$((mods+1)); fi; done ;;
   esac
+  # wtime charges all writes in a process, including the second copy
+  # of each object when a package is also published to a local store.
+  case "${1:-}" in
+    build|export|patch|apply|remote|push|serve)
+      pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --) ;;
+  esac
   case "${1:-}" in
     --web-host|relay) http=1 ;;
-    remote|push|serve)
-      link=1
-      pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --) ;;
+    remote|push|serve) link=1 ;;
     bake-lightmaps)
       if [[ ${2:-} == --help || ${2:-} == -h ]]; then exec "${pen[@]}" "$@"; fi
       gpu=1 ;;

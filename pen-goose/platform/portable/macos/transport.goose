@@ -3,6 +3,8 @@ import os;
 
 const DEVICE: const u8[:] = "pen-window";
 const DEVICE_GPU: const u8[:] = "pen-window-gpu";
+const GUEST: const u8[:] = "pen-guest";
+const GUEST_LIBRARY: const u8[:] = "libguest.dylib";
 const GAME_PATH: const u8[:] = "../Resources/game";
 struct Connection { read:i32 = -1, write:i32 = -1, pid:i32 = 0 }
 
@@ -13,11 +15,14 @@ extern "libSystem.B.dylib" {
     fn shut(fd:i32) -> i32 = "close";
     fn send_device(fd:i32, p:const u8&, n:i64) -> i64 = "write";
     fn recv_device(fd:i32, p:u8&, n:i64) -> i64 = "read";
+    fn posix_spawn_file_actions_addinherit_np(actions:u64&, fd:i32) -> i32;
+    fn posix_spawnattr_init(attributes:u64&) -> i32;
+    fn posix_spawnattr_setflags(attributes:u64&, flags:i16) -> i32;
+    fn posix_spawnattr_destroy(attributes:u64&) -> i32;
     fn posix_spawn_file_actions_init(actions:u64&) -> i32;
     fn posix_spawn_file_actions_destroy(actions:u64&) -> i32;
     fn posix_spawn_file_actions_adddup2(actions:u64&, fd:i32, to:i32) -> i32;
-    fn posix_spawn_file_actions_addclose(actions:u64&, fd:i32) -> i32;
-    fn posix_spawn(pid:i32&, file:const u8&, actions:u64&, attributes:u64, argv:const u64&, environ:u64) -> i32;
+    fn posix_spawn(pid:i32&, file:const u8&, actions:u64&, attributes:u64&, argv:const u64&, environ:u64) -> i32;
     fn wait_child(pid:i32, status:i32&, opts:i32) -> i32 = "waitpid";
     fn environ_address() -> u64 = "_NSGetEnviron";
     fn load_env(dst:u64&, addr:u64, n:u64) -> u64 = "memcpy";
@@ -43,7 +48,7 @@ fn interrupted() -> bool {
     return code==4;
 }
 
-fn open_device(conn:Connection&, path:const u8[:], headless:bool) -> bool {
+fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u32=0) -> bool {
     var input:i32[2]=[-1,-1];
     var output:i32[2]=[-1,-1];
     if make_pipe(input[0])!=0 { return false; }
@@ -52,18 +57,25 @@ fn open_device(conn:Connection&, path:const u8[:], headless:bool) -> bool {
         return false;
     }
     let file=str(path,"\0");
-    let flag="--headless\0";
+    let flag=str(arg,"\0");
     var environ:u64=0;
     let _=load_env(environ,environ_address(),8);
-    let argv:u64[3]=[host_address(file[0]), if headless { host_address(flag[0]) } else { 0 },0];
+    let argv:u64[3]=[host_address(file[0]), if arg.len!=0 { host_address(flag[0]) } else { 0 },0];
     var actions:u64=0;
     var ready=posix_spawn_file_actions_init(actions)==0;
     if ready {
         ready=posix_spawn_file_actions_adddup2(actions,input[0],0)==0 &&
               posix_spawn_file_actions_adddup2(actions,output[1],1)==0;
-        for fd in input { if fd>1 && posix_spawn_file_actions_addclose(actions,fd)!=0 { ready=false; } }
-        for fd in output { if fd>1 && posix_spawn_file_actions_addclose(actions,fd)!=0 { ready=false; } }
-        if ready { ready=posix_spawn(conn.pid,file[0],actions,0,argv[0],environ)==0; }
+        // POSIX_SPAWN_CLOEXEC_DEFAULT keeps a spare guest from holding
+        // open the active guest's pipes. The child inherits stderr.
+        var attrs:u64=0;
+        ready=ready && posix_spawnattr_init(attrs)==0;
+        if ready {
+            ready=posix_spawnattr_setflags(attrs,0x4000)==0 &&
+                  posix_spawn_file_actions_addinherit_np(actions,2)==0 &&
+                  posix_spawn(conn.pid,file[0],actions,attrs,argv[0],environ)==0;
+            let _=posix_spawnattr_destroy(attrs);
+        }
         let _=posix_spawn_file_actions_destroy(actions);
     }
     let _=shut(input[0]); let _=shut(output[1]);
@@ -94,12 +106,14 @@ fn device_write(conn:Connection, bytes:const u8[:]) -> bool {
     return true;
 }
 
-fn close_device(conn:Connection) -> bool {
+fn close_device(conn:Connection) -> i64 {
     let _=shut(conn.write); let _=shut(conn.read);
     var status:i32=1;
     var id=wait_child(conn.pid,status,0);
     while id<0 && interrupted() { id=wait_child(conn.pid,status,0); }
-    return id==conn.pid && status==0;
+    if id!=conn.pid { return -1; }
+    if (status&127)!=0 { return (128+(status&127)) as i64; }
+    return ((status>>8)&255) as i64;
 }
 
 fn host_args() -> u8[:][>..] { return args(); }

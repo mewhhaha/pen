@@ -1,6 +1,6 @@
-// The portable traversal shader reads two levels of adjacent-child trees.
-// A bottom level stores local mesh triangles once. The top level stores
-// transforms and material overrides for this frame's instances.
+// One geometry per mesh, one placement per visible instance. Hardware
+// builds acceleration structures from positions and affine transforms.
+// Portable traversal uses two levels of adjacent-child trees.
 import std;
 import math;
 import binary;
@@ -24,6 +24,8 @@ struct RayItem {
 struct RayMesh {
     bounds: RayBox = RayBox {},
     attempted: bool = false,
+    blas: u32 = 0,
+    vertices: i64 = 0,
     nodes: i64 = 0, count: i64 = 0, triangles: i64 = 0,
 }
 struct RayObject {
@@ -39,6 +41,25 @@ struct RayPool {
     world: RayBox = RayBox {},
     count: i64 = 0, node_count: i64 = 0, tri_count: i64 = 0,
     meshes: RayMesh[>..] = [],
+}
+
+// All three lighting shaders use the same traversal and binding contract.
+fn traversal_source(hardware: bool) -> const u8[:] {
+    if hardware { return embed_file("../../crates/pen-render/src/shaders/tlas_traversal_hw.wgsl"); }
+    return embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl");
+}
+
+fn traversal_binding(hardware: bool) -> u32 {
+    return if hardware { G_BIND_TLAS } else { G_BIND_STORAGE };
+}
+
+fn traversal_shader(code: u8[>..]&, source: const u8[:], hardware: bool) {
+    let token = "// __TLAS_BINDING_1__";
+    let at = find(source,token);
+    code.append(source[..at]);
+    if hardware { code.append("@group(0) @binding(1) var hw_tlas: acceleration_structure;"); }
+    else { code.append("@group(0) @binding(1) var<storage, read> tlas_nodes: array<BvhNode>;"); }
+    code.append(source[at+token.len..]);
 }
 
 fn ray_extend(bounds: RayBox&, other: const RayBox&) {
@@ -135,7 +156,8 @@ recursive fn ray_node(nodes: f32[>..]&, base: i64, at: i64, items: RayItem[:], f
     return bounds;
 }
 
-fn ray_mesh(store: const AssetStore&, mesh: const MeshRec&, nodes: f32[>..]&, triangles: f32[>..]&) -> RayMesh {
+fn ray_mesh(store: const AssetStore&, mesh: const MeshRec&, hardware: bool,
+            geometry: f32[>..]&, triangles: f32[>..]&) -> RayMesh {
     var items: RayItem[>..] = [];
     let n = if mesh.lod_counts[0] > 0 { mesh.lod_counts[0] } else { mesh.idx_count };
     for i in n/3 {
@@ -165,15 +187,22 @@ fn ray_mesh(store: const AssetStore&, mesh: const MeshRec&, nodes: f32[>..]&, tr
     }
     var result = RayMesh {attempted: true};
     if items.len == 0 { return result; }
-    let base = nodes.len;
-    nodes.resize(base+8,0.0);
-    result.bounds = ray_node(nodes,base,base,items,0,0,false);
-    result.nodes = base/8;
-    result.count = (nodes.len-base)/8;
+    if hardware {
+        for item in items { ray_extend(result.bounds,item.bounds); }
+    } else {
+        let base = geometry.len;
+        geometry.resize(base+8,0.0);
+        result.bounds = ray_node(geometry,base,base,items,0,0,false);
+        result.nodes = base/8;
+        result.count = (geometry.len-base)/8;
+    }
     result.triangles = triangles.len/24;
+    result.vertices = 3*items.len;
     for item in items {
         for j in 3 {
             let at = mesh.pos_start+3*(store.indices[item.index+j] as i64);
+            // The hardware primitive index also addresses the shading buffer.
+            if hardware { geometry.append(store.positions[at..at+3]); }
             triangles.append(store.positions[at..at+3]);
             triangles.push(0.0);
         }
@@ -196,6 +225,16 @@ fn ray_upload<Flush>(g: GpuFrame&, id: u32, values: const f32[:]) {
     }
 }
 
+fn ray_truncate(g: GpuFrame&, pool: RayPool&, length: i64) {
+    while pool.meshes.len > length {
+        let mesh = pool.meshes.pop();
+        if mesh.blas != 0 {
+            g_words(g,[G_DROP,mesh.blas]);
+            g.unused_ids.push(mesh.blas);
+        }
+    }
+}
+
 fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, draws: const MeshDraw[:]) -> bool {
     if pool.geometry == 0 {
         pool.geometry = g_id(g);
@@ -204,7 +243,7 @@ fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, 
         pool.tree = g_id(g);
     }
     if pool.solid_revision != assets.solid_revision {
-        pool.meshes.resize(assets.solid_base,RayMesh {});
+        ray_truncate(g,pool,assets.solid_base);
         pool.solid_revision = assets.solid_revision;
     }
     pool.meshes.resize(assets.meshes.len,RayMesh {});
@@ -217,23 +256,35 @@ fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, 
         }
     }
     if !changed { return true; }
-    var nodes: f32[>..] = [];
+    var geometry: f32[>..] = [];
     var tris: f32[>..] = [];
     for &entry,i in pool.meshes {
         if !entry.attempted { continue; }
         let mesh = assets.meshes[i];
         if tris.len+mesh.idx_count*8 > 33554432 {
-            pool.meshes.clear();
+            ray_truncate(g,pool,0);
             return false;
         }
-        entry = ray_mesh(assets,mesh,nodes,tris);
+        let blas = entry.blas;
+        entry = ray_mesh(assets,mesh,g.ray_query,geometry,tris);
+        entry.blas = blas;
     }
     pool.tri_count = tris.len/24;
     if tris.len == 0 { return false; }
-    g_words(g,[G_BUFFER,pool.geometry,(nodes.len*4) as u32,G_BUF_STORAGE,
+    let usage = if g.ray_query { G_BUF_STORAGE|G_BUF_BLAS } else { G_BUF_STORAGE };
+    g_words(g,[G_BUFFER,pool.geometry,(geometry.len*4) as u32,usage,
                G_BUFFER,pool.triangles,(tris.len*4) as u32,G_BUF_STORAGE]);
-    ray_upload<Flush>(g,pool.geometry,nodes);
+    ray_upload<Flush>(g,pool.geometry,geometry);
     ray_upload<Flush>(g,pool.triangles,tris);
+    if g.ray_query {
+        for &mesh in pool.meshes {
+            if mesh.vertices == 0 { continue; }
+            if mesh.blas == 0 { mesh.blas = g_id(g); }
+            g_words(g,[G_BLAS,mesh.blas,pool.geometry,(mesh.triangles*3) as u32,mesh.vertices as u32]);
+        }
+        // All previous placements referenced the replaced BLAS handles.
+        pool.count = 0;
+    }
     return true;
 }
 
@@ -301,15 +352,17 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
     let revision = pool.solid_revision;
     if !ray_geometry<Flush>(g,pool,assets,draws) { pool.count = 0; return false; }
     var items: RayItem[>..] = [];
-
+    var moved = false;
+    var count: i64 = 0;
     for draw in draws {
         if draw.translucent { continue; }
         let mesh = pool.meshes[draw.mesh];
-        if mesh.count == 0 { continue; }
+        if mesh.vertices == 0 { continue; }
         let at = (draw.offset as i64)/4;
         var row: f32[40] = [0.0;40];
         if !ray_shade(row[28..36],assets,assets.materials[draw.material],uniforms[at+40..at+44]) { continue; }
-        let slot = items.len;
+        let slot = count;
+        count += 1;
         let model = uniforms[at..at+16];
         if slot < objects.len {
             let old = objects[slot];
@@ -317,9 +370,10 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
                old.transform[..] == model && old.row[28..36] == row[28..36] &&
                old.row[36] == binary::f32_of_bits(mesh.nodes as u32) &&
                old.row[38] == binary::f32_of_bits(mesh.triangles as u32) {
-                items.push(RayItem {index: slot, bounds: old.bounds});
+                if !g.ray_query { items.push(RayItem {index: slot, bounds: old.bounds}); }
                 continue;
             }
+            moved = moved || old.mesh != draw.mesh || old.transform[..] != model;
             edits.push(old.bounds);
         }
         let item = ray_instance(mesh,model,row,slot);
@@ -328,14 +382,38 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
         if slot < objects.len { objects[slot] = record; }
         else { objects.push(record); }
         edits.push(item.bounds);
-        items.push(item);
+        if !g.ray_query { items.push(item); }
     }
-    while objects.len > items.len {
+    while objects.len > count {
         let removed = objects.pop();
         edits.push(removed.bounds);
     }
-    if items.len == 0 { pool.count = 0; return false; }
-    if edits.len == 0 && pool.count == items.len { return true; }
+    if count == 0 { pool.count = 0; return false; }
+    if edits.len == 0 && pool.count == count { return true; }
+    if g.ray_query {
+        // The hardware shader indexes instances by custom_data. Keep
+        // draw order and skip the CPU top-level tree and its upload.
+        let rebuild = moved || pool.count != objects.len;
+        pool.count = objects.len;
+        pool.node_count = 0;
+        pool.world = RayBox {};
+        var rows: f32[>..] = [];
+        for obj in objects {
+            ray_extend(pool.world,obj.bounds);
+            rows.append(obj.row[..]);
+        }
+        g_grow_buffer(g,pool.instances,pool.instance_bytes,rows.len*4,G_BUF_STORAGE);
+        ray_upload<Flush>(g,pool.instances,rows);
+        if rebuild {
+            g_words(g,[G_TLAS,pool.tree,pool.count as u32]);
+            for obj in objects {
+                let m = obj.transform;
+                g_words(g,[pool.meshes[obj.mesh].blas]);
+                g_floats(g,[m[0],m[4],m[8],m[12],m[1],m[5],m[9],m[13],m[2],m[6],m[10],m[14]]);
+            }
+        }
+        return true;
+    }
     return ray_tree<Flush>(g,pool,objects,items);
 }
 

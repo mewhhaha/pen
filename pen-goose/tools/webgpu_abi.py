@@ -81,10 +81,9 @@ def generate(header, sources):
 
     for name in sorted(words & records.keys()):
         record(name)
-    out.append('\nextern "libpen-gpu-callbacks.so" {')
+    out.append("")
     for typ in sorted(layout.keys() | {"u8", "u32", "u64"}):
-        out.append(f'    fn gpu_address(value: const {typ}&) -> u64 = "pen_gpu_address";')
-    out.append("}")
+        out.append(f'extern fn gpu_address(value: const {typ}&) -> u64 = "pen_gpu_address";')
     return "\n".join(out) + "\n"
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by build.sh. The platform library and its ABI declarations come
-# from one release. Only generated C from Goose reaches the C compiler.
+# from one release. The optional ray-query build adds C bindings to wgpu-native.
 set -euo pipefail
 
 out="$bin"
@@ -42,6 +42,9 @@ if [[ $check_only == 1 ]]; then
   for name in "${devices[@]}"; do "$GOOSEW" --check "$src/$name.goose"; done
   exit 0
 fi
+if ((ray_query)); then
+  bash "$here/platform/wgpu-ray-query.sh" "$cache" "$src" "$arch"
+fi
 echo "pen-goose: building the WebGPU device with wgpu-native $version"
 "$GOOSEW" "$src/gpu_callbacks.goose" --target c "$opt_flag" --shared --standalone \
   --header "$src/callbacks.h" -o "$src/callbacks.c"
@@ -53,6 +56,14 @@ for name in "${devices[@]}"; do
   target=pen-gpu
   if [[ $name == window_gpu ]]; then target=pen-window-gpu; fi
   "$GOOSEW" "$src/$name.goose" --target c "$opt_flag" -o "$src/$name.c"
-  "${device_cc[@]}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$out/$target.new"
+  # Bind standard entry points at startup. Dynamic lookup per draw
+  # would repeat dlopen and dlsym thousands of times on large scenes.
+  "${device_cc[@]}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' \
+    -L"$out" -lwgpu_native -lpen-gpu-callbacks -o "$out/$target.new"
+  if [[ $backend == aarch64 && $target == pen-window-gpu ]]; then
+    # Bind this player to the exact platform library used at link time.
+    digest=$(sha256sum <"$out/libwgpu_native.so")
+    printf '%s' "${digest%% *}" >>"$out/$target.new"
+  fi
   publish_device "$target" "${target#pen-}"
 done

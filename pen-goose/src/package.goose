@@ -261,6 +261,19 @@ fn package_arm_device(out: Package&, cli: const u8[:], role: const u8[:]) -> boo
        device[device.len-64..] != cli[cli.len-64..] {
         return package_error(str("missing or incompatible AArch64 ",name," beside the player"));
     }
+    if role == "window-gpu" {
+        // The device carries the digest of its stock or ray-query library
+        // immediately before the role and source stamp.
+        let end = device.len-64-mark.len;
+        var wgpu: u8[>..] = [];
+        if end < 64 || !read_file(str(path_dir(out.runtime),"/libwgpu_native.so"),wgpu) ||
+           wgpu.len < 64 || binary::u32le(wgpu,0) != 0x464c457f ||
+           wgpu[4] != 2 || wgpu[5] != 1 || binary::u16le(wgpu,18) != 183 ||
+           asset_digest(wgpu)[..] != device[end-64..end] {
+            return package_error("missing or incompatible AArch64 libwgpu_native.so beside the player");
+        }
+        if !package_member(out,"libwgpu_native.so",wgpu,420) { return false; }
+    }
     return package_member(out,name,device,if ends_with(name,".so") { 420 } else { 493 });
 }
 
@@ -325,18 +338,8 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             }
             if desktop && (!package_arm_device(out,cli,"access") ||
                            !package_arm_device(out,cli,"window")) { return false; }
-            if gpu {
-                if !package_arm_device(out,cli,"window-gpu") ||
-                   !package_arm_device(out,cli,"gpu-callbacks") { return false; }
-                // The unmodified platform library has no Goose role tag.
-                // Match the AArch64 release from gpu-build.sh (v29.0.1.1).
-                var wgpu: u8[>..] = [];
-                if !read_file(str(path_dir(out.runtime),"/libwgpu_native.so"),wgpu) ||
-                   asset_digest(wgpu)[..] != "51d8a711c9a687f824712c42a206800b69f14eff8667a88f2f86936cdef0ebd0" {
-                    return package_error("missing or incompatible AArch64 libwgpu_native.so beside the player");
-                }
-                if !package_member(out,"libwgpu_native.so",wgpu,420) { return false; }
-            }
+            if gpu && (!package_arm_device(out,cli,"window-gpu") ||
+                       !package_arm_device(out,cli,"gpu-callbacks")) { return false; }
             if out.network && !package_arm_device(out,cli,"socket") { return false; }
             if aot && (!package_arm_device(out,cli,"guest") ||
                        !package_arm_device(out,cli,"callback")) { return false; }

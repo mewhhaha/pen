@@ -480,6 +480,23 @@ field counts inputs to the compute pass, including offscreen geometry.
 
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
+To use hardware ray queries on supported Vulkan adapters, build with
+`just pen-goose --ray-query --desktop` and run with `--gpu`. This includes
+the WebGPU device. The stock v29.0.1.1 C API lacks acceleration structures,
+so this build applies [a C ABI extension](platform/wgpu-ray-query.patch)
+to the pinned wgpu-native source. Building that platform library requires
+Cargo, libclang, Git and patch. Cross-compiling it for ARM64 also needs
+the Rust target and an ARM linker or cargo-zigbuild. The ordinary `--gpu`
+build uses the release binary.
+
+Goose selects the shared Pen hardware traversal shader for shadows,
+reflections, ReSTIR and DDGI when supported. It builds each mesh once,
+then updates the instance hierarchy when the scene changes. Set
+`PEN_GPU_SURFACE_LOG=1` to see the mesh and instance build counts
+(`blas` and `tlas`). Set `PEN_GPU_RAY_QUERY=0` to use the portable compute
+path. This path is automatic in the browser and on devices without the
+extension.
+
 ```sh
 just pen-goose --desktop --gpu
 pen-goose/out/pen run "$GAME" --gpu --size 640x480 --script "wait=4 shot=frame"
@@ -513,7 +530,7 @@ Rectangular, disk and tube lights use the same LTC lookup tables as the referenc
 
 Skinned meshes support looping step, linear and cubic clips. Pen blends weighted layers, applies inverse bind matrices and uses explicit joint updates last. A compute pass applies per-draw morph weights before skinning. Shadows, velocity and visible surfaces share each deformed vertex buffer.
 
-With dynamic diffuse global illumination (DDGI) enabled, Goose builds a bounding volume hierarchy for each mesh and a second hierarchy for the visible instances. The WebGPU compute shaders trace rays through both to estimate indirect light and visibility. Games can specify a probe volume or let Pen fit the volume to the scene. Wide scenes use a moving grid near the camera and a second grid for distant geometry. After warmup, the renderer prioritizes probes by visibility, age and changes to geometry or lighting.
+Dynamic diffuse global illumination (DDGI) traces rays to estimate indirect light and visibility. On the portable path, Goose builds a bounding volume hierarchy for each mesh and a second hierarchy for the visible instances. Games can specify a probe volume or let Pen fit the volume to the scene. Wide scenes use a moving grid near the camera and a second grid for distant geometry. After warmup, the renderer prioritizes probes by visibility, age and changes to geometry or lighting.
 
 The first ray-tracing tier calculates sun shadows and ambient visibility. The second adds reflections and diffuse bounce. The third uses ReSTIR to reuse direct, diffuse and specular samples across nearby pixels and recent frames. It traces point and spot lights for opaque surfaces while leaving area lights in the material pass. Without DDGI it stores indirect radiance in a spatial hash table. When DDGI is active, secondary hits read the probe grid. Ultra traces at the internal scene resolution whenever the largest reservoir fits. The first two tiers start at half resolution except on targets up to 128×128. All tiers reduce both axes together until 64 bytes per ray fit the storage binding limit, capped at 128 MiB. On a stationary multisampled Ultra view, the variance-guided filters accumulate more direct and reflected light samples. During rewind it reconstructs the lighting history from the restored checkpoint. Rust's asynchronous asset loading can change its initial frame count, so stochastic samples can differ on the same recorded inputs.
 

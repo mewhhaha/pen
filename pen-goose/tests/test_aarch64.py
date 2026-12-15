@@ -75,6 +75,15 @@ def desktop(tmp, bundle, runtime):
     result = subprocess.run([*build, "--runtime", runtime], check=False, capture_output=True)
     assert result.returncode and b"incompatible AArch64 pen-window" in result.stderr, result
     assert archive.read_bytes() == original
+    if gpu:
+        for name in ("pen-window", "pen-window-gpu", "libwgpu_native.so"):
+            shutil.copy2(ARM / name, runtime.parent / name)
+        # A different library with a valid AArch64 ELF header must fail too.
+        with (runtime.parent / "libwgpu_native.so").open("ab") as lib:
+            lib.write(b"changed")
+        result = subprocess.run([*build, "--runtime", runtime], capture_output=True)
+        assert result.returncode and b"incompatible AArch64 libwgpu_native.so" in result.stderr, result
+        assert archive.read_bytes() == original
 
     env = dict(
         os.environ,

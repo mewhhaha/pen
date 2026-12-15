@@ -1370,7 +1370,8 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g.storage_budget = binary::u32le(answer,4);
         let features = binary::u32le(answer,0);
         g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
-        g.texture_families = features & ~G_FEATURE_MULTI_DRAW;
+        g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
+        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY);
     }
     g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
@@ -1399,7 +1400,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
                              " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",s.cull.entries,
                              " cull_input ",s.cull.bytes," cull_upload ",s.cull.uploaded,
                              " instance_upload ",s.cull.transforms," render_scale ",g.timing.scale,
-                             " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw,
+                             " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw," ray_query ",g.ray_query,
                              " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
                              " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
         }

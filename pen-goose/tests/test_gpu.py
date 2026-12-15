@@ -18,7 +18,7 @@ import tempfile
 
 from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import recorded_events
-from mesh import check_filtering, particle_fixture, world_fixture
+from mesh import check_filtering, moving_shadow, particle_fixture, world_fixture
 from video import check_video
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
@@ -141,6 +141,37 @@ def draw_scene(game, *args):
     return run([PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args])
 
 
+def check_shadow_motion(tmp, hardware):
+    game = tmp / "placements"
+    moving_shadow(game)
+    samples = []
+    for mode in ([True, False] if hardware else [False]):
+        result = subprocess.run(
+            [PEN_GOOSE, "run", game, "--gpu", "--headless", "--size", "320x240",
+             "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game],
+            env=dict(os.environ, PEN_GPU_SURFACE_LOG="1", PEN_GPU_RAY_QUERY=str(int(mode))),
+            capture_output=True, text=True, check=True,
+        )
+        builds = re.search(r"blas=(\d+) tlas=(\d+)", result.stderr)
+        assert builds, result.stderr
+        # The 11 stationary frames at the end must reuse the structure.
+        bottom, top = map(int, builds.groups())
+        if mode:
+            assert 0 < bottom < top < 7, (bottom, top)
+        else:
+            assert bottom == top == 0
+        pixels = [shot_pixels(game / (name + ".png")) for name in "abcd"]
+        left, right = (4 * (120 * 320 + x) for x in (160, 232))
+        a, b, c, d = pixels
+        assert a[left] < 30 and a[right] > 80
+        assert b[left] > a[left] and b[right] < 30
+        assert c[right] > b[right] and d[right] > 75 and d[left] > 75
+        samples.append([(pic[left], pic[right]) for pic in pixels])
+    assert samples[0] == samples[-1], samples
+    print("[PASS] moving and removed shadow casters, stationary reuse" +
+          (" and hardware/compute agreement" if hardware else ""))
+
+
 def check_failed_materials(tmp):
     # A rejected material keeps its catalog index. Its shader and texture
     # never enter the load queue. A world atlas uses white in its place.
@@ -226,7 +257,7 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         features, budget, closed = struct.unpack("<III", answer)
         assert 64 <= budget <= 128 * 1024 * 1024
-        assert not closed and not (features & ~0x80000007)
+        assert not closed and not (features & ~0xC0000007)
         families = features & 7
         multi_draw = bool(features & 0x80000000)
         query = struct.pack("<III", 6, 0x3ffffffd, 0)
@@ -285,6 +316,7 @@ if __name__ == "__main__":
         check_motion(tmp, draw_scene)
         check_visual_history(PEN_GOOSE, tmp)
         check_render_scale(tmp, draw_scene)
+        check_shadow_motion(tmp, bool(features & 0x40000000))
         check_rays(tmp, draw_scene)
         check_indirect(tmp, draw_scene)
         check_particles(tmp, draw_scene)

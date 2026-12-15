@@ -20,100 +20,128 @@ extern "libpen-gpu-callbacks.so" {
     fn gpu_exit_callbacks() = "goose_exit";
 }
 extern "libwgpu_native.so" {
-    fn wgpuCreateInstance(desc: u64) -> u64;
-    fn wgpuInstanceRequestAdapter(ins: u64, opts: const WGPURequestAdapterOptions&, cb: WGPURequestAdapterCallbackInfo) -> WGPUFuture;
-    fn wgpuAdapterHasFeature(adapter: u64, feature: u32) -> u32;
-    fn wgpuAdapterGetInfo(adapter: u64, info: WGPUAdapterInfo&) -> u32;
-    fn wgpuAdapterInfoFreeMembers(info: WGPUAdapterInfo);
-    fn wgpuAdapterGetLimits(adapter: u64, limits: WGPULimits&) -> u32;
-    fn wgpuAdapterRequestDevice(adapter: u64, desc: const WGPUDeviceDescriptor&, cb: WGPURequestDeviceCallbackInfo) -> WGPUFuture;
-    fn wgpuDeviceGetQueue(device: u64) -> u64;
-    fn wgpuQueueGetTimestampPeriod(queue: u64) -> f32;
-    fn wgpuDeviceCreateQuerySet(device: u64, desc: const WGPUQuerySetDescriptor&) -> u64;
-    fn wgpuQuerySetRelease(queries: u64);
-    fn wgpuCommandEncoderWriteTimestamp(enc: u64, queries: u64, index: u32);
-    fn wgpuCommandEncoderResolveQuerySet(enc: u64, queries: u64, first: u32, count: u32, dest: u64, offset: u64);
-    fn wgpuCommandEncoderCopyBufferToBuffer(enc: u64, src: u64, start: u64, dst: u64, offset: u64, size: u64);
-    fn wgpuQueueRelease(queue: u64);
-    fn wgpuDeviceRelease(device: u64);
-    fn wgpuAdapterRelease(adapter: u64);
-    fn wgpuInstanceRelease(ins: u64);
-    fn wgpuDeviceCreateBuffer(device: u64, desc: const WGPUBufferDescriptor&) -> u64;
-    fn wgpuDeviceCreateTexture(device: u64, desc: const WGPUTextureDescriptor&) -> u64;
-    fn wgpuTextureCreateView(texture: u64, desc: const WGPUTextureViewDescriptor&) -> u64;
-    fn wgpuDeviceCreateSampler(device: u64, desc: const WGPUSamplerDescriptor&) -> u64;
-    fn wgpuDeviceCreateShaderModule(device: u64, desc: const WGPUShaderModuleDescriptor&) -> u64;
-    fn wgpuDeviceCreateBindGroupLayout(device: u64, desc: const WGPUBindGroupLayoutDescriptor&) -> u64;
-    fn wgpuDeviceCreateBindGroup(device: u64, desc: const WGPUBindGroupDescriptor&) -> u64;
-    fn wgpuDeviceCreatePipelineLayout(device: u64, desc: const WGPUPipelineLayoutDescriptor&) -> u64;
-    fn wgpuDeviceCreateComputePipeline(device: u64, desc: const WGPUComputePipelineDescriptor&) -> u64;
-    fn wgpuComputePipelineRelease(pipeline: u64);
-    fn wgpuCommandEncoderBeginComputePass(enc: u64, desc: u64) -> u64;
-    fn wgpuComputePassEncoderSetPipeline(pass: u64, pipeline: u64);
-    fn wgpuComputePassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
-    fn wgpuComputePassEncoderDispatchWorkgroups(pass: u64, x: u32, y: u32, z: u32);
-    fn wgpuComputePassEncoderEnd(pass: u64);
-    fn wgpuComputePassEncoderRelease(pass: u64);
-    fn wgpuDeviceCreateRenderPipeline(device: u64, desc: const WGPURenderPipelineDescriptor&) -> u64;
-    fn wgpuDeviceCreateCommandEncoder(device: u64, desc: u64) -> u64;
-    fn wgpuQueueWriteBuffer(queue: u64, buffer: u64, offset: u64, data: const u8&, size: u64);
-    fn wgpuQueueWriteTexture(queue: u64, dest: const WGPUTexelCopyTextureInfo&, data: const u8&, size: u64,
+    // Optional wgpu-native extension. Goose resolves symbols on first
+    // use, after wgpuAdapterHasFeature confirms support.
+    fn wgpuExtDeviceCreateTriangleBlas(device: u64, vertices: u32, flags: u8, geometry: u8) -> u64;
+    fn wgpuExtDeviceCreateTlas(device: u64, capacity: u32, flags: u8) -> u64;
+    fn wgpuExtBlasRelease(blas: u64);
+    fn wgpuExtTlasRelease(tlas: u64);
+    fn wgpuExtCommandEncoderBuildTriangleBlas(encoder: u64, blas: u64, buffer: u64, first: u32, stride: u64) -> bool;
+    fn wgpuExtCommandEncoderBuildTlas(encoder: u64, tlas: u64, data: const NativePlacement&, count: u32) -> bool;
+}
+
+// Resolve the standard WebGPU API at load time.
+extern fn wgpuCreateInstance(desc: u64) -> u64;
+extern fn wgpuInstanceRequestAdapter(ins: u64, opts: const WGPURequestAdapterOptions&, cb: WGPURequestAdapterCallbackInfo) -> WGPUFuture;
+extern fn wgpuAdapterHasFeature(adapter: u64, feature: u32) -> u32;
+extern fn wgpuAdapterGetInfo(adapter: u64, info: WGPUAdapterInfo&) -> u32;
+extern fn wgpuAdapterInfoFreeMembers(info: WGPUAdapterInfo);
+extern fn wgpuAdapterGetLimits(adapter: u64, limits: WGPULimits&) -> u32;
+extern fn wgpuAdapterRequestDevice(adapter: u64, desc: const WGPUDeviceDescriptor&, cb: WGPURequestDeviceCallbackInfo) -> WGPUFuture;
+extern fn wgpuDeviceGetQueue(device: u64) -> u64;
+extern fn wgpuQueueGetTimestampPeriod(queue: u64) -> f32;
+extern fn wgpuDeviceCreateQuerySet(device: u64, desc: const WGPUQuerySetDescriptor&) -> u64;
+extern fn wgpuQuerySetRelease(queries: u64);
+extern fn wgpuCommandEncoderWriteTimestamp(enc: u64, queries: u64, index: u32);
+extern fn wgpuCommandEncoderResolveQuerySet(enc: u64, queries: u64, first: u32, count: u32, dest: u64, offset: u64);
+extern fn wgpuCommandEncoderCopyBufferToBuffer(enc: u64, src: u64, start: u64, dst: u64, offset: u64, size: u64);
+extern fn wgpuQueueRelease(queue: u64);
+extern fn wgpuDeviceRelease(device: u64);
+extern fn wgpuAdapterRelease(adapter: u64);
+extern fn wgpuInstanceRelease(ins: u64);
+extern fn wgpuDeviceCreateBuffer(device: u64, desc: const WGPUBufferDescriptor&) -> u64;
+extern fn wgpuDeviceCreateTexture(device: u64, desc: const WGPUTextureDescriptor&) -> u64;
+extern fn wgpuTextureCreateView(texture: u64, desc: const WGPUTextureViewDescriptor&) -> u64;
+extern fn wgpuDeviceCreateSampler(device: u64, desc: const WGPUSamplerDescriptor&) -> u64;
+extern fn wgpuDeviceCreateShaderModule(device: u64, desc: const WGPUShaderModuleDescriptor&) -> u64;
+extern fn wgpuDeviceCreateBindGroupLayout(device: u64, desc: const WGPUBindGroupLayoutDescriptor&) -> u64;
+extern fn wgpuDeviceCreateBindGroup(device: u64, desc: const WGPUBindGroupDescriptor&) -> u64;
+extern fn wgpuDeviceCreatePipelineLayout(device: u64, desc: const WGPUPipelineLayoutDescriptor&) -> u64;
+extern fn wgpuDeviceCreateComputePipeline(device: u64, desc: const WGPUComputePipelineDescriptor&) -> u64;
+extern fn wgpuComputePipelineRelease(pipeline: u64);
+extern fn wgpuCommandEncoderBeginComputePass(enc: u64, desc: u64) -> u64;
+extern fn wgpuComputePassEncoderSetPipeline(pass: u64, pipeline: u64);
+extern fn wgpuComputePassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
+extern fn wgpuComputePassEncoderDispatchWorkgroups(pass: u64, x: u32, y: u32, z: u32);
+extern fn wgpuComputePassEncoderEnd(pass: u64);
+extern fn wgpuComputePassEncoderRelease(pass: u64);
+extern fn wgpuDeviceCreateRenderPipeline(device: u64, desc: const WGPURenderPipelineDescriptor&) -> u64;
+extern fn wgpuDeviceCreateCommandEncoder(device: u64, desc: u64) -> u64;
+extern fn wgpuQueueWriteBuffer(queue: u64, buffer: u64, offset: u64, data: const u8&, size: u64);
+extern fn wgpuQueueWriteTexture(queue: u64, dest: const WGPUTexelCopyTextureInfo&, data: const u8&, size: u64,
                             layout: const WGPUTexelCopyBufferLayout&, extent: const WGPUExtent3D&);
-    fn wgpuCommandEncoderBeginRenderPass(enc: u64, desc: const WGPURenderPassDescriptor&) -> u64;
-    fn wgpuCommandEncoderCopyTextureToBuffer(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyBufferInfo&, size: const WGPUExtent3D&);
-    fn wgpuCommandEncoderCopyTextureToTexture(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyTextureInfo&, size: const WGPUExtent3D&);
-    fn wgpuRenderPassEncoderSetBlendConstant(pass: u64, color: const WGPUColor&);
-    fn wgpuRenderPassEncoderSetStencilReference(pass: u64, reference: u32);
-    fn wgpuRenderPassEncoderSetPipeline(pass: u64, pipeline: u64);
-    fn wgpuRenderPassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
-    fn wgpuRenderPassEncoderSetVertexBuffer(pass: u64, idx: u32, buffer: u64, offset: u64, size: u64);
-    fn wgpuRenderPassEncoderSetIndexBuffer(pass: u64, buffer: u64, fmt: u32, offset: u64, size: u64);
-    fn wgpuRenderPassEncoderSetViewport(pass: u64, x: f32, y: f32, width: f32, height: f32, low: f32, high: f32);
-    fn wgpuRenderPassEncoderSetScissorRect(pass: u64, x: u32, y: u32, width: u32, height: u32);
-    fn wgpuRenderPassEncoderDraw(pass: u64, vertices: u32, instances: u32, first: u32, firstInstance: u32);
-    fn wgpuCommandEncoderClearBuffer(enc: u64, buffer: u64, offset: u64, size: u64);
-    fn wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64, count: u32);
-    fn wgpuRenderPassEncoderMultiDrawIndexedIndirectCount(pass: u64, buffer: u64, offset: u64, counts: u64, at: u64, limit: u32);
-    fn wgpuRenderPassEncoderDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64);
-    fn wgpuRenderPassEncoderDrawIndexed(pass: u64, indices: u32, instances: u32, first: u32, baseVertex: i32, firstInstance: u32);
-    fn wgpuRenderPassEncoderEnd(pass: u64);
-    fn wgpuCommandEncoderFinish(enc: u64, desc: u64) -> u64;
-    fn wgpuQueueSubmit(queue: u64, count: u64, commands: const u64&);
-    fn wgpuBufferMapAsync(buffer: u64, mode: u64, offset: u64, size: u64, cb: WGPUBufferMapCallbackInfo) -> WGPUFuture;
-    fn wgpuDevicePoll(device: u64, wait: u32, index: u64) -> u32;
-    fn wgpuBufferGetConstMappedRange(buffer: u64, offset: u64, size: u64) -> u64;
-    fn wgpuBufferUnmap(buffer: u64);
-    fn wgpuBufferRelease(buffer: u64);
-    fn wgpuTextureViewRelease(view: u64);
-    fn wgpuTextureRelease(texture: u64);
-    fn wgpuSamplerRelease(sampler: u64);
-    fn wgpuShaderModuleRelease(shader: u64);
-    fn wgpuBindGroupLayoutRelease(layout: u64);
-    fn wgpuBindGroupRelease(group: u64);
-    fn wgpuPipelineLayoutRelease(layout: u64);
-    fn wgpuRenderPipelineRelease(pipeline: u64);
-    fn wgpuRenderPassEncoderRelease(pass: u64);
-    fn wgpuCommandEncoderRelease(enc: u64);
-    fn wgpuCommandBufferRelease(command: u64);
-    fn wgpuDeviceCreateRenderBundleEncoder(device: u64, desc: const WGPURenderBundleEncoderDescriptor&) -> u64;
-    fn wgpuRenderBundleEncoderSetPipeline(encoder: u64, pipeline: u64);
-    fn wgpuRenderBundleEncoderSetBindGroup(encoder: u64, slot: u32, group: u64, count: u64, offsets: u64);
-    fn wgpuRenderBundleEncoderSetVertexBuffer(encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64);
-    fn wgpuRenderBundleEncoderSetIndexBuffer(encoder: u64, buffer: u64, format: u32, offset: u64, size: u64);
-    fn wgpuRenderBundleEncoderDrawIndexed(encoder: u64, count: u32, instances: u32, first: u32, base: i32, start: u32);
-    fn wgpuRenderBundleEncoderDrawIndexedIndirect(encoder: u64, buffer: u64, offset: u64);
-    fn wgpuRenderBundleEncoderFinish(encoder: u64, desc: u64) -> u64;
-    fn wgpuRenderBundleEncoderRelease(encoder: u64);
-    fn wgpuRenderBundleRelease(bundle: u64);
-    fn wgpuRenderPassEncoderExecuteBundles(pass: u64, count: u64, bundles: const u64&);
-    fn wgpuInstanceCreateSurface(ins: u64, desc: const WGPUSurfaceDescriptor&) -> u64;
-    fn wgpuSurfaceGetCapabilities(surface: u64, adapter: u64, caps: WGPUSurfaceCapabilities&) -> u32;
-    fn wgpuSurfaceCapabilitiesFreeMembers(caps: WGPUSurfaceCapabilities);
-    fn wgpuSurfaceConfigure(surface: u64, config: const WGPUSurfaceConfiguration&);
-    fn wgpuSurfaceGetCurrentTexture(surface: u64, tex: WGPUSurfaceTexture&);
-    fn wgpuSurfacePresent(surface: u64) -> u32;
-    fn wgpuSurfaceUnconfigure(surface: u64);
-    fn wgpuSurfaceRelease(surface: u64);
+extern fn wgpuCommandEncoderBeginRenderPass(enc: u64, desc: const WGPURenderPassDescriptor&) -> u64;
+extern fn wgpuCommandEncoderCopyTextureToBuffer(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyBufferInfo&, size: const WGPUExtent3D&);
+extern fn wgpuCommandEncoderCopyTextureToTexture(enc: u64, src: const WGPUTexelCopyTextureInfo&, dest: const WGPUTexelCopyTextureInfo&, size: const WGPUExtent3D&);
+extern fn wgpuRenderPassEncoderSetBlendConstant(pass: u64, color: const WGPUColor&);
+extern fn wgpuRenderPassEncoderSetStencilReference(pass: u64, reference: u32);
+extern fn wgpuRenderPassEncoderSetPipeline(pass: u64, pipeline: u64);
+extern fn wgpuRenderPassEncoderSetBindGroup(pass: u64, idx: u32, group: u64, n: u64, offsets: u64);
+extern fn wgpuRenderPassEncoderSetVertexBuffer(pass: u64, idx: u32, buffer: u64, offset: u64, size: u64);
+extern fn wgpuRenderPassEncoderSetIndexBuffer(pass: u64, buffer: u64, fmt: u32, offset: u64, size: u64);
+extern fn wgpuRenderPassEncoderSetViewport(pass: u64, x: f32, y: f32, width: f32, height: f32, low: f32, high: f32);
+extern fn wgpuRenderPassEncoderSetScissorRect(pass: u64, x: u32, y: u32, width: u32, height: u32);
+extern fn wgpuRenderPassEncoderDraw(pass: u64, vertices: u32, instances: u32, first: u32, firstInstance: u32);
+extern fn wgpuCommandEncoderClearBuffer(enc: u64, buffer: u64, offset: u64, size: u64);
+extern fn wgpuRenderPassEncoderMultiDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64, count: u32);
+extern fn wgpuRenderPassEncoderMultiDrawIndexedIndirectCount(pass: u64, buffer: u64, offset: u64, counts: u64, at: u64, limit: u32);
+extern fn wgpuRenderPassEncoderDrawIndexedIndirect(pass: u64, buffer: u64, offset: u64);
+extern fn wgpuRenderPassEncoderDrawIndexed(pass: u64, indices: u32, instances: u32, first: u32, baseVertex: i32, firstInstance: u32);
+extern fn wgpuRenderPassEncoderEnd(pass: u64);
+extern fn wgpuCommandEncoderFinish(enc: u64, desc: u64) -> u64;
+extern fn wgpuQueueSubmit(queue: u64, count: u64, commands: const u64&);
+extern fn wgpuBufferMapAsync(buffer: u64, mode: u64, offset: u64, size: u64, cb: WGPUBufferMapCallbackInfo) -> WGPUFuture;
+extern fn wgpuDevicePoll(device: u64, wait: u32, index: u64) -> u32;
+extern fn wgpuBufferGetConstMappedRange(buffer: u64, offset: u64, size: u64) -> u64;
+extern fn wgpuBufferUnmap(buffer: u64);
+extern fn wgpuBufferRelease(buffer: u64);
+extern fn wgpuTextureViewRelease(view: u64);
+extern fn wgpuTextureRelease(texture: u64);
+extern fn wgpuSamplerRelease(sampler: u64);
+extern fn wgpuShaderModuleRelease(shader: u64);
+extern fn wgpuBindGroupLayoutRelease(layout: u64);
+extern fn wgpuBindGroupRelease(group: u64);
+extern fn wgpuPipelineLayoutRelease(layout: u64);
+extern fn wgpuRenderPipelineRelease(pipeline: u64);
+extern fn wgpuRenderPassEncoderRelease(pass: u64);
+extern fn wgpuCommandEncoderRelease(enc: u64);
+extern fn wgpuCommandBufferRelease(command: u64);
+extern fn wgpuDeviceCreateRenderBundleEncoder(device: u64, desc: const WGPURenderBundleEncoderDescriptor&) -> u64;
+extern fn wgpuRenderBundleEncoderSetPipeline(encoder: u64, pipeline: u64);
+extern fn wgpuRenderBundleEncoderSetBindGroup(encoder: u64, slot: u32, group: u64, count: u64, offsets: u64);
+extern fn wgpuRenderBundleEncoderSetVertexBuffer(encoder: u64, slot: u32, buffer: u64, offset: u64, size: u64);
+extern fn wgpuRenderBundleEncoderSetIndexBuffer(encoder: u64, buffer: u64, format: u32, offset: u64, size: u64);
+extern fn wgpuRenderBundleEncoderDrawIndexed(encoder: u64, count: u32, instances: u32, first: u32, base: i32, start: u32);
+extern fn wgpuRenderBundleEncoderDrawIndexedIndirect(encoder: u64, buffer: u64, offset: u64);
+extern fn wgpuRenderBundleEncoderFinish(encoder: u64, desc: u64) -> u64;
+extern fn wgpuRenderBundleEncoderRelease(encoder: u64);
+extern fn wgpuRenderBundleRelease(bundle: u64);
+extern fn wgpuRenderPassEncoderExecuteBundles(pass: u64, count: u64, bundles: const u64&);
+extern fn wgpuInstanceCreateSurface(ins: u64, desc: const WGPUSurfaceDescriptor&) -> u64;
+extern fn wgpuSurfaceGetCapabilities(surface: u64, adapter: u64, caps: WGPUSurfaceCapabilities&) -> u32;
+extern fn wgpuSurfaceCapabilitiesFreeMembers(caps: WGPUSurfaceCapabilities);
+extern fn wgpuSurfaceConfigure(surface: u64, config: const WGPUSurfaceConfiguration&);
+extern fn wgpuSurfaceGetCurrentTexture(surface: u64, tex: WGPUSurfaceTexture&);
+extern fn wgpuSurfacePresent(surface: u64) -> u32;
+extern fn wgpuSurfaceUnconfigure(surface: u64);
+extern fn wgpuSurfaceRelease(surface: u64);
+
+// Private extension numbers and record layouts match wgpu-ray-query.patch.
+const NATIVE_RAY_QUERY: u32 = 0x6e010001;
+const NATIVE_TLAS_ENTRY: u32 = 0x6e010002;
+const FAST_TRACE: u8 = 4;
+const OPAQUE_GEOMETRY: u8 = 1;
+
+struct NativeTlasEntry {
+    chain: WGPUChainedStruct = WGPUChainedStruct {sType: NATIVE_TLAS_ENTRY},
+    tlas: u64 = 0,
+}
+
+struct NativePlacement {
+    blas: u64 = 0,
+    transform: f32[12] = [0.0;12],
+    index: u32 = 0,
+    mask: u32 = 255,
 }
 
 struct DepthBundle {
@@ -126,6 +154,7 @@ struct DepthBundle {
 
 struct DeviceResource {
     shadow_views: u64 = 0,
+    capacity: u32 = 0,
     kind: u32 = 0,
     handle: u64 = 0,
     view: u64 = 0,
@@ -179,6 +208,8 @@ root struct GpuDevice {
     present_id: u32 = 0,
     present_w: u32 = 0,
     present_h: u32 = 0,
+    blas_builds: i64 = 0,
+    tlas_builds: i64 = 0,
     readback_count: i64 = 0,
     presented_count: i64 = 0,
 }
@@ -617,7 +648,7 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     d.storage_budget = min(G_STORAGE_BUDGET as u64,min(limits.maxStorageBufferBindingSize,limits.maxBufferSize)) as u32;
     let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
                                WGPUFeatureName_TextureCompressionETC2];
-    var required: u32[6] = [0; 6];
+    var required: u32[7] = [0; 7];
     var count: i64 = 0;
     for feature,i in compression {
         if wgpuAdapterHasFeature(d.adapter,feature) != 0 {
@@ -632,6 +663,13 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
         required[count] = WGPUNativeFeature_MultiDrawIndirectCount;
         count += 1;
         d.features |= G_FEATURE_MULTI_DRAW;
+    }
+    var ray: u8[>..] = [];
+    if wgpuAdapterHasFeature(d.adapter,NATIVE_RAY_QUERY) != 0 &&
+       !(env("PEN_GPU_RAY_QUERY",ray) && ray[..] == "0") {
+        required[count] = NATIVE_RAY_QUERY;
+        count += 1;
+        d.features |= G_FEATURE_RAY_QUERY;
     }
     let timestamps = wgpuAdapterHasFeature(d.adapter,WGPUFeatureName_TimestampQuery) != 0 &&
                      wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_TimestampQueryInsideEncoders) != 0;
@@ -673,6 +711,8 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
 fn release_resource(r: DeviceResource) {
     if r.view != 0 { wgpuTextureViewRelease(r.view); }
     if r.handle == 0 { return; }
+    if r.kind == G_BLAS { wgpuExtBlasRelease(r.handle); }
+    if r.kind == G_TLAS { wgpuExtTlasRelease(r.handle); }
     if r.kind == G_BUFFER { wgpuBufferRelease(r.handle); }
     if r.kind == G_TEXTURE { wgpuTextureRelease(r.handle); }
     if r.kind == G_SAMPLER { wgpuSamplerRelease(r.handle); }
@@ -688,7 +728,8 @@ fn gpu_device_close(d: GpuDevice&) {
     if env("PEN_GPU_SURFACE_LOG",log) && log.len > 0 {
         let on: i64 = if d.surface != 0 { 1 } else { 0 };
         write_stderr(str("surface=",on," format=",d.surface_format," present_mode=",d.surface_present,
-                         " readbacks=",d.readback_count," presented=",d.presented_count,"\n"));
+                         " readbacks=",d.readback_count," presented=",d.presented_count,
+                         " blas=",d.blas_builds," tlas=",d.tlas_builds,"\n"));
     }
     if d.pass != 0 { wgpuRenderPassEncoderRelease(d.pass); }
     if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
@@ -812,6 +853,7 @@ fn gpu_make_shader(d: const GpuDevice&, r: GpuReader&) -> u64 {
 
 fn gpu_make_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
     let n = next_count(r,256);
+    let acceleration = NativeTlasEntry {};
     var entries: WGPUBindGroupLayoutEntry[>..] = [];
     for _ in n {
         var entry = WGPUBindGroupLayoutEntry {};
@@ -829,6 +871,8 @@ fn gpu_make_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
             entry.sampler.type_ = WGPUSamplerBindingType_Filtering;
             if kind == G_BIND_COMPARE { entry.sampler.type_ = WGPUSamplerBindingType_Comparison; }
             if kind == G_BIND_NEAREST { entry.sampler.type_ = WGPUSamplerBindingType_NonFiltering; }
+        } else if kind == G_BIND_TLAS {
+            entry.nextInChain = gpu_address(acceleration.chain);
         } else if kind == G_BIND_WRITE {
             entry.storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
             entry.storageTexture.format = opts;
@@ -851,6 +895,8 @@ fn gpu_make_layout(d: const GpuDevice&, r: GpuReader&) -> u64 {
 fn gpu_make_group(d: const GpuDevice&, r: GpuReader&) -> u64 {
     let layout = gpu_handle(d,next_word(r),G_LAYOUT);
     let n = next_count(r,256);
+    // Pen binds one top-level acceleration structure per group.
+    var acceleration = NativeTlasEntry {};
     var entries: WGPUBindGroupEntry[>..] = [];
     for _ in n {
         var entry = WGPUBindGroupEntry {};
@@ -862,6 +908,10 @@ fn gpu_make_group(d: const GpuDevice&, r: GpuReader&) -> u64 {
             entry.buffer = res.handle;
             entry.offset = offset as u64;
             entry.size = if size == 0 { 0xffffffffffffffff } else { size as u64 };
+        } else if res.kind == G_TLAS {
+            if acceleration.tlas != 0 { abort("duplicate acceleration structure"); }
+            acceleration.tlas = res.handle;
+            entry.nextInChain = gpu_address(acceleration.chain);
         } else if res.kind == G_SAMPLER { entry.sampler = res.handle; }
         else if res.view != 0 { entry.textureView = res.view; }
         else { abort("invalid group resource"); }
@@ -1018,6 +1068,42 @@ fn gpu_dispatch(d: const GpuDevice&, r: GpuReader&) -> bool {
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
     return true;
+}
+
+fn gpu_acceleration(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
+    if (d.features&G_FEATURE_RAY_QUERY) == 0 || d.pass != 0 { return false; }
+    let id = next_word(r);
+    if op == G_BLAS {
+        let buffer = gpu_handle(d,next_word(r),G_BUFFER);
+        let first = next_word(r);
+        let vertices = next_word(r);
+        let blas = wgpuExtDeviceCreateTriangleBlas(d.device,vertices,FAST_TRACE,OPAQUE_GEOMETRY);
+        if blas == 0 { return false; }
+        gpu_resource(d,id,DeviceResource {kind: G_BLAS,handle: blas});
+        d.blas_builds += 1;
+        return wgpuExtCommandEncoderBuildTriangleBlas(d.encoder,blas,buffer,first,12);
+    }
+    let n = next_count(r,1048576);
+    if n == 0 { return false; }
+    var placements: NativePlacement[>..] = [];
+    placements.resize(n,NativePlacement {});
+    for &item,i in placements {
+        item.blas = gpu_handle(d,next_word(r),G_BLAS);
+        item.index = i as u32;
+        for &v in item.transform { v = next_float(r); }
+    }
+    var obj = DeviceResource {};
+    if (id as i64) < d.objects.len { obj = gpu_object(d,id); }
+    if obj.kind != G_TLAS || obj.capacity < n {
+        var capacity: u32 = 64;
+        while capacity < n { capacity *= 2; }
+        let tlas = wgpuExtDeviceCreateTlas(d.device,capacity,FAST_TRACE);
+        if tlas == 0 { return false; }
+        obj = DeviceResource {kind: G_TLAS,handle: tlas,capacity: capacity};
+        gpu_resource(d,id,obj);
+    }
+    d.tlas_builds += 1;
+    return wgpuExtCommandEncoderBuildTlas(d.encoder,obj.handle,placements[0],n as u32);
 }
 
 fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
@@ -1396,6 +1482,8 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
         let op = next_word(r);
         if op >= G_BUFFER && op <= G_COMPUTE {
             if !gpu_create(d,r,op) { return false; }
+        } else if op == G_BLAS || op == G_TLAS {
+            if !gpu_acceleration(d,r,op) { return false; }
         } else if op == G_DROP {
             gpu_resource(d,next_word(r),DeviceResource {});
         } else if op == G_UPLOAD {

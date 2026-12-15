@@ -2189,3 +2189,25 @@ mean/peak differences were 0.000001/1 and 0.097/22. On a shared RTX
 4080 SUPER with concurrent CPU work, median frame times were 2.27/2.37
 and 23.28/8.89 ms (Goose/Rust), with 20.30/6.70 ms in Wchair rendering.
 See pen-goose/QUALIFICATION.md for artifact identities.
+
+### Native hardware ray queries
+
+With goosew v2026.6-2 and Goose wtime 69b1328, build with
+`bash pen-goose/build.sh --desktop --ray-query --guest-aot --http`.
+The optional wgpu-native v29.0.1.1 extension exposes acceleration
+structures to the Goose device. Stock WebGPU uses compute traversal.
+The 52 GPU and seven desktop GPU checks passed on an RTX 4080 SUPER.
+Both paths reproduced moving and removed shadows. Stock Mesa and
+Chromium passed the focused lighting cases. ARM64 under QEMU passed
+all four checks, including rejection of a mismatched GPU library.
+
+On CLI d423d755, traces and recordings matched Rust 11402b7 over
+184 frames with both traversal modes. Hardware Wchair built 59 mesh
+structures and updated the instance hierarchy 184 times. Its final
+RGB mean error was 0.101/255 versus 0.095 between Rust repeats.
+Gdev differed by one level in four channels. Binding WebGPU functions
+at startup saved 0.6–1.0 ms per Wchair frame in an isolated comparison.
+On this shared machine total medians with hardware enabled were
+1.31–1.44 ms for Gdev and 15.36–20.46 ms for Wchair vs Rust
+0.99–1.12 and 4.49–4.70 ms. Wchair compute took 14.99–15.30 ms.
+Hardware support is optional. No consistent speedup from traversal alone.

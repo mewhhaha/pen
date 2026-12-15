@@ -22,6 +22,7 @@ const G_CHECK_SHADER: u32 = 0x3ffffffe;
 const G_STORAGE_BUDGET: u32 = 134217728;
 const G_QUERY_FEATURES: u32 = 0x3fffffff;
 // The low bits describe KTX compression families.
+const G_FEATURE_RAY_QUERY: u32 = 0x40000000;
 const G_FEATURE_MULTI_DRAW: u32 = 0x80000000;
 const G_CHUNK: i64 = 8388608;
 const G_BUFFER: u32 = 1;
@@ -68,6 +69,10 @@ const G_SUBMISSION: u32 = 33;
 const G_SHADOW_PASS: u32 = 34;
 // Packed indexed draws, optional GPU count buffer (0 for flat lists), limit.
 const G_MULTI_INDEXED: u32 = 35;
+// BLAS references a range in a packed Float32x3 vertex buffer.
+// TLAS contains a BLAS register and a row-major 3x4 matrix per instance.
+const G_BLAS: u32 = 36;
+const G_TLAS: u32 = 37;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;
@@ -105,6 +110,7 @@ const G_BUF_VERTEX: u32 = 32;
 const G_BUF_UNIFORM: u32 = 64;
 const G_BUF_STORAGE: u32 = 128;
 const G_BUF_INDIRECT: u32 = 256;
+const G_BUF_BLAS: u32 = 1024;
 const G_VS: u32 = 1;
 const G_FS: u32 = 2;
 const G_CS: u32 = 4;
@@ -119,6 +125,7 @@ const G_BIND_DEPTH: u32 = 8;
 const G_BIND_FLOAT: u32 = 9;
 const G_BIND_WRITE: u32 = 10;
 const G_BIND_UINT: u32 = 11;
+const G_BIND_TLAS: u32 = 12;
 const G_D2: u32 = 2;
 const G_ARRAY: u32 = 3;
 const G_CUBE: u32 = 4;

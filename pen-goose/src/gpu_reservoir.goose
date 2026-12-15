@@ -108,19 +108,15 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, direct: bool, in
     let s = G_BIND_STORAGE;
     let m = G_BIND_MUTABLE;
     let o = G_RGBA16F;
-    let kinds = [u,s,s,s,s,t,t,t,t,s,s,t,o,s,s,m,o,s,s,m,o,u,u,t,G_RGBA32F,s,s,m,o,o,u,s,s];
+    let kinds = [u,traversal_binding(g.ray_query),s,s,s,t,t,t,t,s,s,t,o,s,s,m,o,s,s,m,o,u,u,t,G_RGBA32F,s,s,m,o,o,u,s,s];
     let pixels = (w as i64)*(h as i64);
     if r.shader == 0 {
         let source = embed_file("../../crates/pen-render/src/shaders/restir.wgsl");
         let cache = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
-        let token = "// __TLAS_BINDING_1__";
-        let at = find(source,token);
         var code: u8[>..] = [];
-        code.append(embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl"));
+        code.append(traversal_source(g.ray_query));
         code.append("\n");
-        code.append(source[..at]);
-        code.append("@group(0) @binding(1) var<storage, read> tlas_nodes: array<BvhNode>;");
-        code.append(source[at+token.len..]);
+        traversal_shader(code,source,g.ray_query);
         code.append("\n");
         code.append(cache[..find(cache,"// __SHARC_MUTABLE__")]);
         code.append(embed_file("sharc_read.wgsl"));

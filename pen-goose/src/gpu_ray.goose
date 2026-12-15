@@ -108,15 +108,11 @@ fn ray_shader(g: GpuFrame&) -> u32 {
     let source = embed_file("../../crates/pen-render/src/shaders/tlas_raytrace.wgsl");
     let cache = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
     var code: u8[>..] = [];
-    code.append(embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl"));
+    code.append(traversal_source(g.ray_query));
     code.append("\n");
     code.append(cache[..find(cache,"// __SHARC_MUTABLE__")]);
     code.append(embed_file("sharc_read.wgsl"));
-    let token = "// __TLAS_BINDING_1__";
-    let at = find(source,token);
-    code.append(source[..at]);
-    code.append("@group(0) @binding(1) var<storage, read> tlas_nodes: array<BvhNode>;");
-    code.append(source[at+token.len..]);
+    traversal_shader(code,source,g.ray_query);
     return g_shader(g,code);
 }
 
@@ -159,7 +155,7 @@ fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
     let sync = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gbuf_sync.wgsl"));
     r.sync = ray_stage(g,sync,"sync_gbuf",96,[u,t,z,t,t,o,o,G_R32F],0);
     let trace = ray_shader(g);
-    r.trace = ray_stage(g,trace,"trace_scene",208,[u,s,s,s,s,t,o,o,o,s,s,t,t,s,s,u],0);
+    r.trace = ray_stage(g,trace,"trace_scene",208,[u,traversal_binding(g.ray_query),s,s,s,t,o,o,o,s,s,t,t,s,s,u],0);
     let prep = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf_prep.wgsl"));
     r.prep = ray_stage(g,prep,"prep",176,[u,t,o,o,o,t,t,t,t],0);
     r.shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf.wgsl"));

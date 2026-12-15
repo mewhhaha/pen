@@ -141,14 +141,10 @@ struct IndirectLight {
 
 fn indirect_init(g: GpuFrame&, d: IndirectLight&) {
     let source = embed_file("../../crates/pen-render/src/shaders/ddgi.wgsl");
-    let token = "// __TLAS_BINDING_1__";
-    let at = find(source,token);
     var code: u8[>..] = [];
-    code.append(embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl"));
+    code.append(traversal_source(g.ray_query));
     code.append("\n");
-    code.append(source[..at]);
-    code.append("@group(0) @binding(1) var<storage, read> tlas_nodes: array<BvhNode>;");
-    code.append(source[at+token.len..]);
+    traversal_shader(code,source,g.ray_query);
     let shader = g_shader(g,code);
     d.trace_layout = g_id(g);
     d.blend_layout = g_id(g);
@@ -157,7 +153,7 @@ fn indirect_init(g: GpuFrame&, d: IndirectLight&) {
     d.pack_layout = g_id(g);
     d.lights = g_buffer(g,64*48,G_BUF_STORAGE);
     g_words(g,[G_LAYOUT,d.trace_layout,11,0,G_CS,G_BIND_UNIFORM,0,0,
-               1,G_CS,G_BIND_STORAGE,0,0,2,G_CS,G_BIND_STORAGE,0,0,3,G_CS,G_BIND_STORAGE,0,0,4,G_CS,G_BIND_STORAGE,0,0,
+               1,G_CS,traversal_binding(g.ray_query),0,0,2,G_CS,G_BIND_STORAGE,0,0,3,G_CS,G_BIND_STORAGE,0,0,4,G_CS,G_BIND_STORAGE,0,0,
                5,G_CS,G_BIND_IMAGE,G_D2,0,6,G_CS,G_BIND_IMAGE,G_D2,0,7,G_CS,G_BIND_SAMPLER,0,0,
                8,G_CS,G_BIND_MUTABLE,0,0,9,G_CS,G_BIND_STORAGE,0,0,10,G_CS,G_BIND_STORAGE,0,0,
                G_LAYOUT,d.blend_layout,6,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_STORAGE,0,0,

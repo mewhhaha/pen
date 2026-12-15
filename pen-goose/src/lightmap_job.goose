@@ -178,7 +178,7 @@ fn bake_instance(scene: BakeScene&, dir: const u8[:], spec: json::Node?) -> bool
     if store.indices.len == 0 { return true; }
     let mesh = MeshRec {pos_start: 0, norm_start: 0, vert_count: store.indices.len, uv_start: 0,
                         idx_start: 0, idx_count: store.indices.len, loaded: true, attempted: true};
-    let tree = ray_mesh(store,mesh,scene.nodes,scene.triangles);
+    let tree = ray_mesh(store,mesh,false,scene.nodes,scene.triangles);
     if tree.count == 0 { return false; }
     let slot = scene.objects.len;
     let item = ray_instance(tree,model,row,slot);

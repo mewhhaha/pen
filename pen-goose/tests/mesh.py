@@ -1369,6 +1369,17 @@ def ray_fixture(game, samples=1, reservoirs=False):
     return a, b, c
 
 
+def moving_shadow(game):
+    _, shadow, _ = ray_fixture(game)
+    # The second draw is the occluder. Move it along x, then drop its
+    # instance while retaining the receiver and the same underlying mesh.
+    moved = shadow.copy()
+    moved[-24 + 2 + 12] = 0.79
+    removed = shadow[:-24]
+    removed[3] = 1
+    make_frames(game, shadow, moved, removed, startup=shadow, save_clock=True)
+
+
 def check_rays(tmp, run):
     for samples in (1, 4):
         game = tmp / f"traced-{samples}"

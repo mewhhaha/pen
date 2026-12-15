@@ -147,6 +147,7 @@ fn print_usage() {
     print("  --no-settle                   Start play before preparing assets");
     print("  --frame-budget MS             Adapt scene resolution to GPU time (requires --gpu)");
     print("  --gpu                         Render or validate shader modules with WebGPU (Linux run/check)");
+    print("  --software                    Request a software WebGPU adapter for play");
     print("  --window                      Play in SDL (default on a desktop terminal)");
     print("  --headless                    Run offscreen (default with redirected input or output)");
     print("  --size WxH                    Viewport dimensions (headless default 1920x1280)");
@@ -309,7 +310,8 @@ fn cli_main() -> i64 {
             print_version();
             return 0;
         }
-        if (cmd[..] == "run" || cmd[..] == "check") && cur[..] == "--gpu" {
+        if (cmd[..] == "run" && (cur[..] == "--gpu" || cur[..] == "--software")) ||
+           (cmd[..] == "check" && cur[..] == "--gpu") {
             var marker: u8[>..] = [];
             if !env("PEN_GPU_PIPE",marker) || marker[..] != "1" {
                 write_stderr("--gpu requires the pen launcher and a GPU device build\n");

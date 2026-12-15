@@ -550,8 +550,8 @@ def check_device(tmp, gpu=False):
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)
         result = subprocess.run(
-            ["./play", "--headless", "--gpu", "--size", "320x240", "--replay", rec.name,
-             "--shot", "offscreen.png"],
+            ["./play", "--headless", "--gpu", "--size=320x240", f"--replay={rec.name}",
+             "--shot=offscreen.png"],
             cwd=target, env=env, text=True, capture_output=True, timeout=30, check=True,
         )
         assert result.stdout.split("fnv1a=")[1].split()[0] in log

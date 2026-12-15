@@ -126,6 +126,10 @@ pen-goose/out/pen build --project "$GAME" --out game.tar
 
 With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `fuzz`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
+The Linux launchers accept both `--size 320x240` and `--size=320x240` for options with values. Only the first equals sign separates the option from its value, so a quoted argument such as `"--script=wait=2 shot=title"` stays intact. The launcher passes arguments following `pen tool … --` through unchanged.
+
+In a GPU build, use `--software` with `run`, `dev`, `desktop` or the packaged `./play` to request a software WebGPU adapter such as Mesa lavapipe. This runs the WebGPU shaders, as does `PEN_SOFTWARE=1` with `--gpu`. It requires an installed software Vulkan driver.
+
 On Linux, `pen run` opens a window when the desktop device is installed, a display is available and both input and output are terminals. Use `--headless` to force offscreen play or `--window` to open a window from a script. A failed checkout build stops before the window opens. Windowed play uses software rendering by default. Add `--gpu` with a WebGPU build, `--overlap` for pipelined presentation or `--clipboard` to enable desktop copy and paste.
 
 `compiler.entry` selects the source entry. Existing Pen manifests that choose a plugin and omit the entry use Pen’s default `src/main.sq`. The plugin opens the compiler session, builds with an empty overlay list and closes the session. The host checks the returned module before atomically replacing `.pen/runtime/game.wasm` or the explicit `--out FILE`.

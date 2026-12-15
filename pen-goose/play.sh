@@ -105,7 +105,10 @@ for arg in "$@"; do
       --mod) mods=$((mods+1)) ;;
       --net) net=1 ;;
       --spectate|--broadcast|--devtools-listen) link=1 ;;
-      --gpu) gpu=1; device="$dir/pen-window-gpu" ;;
+      --gpu|--software)
+        gpu=1
+        device="$dir/pen-window-gpu"
+        if [[ $arg == --software ]]; then export PEN_SOFTWARE=1; fi ;;
     esac
 done
 codec=()

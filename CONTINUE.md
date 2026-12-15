@@ -2124,3 +2124,15 @@ and Goose produced identical bytes for both salt textures at every mip
 and for seven sizes from 1×1 to 4×16 and 16×2. Software, WebGPU,
 Chromium with and without JSPI and ARM64 QEMU checks passed. Candidate
 hashes are in pen-goose/QUALIFICATION.md.
+
+### Linux launchers
+
+The x64 CLI d5341ec8 and shipping player 40bf5faf passed 165 host
+checks and the device builds passed 31 checks including QEMU. Mesa
+lavapipe matched headless screenshots across the CLI and package.
+Both games matched Rust traces and recordings over 45 frames and with
+184 frames of keyboard and mouse input at 1280×720. The scripted run
+used `wait=20 key=Enter wait=30 down=ArrowRight wait=60 up=ArrowRight move=640,360 wait=70`.
+Final RGB mean/peak errors in levels were 0.023/36 on Gdev and
+0.103/22 on Wchair. The final screenshot option triggers readback
+every frame. Measure the effect of delaying it until the last frame.

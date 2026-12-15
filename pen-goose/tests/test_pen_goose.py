@@ -410,9 +410,9 @@ def main():
         # 3. Run + 2D SDF PNG rendering + mod execution
         shots_dir = os.path.join(tmp, "shots")
         r = run([
-            PEN_GOOSE, "--game", bundle_dir, "--headless", "--size", "320x240",
-            "--shots", shots_dir,
-            "--script", "shot=start down=ArrowRight wait=50 up=ArrowRight shot=moved quit",
+            PEN_GOOSE, f"--game={bundle_dir}", "--headless", "--size=320x240",
+            f"--shots={shots_dir}",
+            "--script=shot=start down=ArrowRight wait=50", "--script", "up=ArrowRight shot=moved quit",
         ])
         assert "shots=2" in r.stdout and "rejected=0" in r.stdout
         start_png = os.path.join(shots_dir, "start.png")

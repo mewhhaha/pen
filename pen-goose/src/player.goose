@@ -59,7 +59,7 @@ fn main() {
         if flag[..] == "--overlap" && !opts.headless { opts.overlap = true; i += 1; continue; }
         if flag[..] == "--no-wasm-cache" { opts.no_wasm_cache = true; i += 1; continue; }
         if flag[..] == "--aot" { opts.aot = true; i += 1; continue; }
-        if flag[..] == "--gpu" {
+        if flag[..] == "--gpu" || flag[..] == "--software" {
             var device: u8[>..] = [];
             if opts.headless && (!env("PEN_GPU_PIPE",device) || device[..] != "1") {
                 write_stderr("use the play launcher with a GPU build\n"); exit(2);
@@ -89,6 +89,7 @@ fn main() {
             if !opts.headless { print("  --overlap  Poll input one frame early to overlap simulation with presentation."); }
             if !opts.headless { print("  --aot  Run the compiled guest in a separate worker."); }
             print("  --gpu  Use WebGPU in a window or with --headless in GPU builds.");
+            print("  --software  Use WebGPU with a software adapter.");
             if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }
             return;
         }

@@ -135,7 +135,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose access.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose platform/native/*.goose access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
@@ -338,8 +338,14 @@ install -m 644 "$here/mods.sh" "$bin/mods.sh"
 install -m 644 "$here/access.sh" "$bin/access.sh"
 install -m 644 "$here/kernel.sh" "$bin/kernel.sh"
 install -m 644 "$here/aot.sh" "$bin/aot.sh"
-install -m 755 "$here/launch.sh" "$bin/pen.new"
-install -m 755 "$here/play.sh" "$bin/play.new"
+# Ship self-contained launchers, including the same argument handling
+# in an extracted game where there is no CLI installation.
+install_launcher() {
+  sed "/^set -euo pipefail$/r $here/arguments.sh" "$here/$1.sh" >"$bin/$2.new"
+  chmod 755 "$bin/$2.new"
+}
+install_launcher launch pen
+install_launcher play play
 mv -f "$bin/pen.new" "$bin/pen"
 mv -f "$bin/play.new" "$bin/play"
 

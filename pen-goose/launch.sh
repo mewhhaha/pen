@@ -85,6 +85,7 @@ run_cli() {
   if [[ ${1:-} == bake-lightmaps || ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
     for arg in "$@"; do
       if [[ $arg == --gpu && $1 != --web-host ]]; then gpu=1; fi
+      if [[ $arg == --software && ( $1 == run || $1 == -* ) ]]; then gpu=1; software=1; fi
     done
     if ((gpu)) && [[ ! -x "$dir/pen-gpu" ]]; then
       echo "Build the device with just pen-goose --gpu first" >&2
@@ -418,7 +419,7 @@ run_cli() {
   # After closing the compiler, the host may run a game or package it.
   if ((audio)); then "$dir/pen-audio" <&3 >&4 || exit 1; fi
   if ((show)); then
-    "$screen" <&3 >&4 || { kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit 1; }
+    PEN_SOFTWARE="$software" "$screen" <&3 >&4 || { kill "$pid" 2>/dev/null || true; wait "$pid" || true; exit 1; }
   elif ((gpu && !window)); then
     PEN_SOFTWARE="$software" "$dir/pen-gpu" <&3 >&4 || exit 1
   fi

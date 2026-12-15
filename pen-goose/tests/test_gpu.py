@@ -221,6 +221,17 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         length, = struct.unpack("<I", answer[:4])
         assert length == len(answer)-8 and answer[4:-4].decode().endswith(" (Vulkan)"), answer
+        if b"llvmpipe" in answer:
+            # The Linux CI adapter is Mesa's software Vulkan device. The
+            # software flag must still start WebGPU, including offscreen.
+            software = tmp / "software = adapter.png"
+            result = subprocess.run(
+                [PEN_GOOSE, "run", bundle, "--software", "--headless", "--frames=3",
+                 "--size=320x240", "--no-settle", f"--shot={software}"],
+                env=dict(os.environ, PEN_STARTUP="1"), text=True, capture_output=True, check=True,
+            )
+            assert "GPU device open" in result.stderr and software.read_bytes() == (tmp / "boot.png").read_bytes()
+            print("[PASS] software Vulkan adapter and inline options")
         for invalid in ("0", "-1", "nan", "1e90"):
             result = run([PEN_GOOSE, "run", str(bundle), "--gpu", "--frame-budget", invalid], check=False)
             assert result.returncode and "positive number of milliseconds" in result.stderr, result

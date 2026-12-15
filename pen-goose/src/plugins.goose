@@ -15,6 +15,11 @@ import plugin_abi;
 import plugin_lifts;
 import plugin_core;
 import plugin_component;
+import plugin_session;
+import plugin_child;
+import runtime.store;
+import component.indirect;
+import component.instance;
 import wasi.context;
 import component.linker;
 import plugin_wasi;
@@ -33,7 +38,7 @@ fn plugin_version(name: const u8[:]) -> bool {
 
 // Resolve the reactor implementing the requested interface and its
 // private core dependencies before instantiating any of them.
-fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, graph: GeneratorGraph&) -> bool {
+fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, graph: PluginGraph&) -> bool {
     if data.len < 8 || mem_r32(data,0) != 0x6d736100 { return plugin_error("expected Wasm plugin"); }
     var start: i64 = 0;
     var end = data.len;
@@ -77,21 +82,25 @@ fn plugin_decode(data: const u8[:], iface: const u8[:], m: WasmModule&, graph: G
         if !exported { return plugin_error(str("component does not expose ",iface)); }
         // A forwarding wrapper can pass its host arguments directly.
         // Sibling dependencies require instantiating the whole graph.
-        let codegen = iface == "pen:plugin/codegen@0.4.0";
         var first: i64 = 0;
         var last: i64 = 0;
-        if !has_core_instance && !(codegen && nested && !imports) {
+        if !has_core_instance && !(nested && !imports) {
             first,last = forwarding_component(data,base,end,local,compiler_name,route);
         }
-        if codegen && nested && (!imports || route.composed) {
+        if nested && (!imports || route.composed) {
             graph.component = StrSpan {base,end-base};
             graph.iface = route.iface;
-            if route.methods.len != 0 {
-                let generate = forwarded_method(data,route.methods,"generate");
-                if generate.owner < 0 { return plugin_error("missing generate method"); }
-                graph.method = generate.inner;
+            // Method spans can refer to an outer wrapper. Copy just the
+            // projected names so a session does not duplicate the module.
+            for method in route.methods {
+                var mapped = method;
+                mapped.inner.start = graph.names.len;
+                graph.names.append(data[method.inner.start..method.inner.start+method.inner.len]);
+                mapped.outer.start = graph.names.len;
+                graph.names.append(data[method.outer.start..method.outer.start+method.outer.len]);
+                graph.methods.push(mapped);
             }
-            if imports && !generator_services(graph,data,route) { return plugin_error("unsupported generator services"); }
+            if imports && !graph_services(graph,data,route) { return plugin_error("unsupported component services"); }
             return true;
         }
         if !has_core_instance {
@@ -399,7 +408,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     let iface = if compile { "pen:plugin/compiler@0.4.0" } else { "pen:plugin/codegen@0.4.0" };
     var host = wcomp::ComponentLinker {};
     var io = wwasi::Preview2 {};
-    var graph = GeneratorGraph {host:host,io:io,..};
+    var graph = PluginGraph {host:host,io:io,..};
     if !plugin_decode(bytes,iface,m,graph) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
@@ -447,11 +456,11 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         let target = str(dir,"/.pen/runtime/devtools.wasm");
         if compiler.tools_only {
             if tools_entry.len == 0 { return true; }
-            return compile_project(vm,m,bytes,dir,tools_entry,settings,
+            return compile_project(vm,m,bytes,graph,dir,tools_entry,settings,
                 if output.len == 0 { target } else { output },timeout);
         }
         let started = clock_ns();
-        if !compile_project(vm,m,bytes,dir,if has_entry { entry } else { "src/main.sq" },
+        if !compile_project(vm,m,bytes,graph,dir,if has_entry { entry } else { "src/main.sq" },
             settings,output,timeout) { return false; }
         compiler.game_ms = (clock_ns()-started)/1000000;
         if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
@@ -460,7 +469,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
         if tools_entry.len > 0 {
             path_join(compiler.root_dir,tools_entry,compiler.entry);
             let then = clock_ns();
-            if !compile_once(vm,m,settings,target) { return false; }
+            if !compile_once(vm,m,bytes,graph,settings,target) { return false; }
             compiler.tools_ms = (clock_ns()-then)/1000000;
         }
         return true;
@@ -472,8 +481,8 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var files: Generated[>..] = [];
     if graph.component.len > 0 {
         reset_plugin_resources(timeout);
-        let ok = graph_generate(bytes,graph,schema,extensions,settings,timeout,pool,files) { input, path =>
-            readable_path(input,path)
+        let ok = graph_scope(bytes,graph,iface) { engine,store,inst,rt =>
+            graph_generate(engine,store,inst,graph,rt,schema,extensions,settings,pool,files)
         };
         if !ok { return false; }
     } else {
@@ -731,29 +740,46 @@ fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, dia
     return true;
 }
 
-fn compile_project(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], dir: const u8[:], entry: const u8[:],
+fn compile_project(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: const PluginGraph&, dir: const u8[:], entry: const u8[:],
     settings: const u8[:], output: const u8[:], timeout: i64) -> bool {
     if !safe_relative(entry) { return plugin_error("invalid compiler.entry"); }
     compiler.enabled = true;
     path_join(compiler.root_dir,entry,compiler.entry);
-    if tests_request.enabled { return project_tests(vm,m,plugin,settings); }
+    if tests_request.enabled { return project_tests(vm,m,plugin,graph,settings); }
     var path: u8[>..] = [];
     if output.len == 0 { path_join(dir,".pen/runtime/game.wasm",path); } else { path.append(output); }
-    return compile_once(vm,m,settings,path);
+    return compile_once(vm,m,plugin,graph,settings,path);
 }
 
-fn compile_once(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], path: const u8[:]) -> bool {
-    let handle = open_compiler(vm,m,settings);
-    if handle < 0 { return false; }
-    if compiler.watch {
-        let ok = watch_project(vm,m,handle as u64,path);
-        return close_compiler(vm,m,handle as u64) && ok;
-    }
+fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: const PluginGraph&,
+                settings: const u8[:], path: const u8[:]) -> bool {
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
     var empty = TestPlan {};
-    let built = build_module(vm,m,handle as u64,4,0,wasm,diagnostics,empty,-1);
-    if !close_compiler(vm,m,handle as u64) || !built { return false; }
+    if graph.component.len > 0 {
+        reset_plugin_resources(compiler.timeout);
+        let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
+            if !graph_open(engine,store,inst,graph,rt,settings) { return false; }
+            let built = if compiler.watch {
+                watch_project(path) { bytes,messages,watch =>
+                    graph_build(engine,store,inst,graph,rt,bytes,messages,empty,-1) &&
+                    graph_watched(engine,store,inst,graph,rt,watch)
+                }
+            } else { graph_build(engine,store,inst,graph,rt,wasm,diagnostics,empty,-1) };
+            graph_close(engine,store,inst,graph,rt) && built
+        };
+        if !ok || compiler.watch { return ok; }
+    } else {
+        let handle = open_compiler(vm,m,settings);
+        if handle < 0 { return false; }
+        let built = if compiler.watch {
+            watch_project(path) { bytes,messages,watch =>
+                build_module(vm,m,handle as u64,4,0,bytes,messages,empty,-1) && watch_inputs(vm,m,handle as u64,watch)
+            }
+        } else { build_module(vm,m,handle as u64,4,0,wasm,diagnostics,empty,-1) };
+        if !close_compiler(vm,m,handle as u64) || !built { return false; }
+        if compiler.watch { return true; }
+    }
     if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
     let ok,_ = publish_module(path,wasm);
     return ok;
@@ -829,7 +855,7 @@ fn watch_snapshot(watch: const WatchPaths&, output: const u8[:], digest: u8[>..]
     return child_payload(digest,64);
 }
 
-fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[:]) -> bool {
+fn watch_project<Build>(path: const u8[:]) -> bool {
     var marker: u8[>..] = [];
     if !env("PEN_LAUNCH_PIPE",marker) || marker[..] != "1" { return plugin_error("watch requires the pen launcher"); }
     var dev: u8[>..] = [];
@@ -853,12 +879,11 @@ fn watch_project(vm: WasmVm&, m: const WasmModule&, handle: u64, path: const u8[
     var current: u8[>..] = [];
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
-    var empty = TestPlan {};
     while true {
         wasm.clear();
         diagnostics.clear();
         let previous_count = watch.roots.len;
-        if !build_module(vm,m,handle,4,0,wasm,diagnostics,empty,-1) || !watch_inputs(vm,m,handle,watch) { return false; }
+        if !Build(&wasm,&diagnostics,&watch) { return false; }
         if diagnostics.len > 0 {
             write_stderr(diagnostics);
             write_stderr("build rejected, keeping previous game\n");
@@ -1085,15 +1110,6 @@ fn configure_read_roots() -> bool {
     return true;
 }
 
-fn readable_path(input: const u8[:], path: u8[>..]&) -> bool {
-    if input.len == 0 || input[0] != '/' || !resolve_path(input,path) { return false; }
-    if within_root(path,compiler.root_dir) { return true; }
-    for span in compiler.roots {
-        if within_root(path,compiler.root_paths[span.start..span.start+span.len]) { return true; }
-    }
-    return false;
-}
-
 fn plugin_files(encoding: u8, vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[:]) -> bool {
     if a.len < 2 { return false; }
     let p = u32v(a[0]) as i64;
@@ -1145,8 +1161,13 @@ fn plan_text(plan: const TestPlan&, span: StrSpan) -> const u8[:] {
 
 fn copy_plan_string(encoding: u8, plan: TestPlan&, mem: const u8[:], at: i64, path: bool) -> StrSpan, bool {
     let s, valid = plugin_text(mem,encoding,at);
+    if !valid { return StrSpan {0,0},false; }
+    return save_plan_string(plan,s,path);
+}
+
+fn save_plan_string(plan: TestPlan&, s: const u8[:], path: bool) -> StrSpan,bool {
     let span = StrSpan { plan.pool.len,s.len };
-    if !valid || s.len+plan.pool.len > 67108864 || (path && !under_checkout(s)) { return span,false; }
+    if s.len+plan.pool.len > 67108864 || (path && !under_checkout(s)) { return span,false; }
     plan.pool.append(s);
     return span,true;
 }
@@ -1206,6 +1227,15 @@ fn lower_text(options: CanonicalOptions, vm: WasmVm&, m: const WasmModule&, at: 
     return true;
 }
 
+fn test_file_path(span: StrSpan, full: u8[>..]&) -> bool {
+    let path = tests_request.names[span.start..span.start+span.len];
+    let local = if file_exists(path) || starts_with(path,"/") { str(path) } else { str(compiler.root_dir,"/",path) };
+    if !resolve_path(local,full) || !file_exists(full) {
+        return plugin_error(str("there is no test module ",path));
+    }
+    return under_checkout(full) || plugin_error("invalid test path");
+}
+
 fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan: TestPlan&) -> bool {
     let options = method_options(m,FIND_TESTS);
     var args: u64[>..] = [];
@@ -1214,13 +1244,8 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
     let table = allocate_table(vm,m,options,tests_request.paths.len*8);
     if table < 0 { return false; }
     for span,i in tests_request.paths {
-        let path = tests_request.names[span.start..span.start+span.len];
         var full: u8[>..] = [];
-        let local = if file_exists(path) || starts_with(path,"/") { str(path) } else { str(compiler.root_dir,"/",path) };
-        if !resolve_path(local,full) || !file_exists(full) {
-            return plugin_error(str("there is no test module ",path));
-        }
-        if !under_checkout(full) || !lower_text(options,vm,m,table+8*i,full) { return plugin_error("invalid test path"); }
+        if !test_file_path(span,full) || !lower_text(options,vm,m,table+8*i,full) { return false; }
     }
     args.push(table as u64);
     args.push(tests_request.paths.len as u64);
@@ -1236,21 +1261,24 @@ fn discover_tests(vm: WasmVm&, m: const WasmModule&, settings: const u8[:], plan
     return true;
 }
 
-fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, index: i64) -> i64,i64,bool {
+fn reactor_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&, index: i64,
+                wasm: u8[>..]&, diagnostics: u8[>..]&) -> bool {
     let test = plan.modules[index];
     let options = method_options(m,BUILD_SESSION);
     let table = allocate_table(vm,m,options,test.count*20);
-    if table < 0 { return 0,0,false; }
+    if table < 0 { return false; }
     for i in test.count {
         let overlay = plan.overlays[test.start+i];
         let at = table+20*i;
-        if !lower_text(options,vm,m,at,plan_text(plan,overlay.path)) { return 0,0,false; }
+        if !lower_text(options,vm,m,at,plan_text(plan,overlay.path)) { return false; }
         vm.mem[at+8] = if overlay.present { 1 } else { 0 };
-        if overlay.present && !lower_text(options,vm,m,at+12,plan_text(plan,overlay.contents)) { return 0,0,false; }
+        if overlay.present && !lower_text(options,vm,m,at+12,plan_text(plan,overlay.contents)) { return false; }
     }
-    var wasm: u8[>..] = [];
-    var diagnostics: u8[>..] = [];
-    if !build_module(vm,m,rep,table,test.count,wasm,diagnostics,plan,index) { return 0,0,false; }
+    return build_module(vm,m,rep,table,test.count,wasm,diagnostics,plan,index);
+}
+
+fn evaluate_test(plan: const TestPlan&, index: i64, wasm: const u8[:], diagnostics: const u8[:]) -> i64,i64,bool {
+    let test = plan.modules[index];
     if test.kind == 2 {
         let expected = plan_text(plan,test.expected);
         if diagnostics.len > 0 && find(diagnostics,expected) >= 0 {
@@ -1276,10 +1304,24 @@ fn build_test(vm: WasmVm&, m: const WasmModule&, rep: u64, plan: const TestPlan&
     return run_module_tests(wasm,plan_text(plan,test.prefix),tests_request.filter,test.kind == 1,tests_request.timeout);
 }
 
-fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], settings: const u8[:]) -> bool {
+fn test_group<Build>(plan: const TestPlan&, first: i64, end: i64, passed: i64&, failed: i64&) -> bool {
+    for index in first..end {
+        write_stderr(str(plan_text(plan,plan.modules[index].path),"\n"));
+        var wasm: u8[>..] = [];
+        var diagnostics: u8[>..] = [];
+        if !Build(index,&wasm,&diagnostics) { return false; }
+        let p,f,valid = evaluate_test(plan,index,wasm,diagnostics);
+        if !valid { return false; }
+        passed += p;
+        failed += f;
+    }
+    return true;
+}
+
+fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: const PluginGraph&, settings: const u8[:]) -> bool {
     if tests_request.session {
         // The game build has its own compiler session and no test overlays.
-        if !compile_once(vm,m,settings,str(tests_request.directory,"/game.wasm")) { return false; }
+        if !compile_once(vm,m,plugin,graph,settings,str(tests_request.directory,"/game.wasm")) { return false; }
     }
     var plan = TestPlan {};
     // Only the copied plan is shared with the compiler. In a component
@@ -1288,9 +1330,16 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
         var finder = WasmModule {};
         var host = wcomp::ComponentLinker {};
         var io = wwasi::Preview2 {};
-        var unused = GeneratorGraph {host:host,io:io,..};
-        if !plugin_decode(plugin,"pen:plugin/tests@0.4.0",finder,unused) ||
-           !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
+        var discovery = PluginGraph {host:host,io:io,..};
+        let iface = "pen:plugin/tests@0.4.0";
+        if !plugin_decode(plugin,iface,finder,discovery) { return false; }
+        if discovery.component.len > 0 {
+            reset_plugin_resources(compiler.timeout);
+            let ok = graph_scope(plugin,discovery,iface) { engine,store,inst,rt =>
+                graph_find(engine,store,inst,discovery,rt,settings,plan)
+            };
+            if !ok { return false; }
+        } else if !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
     } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }
     if !tests_request.session { plan_test_modules(plan.modules.len); }
     if plan.modules.len == 0 {
@@ -1312,24 +1361,33 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     options.push('}');
     var passed: i64 = 0;
     var failed: i64 = 0;
-    var handle: i64 = -1;
-    var ok = true;
-    for test,index in plan.modules {
-        let entry = plan_text(plan,test.entry);
-        if handle < 0 || entry != compiler.entry[..] {
-            if handle >= 0 && !close_compiler(vm,m,handle as u64) { return false; }
-            compiler.entry.clear();
-            compiler.entry.append(entry);
-            handle = open_compiler(vm,m,options);
+    var first: i64 = 0;
+    while first < plan.modules.len {
+        let entry = plan_text(plan,plan.modules[first].entry);
+        compiler.entry.clear();
+        compiler.entry.append(entry);
+        var end = first+1;
+        while end < plan.modules.len && plan_text(plan,plan.modules[end].entry) == entry { end += 1; }
+        if graph.component.len > 0 {
+            reset_plugin_resources(compiler.timeout);
+            let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
+                if !graph_open(engine,store,inst,graph,rt,options) { return false; }
+                let done = test_group(plan,first,end,passed,failed) { index,wasm,diagnostics =>
+                    graph_build(engine,store,inst,graph,rt,wasm,diagnostics,plan,index)
+                };
+                graph_close(engine,store,inst,graph,rt) && done
+            };
+            if !ok { return false; }
+        } else {
+            let handle = open_compiler(vm,m,options);
             if handle < 0 { return false; }
+            let done = test_group(plan,first,end,passed,failed) { index,wasm,diagnostics =>
+                reactor_test(vm,m,handle as u64,plan,index,wasm,diagnostics)
+            };
+            if !close_compiler(vm,m,handle as u64) || !done { return false; }
         }
-        write_stderr(str(plan_text(plan,test.path),"\n"));
-        let p,f,valid = build_test(vm,m,handle as u64,plan,index);
-        if !valid { ok = false; break; }
-        passed += p;
-        failed += f;
+        first = end;
     }
-    if !close_compiler(vm,m,handle as u64) || !ok { return false; }
     if tests_request.session { return failed == 0; }
     if test_plan_dir.len > 0 {
         if !write_file(str(test_plan_dir,"/rejections"),str(passed,"\n")) { return false; }
@@ -1337,4 +1395,120 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], setting
     }
     write_stderr(str("guest tests: ",passed," passed, ",failed," failed\n"));
     return failed == 0 && (passed > 0 || tests_request.filter.len > 0);
+}
+
+fn graph_watched(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+                 graph: const PluginGraph&, rt: PluginRuntime&, watch: WatchPaths&) -> bool {
+    graph_begin(inst.bytes,inst.children,rt);
+    var paths = wcomp::ComponentVal {};
+    if !graph_invoke(engine,store,inst,graph,rt,rt.watch_id,[rt.session],paths) { return false; }
+    if paths.length > MAX_PLUGIN_FILES { return plugin_error("invalid watched list"); }
+    for i in paths.length {
+        let path = graph_string(inst,paths,i);
+        if !watch_path(watch,path) { return plugin_error(str("invalid watched path ",path)); }
+    }
+    return watch.roots.len > 0 || watch_path(watch,compiler.root_dir);
+}
+
+fn graph_build(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+               graph: const PluginGraph&, rt: PluginRuntime&, wasm: u8[>..]&, diagnostics: u8[>..]&,
+               plan: const TestPlan&, index: i64) -> bool {
+    graph_begin(inst.bytes,inst.children,rt);
+    var overlays = wcomp::ComponentVal {ty:rt.overlays,first:inst.children.len,..};
+    if index >= 0 {
+        let test = plan.modules[index];
+        overlays.length = test.count;
+        inst.children.resize(overlays.first+test.count,wcomp::ComponentVal {});
+        for i in test.count {
+            let item = plan.overlays[test.start+i];
+            let path = generator_input(inst,plan_text(plan,item.path));
+            var text = wcomp::ComponentVal {ty:rt.optional,..};
+            if item.present {
+                let body = generator_input(inst,plan_text(plan,item.contents));
+                text = wcomp::variant_value(inst,rt.optional,1,body);
+            }
+            inst.children[overlays.first+i] = wcomp::ComponentVal {ty:rt.overlay,first:inst.children.len,length:2,..};
+            inst.children.push(path);
+            inst.children.push(text);
+        }
+    }
+    var result = wcomp::ComponentVal {};
+    if !graph_invoke(engine,store,inst,graph,rt,rt.build_id,[rt.session,overlays],result) || !graph_ok(inst,result) { return false; }
+    let built = inst.children[result.first];
+    let payload = inst.children[built.first];
+    if built.bits == 0 {
+        let bytes = wcomp::byte_contents(inst,payload);
+        if bytes.len < 8 || mem_r32(bytes,0) != 0x6d736100 || mem_r32(bytes,4) != 1 { return plugin_error("invalid compiler output"); }
+        wasm.append(bytes);
+        return true;
+    }
+    if payload.length == 0 || payload.length > MAX_PLUGIN_FILES { return plugin_error("invalid build diagnostics"); }
+    var shown: u8[>..] = [];
+    var source: u8[>..] = [];
+    var found = false;
+    for i in payload.length {
+        let report = inst.children[payload.first+i];
+        let file = graph_string(inst,report,0);
+        if i == 0 || file != graph_string(inst,inst.children[payload.first+i-1],0) {
+            shown.clear();
+            source.clear();
+            found = diagnostic_source(file,plan,index,shown,source);
+        }
+        describe_problem(if shown.len > 0 { shown[..] } else { file },source,found,graph_string(inst,report,2),
+                         inst.children[report.first+3].bits as i64,inst.children[report.first+4].bits as i64,
+                         graph_string(inst,report,5),graph_optional(inst,report,6),graph_optional(inst,report,7),
+                         graph_optional(inst,report,8),compiler.squid_hints,diagnostics);
+    }
+    return true;
+}
+
+fn graph_find(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+              graph: const PluginGraph&, rt: PluginRuntime&, settings: const u8[:], plan: TestPlan&) -> bool {
+    let find = graph_export(graph,inst,rt,"find");
+    if find < 0 { return plugin_error("missing tests.find"); }
+    let rec = plugin_records(inst.bindings);
+    let signature = graph_find_type(inst.bindings,rec);
+    if inst.bindings.funcs[find].signature != signature { return plugin_error("invalid test discovery signature"); }
+    let program = graph_program(inst,rec.program,settings);
+    let paths = wcomp::ComponentVal {ty:rec.paths,first:inst.children.len,length:tests_request.paths.len,..};
+    for span in tests_request.paths {
+        var path: u8[>..] = [];
+        if !test_file_path(span,path) { return false; }
+        let value = generator_input(inst,path);
+        inst.children.push(value);
+    }
+    var filter = wcomp::ComponentVal {ty:rec.optional,..};
+    if tests_request.filter.len > 0 {
+        let text = generator_input(inst,tests_request.filter);
+        filter = wcomp::variant_value(inst,rec.optional,1,text);
+    }
+    var result = wcomp::ComponentVal {};
+    if !graph_invoke(engine,store,inst,graph,rt,find,[program,paths,filter],result) || !graph_ok(inst,result) { return false; }
+    let list = inst.children[result.first];
+    if list.length > MAX_PLUGIN_FILES { return plugin_error("too many test modules"); }
+    for i in list.length {
+        let item = inst.children[list.first+i];
+        let path,a = save_plan_string(plan,graph_string(inst,item,0),true);
+        let entry,b = save_plan_string(plan,graph_string(inst,item,1),true);
+        let overlays = inst.children[item.first+2];
+        let prefix,c = save_plan_string(plan,graph_string(inst,item,3),false);
+        let expect = inst.children[item.first+4];
+        if !a || !b || !c || overlays.length > MAX_PLUGIN_FILES { return plugin_error("invalid test plan"); }
+        var expected = StrSpan {0,0};
+        if expect.bits == 2 {
+            let msg,ok = save_plan_string(plan,graph_string(inst,expect,0),false);
+            if !ok || msg.len == 0 { return plugin_error("invalid expected rejection"); }
+            expected = msg;
+        }
+        let start = plan.overlays.len;
+        for j in overlays.length {
+            let row = inst.children[overlays.first+j];
+            let file,f = save_plan_string(plan,graph_string(inst,row,0),true);
+            let text,t = save_plan_string(plan,graph_optional(inst,row,1),false);
+            if !f || !t { return plugin_error("invalid test overlay"); }
+            plan.overlays.push(TestOverlay {file,text,inst.children[row.first+1].bits != 0});
+        }
+        plan.modules.push(TestModule {path,entry,prefix,expected,expect.bits as i64,start,overlays.length});
+    }
+    return true;
 }

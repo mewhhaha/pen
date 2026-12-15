@@ -1,10 +1,12 @@
-// The selected codegen component can import host services. Its children
+// The selected plugin component can import host services. Its children
 // can exchange typed functions, resources and data through canonical lifts
 // and lowers. Give the complete graph to wtime so that those calls keep
 // their original instance state, memory ownership and post-return hooks.
 import std;
 import plugin_abi;
 import plugin_child;
+import plugin_process;
+import component.reader;
 import plugin_io;
 import wasi.context;
 import plugin_core;
@@ -26,7 +28,7 @@ import component.linker;
 import component.canonical;
 import component.indirect;
 
-struct GeneratorGraph {
+root struct PluginGraph {
     host: wcomp::ComponentLinker&,
     guest: GuestTypes = GuestTypes {},
     process: ChildTypes = ChildTypes {},
@@ -36,7 +38,8 @@ struct GeneratorGraph {
     seed: i64 = 0,
     component: StrSpan = StrSpan {0,0},
     iface: StrSpan = StrSpan {0,0},
-    method: StrSpan = StrSpan {0,0},
+    methods: ForwardMethod[>..] = [],
+    names: u8[>..] = [],
 }
 
 const MAX_PLUGIN_FILES: i64 = 4096;
@@ -90,8 +93,7 @@ fn generation_type(link: const wcomp::ComponentLinker&, result: i64) -> bool {
            output_field(link,file,0x72,2,1,"contents") == wcomp::STRING;
 }
 
-// Generator imports use explicit host bindings and the same checkout
-// read grants as compiler sessions.
+// Pen callback IDs are separate from wtime’s WASI callbacks.
 const GRAPH_LOG: u32 = 1005;
 
 const GRAPH_GUEST: u32 = 1006;
@@ -207,10 +209,10 @@ fn graph_files(l: wcomp::ComponentLinker&, bytes: i64, t: FileTypes&) -> bool {
            wcomp::linker_func(l,group,"is-file",[s],wcomp::BOOL,GRAPH_IS_FILE).kind == wcomp::ComponentErrorKind.None;
 }
 
-fn graph_file_call<Resolve>(graph: const GeneratorGraph&, inst: wcomp::ComponentInstance&, id: u32,
+fn graph_file_call(graph: const PluginGraph&, inst: wcomp::ComponentInstance&, id: u32,
                             arg: wcomp::ComponentVal) -> wcomp::ComponentVal {
     var path: u8[>..] = [];
-    let allowed = Resolve(wcomp::byte_contents(inst,arg),path);
+    let allowed = readable_path(wcomp::byte_contents(inst,arg),path);
     if id == GRAPH_EXISTS || id == GRAPH_IS_FILE {
         let ok = allowed && (id == GRAPH_EXISTS || file_exists(path));
         return wcomp::ComponentVal {ty:wcomp::BOOL,bits:if ok { 1 } else { 0 },..};
@@ -242,19 +244,37 @@ fn graph_file_call<Resolve>(graph: const GeneratorGraph&, inst: wcomp::Component
     return wcomp::variant_value(inst,ty,1,error);
 }
 
-fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const ForwardRoute&) -> bool {
+struct PluginRecords {
+    optional: i64 = 0,
+    program: i64 = 0,
+    overlay: i64 = 0,
+    overlays: i64 = 0,
+    diagnostic: i64 = 0,
+    paths: i64 = 0,
+}
+
+fn plugin_records(l: wcomp::ComponentLinker&) -> PluginRecords {
+    let none: const u8[:][0] = [];
+    let s = wcomp::STRING;
+    let u = wcomp::U32;
+    let opt = graph_type(l,0x6b,[s],none);
+    let program = graph_type(l,0x72,[s,s,s],["root","entry","settings"]);
+    let overlay = graph_type(l,0x72,[s,opt],["path","contents"]);
+    let overlays = graph_type(l,0x70,[overlay],none);
+    let diagnostic = graph_type(l,0x72,[s,s,s,u,u,s,opt,opt,opt],
+                               ["file","stage","code","start","end","message","details","fix","doc"]);
+    return PluginRecords {opt,program,overlay,overlays,diagnostic,graph_type(l,0x70,[s],none)};
+}
+
+fn graph_services(graph: PluginGraph&, src: const u8[:], route: const ForwardRoute&) -> bool {
     let l = &graph.host;
     let unit: i64[0] = [];
     let none: const u8[:][0] = [];
-    let s = wcomp::STRING;
-    let opt = graph_type(l,0x6b,[s],none);
-    let u = wcomp::U32;
     let types = wcomp::linker_instance(l,0,"pen:plugin/types@0.4.0");
-    wcomp::bind_member(l,types,"overlay",3,graph_type(l,0x72,[s,opt],["path","contents"]));
-    wcomp::bind_member(l,types,"program",3,graph_type(l,0x72,[s,s,s],["root","entry","settings"]));
-    let diag = graph_type(l,0x72,[s,s,s,u,u,s,opt,opt,opt],
-                          ["file","stage","code","start","end","message","details","fix","doc"]);
-    wcomp::bind_member(l,types,"diagnostic",3,diag);
+    let records = plugin_records(l);
+    wcomp::bind_member(l,types,"overlay",3,records.overlay);
+    wcomp::bind_member(l,types,"program",3,records.program);
+    wcomp::bind_member(l,types,"diagnostic",3,records.diagnostic);
     let log_group = wcomp::linker_instance(l,0,"pen:plugin/log@0.4.0");
     let level = graph_type(l,0x6d,[0,0],["info","error"]);
     wcomp::bind_member(l,log_group,"level",3,level);
@@ -293,7 +313,7 @@ fn generator_services(graph: GeneratorGraph&, src: const u8[:], route: const For
     return true;
 }
 
-fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+fn graph_host(graph: const PluginGraph&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
                   deadline: i64, event: wcomp::ComponentHostCall, args: const wcomp::ComponentVal[:],
                   out: wcomp::ComponentVal&) -> wcomp::ComponentError {
     let id = event.id;
@@ -310,7 +330,7 @@ fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, ins
     } else if id >= GRAPH_SPAWN && id <= GRAPH_DROP {
         return graph_child(graph.process,inst,deadline,event,args,out);
     } else if id >= GRAPH_READ && id <= GRAPH_IS_FILE {
-        out = graph_file_call<Resolve>(graph,inst,id,args[0]);
+        out = graph_file_call(graph,inst,id,args[0]);
     } else if id == GRAPH_GUEST {
         out = graph_guest(inst,graph.guest,deadline,args);
     } else if id == GRAPH_LOG {
@@ -322,30 +342,86 @@ fn generator_host<Resolve>(graph: const GeneratorGraph&, store: wrt::Store&, ins
     return wcomp::ComponentError {};
 }
 
-fn graph_generate<Resolve>(src: const u8[:], selected: const GeneratorGraph&, schema: const u8[:], extensions: const u8[:],
-                   settings: const u8[:], timeout: i64, pool: u8[>..]&, files: Generated[>..]&) -> bool {
-    let part = selected.component;
-    let iface = if selected.iface.len == 0 { "pen:plugin/codegen@0.4.0" }
-                else { src[selected.iface.start..selected.iface.start+selected.iface.len] };
-    let method = if selected.method.len == 0 { "generate" }
-                 else { src[selected.method.start..selected.method.start+selected.method.len] };
+// Scope each graph to one public operation. A compiler session stays
+// alive for its watch loop or for consecutive tests of one entry.
+root struct PluginRuntime {
+    iface: u8[>..] = [],
+    deadline: i64 = 0,
+    session: wcomp::ComponentVal = wcomp::ComponentVal {},
+    build_id: i64 = -1,
+    watch_id: i64 = -1,
+    close_id: i64 = -1,
+    overlays: i64 = 0,
+    overlay: i64 = 0,
+    optional: i64 = 0,
+}
+
+fn graph_scope<Body>(src: const u8[:], selected: const PluginGraph&, iface: const u8[:]) -> bool {
     var modules = wdec::Module {};
     var engine = wrt::Engine {pool:modules,..};
-    let init = wrt::engine_init(engine,plugin_config(wtype::config_all_phase3()));
-    if !wtype::err_is_ok(init) { return plugin_error(init.msg); }
     var store = wrt::Store {};
-    wrt::store_init(store,engine);
-    let deadline = clock_ns()+timeout*1000000000;
-    wrt::set_execution_limits(store,wrt::ExecutionLimits {timeout_ns:timeout*1000000000});
     var bindings = wcomp::ComponentLinker {};
     var resources = wcomp::ResourceTable {};
     var inst = wcomp::ComponentInstance {bindings:bindings,resources:resources,..};
-    let loaded = wcomp::instantiate_component(engine,store,selected.host,src[part.start..part.start+part.len],inst) { event, params, out =>
-        generator_host<Resolve>(selected,store,inst,deadline,event,params,out)
+    let label = selected.iface;
+    let local = if label.len == 0 { iface } else { src[label.start..label.start+label.len] };
+    var rt = PluginRuntime {};
+    rt.iface.append(local);
+    if !graph_start(engine,store,inst,selected,src,rt) { return false; }
+    return Body(&engine,&store,&inst,&rt);
+}
+
+fn graph_start(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+               selected: const PluginGraph&, src: const u8[:], rt: PluginRuntime&) -> bool {
+    let part = selected.component;
+    if part.len > 0 {
+        let init = wrt::engine_init(engine,plugin_config(wtype::config_all_phase3()));
+        if !wtype::err_is_ok(init) { return plugin_error(init.msg); }
+        wrt::store_init(store,engine);
+        rt.deadline = clock_ns()+compiler.timeout*1000000000;
+        wrt::set_execution_limits(store,wrt::ExecutionLimits {timeout_ns:compiler.timeout*1000000000});
+        // A compiler returns a Wasm binary as one list<u8>.
+        let limits = wcomp::ComponentLimits {max_list_elements:67108864,..};
+        let loaded = wcomp::instantiate_component(engine,store,selected.host,src[part.start..part.start+part.len],inst,limits) { event, params, out =>
+            graph_host(selected,store,inst,rt.deadline,event,params,out)
+        };
+        if loaded.kind != wcomp::ComponentErrorKind.None { return plugin_error(loaded.message); }
+    }
+    return true;
+}
+
+fn graph_export(graph: const PluginGraph&, inst: const wcomp::ComponentInstance&, rt: const PluginRuntime&, method: const u8[:]) -> i64 {
+    let mapped = forwarded_method(graph.names,graph.methods,method);
+    if mapped.owner < 0 && graph.methods.len > 0 { return -1; }
+    let key = if mapped.owner < 0 { method } else { graph.names[mapped.inner.start..mapped.inner.start+mapped.inner.len] };
+    let id,err = wcomp::get_func(inst,key,rt.iface);
+    return if err.kind == wcomp::ComponentErrorKind.None { id } else { -1 };
+}
+
+fn graph_begin(bytes: u8[>..]&, children: wcomp::ComponentVal[>..]&, rt: PluginRuntime&) {
+    bytes.clear();
+    children.clear();
+    rt.deadline = clock_ns()+compiler.timeout*1000000000;
+}
+
+fn graph_invoke(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+                graph: const PluginGraph&, rt: PluginRuntime&, id: i64, args: const wcomp::ComponentVal[:], result: wcomp::ComponentVal&) -> bool {
+    let remaining = rt.deadline-clock_ns();
+    if remaining <= 0 { return plugin_error("deadline exceeded"); }
+    wrt::set_execution_limits(store,wrt::ExecutionLimits {timeout_ns:remaining});
+    let deadline = rt.deadline;
+    let called = wcomp::invoke_component(engine,store,inst,id,args,result) { event, params, out =>
+        graph_host(graph,store,inst,deadline,event,params,out)
     };
-    if loaded.kind != wcomp::ComponentErrorKind.None { return plugin_error(loaded.message); }
-    let id,err = wcomp::get_func(inst,method,iface);
-    if err.kind != wcomp::ComponentErrorKind.None { return plugin_error(err.message); }
+    if called.kind != wcomp::ComponentErrorKind.None { return plugin_error(called.message); }
+    return clock_ns() < rt.deadline || plugin_error("deadline exceeded");
+}
+
+fn graph_generate(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentInstance&,
+                graph: const PluginGraph&, rt: PluginRuntime&, schema: const u8[:], extensions: const u8[:],
+                   settings: const u8[:], pool: u8[>..]&, files: Generated[>..]&) -> bool {
+    let id = graph_export(graph,inst,rt,"generate");
+    if id < 0 { return plugin_error("missing generate method"); }
     let signature = inst.bindings.funcs[id].signature;
     let ty = inst.bindings.types[signature-128];
     if ty.tag != 0x40 || ty.end-ty.first != 3 || !generation_type(inst.bindings,ty.result) {
@@ -355,15 +431,8 @@ fn graph_generate<Resolve>(src: const u8[:], selected: const GeneratorGraph&, sc
         if inst.bindings.fields[i].ty != wcomp::STRING { return plugin_error("invalid codegen parameter"); }
     }
     let args = [generator_input(inst,schema),generator_input(inst,extensions),generator_input(inst,settings)];
-    let remaining = deadline-clock_ns();
-    if remaining <= 0 { return plugin_error("deadline exceeded"); }
-    wrt::set_execution_limits(store,wrt::ExecutionLimits {timeout_ns:remaining});
     var result = wcomp::ComponentVal {};
-    let called = wcomp::call_interface(engine,store,inst,iface,method,args,result) { event, params, out =>
-        generator_host<Resolve>(selected,store,inst,deadline,event,params,out)
-    };
-    if called.kind != wcomp::ComponentErrorKind.None { return plugin_error(called.message); }
-    if clock_ns() >= deadline { return plugin_error("deadline exceeded"); }
+    if !graph_invoke(engine,store,inst,graph,rt,id,args,result) { return false; }
     let value = inst.children[result.first];
     if result.bits != 0 { return plugin_error(wcomp::byte_contents(inst,value)); }
     for k in 2 {

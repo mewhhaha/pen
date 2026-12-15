@@ -334,7 +334,7 @@ def wide_codegen(source, encoding, malformed=False):
     return source
 
 
-def forwarding_component(binary, decoy=None, tests=None):
+def forwarding_component(binary, decoy=None, tests=None, sibling=False):
     """Wrap a complete component and pass its imported instances through by name."""
     pos = 8
     out = binary[:8]
@@ -346,18 +346,34 @@ def forwarding_component(binary, decoy=None, tests=None):
         if tag in (1, 4):
             break
         size, pos = read_leb(binary, pos)
+        if tag == 7:
+            interface = binary[pos:pos+size]
         if tag == 10:
             assert binary[pos:pos+2] == b"\x01\x00"
             length, first = read_leb(binary, pos+2)
+            if binary[first:first+length].startswith(b"wasi:cli/environment@"):
+                env_type, env_index = interface, len(imports)
             imports.append(binary[pos+2:first+length])
         pos += size
         out += binary[start:pos]
+    sources = list(range(len(imports)))
+    if sibling:
+        # Route the environment through a sibling. This requires a
+        # component instance as an argument to the language plugin.
+        assert tests is None and decoy is None
+        name = imports[env_index]
+        provider = (binary[:8] + section(7, env_type) + section(10, b"\x01\x00" + name + b"\x05\x00")
+                    + section(11, b"\x01\x00" + name + b"\x05\x00\x00"))
+        out += section(4, provider)
+        out += section(5, bytes([1, 0, 0, 1]) + name + bytes([5, env_index]))
+        out += section(6, bytes([1, 5, 0, len(imports)]) + name)
+        sources[env_index] = len(imports) + 1
     if decoy is not None:
         out += section(4, decoy)
     out += section(4, binary)
-    args = b"".join(name + bytes([5, i]) for i, name in enumerate(imports))
-    out += section(5, bytes([1, 0, int(decoy is not None), len(imports)]) + args)
-    first = len(imports)
+    args = b"".join(name + bytes([5, i]) for i, name in zip(sources, imports))
+    out += section(5, bytes([1, 0, int(sibling or decoy is not None), len(imports)]) + args)
+    primary = first = len(imports) + 2 * int(sibling)
     if tests is not None:
         # A second instance supplies discovery only, with private memory
         # and a deliberately unusable compiler session destructor.
@@ -367,7 +383,7 @@ def forwarding_component(binary, decoy=None, tests=None):
     for i, interface in enumerate(("compiler", "tests", "codegen")):
         name = f"pen:plugin/{interface}@0.4.0".encode()
         label = leb(len(name)) + name
-        instance = first if interface == "tests" else len(imports)
+        instance = first if interface == "tests" else primary
         out += section(6, bytes([1, 5, 0, instance]) + label)
         out += section(11, bytes([1, 0]) + label + bytes([5, first+1+2*i, 0]))
     return out
@@ -1157,6 +1173,21 @@ def check_resources(pen, tmp, component, checkout):
     assert result.returncode and "[dtor]session trapped" in result.stderr, result
     assert output.read_bytes() == expected
     print("[PASS] private compiler handles, guest tests and session destructor trap")
+
+    module.write_bytes(forwarding_component(original, sibling=True))
+    output.unlink()
+    subprocess.run(cmd, check=True, env=env, timeout=60)
+    assert output.read_bytes() == expected
+    trial = [pen, "test-squid", "--project", game, "--filter", "cube"]
+    result = subprocess.run(trial, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0 and "1 passed, 0 failed" in result.stderr, result
+    # A failed destructor cannot replace an existing, different game.
+    output.write_bytes(b"previous output")
+    module.write_bytes(forwarding_component(broken, sibling=True))
+    result = subprocess.run(cmd, env=env, text=True, capture_output=True, timeout=60)
+    assert result.returncode and "[dtor]session trapped" in result.stderr, result
+    assert output.read_bytes() == b"previous output"
+    print("[PASS] sibling compiler, filtered test overlays and failure before publication")
 
 
 def check_starter(pen, tmp, component):

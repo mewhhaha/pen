@@ -125,3 +125,12 @@ fn child_tail(id: i64, remaining: i64, text: u8[>..]&) -> bool {
     }
     return true;
 }
+
+fn readable_path(input: const u8[:], path: u8[>..]&) -> bool {
+    if input.len == 0 || input[0] != '/' || !resolve_path(input,path) { return false; }
+    if within_root(path,compiler.root_dir) { return true; }
+    for span in compiler.roots {
+        if within_root(path,compiler.root_paths[span.start..span.start+span.len]) { return true; }
+    }
+    return false;
+}

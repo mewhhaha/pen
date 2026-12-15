@@ -254,6 +254,8 @@ def run(root, platform, gpu, aot, network, movie):
                 fixture = root / "voice" / file.name
                 shutil.copy2(fixture if fixture.exists() else file, test_dir / file.name)
         exe = test_dir / exe.name
+        from portable_reports import check_reports
+        check_reports(exe, root / "voice", cwd, wine)
     if movie:
         from portable_movie import check_movies
         check_movies(play, cwd)

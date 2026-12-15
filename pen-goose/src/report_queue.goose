@@ -19,6 +19,18 @@ fn report_open(t: ReportTimings&, game: const u8[:], data: const u8[:], shipping
     } else if config.len > 0 { path_join(data,"reports",t.dir); }
     if t.name.len == 0 { t.name.append("game"); }
     if shipping { path_join(data,"crashes",t.crashes); }
+    // Native launchers can start the queue worker here, after the player
+    // has resolved the platform data directory and excluded replays.
+    if shipping && t.dir.len > 0 {
+        var channel: u8[>..] = [];
+        var setting: u8[>..] = [];
+        if env("PEN_REPORTS_PIPE",channel) && channel[..] == "pen:reports" &&
+           (!env("PEN_REPORTS",setting) || setting[..] != "off") &&
+           is_dir(str(t.dir,"/queue")) && report_consent(t.dir) != 0 &&
+           !write_file(channel,str(game,"\0",data)) {
+            write_stderr("reports: could not start transport\n");
+        }
+    }
     var test: u8[>..] = [];
     if env("PEN_CRASH_TEST",test) {
         let n,ok = parse_int(test);

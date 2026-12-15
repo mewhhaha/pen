@@ -9,6 +9,7 @@ import player_stamp;
 import launch;
 import transport;
 import codec;
+import delivery;
 
 extern fn wt_load(dst: u8&, src: u64, n: i64);
 extern fn wt_store(dst: u64, src: const u8&, n: i64);
@@ -109,7 +110,9 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         s[0] = flag(ok);
     } else if name == "write" || name == "abort" || (name.len >= 6 && name[..6] == "gs_os_") {
         if !read_slice(view,s[0],s[2],path) { return 2; }
-        if name=="gs_os_write_stdout" && desktop.connected {
+        if name=="gs_os_write_stdout" && delivery.sending {
+            delivery.request.append(path);
+        } else if name=="gs_os_write_stdout" && desktop.connected {
             desktop.active=-1;
             if !device_write(desktop.process,path) { return 1; }
         } else if name == "write" || name == "gs_os_write_stdout" { write_stdout(path); }

@@ -2294,3 +2294,13 @@ All three package checks and the Windows run under Wine passed with
 FFmpeg, GPU readback, PCM, Opus, AOT restore, UDP peers and a viewer.
 The optimized Windows player at `d69f81d` matched both 184-frame Rust
 traces and recordings. See pen-goose/QUALIFICATION.md for startup.
+
+## Native report delivery on PR #5
+
+CLI `a0bc840b796af479414a25327516c6fc8d07dcbe2ec363be65f7e507c99a2492`,
+player Wasm `c4412cf46ead1a0b1438ceea6f1e9984b7a45a9a0fd74abf486eb0f16e7ecb06`.
+The packages use the same Goose queue worker, consent checks and
+curl protocol. All 166 host/session checks, three package checks and
+the combined Windows run under Wine passed. Delivery tests used only
+loopback with synthetic reports.
+All four AArch64 checks and 76 browser checks passed on the same sources.

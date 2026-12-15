@@ -145,3 +145,20 @@ fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
     dir.append(pattern[..pattern.len-1]);
     return true;
 }
+
+const DISCARD_FILE:const u8[:] = "/dev/null";
+extern "libSystem.B.dylib" { fn executable_path(path:u8&, n:u32&) -> i32 = "_NSGetExecutablePath"; }
+
+fn current_program(out:u8[>..]&) -> bool {
+    var name:u8[4096]=[0;4096];
+    var n:u32=4096;
+    if executable_path(name[0],n)!=0 { return false; }
+    for c,i in name { if c==0 { return canonical(name[..i],out); } }
+    return false;
+}
+
+fn release_worker(conn:Connection) {
+    let _=shut(conn.write); let _=shut(conn.read);
+    var status:i32=0;
+    let _=wait_child(conn.pid,status,1); // WNOHANG at player shutdown
+}

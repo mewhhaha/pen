@@ -3,6 +3,7 @@ import os;
 import transport;
 import binary;
 import codec;
+import delivery;
 
 // A packaged AOT guest has two independent slots so a checkpoint can
 // be tried in a spare process. The host writes one request, then reads
@@ -66,6 +67,7 @@ fn guest_read(worker:GuestWorker&, out:u8[>..]&, size:i64) -> bool {
 }
 
 fn player_write(path:const u8[:], data:const u8[:]) -> bool {
+    if path=="pen:reports" { return start_delivery(data); }
     if desktop.network_path.len>0 {
         for channel,i in LINKS {
             if path!=channel { continue; }
@@ -89,6 +91,7 @@ fn player_write(path:const u8[:], data:const u8[:]) -> bool {
 }
 
 fn player_read(buf:u8[>..]&, size:i64) -> bool {
+    if delivery.sending { return delivery_reply(buf,size); }
     if desktop.active>=LINK_FIRST { return device_read(desktop.links[desktop.active-LINK_FIRST],buf,size); }
     if desktop.active>=0 { return guest_read(desktop.guest[desktop.active],buf,size); }
     if desktop.connected { return device_read(desktop.process,buf,size); }
@@ -117,6 +120,11 @@ fn player_env(name:const u8[:], out:u8[>..]&) -> bool {
         out.append(desktop.directory);
         return true;
     }
+    if name=="PEN_REPORTS_PIPE" {
+        if delivery.sending { return false; }
+        out.append("pen:reports");
+        return true;
+    }
     if name=="PEN_MOVIE_WORK" { return recording_work(out); }
     if name=="PEN_AUDIO_PIPE" {
         if desktop.audio { out.push('1'); return true; }
@@ -134,6 +142,11 @@ fn start_player() {
     var dir = resource_dir();
     for i in dir.len { if dir[i]==92 { dir[i]='/'; } }
     let argv = host_args();
+    if argv.len==4 && argv[1]=="send-reports" {
+        delivery.sending=true;
+        for word in argv { push_arg(word); }
+        return;
+    }
     let gpu_path=str(dir,DEVICE_GPU);
     let sdl_path=str(dir,DEVICE);
     let installed_gpu=file_exists(gpu_path);
@@ -194,6 +207,7 @@ fn start_player() {
 }
 
 fn stop_player(status: i64) {
+    if delivery.background { release_worker(delivery.worker); }
     for i in 2 {
         if desktop.guest[i].running { let _=close_device(desktop.guest[i].process); }
         if desktop.linked[i] { let _=close_device(desktop.links[i]); }

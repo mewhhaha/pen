@@ -234,3 +234,24 @@ fn temporary_folder(parent:const u8[:], dir:u8[>..]&) -> bool {
     }
     return false;
 }
+
+const DISCARD_FILE:const u8[:] = "NUL";
+extern "kernel32.dll" { fn executable_path(module:u64, path:u16&, n:u32) -> u32 = "GetModuleFileNameW"; }
+
+fn current_program(out:u8[>..]&) -> bool {
+    var name:u16[>..]=[];
+    name.resize(32768,0);
+    let n=executable_path(0,name[0],32768);
+    if n==0 || n>=32768 { return false; }
+    out.resize((n as i64)*3,0);
+    let size=WideCharToMultiByte(65001,0,name[0],n as! i32,out[0],out.len as! i32,0,0);
+    if size<=0 { out.clear(); return false; }
+    out.resize(size,0);
+    return true;
+}
+
+fn release_worker(conn:Connection) {
+    close_handle(conn.write);
+    close_handle(conn.read);
+    close_handle(conn.process);
+}

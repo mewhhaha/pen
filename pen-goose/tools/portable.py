@@ -206,6 +206,7 @@ def build(args, root):
     shutil.copy(platform / "transport.goose", host)
     shutil.copy(PEN / "src" / "cli.goose", host)
     shutil.copy(PEN / "src" / "sha256.goose", host)
+    shutil.copy(PEN / "src" / "binary_copy.goose", host)
     shutil.copy(args.sources / "types" / "decimal.goose", host)
     role = "cli" if args.cli else "player"
     mark = f"pen-goose-{role}-v1:{args.stamp}"

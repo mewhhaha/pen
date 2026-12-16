@@ -556,6 +556,12 @@ That script clears its output directory before running both builds.
 
 A native folder includes a version manifest in `game/files.json`. A checkout build saves the version under `.pen/store`. Use `--store DIR` to choose another store or to retain versions when packaging prebuilt bundles. The patch command accepts two native folders or stored version IDs (including unique prefixes).
 
+On Windows and macOS, the native Goose file service streams the player
+and compiled guest into a folder export. It checks the player stamp and
+hashes the bytes it writes. Large files entering the version store use the
+same routine. The CLI receives the digest for the manifest. Linux and
+archive builds run the same copy loop in the CLI.
+
 Run the conformance script with the player you plan to ship. Linux,
 Windows and macOS launchers accept `packets DIR` without opening a
 window. A package built with `--aot` uses its bundled guest worker.

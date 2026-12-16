@@ -25,6 +25,7 @@ import session_state;
 import sha256;
 import package_manifest;
 import runtime_match;
+import binary_copy;
 import app_bundle;
 import shipping_wasm;
 import asset_cache;
@@ -45,6 +46,7 @@ root struct Package {
     aot: bool = false,
     cpu: u8[>..] = [],
     runtime: u8[>..] = [],
+    native_copy: bool = false,
     target: u8[>..] = [],
     bundle_id: u8[>..] = [],
     resources: u8[>..] = [],
@@ -129,7 +131,7 @@ fn package_binary(out: Package&, source: const u8[:], key: const u8[:], size: i6
         if !ensure_directory(path_dir(dest)) { return package_error("cannot create player directory"); }
     }
     var digest: u8[>..] = [];
-    if !copy_versioned(source,dest,size,archive,marker,digest) {
+    if !stage_binary(out.native_copy,source,dest,size,archive,marker,digest) {
         if marker.len == 0 { return package_error(str("cannot copy ",key)); }
         return package_error("cannot copy or incompatible Goose player, build the CLI and player from the same sources");
     }
@@ -563,6 +565,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             var stamp: u8[>..] = [];
             if !env("PEN_CLI_MARK",stamp) { return package_error("portable CLI is missing its source mark"); }
             cli.append(stamp);
+            out.native_copy = true;
         }
         if out.runtime.len == 0 {
             let selected = cross_player(out.target);
@@ -688,7 +691,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
        !package_member(out,"game/assets/saved.json","{\"format\":\"opaque\"}\n",420) { return false; }
     if scanned && !package_member(out,"game/assets/scenes.json",hints,420) { return false; }
     if out.folder.len > 0 {
-        return out.loose || record_package(out.folder,name,out.store,out.entries,out.entry_pool);
+        return out.loose || record_package(out.folder,name,out.store,out.entries,out.entry_pool,out.native_copy);
     }
     out.bytes.resize(out.bytes.len+1024,0);
     return package_flush(out);

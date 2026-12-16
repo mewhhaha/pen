@@ -4,6 +4,7 @@
 import binary;
 import std;
 import os;
+import binary_copy;
 
 fn arm_target(target: const u8[:]) -> bool {
     return target == "aarch64-unknown-linux-gnu" || target == "aarch64-unknown-linux-musl";
@@ -44,22 +45,6 @@ fn native_target(image: const u8[:], library: bool) -> const u8[:] {
 // Search the linked image so platform signatures remain valid.
 fn native_stamp(cli: const u8[:], image: const u8[:], role: const u8[:]) -> bool {
     return has_stamp(image,str("pen-goose-",role,"-v1:",cli[cli.len-64..]));
-}
-
-fn has_stamp(image: const u8[:], tag: const u8[:]) -> bool {
-    if tag.len == 0 { return false; }
-    // A linked image can exceed 180 MiB. Skip over runs that cannot
-    // contain the tail byte rather than comparing at each offset.
-    var step: i64[256] = [0;256];
-    for i in 256 { step[i] = tag.len; }
-    for i in tag.len-1 { step[tag[i] as i64] = tag.len-1-i; }
-    var end = tag.len;
-    while end <= image.len {
-        let last = image[end-1];
-        if last == tag[tag.len-1] && image[end-tag.len..end] == tag[..] { return true; }
-        end += step[last as i64];
-    }
-    return false;
 }
 
 // Read just the header and the trailing Linux role tag. The bounded

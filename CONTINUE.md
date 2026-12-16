@@ -2662,3 +2662,8 @@ checkpoint passed 11 package checks under Wine.
 Launcher `a475cfa9` and CLI `3fdc36d6` passed 177 headless and session
 checks. See the [guest comparison](pen-goose/QUALIFICATION.md#guest-and-plugin-comparison-on-16-december)
 for Gdev, Wchair and the plugin child input reproducer.
+
+Windows and macOS folder exports share the Goose streaming copy routine
+with the CLI. [Windows CLI `c8562735`](pen-goose/QUALIFICATION.md#native-folder-exports-on-17-december)
+built and ran the 190 MiB baseline player under Wine, checked its store
+object and preserved the last good export on a bad player stamp.

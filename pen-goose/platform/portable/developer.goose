@@ -8,6 +8,7 @@ import launch;
 import player_stamp;
 import worker_pool;
 import checkout_host;
+import binary_copy;
 import guest_compiler;
 import test_jobs;
 
@@ -243,6 +244,17 @@ fn launch_exchange(data: const u8[:]) -> bool {
         let target = field_bytes(data,c);
         if !c.ok || c.pos != data.len { return false; }
         launch_status(if play_installation(op,target) { 0 } else { 1 });
+        return true;
+    }
+    if op == "package-copy" {
+        let source = field_bytes(data,c);
+        let dest = field_bytes(data,c);
+        let size = field_int(data,c);
+        let marker = field_bytes(data,c);
+        if !c.ok || c.pos != data.len || size > 8589934591 { return false; }
+        var digest: u8[>..] = [];
+        if copy_versioned(source,dest,size,false,marker,digest) { launch_payload(digest); }
+        else { launch_status(LAUNCH_TIMEOUT); }
         return true;
     }
     if op == "package-list" || op == "package-block" { return package_bytes(data,c,op=="package-list"); }

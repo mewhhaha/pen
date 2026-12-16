@@ -13,6 +13,31 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Native folder exports on 17 December
+
+An unoptimized Windows build under Wine hit the 300-second checkout
+test limit during a folder export. A separate timed run of CLI `7b6f0d85`
+stopped after 710 seconds with 184 MiB of player `80afc780` staged.
+Its process had used 217 seconds of user CPU. The same Goose SHA-256
+loop took 1.51 seconds of user CPU for 4 MiB in a standalone unoptimized
+wtime C build and 0.05 seconds with optimization.
+
+The native file service now runs the same Goose copy and digest code.
+With the same Gather Lab bundle and `build --no-optimize --aot`, the
+first Windows trial (`7a49fc49`, player `653b56cd`) finished in
+18.96 seconds. CLI `c8562735` and player `bf0236d4` finished in
+6.11 seconds, including Wine startup, with 1.94 seconds of user CPU.
+Both players were about 190 MiB. System load varied between these
+trials. The timed-out run establishes a lower bound on the old cost.
+All 12 manifest digests and sizes matched on disk in each new export.
+Both players matched the Linux screenshot and recording over four frames
+at 160 × 128. The final CLI also passed the checkout test with an
+explicit version store. The installed player and the store object both
+matched the manifest. An attempt to package a window device as the player
+failed and left the previous export runnable. Linux CLI `31aa24bc`
+passed the folder and store patch checks, including late checksum
+failure, rollback and retry.
+
 ### Guest and plugin comparison on 16 December
 
 With Linux CLI `3fdc36d6`, both the interpreter and the compiled guest

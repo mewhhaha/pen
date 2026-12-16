@@ -9,7 +9,7 @@ import launcher;
 import assets;
 import asset_cache;
 import sha256;
-import runtime_match;
+import binary_copy;
 
 const PACKAGE_LIST: const u8[:] = "game/files.json";
 
@@ -74,44 +74,22 @@ fn version_record(store: const u8[:], version: const u8[:]) -> u8[>..] {
     return str(store,"/records/packages/",version,".json");
 }
 
-// A linked player may be larger than a single Goose allocation region.
-// The bytes entering the manifest, archive or version store must be the
-// same bytes that carried the matching player stamp.
-fn copy_versioned(source: const u8[:], output: const u8[:], size: i64, archive: bool,
-                  marker: const u8[:], digest: u8[>..]&) -> bool {
-    if !archive && !write_file(output,"") { return false; }
-    var state = Sha256State {};
-    var chunk: u8[>..] = [];
-    var edge: u8[>..] = [];
-    var matched = marker.len == 0;
-    var at: i64 = 0;
-    while at < size {
-        chunk.clear();
-        let count = min(size-at,4194304);
-        if read_file(source,at,count,chunk) != count { return false; }
-        if !matched {
-            // A stamp may span two consecutive blocks.
-            edge.append(chunk[..min(marker.len-1,count)]);
-            matched = has_stamp(edge,marker) || has_stamp(chunk,marker);
-            edge.clear();
-            edge.append(chunk[max(0,count-marker.len+1)..]);
-        }
-        at += count;
-        if !archive { sha256_blocks(state,chunk,at==size); }
-        if !append_file(output,chunk) { return false; }
-    }
-    chunk.clear();
-    if !matched || read_file(source,size,1,chunk) != 0 { return false; }
-    if !archive {
-        if size == 0 { sha256_blocks(state,chunk,true); }
-        let hash = sha256_result(state);
-        append_sha256_hex(digest,hash);
-    }
-    return true;
+// The portable CLI already has a native Goose file service. Send the
+// paths once so large binaries stay out of Wasm memory. Only the digest
+// of the bytes actually staged comes back to the manifest writer.
+fn stage_binary(native_copy: bool, source: const u8[:], dest: const u8[:], size: i64,
+                archive: bool, marker: const u8[:], digest: u8[>..]&) -> bool {
+    if !native_copy || archive { return copy_versioned(source,dest,size,archive,marker,digest); }
+    child_request("package-copy",1,1);
+    pipe_field(source);
+    pipe_field(dest);
+    pipe_field(str(size));
+    pipe_field(marker);
+    return child_reply() == 64 && child_payload(digest,64);
 }
 
 fn record_package(dir: const u8[:], game: const u8[:], store: const u8[:],
-                  files: VersionEntry[>..]&, pool: const u8[:]) -> bool {
+                  files: VersionEntry[>..]&, pool: const u8[:], native_copy: bool) -> bool {
     sort(files) { a,b => compare(entry_text(pool,a.name),entry_text(pool,b.name)) < 0 };
     let version = version_digest(files,pool);
     var manifest: u8[>..] = [];
@@ -129,7 +107,8 @@ fn record_package(dir: const u8[:], game: const u8[:], store: const u8[:],
             if file.size > 4194304 {
                 let pending = str(path,".tmp-",random_seed());
                 var digest: u8[>..] = [];
-                if !ensure_directory(path_dir(path)) || !copy_versioned(source,pending,file.size,false,"",digest) ||
+                if !ensure_directory(path_dir(path)) ||
+                   !stage_binary(native_copy,source,pending,file.size,false,"",digest) ||
                    digest[..] != entry_text(pool,file.digest) || !rename_file(pending,path) {
                     let _ = delete_file(pending);
                     return patch_error(str("cannot store object ",path));

@@ -8,6 +8,7 @@ import assets;
 import launcher;
 import text_util;
 import package_manifest;
+import binary_copy;
 import asset_cache;
 import staging;
 import patch_data;

@@ -1,4 +1,5 @@
 """Use the cross-built development tools from an unrelated checkout on the target OS."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,9 +109,25 @@ def run_cli(root, platform, executable):
         # The target CLI must discover its own player and link the guest for
         # the running architecture, including Intel under Rosetta.
         shutil.copytree(source, cwd / "bundle")
-        invoke("build", "--no-optimize", "--aot", "--game", "bundle", "--out", "export")
+        build = ["build", "--no-optimize", "--aot", "--game", "bundle", "--out", "export"]
+        invoke(*build, "--store", "versions")
         player = executable(cwd, platform)
         assert (player.parent / ("guest.dll" if win else "libguest.dylib")).is_file()
+        # Both the installed player and the store must match the published digest.
+        manifest = cwd / "export/game/files.json"
+        original = manifest.read_bytes()
+        key = player.relative_to(cwd / "export").as_posix()
+        row = next(item for item in json.loads(original)["files"] if item["path"] == key)
+        digest = row["digest"]
+        for path in (player, cwd / "versions/objects" / digest[:2] / digest):
+            actual = hashlib.sha256()
+            with path.open("rb") as stream:
+                while block := stream.read(1024 * 1024):
+                    actual.update(block)
+            assert actual.hexdigest() == digest
+        device = tools / ("pen-window.exe" if win else "pen-window")
+        assert "incompatible Goose player" in invoke(*build, "--runtime", os.path.relpath(device, cwd), fail=True)
+        assert manifest.read_bytes() == original
         invoke(*args, "--aot", program=player)
         verify()
     print(f"[PASS] {platform} CLI plugin, failed rebuild, parallel test workers, VM, AOT and local package")

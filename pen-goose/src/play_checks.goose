@@ -104,7 +104,8 @@ fn play_frames(game: LiveGame&,path: const u8[:],t: const Tunables&,frames: i64,
             let at = words.text.len;
             play_word(r,t,words.text);
             words.items.push(StrSpan {start:at,len:words.text.len-at});
-            if !script_add_token(sc,decl,words.text[at..],game.sess.err) { return false; }
+            var builder = ScriptBuilder { steps: sc.steps, text: sc.text };
+            if !script_add_token(builder,decl,words.text[at..],game.sess.err) { return false; }
         }
         events.clear();
         if i == 0 { events.push(ev_make(EV_RENDERER_READY,0.0,0.0,0.0,0.0)); }
@@ -162,7 +163,8 @@ fn play_recheck(game: LiveGame&,path: const u8[:],t: const Tunables&,frames: i64
     var decl = Declarations {};
     for span,i in words.items {
         if i >= skip && i < end { continue; }
-        if !script_add_token(sc,decl,words.text[span.start..span.start+span.len],game.sess.err) { return false; }
+        var builder = ScriptBuilder { steps: sc.steps, text: sc.text };
+        if !script_add_token(builder,decl,words.text[span.start..span.start+span.len],game.sess.err) { return false; }
     }
     return play_trial(game,path,t,frames,0,false,sc,words,result);
 }

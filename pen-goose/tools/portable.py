@@ -166,6 +166,7 @@ def build(args, root):
     for src in PORT.glob("*.goose"):
         shutil.copy(src, host)
     shutil.copy(platform / "transport.goose", host)
+    shutil.copy(PEN / "src" / "cli.goose", host)
     shutil.copy(args.sources / "types" / "decimal.goose", host)
     player = f"pen-goose-player-v1:{args.stamp}"
     (host / "version.txt").write_text(player)

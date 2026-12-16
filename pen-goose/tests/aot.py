@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import struct
 import subprocess
@@ -143,6 +144,29 @@ def check_simd_rounding(compiler, root):
     print("[PASS] scalar arguments across all x64 f32x4 and f64x2 rounding modes")
 
 
+def check_cpu_packages(pen, bundle, root, invoke, qemu):
+    """Run both halves of a shipped game on CPUs older than the builder."""
+    for level, model in [(2, "Nehalem"), (3, "Haswell-v4")]:
+        target = root / f"shipping-v{level}"
+        invoke(pen, "build", "--cpu", f"x86-64-v{level}", "--game", bundle, "--out", target)
+        shutil.copyfile(root / "live.penrec", target / "live.penrec")
+        # Keep the actual launcher, callbacks, guest library and request pipes.
+        # Both executables must start with the target's instruction set.
+        for name in ("pen", "pen-guest"):
+            binary = target / name
+            binary.rename(target / (name + ".elf"))
+            binary.write_text(f'#!/bin/sh\nexec {shlex.quote(qemu)} -cpu "$TEST_CPU" "$0.elf" "$@"\n')
+            binary.chmod(0o755)
+        args = ("WTIME_AOT_BIN=/nonexistent", "./play", "--headless", "--replay", "live.penrec",
+                "--shot", "play.png", "--size", "320x240")
+        invoke("env", f"TEST_CPU={model}", *args, cwd=target)
+        assert (target / "play.png").read_bytes() == (root / "vm.png").read_bytes(), model
+        if level == 3:
+            refused = invoke("env", "TEST_CPU=Nehalem", *args, cwd=target, ok=False)
+            assert "requires CPU features" in refused.stderr and "--cpu" in refused.stderr, refused
+    print("[PASS] packaged player and AOT worker on Nehalem and Haswell, incompatible CPU refusal")
+
+
 def check_game_aot(pen, bundle, tmp):
     if not Path(pen).with_name("pen-guest").exists():
         print("[SKIP] Linux guest worker (build with --guest-aot)")
@@ -246,6 +270,8 @@ def check_game_aot(pen, bundle, tmp):
         assert "target-cpu" in bad.stderr and library.read_bytes() == (target / "guest.so").read_bytes(), bad
         invoke(pen, "build", "--cpu", "native\ncopy", "--game", bundle, "--out", "portable", ok=False)
         print("[PASS] portable x64 shipping default, target selection and failed rebuild preservation")
+        if qemu := os.environ.get("QEMU_X86_64"):
+            check_cpu_packages(pen, bundle, root, invoke, qemu)
     (target / "live.penrec").write_bytes((root / "live.penrec").read_bytes())
     invoke("env", "WTIME_AOT_BIN=/nonexistent", "./play", "--headless", "--replay", "live.penrec",
            "--shot", "play.png", "--size", "320x240", cwd=target)

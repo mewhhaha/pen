@@ -9,7 +9,7 @@ for word in "$@"; do
         key=${word%%=*}
         case "$key" in
             --against|--assets|--audio-buffer|--bounces|--broadcast|--bundle-id|--cache|--ceiling|--chars|\
-            --compare|--cpu|--data|--deadline|--devtools-listen|--dir|--em|--entry|--filter|\
+            --compare|--cpu|--data|--deadline|--dev-session|--devtools-listen|--dir|--em|--entry|--filter|\
             --fps|--frame-budget|--frames|--game|--golden|--jobs|--label|--listen|--lufs|\
             --mod|--name|--net|--only|--out|--overlay-shot|--package|--plugin|--port|\
             --project|--range|--record|--record-input|--replay|--run|--runs|--runtime|\

@@ -218,7 +218,7 @@ fn visual_case(s: VisualOptions&, view: Presentation&, base: const RunOpts&, nam
     opts.mod_paths.append(base.mod_paths);
     format(opts.data_dir,s.scratch,"/",name,"/data");
     format(opts.shots_dir,s.scratch,"/",name,"/shots");
-    if !visual_script(json::member(entry,"script"),opts.script_text) { return false; }
+    if !visual_script(json::member(entry,"script"),opts.script_text) || !prepare_script(opts) { return false; }
     if !ensure_directory(opts.data_dir) || !make_dir(opts.shots_dir) {
         return visual_error("cannot set up isolated scenario");
     }

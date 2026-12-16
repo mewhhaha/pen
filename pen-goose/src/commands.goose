@@ -107,6 +107,8 @@ root struct RunOpts {
     mod_paths: u8[>..] = [],
     script_text: u8[>..] = [],
     file_steps: u8[>..] = [],
+    script_steps: ScriptStep[>..] = [],
+    script_pool: u8[>..] = [],
     shots_dir: u8[>..] = [],
     game_ms: i64 = -1,
     tools_ms: i64 = -1,
@@ -211,16 +213,34 @@ fn remote_shots(debug: RemoteHost&, image: const Framebuffer&) {
     }
 }
 
+fn prepare_script(opts: RunOpts&) -> bool {
+    var err: u8[>..] = [];
+    if opts.script_text.len == 0 && opts.file_steps.len == 0 { return true; }
+    var parsed = ScriptBuilder { steps: opts.script_steps, text: opts.script_pool };
+    if !script_parse(parsed,opts.script_text,err) || !script_parse(parsed,opts.file_steps,err) {
+        write_stderr(str("error: ",err,"\n")); return false;
+    }
+    return true;
+}
+
 fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> bool {
     var err: u8[>..] = [];
-    if opts.file_steps.len > 0 || opts.script_text.len > 0 || opts.packets_dir.len > 0 {
+    if opts.script_steps.len > 0 || opts.packets_dir.len > 0 {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
         if !read_declarations(decl,dir,err) {
             write_stderr(str("error: ",err,"\n")); return false;
         }
     }
-    if !script_parse(sc,decl,opts.script_text,err) || !script_parse(sc,decl,opts.file_steps,err) {
-        write_stderr(str("error: ",err,"\n")); return false;
+    sc.text.append(opts.script_pool);
+    sc.steps.append(opts.script_steps);
+    for &step in sc.steps {
+        if step.kind == STEP_GAME {
+            let lanes: f32[3] = [step.b as! f32,step.c as! f32,step.d as! f32];
+            let name = sc.text[step.text_span.start..step.text_span.start+step.text_span.len];
+            let tag = event_tag(decl,name,lanes[..step.count],err);
+            if tag < 0 { write_stderr(str("error: ",err,"\n")); return false; }
+            step.a = tag as f64;
+        }
     }
     return true;
 }

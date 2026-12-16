@@ -1,6 +1,8 @@
 import engine from "../platform/native";
 // Shipping entry point. The package contains only the player and game data.
 import std;
+import cli;
+import version;
 import os;
 import commands;
 import worker_package;
@@ -37,7 +39,7 @@ fn main() {
         if command[..] == "apply" {
             var pipe: u8[>..] = [];
             if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" {
-                write_stderr("use ./play apply PATCH\n"); exit(2);
+                write_stderr("use ./play apply PATCH\n"); exit(1);
             }
             var file: u8[>..] = [];
             var exe: u8[>..] = [];
@@ -47,6 +49,12 @@ fn main() {
             finish_launch();
             exit(if applied { 0 } else { 1 });
         }
+    }
+    let status = cli_check(args(),"-","",1);
+    if status == CLI_INVALID { exit(1); }
+    if status == CLI_VERSION {
+        print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)");
+        return;
     }
     var opts = RunOpts {startup:startup_begin(),packaged:true,shipping:true};
     opts.game_dir.append("game");
@@ -61,7 +69,7 @@ fn main() {
         if flag[..] == "--gpu" || flag[..] == "--software" {
             var device: u8[>..] = [];
             if opts.headless && (!env("PEN_GPU_PIPE",device) || device[..] != "1") {
-                write_stderr("use the play launcher with a GPU build\n"); exit(2);
+                write_stderr("use the play launcher with a GPU build\n"); exit(1);
             }
             opts.gpu = true;
             i += 1;
@@ -75,8 +83,12 @@ fn main() {
             continue;
         }
         if flag[..] == "--headless" && opts.headless { i += 1; continue; }
-        if flag[..] == "--help" {
+        if flag[..] == "--verbose" || flag[..] == "-v" { opts.verbose = true; i += 1; continue; }
+        if flag[..] == "--help" || flag[..] == "-h" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--screenshot FILE] [--script STEPS] [--data DIR] [--history] [--gpu --frame-budget MS] [--trace FILE] [--record-input FILE | --replay FILE]");
+            print("  --game DIR                    Read a game bundle from DIR");
+            print("  --assets DIR                  Use an alternate asset directory");
+            print("  --scene FILE                  Read and edit this scene in place");
             print("  --record FILE [--mute]        Record an MP4, MKV or WebM movie with ffmpeg");
             print("  --settle | --no-settle        Prepare assets before play or start immediately");
             print("  --fps RATE                    Fixed simulation rate and desktop pacing");
@@ -94,9 +106,10 @@ fn main() {
         }
         let consumed = run_option(opts,flag,i);
         if consumed == 0 { write_stderr(str("unknown player option: ",flag,"\n")); }
-        if consumed <= 0 { exit(2); }
+        if consumed <= 0 { exit(1); }
         i += consumed;
     }
+    if !prepare_script(opts) { exit(1); }
     if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
     // A standalone offscreen game with no GPU or movie has no device
     // exchanges. Specialize that loop without the desktop mixers or IO.

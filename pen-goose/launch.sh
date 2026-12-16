@@ -4,6 +4,9 @@
 # resolved the grant and sends a NUL-delimited argument vector, never shell text.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+if [[ ${1:-} == web || ${1:-} == dev ]]; then
+    "$dir/pen-bin" -- --check-arguments "$@"
+fi
 if [[ ${1:-} == web ]]; then shift; exec bash "$dir/dev.sh" --web "$@"; fi
 if [[ ${1:-} == dev ]]; then shift; exec bash "$dir/dev.sh" "$@"; fi
 if [[ ${1:-} == desktop ]]; then shift; exec "$dir/play" "$@"; fi

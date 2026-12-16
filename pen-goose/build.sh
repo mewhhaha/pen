@@ -211,7 +211,11 @@ trap - EXIT
 
 if [[ "$entry" == main ]]; then
   device_cc=("${CC:-cc}")
-  if [[ $backend == aarch64 && $(uname -m) != aarch64 && $(uname -m) != arm64 ]]; then
+  # A distribution's C startup objects can require a newer CPU than
+  # the shipped game. Use a baseline Linux sysroot where available.
+  if [[ $backend == x64 && -z ${CC:-} && $(uname -s) == Linux ]] && command -v zig >/dev/null 2>&1; then
+    device_cc=(zig cc -target x86_64-linux-gnu.2.28)
+  elif [[ $backend == aarch64 && $(uname -m) != aarch64 && $(uname -m) != arm64 ]]; then
     # Native devices dynamically load the target's SDL2, Opus and D-Bus.
     if [[ -n ${AARCH64_CC:-} ]]; then device_cc=("$AARCH64_CC")
     elif command -v zig >/dev/null 2>&1; then device_cc=(zig cc -target aarch64-linux-gnu.2.28)

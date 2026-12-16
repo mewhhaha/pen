@@ -232,7 +232,7 @@ def run(root, platform, gpu, aot, network, movie):
         return log
 
     size = ("--size", "160x128")
-    play("--headless", *size, "--frames", "4", "--screenshot", "off.png", "--record-input", "off.rec")
+    play("--headless", "--size=160x128", "--frames=4", "--screenshot=off.png", "--record-input=off.rec")
     assert (cwd / "off.rec").read_bytes() == (root / "linux.rec").read_bytes()
     play("--window", *size, "--fps", "60", "--frames", "4", "--screenshot", "live.png",
          "--record-input", "live.rec")
@@ -254,7 +254,7 @@ def run(root, platform, gpu, aot, network, movie):
              "--record-input", "restored.rec", "--screenshot", "restored.png")
         play("--headless", *size, "--replay", "restored.rec", "--screenshot", "restored-replay.png")
         assert (cwd / "restored.png").read_bytes() == (cwd / "restored-replay.png").read_bytes()
-        play("--headless", "--game", "../voice", "--frames", "1",
+        play("--headless", "--game=../voice", "--frames", "1",
              refuse=b"packaged AOT library does not match game.wasm")
         print(f"[PASS] {platform} compiled guest, spare worker restore, replay and module identity")
         # Keep the exported game intact. Supply the audio fixtures with the

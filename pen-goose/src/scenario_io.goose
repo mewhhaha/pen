@@ -204,7 +204,8 @@ fn scenario_begin(s: Scenario&, v: const f32[:], bundle: const u8[:]) -> bool {
     } else if op == TEST_DRIVER_OP_PRESS {
         if scenario_text(v,2,s.text) != v.len { return scenario_error(s,"invalid key"); }
         var sc = ScriptRunner {};
-        add_key(sc,STEP_KEY,s.text);
+        var builder = ScriptBuilder { steps: sc.steps, text: sc.text };
+        add_key(builder,STEP_KEY,s.text);
         if sc.steps.len != 1 || sc.steps[0].a == 0.0 { return scenario_error(s,"unknown key"); }
         s.key = sc.steps[0].a as! f32;
         s.trace.append(",\"key\":"); json::format_string(s.trace,s.text);

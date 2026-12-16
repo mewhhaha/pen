@@ -88,7 +88,17 @@ fn main() {
     if (flags & AOT_SQUID) != 0 { state.capability = 1; }
     var trap: u8 = 0;
     let handle = wtime_aot_new(state,callback,MAX_MEM_PAGES as u64,trap);
-    if handle == 0 { write_stderr(str("guest instantiate failed, trap ",trap,"\n")); exit(1); }
+    if handle == 0 {
+        if trap == 22 {
+            var message: u8[>..] = [];
+            binary::write_u32le(message,AOT_UNSUPPORTED_CPU);
+            write_stdout(message);
+            flush_stdout();
+        } else {
+            write_stderr(str("guest instantiate failed, trap ",trap,"\n"));
+        }
+        exit(1);
+    }
     let ok = play(handle,flags,state);
     wtime_aot_drop(handle);
     exit_callback();

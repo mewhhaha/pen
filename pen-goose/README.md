@@ -18,7 +18,7 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime’s `rewrite/goose` branch at 787accac](https://github.com/mewhhaha/wtime/tree/787accacf76dbe29e241ff4e3733f31eb47b61f7). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime’s `rewrite/goose` branch at 160d9317](https://github.com/mewhhaha/wtime/tree/160d93173f8b5067013de6901a7e3cde5453629e). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
 Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
 
@@ -169,7 +169,7 @@ pen-goose/out/pen build --project "$GAME" --out game.tar
 
 With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `fuzz`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
-The Linux launchers accept both `--size 320x240` and `--size=320x240` for options with values. Only the first equals sign separates the option from its value, so a quoted argument such as `"--script=wait=2 shot=title"` stays intact. The launcher passes arguments following `pen tool … --` through unchanged.
+The Linux CLI and the packaged Linux, Windows and macOS players accept both `--size 320x240` and `--size=320x240` for options with values. Only the first equals sign separates the option from its value, so a quoted argument such as `"--script=wait=2 shot=title"` stays intact. The launcher passes arguments following `pen tool … --` through unchanged.
 
 In a GPU build, use `--software` with `run`, `dev`, `desktop` or the packaged `./play` to request a software WebGPU adapter such as Mesa lavapipe. This runs the WebGPU shaders, as does `PEN_SOFTWARE=1` with `--gpu`. It requires an installed software Vulkan driver.
 
@@ -515,6 +515,16 @@ Packaging runs 60 frames in a separate guest instance at 1920×1280 to generate 
 With the optional worker installed, `pen build --aot --game "$GAME" --out game.tar` also packages a compiled library for the build machine's architecture. Start the extracted package with `./play --frames 120`. Add `--desktop` to the build for interactive play and use `./play --headless` for an unattended run. The launcher checks the original Wasm digest before using the library. Rebuild the package when the guest changes. The compiler stays on the build machine.
 
 On x86-64, the shipping player and `build --aot` guest both default to x86-64-v2. Use `build --cpu x86-64-v3` or `build --cpu native` to compile the guest for a different CPU. This implies `--aot` and passes the preset to the x64 backend of `wtime-aot`. The chosen CPU must be supported by the machine that runs the package. Development sessions keep the compiler's native default.
+
+On Linux x86-64, install Zig before building the player to link the device
+helpers against a baseline Linux sysroot targeting glibc 2.28. For the
+extended WebGPU library (`--ray-query` or `--hdr`), install cargo-zigbuild
+as well. The build respects an explicit `CC` or Cargo target linker.
+With the system compiler, the helpers can inherit your distribution's
+minimum CPU and glibc requirements. The `--cpu` option only changes the
+guest. To exercise complete packages on older CPU models, set
+`QEMU_X86_64=qemu-x86_64` when running the Linux tests with `--guest-aot`
+installed.
 
 Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. Headless runs default to a synchronous, isolated interpreter.
 

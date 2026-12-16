@@ -1,6 +1,7 @@
 import engine from "../platform/native";
 // Pen rewritten in Goose — CLI entry point compiled via goosew and wtime-aot.
 import std;
+import cli;
 import mods;
 import version;
 import os;
@@ -244,7 +245,8 @@ fn run_selected(opts: RunOpts&) -> i64 {
 }
 
 fn cli_main() -> i64 {
-    let argc = arg_count();
+    let argv = args();
+    let argc = argv.len;
     if argc <= 1 {
         print_usage();
         return 0;
@@ -257,25 +259,28 @@ fn cli_main() -> i64 {
     var play_runs: i64 = 10;
     var pos_args: StrSpan[>..] = [];
     var pos_pool: u8[>..] = [];
-    var schema_path: u8[>..] = [];
-    var rust_path: u8[>..] = [];
+    // Keep borrowed command-line strings in the shared argument buffer.
+    // Each growable owner would consume a separate Wasm data region for
+    // the entire lifetime of the CLI, including while a game runs.
+    var schema_path: const u8[:] = "";
+    var rust_path: const u8[:] = "";
     var out_path: u8[>..] = [];
     var store: u8[>..] = [];
-    var name_arg: u8[>..] = [];
-    var plugin_arg: u8[>..] = [];
-    var squid_arg: u8[>..] = [];
-    var entry_arg: u8[>..] = [];
+    var name_arg: const u8[:] = "";
+    var plugin_arg: const u8[:] = "";
+    var squid_arg: const u8[:] = "";
+    var entry_arg: const u8[:] = "";
     var web = false;
     var compact = false;
-    var feature_list: u8[>..] = [];
+    var feature_list: const u8[:] = "";
     var has_features = false;
     var optimize = true;
-    var cpu: u8[>..] = [];
+    var cpu: const u8[:] = "";
     var stores = StoreBuild {};
-    var runtime: u8[>..] = [];
-    var target: u8[>..] = [];
-    var bundle_id: u8[>..] = [];
-    var archive: u8[>..] = [];
+    var runtime: const u8[:] = "";
+    var target: const u8[:] = "";
+    var bundle_id: const u8[:] = "";
+    var archive: const u8[:] = "";
     var desktop = false;
     var deadlines = false;
     var network = false;
@@ -285,50 +290,61 @@ fn cli_main() -> i64 {
     var suite = VisualOptions {};
     var force_headless = false;
 
-    var cur: u8[>..] = [];
     var i: i64 = 1;
 
     // First non-flag token may be a known subcommand.
-    arg(1, cur);
-    if cur[..] == "--kernel-worker" { return kernel_worker(); }
-    if cur[..] == "--mod-worker" { return mod_worker(); }
-    if str_eq(cur, "--help") || str_eq(cur, "-h") || str_eq(cur, "help") {
+    var first: const u8[:] = argv[1];
+    if first[..] == "--kernel-worker" { return kernel_worker(); }
+    if first[..] == "--mod-worker" { return mod_worker(); }
+    if str_eq(first, "--help") || str_eq(first, "-h") || str_eq(first, "help") {
         print_usage();
         return 0;
     }
-    if cur[..] == "--licenses" {
+    if first[..] == "--licenses" {
         write_stdout(embed_file("../LICENSE-meshopt-rs"));
         write_stdout("\nwtime\n");
         write_stdout(embed_file("../LICENSE-wtime"));
         return 0;
     }
-    if str_eq(cur, "--version") || str_eq(cur, "-V") {
+    if str_eq(first, "--version") || str_eq(first, "-V") {
         print_version();
         return 0;
     }
-    if cur[..] == "serve" || cur[..] == "push" { return transfer_command(cur[..] == "serve"); }
-    if cur[..] == "remote" { return remote_command(); }
-    if cur[..] == "relay" { return relay_command(); }
-    if cur[..] == "--web-host" { return web_host(); }
-    if cur[..] == "--test-module" { return run_interpreted_module(); }
-    if cur[..] == "check-workers" {
-        if argc != 3 { write_stderr("usage: pen check-workers DIR\n"); return 2; }
+    if first[..] == "--web-host" { return web_host(); }
+    if first[..] == "--test-module" { return run_interpreted_module(); }
+    // dev and web need the same checks before the launcher starts watchers.
+    let preflight = first[..] == "--check-arguments";
+    if preflight {
+        if argc < 3 { return 1; }
+        first = argv[2];
+        i = 2;
+    }
+    let status = cli_arguments(argv,i,cmd);
+    if status == CLI_INVALID { return 1; }
+    if preflight { return 0; }
+    if status == CLI_HELP { print_usage(); return 0; }
+    if status == CLI_VERSION { print_version(); return 0; }
+    if first[..] == "serve" || first[..] == "push" { return transfer_command(first[..] == "serve"); }
+    if first[..] == "remote" { return remote_command(); }
+    if first[..] == "relay" { return relay_command(); }
+    if first[..] == "check-workers" {
+        if argc != 3 { write_stderr("usage: pen check-workers DIR\n"); return 1; }
         var dir: u8[>..] = [];
         arg(2,dir);
         return check_workers(dir);
     }
-    if cur[..] == "tool" { return tool_command(); }
-    if cur[..] == "gltf" || cur[..] == "import-scene" { return gl_command(cur[..] == "import-scene"); }
-    if cur[..] == "bake-lightmaps" { finish_compilation(); return bake_command(); }
-    if cur[..] == "texture" { return texture_command(); }
-    if cur[..] == "font" { return font_command(); }
-    if cur[..] == "loudness" { return loudness_command(); }
-    if cur[..] == "clean" {
+    if first[..] == "tool" { return tool_command(); }
+    if first[..] == "gltf" || first[..] == "import-scene" { return gl_command(first[..] == "import-scene"); }
+    if first[..] == "bake-lightmaps" { finish_compilation(); return bake_command(); }
+    if first[..] == "texture" { return texture_command(); }
+    if first[..] == "font" { return font_command(); }
+    if first[..] == "loudness" { return loudness_command(); }
+    if first[..] == "clean" {
         if argc != 2 {
             var option: u8[>..] = [];
             arg(2,option);
             if option[..] == "--help" || option[..] == "-h" { print_usage(); return 0; }
-            write_stderr("clean takes no arguments\n"); return 2;
+            write_stderr("clean takes no arguments\n"); return 1;
         }
         var pipe: u8[>..] = [];
         if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" { write_stderr("use the pen launcher\n"); return 1; }
@@ -336,12 +352,8 @@ fn cli_main() -> i64 {
         finish_compilation();
         return status;
     }
-    if cur[..] == "assets" { return assets_command(); }
-    if cur[..] == "fuzz" || cur[..] == "patch" || cur[..] == "apply" || str_eq(cur, "build") || str_eq(cur, "export") || str_eq(cur, "compile") || str_eq(cur, "run") || str_eq(cur, "bench") || str_eq(cur, "packets") ||
-       str_eq(cur, "report") || str_eq(cur, "inspect") || str_eq(cur, "test-guest") || str_eq(cur, "test-squid") ||
-       str_eq(cur, "test") || str_eq(cur, "diverge") || str_eq(cur, "new") ||
-       str_eq(cur, "check") || str_eq(cur, "codegen") {
-        cmd.append(cur);
+    if first[..] == "assets" { return assets_command(); }
+    if cmd.len != 0 {
         i = 2;
     } else {
         cmd.append("run");
@@ -349,22 +361,13 @@ fn cli_main() -> i64 {
     }
 
     while i < argc {
-        cur.clear();
-        arg(i, cur);
-        if str_eq(cur, "--help") || str_eq(cur, "-h") {
-            print_usage();
-            return 0;
-        }
-        if str_eq(cur, "--version") || str_eq(cur, "-V") {
-            print_version();
-            return 0;
-        }
+        let cur = argv[i];
         if (cmd[..] == "run" && (cur[..] == "--gpu" || cur[..] == "--software")) ||
            (cmd[..] == "check" && cur[..] == "--gpu") {
             var marker: u8[>..] = [];
             if !env("PEN_GPU_PIPE",marker) || marker[..] != "1" {
                 write_stderr("--gpu requires the pen launcher and a GPU device build\n");
-                return 2;
+                return 1;
             }
             opts.gpu = true;
             i += 1;
@@ -388,7 +391,7 @@ fn cli_main() -> i64 {
             continue;
         }
         if (cmd[..] == "patch" || cmd[..] == "build") && cur[..] == "--store" {
-            if i+1 >= argc { write_stderr("missing --store DIR\n"); return 2; }
+            if i+1 >= argc { write_stderr("missing --store DIR\n"); return 1; }
             store.clear();
             arg(i+1,store);
             i += 2;
@@ -399,7 +402,7 @@ fn cli_main() -> i64 {
             if cur[..] == "--itch" { stores.itch = true; i += 1; continue; }
             if cur[..] == "--upload" { stores.upload = true; i += 1; continue; }
             if cur[..] == "--label" {
-                if stores.labelled || i+1 >= argc { write_stderr("build: expected one --label TEXT\n"); return 2; }
+                if stores.labelled || i+1 >= argc { write_stderr("build: expected one --label TEXT\n"); return 1; }
                 stores.labelled = true;
                 arg(i+1,stores.label);
                 i += 2;
@@ -409,20 +412,19 @@ fn cli_main() -> i64 {
         if cmd[..] == "build" && cur[..] == "--no-optimize" { optimize = false; i += 1; continue; }
         if cmd[..] == "build" && (cur[..] == "--runtime" || cur[..] == "--target" ||
                                 cur[..] == "--bundle-id" || cur[..] == "--cpu") {
-            if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 2; }
-            var value: u8[>..] = [];
-            arg(i+1,value);
-            if value.len == 0 { write_stderr(str("empty value for ",cur,"\n")); return 2; }
-            if cur[..] == "--runtime" { runtime.clear(); runtime.append(value); }
-            else if cur[..] == "--target" { target.clear(); target.append(value); }
-            else if cur[..] == "--bundle-id" { bundle_id.clear(); bundle_id.append(value); }
+            if i+1 >= argc { write_stderr(str("missing value for ",cur,"\n")); return 1; }
+            let value = argv[i+1];
+            if value.len == 0 { write_stderr(str("empty value for ",cur,"\n")); return 1; }
+            if cur[..] == "--runtime" { runtime = value; }
+            else if cur[..] == "--target" { target = value; }
+            else if cur[..] == "--bundle-id" { bundle_id = value; }
             else {
-                if cpu.len > 0 { write_stderr("build: expected one --cpu PRESET\n"); return 2; }
+                if cpu.len > 0 { write_stderr("build: expected one --cpu PRESET\n"); return 1; }
                 for b in value {
-                    if !ascii::is_alnum(b) && b != '-' { write_stderr("build: invalid --cpu PRESET\n"); return 2; }
+                    if !ascii::is_alnum(b) && b != '-' { write_stderr("build: invalid --cpu PRESET\n"); return 1; }
                 }
                 opts.aot = true;
-                cpu.append(value);
+                cpu = value;
             }
             i += 2;
             continue;
@@ -432,15 +434,15 @@ fn cli_main() -> i64 {
         if cmd[..] == "build" && cur[..] == "--gpu" { opts.gpu = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--desktop" { desktop = true; i += 1; continue; }
         if cmd[..] == "build" && cur[..] == "--zip" {
-            if i+1 >= argc || archive.len > 0 { write_stderr("expected one --zip FILE\n"); return 2; }
-            arg(i+1,archive);
-            if archive.len == 0 { write_stderr("missing --zip FILE\n"); return 2; }
+            if i+1 >= argc || archive.len > 0 { write_stderr("expected one --zip FILE\n"); return 1; }
+            archive = argv[i+1];
+            if archive.len == 0 { write_stderr("missing --zip FILE\n"); return 1; }
             i += 2;
             continue;
         }
         if cmd[..] == "build" && cur[..] == "--web-features" {
-            if i+1 >= argc || has_features { write_stderr("expected one --web-features LIST\n"); return 2; }
-            arg(i+1,feature_list);
+            if i+1 >= argc || has_features { write_stderr("expected one --web-features LIST\n"); return 1; }
+            feature_list = argv[i+1];
             has_features = true;
             i += 2;
             continue;
@@ -460,23 +462,13 @@ fn cli_main() -> i64 {
             i += 1;
             continue;
         }
-        if cur[..] == "--assets" || cur[..] == "--scene" {
-            if i+1 >= argc { write_stderr(str("missing path for ",cur,"\n")); return 2; }
-            var value: u8[>..] = [];
-            arg(i+1,value);
-            if value.len == 0 { write_stderr(str("empty path for ",cur,"\n")); return 2; }
-            if cur[..] == "--assets" { opts.asset_path.clear(); opts.asset_path.append(value); }
-            else { opts.scene_file.clear(); opts.scene_file.append(value); }
-            i += 2;
-            continue;
-        }
         // Options taking a value
         if str_eq(cur, "--game") || str_eq(cur, "--project") {
-            if i + 1 >= argc { write_stderr("error: missing value for --game/--project\n"); return 2; }
-            if opts.game_dir.len > 0 { write_stderr("error: select one --game or --project\n"); return 2; }
+            if i + 1 >= argc { write_stderr("error: missing value for --game/--project\n"); return 1; }
+            if opts.game_dir.len > 0 { write_stderr("error: select one --game or --project\n"); return 1; }
             opts.checkout = cur[..] == "--project";
             arg(i + 1, opts.game_dir);
-            if opts.game_dir.len == 0 { write_stderr("error: empty game directory\n"); return 2; }
+            if opts.game_dir.len == 0 { write_stderr("error: empty game directory\n"); return 1; }
             i += 2;
             continue;
         }
@@ -485,7 +477,7 @@ fn cli_main() -> i64 {
             if cur[..] == "--session" { tests_request.session = true; i += 1; continue; }
             if cur[..] == "--software" { tests_request.software = true; i += 1; continue; }
             if cur[..] == "--golden" {
-                if i+1 >= argc { write_stderr("missing --golden directory\n"); return 2; }
+                if i+1 >= argc { write_stderr("missing --golden directory\n"); return 1; }
                 tests_request.golden.clear();
                 arg(i+1,tests_request.golden);
                 i += 2;
@@ -505,95 +497,86 @@ fn cli_main() -> i64 {
         }
         if cmd[..] == "test" {
             let used = visual_option(suite,cur,i);
-            if used < 0 { return 2; }
+            if used < 0 { return 1; }
             if used > 0 { i += used; continue; }
         }
         if cmd[..] == "fuzz" && (cur[..] == "--seed" || cur[..] == "--runs") {
-            var value: u8[>..] = [];
-            if i+1 < argc { arg(i+1,value); }
+            let value = argv[i+1];
             let n,ok = parse_uint(value);
             if !ok || (cur[..] == "--runs" && n > 0x7fffffffffffffff) {
-                write_stderr(str("error: invalid ",cur,"\n")); return 2;
+                write_stderr(str("error: invalid ",cur,"\n")); return 1;
             }
             if cur[..] == "--seed" { play_seed = n; } else { play_runs = n as i64; }
             i += 2; continue;
         }
         if cmd[..] == "bench" {
             let used = bench_option(timing,cur,i);
-            if used < 0 { return 2; }
+            if used < 0 { return 1; }
             if used > 0 { i += used; continue; }
         }
-        if cmd[..] != "run" && (cur[..] == "--devtools-listen" || cur[..] == "--broadcast" || cur[..] == "--spectate" || cur[..] == "--net") {
-            write_stderr("network sessions require run\n"); return 2;
-        }
         let consumed = run_option(opts,cur,i);
-        if consumed < 0 { return 2; }
+        if consumed < 0 { return 1; }
         if consumed > 0 { i += consumed; continue; }
         if (cmd[..] == "test-guest" || cmd[..] == "test-squid") &&
            (cur[..] == "--filter" || cur[..] == "--deadline" || cur[..] == "--jobs") {
-            if i+1 >= argc { write_stderr("error: missing test option value\n"); return 2; }
-            var value: u8[>..] = [];
-            arg(i+1,value);
+            if i+1 >= argc { write_stderr("error: missing test option value\n"); return 1; }
+            let value = argv[i+1];
             if cur[..] == "--filter" { tests_request.filter.clear(); tests_request.filter.append(value); }
             else if cur[..] == "--jobs" {
                 let jobs, ok = parse_int(value);
-                if !ok || jobs < 1 { write_stderr("--jobs needs a positive number of workers\n"); return 2; }
+                if !ok || jobs < 1 { write_stderr("--jobs needs a positive number of workers\n"); return 1; }
                 tests_request.jobs = jobs;
             } else {
                 let seconds, ok = parse_int(value);
-                if !ok || seconds < 1 || seconds > 86400 { write_stderr("invalid test deadline\n"); return 2; }
+                if !ok || seconds < 1 || seconds > 86400 { write_stderr("invalid test deadline\n"); return 1; }
                 tests_request.timeout = seconds;
             }
             i += 2;
             continue;
         }
         if cmd[..] == "diverge" && cur[..] == "--against" {
-            if i + 1 >= argc { write_stderr("error: missing value for --against\n"); return 2; }
+            if i + 1 >= argc { write_stderr("error: missing value for --against\n"); return 1; }
             opts.against.clear();
             arg(i + 1, opts.against);
             i += 2;
             continue;
         }
         if cmd[..] == "codegen" && cur[..] == "--rust" {
-            rust_path.clear();
-            if i+1 < argc { arg(i+1,rust_path); }
-            if rust_path.len == 0 { write_stderr("error: --rust needs a file\n"); return 2; }
+            rust_path = argv[i+1];
+            if rust_path.len == 0 { write_stderr("error: --rust needs a file\n"); return 1; }
             i += 2;
             continue;
         }
         if str_eq(cur, "--schema") {
-            if i + 1 >= argc { write_stderr("error: missing value for --schema\n"); return 2; }
-            schema_path.clear();
-            arg(i + 1, schema_path);
+            if i + 1 >= argc { write_stderr("error: missing value for --schema\n"); return 1; }
+            schema_path = argv[i+1];
             i += 2;
             continue;
         }
         if str_eq(cur, "--out") || str_eq(cur, "-o") {
-            if i + 1 >= argc { write_stderr("error: missing value for --out\n"); return 2; }
+            if i + 1 >= argc { write_stderr("error: missing value for --out\n"); return 1; }
             out_path.clear();
             arg(i + 1, out_path);
             i += 2;
             continue;
         }
         if cmd[..] == "new" && cur[..] == "--squid" {
-            if i+1 >= argc { write_stderr("error: --squid needs a checkout directory\n"); return 2; }
-            squid_arg.clear();
-            arg(i+1,squid_arg);
-            if squid_arg.len == 0 { write_stderr("error: --squid needs a checkout directory\n"); return 2; }
+            if i+1 >= argc { write_stderr("error: --squid needs a checkout directory\n"); return 1; }
+            squid_arg = argv[i+1];
+            if squid_arg.len == 0 { write_stderr("error: --squid needs a checkout directory\n"); return 1; }
             i += 2;
             continue;
         }
         if cmd[..] == "new" && (cur[..] == "--plugin" || cur[..] == "--entry") {
-            if i+1 >= argc { write_stderr("error: missing plugin or entry value\n"); return 2; }
-            if cur[..] == "--plugin" { plugin_arg.clear(); arg(i+1,plugin_arg); }
-            else { entry_arg.clear(); arg(i+1,entry_arg); }
+            if i+1 >= argc { write_stderr("error: missing plugin or entry value\n"); return 1; }
+            if cur[..] == "--plugin" { plugin_arg = argv[i+1]; }
+            else { entry_arg = argv[i+1]; }
             i += 2;
             continue;
         }
         if str_eq(cur, "--name") {
-            if i + 1 >= argc { write_stderr("error: missing value for --name\n"); return 2; }
-            name_arg.clear();
-            arg(i + 1, name_arg);
+            if i + 1 >= argc { write_stderr("error: missing value for --name\n"); return 1; }
+            name_arg = argv[i+1];
             i += 2;
             continue;
         }
@@ -601,7 +584,7 @@ fn cli_main() -> i64 {
             write_stderr("error: unknown option ");
             write_stderr(cur);
             write_stderr("\n");
-            return 2;
+            return 1;
         }
         // Positional argument
         let st = pos_pool.len;
@@ -611,7 +594,7 @@ fn cli_main() -> i64 {
     }
 
     if cmd[..] == "patch" {
-        if pos_args.len != 2 || out_path.len == 0 { write_stderr("patch needs OLD NEW --out FILE\n"); return 2; }
+        if pos_args.len != 2 || out_path.len == 0 { write_stderr("patch needs OLD NEW --out FILE\n"); return 1; }
         if store.len == 0 {
             var root: u8[>..] = [];
             if find_checkout("",root) { path_join(root,".pen/store",store); }
@@ -621,7 +604,7 @@ fn cli_main() -> i64 {
         return if make_patch(first,second,store,out_path) { 0 } else { 1 };
     }
     if cmd[..] == "apply" {
-        if pos_args.len < 1 || pos_args.len > 2 { write_stderr("apply needs PATCH [DIR]\n"); return 2; }
+        if pos_args.len < 1 || pos_args.len > 2 { write_stderr("apply needs PATCH [DIR]\n"); return 1; }
         var dir: u8[>..] = [];
         if pos_args.len == 2 { dir.append(entry_text(pos_pool,pos_args[1])); }
         else {
@@ -638,6 +621,7 @@ fn cli_main() -> i64 {
 
     // A named game or positional bundle is already built. An implicit
     // checkout uses the nearest manifest, including in a subdirectory.
+    if !prepare_script(opts) { return 1; }
     let project_tests = cmd[..] == "test-guest" || cmd[..] == "test-squid";
     let resolve = opts.checkout || (opts.game_dir.len == 0 && (
         cmd[..] == "build" || cmd[..] == "export" || cmd[..] == "compile" ||
@@ -657,14 +641,11 @@ fn cli_main() -> i64 {
         }
     }
 
-    if (opts.settle || opts.no_settle) && cmd[..] != "run" {
-        write_stderr("error: --settle and --no-settle are for play\n"); return 2;
-    }
     if opts.asset_path.len > 0 || opts.scene_file.len > 0 {
         if opts.checkout || opts.dev_dir.len > 0 ||
            (cmd[..] != "run" && cmd[..] != "test" && cmd[..] != "bench" &&
             cmd[..] != "packets" && cmd[..] != "diverge" && cmd[..] != "fuzz") {
-            write_stderr("--assets and --scene are for playback of a prebuilt bundle\n"); return 2;
+            write_stderr("--assets and --scene are for playback of a prebuilt bundle\n"); return 1;
         }
     }
     if str_eq(cmd, "run") {
@@ -673,13 +654,13 @@ fn cli_main() -> i64 {
             opts.game_dir.append(pos_pool[p0.start..p0.start + p0.len]);
         }
         if !opts.headless {
-            if force_headless { write_stderr("choose either --window or --headless\n"); return 2; }
+            if force_headless { write_stderr("choose either --window or --headless\n"); return 1; }
             var marker: u8[>..] = [];
             if !env("PEN_WINDOW_PIPE",marker) || marker[..] != "1" {
-                write_stderr("--window needs the pen launcher and a --desktop build\n"); return 2;
+                write_stderr("--window needs the pen launcher and a --desktop build\n"); return 1;
             }
         } else if opts.clipboard {
-            write_stderr("--clipboard requires windowed play\n"); return 2;
+            write_stderr("--clipboard requires windowed play\n"); return 1;
         }
         compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
             opts.file_steps.len > 0 || tool_script(opts.script_text) || tool_environment();
@@ -687,7 +668,7 @@ fn cli_main() -> i64 {
     }
     if cmd[..] == "fuzz" {
         if pos_args.len > 0 {
-            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 2; }
+            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 1; }
             opts.game_dir.append(pos_pool);
         }
         if !prepare_game(opts) { return 1; }
@@ -696,10 +677,10 @@ fn cli_main() -> i64 {
     if str_eq(cmd, "bench") {
         if !opts.size_set { opts.width = 1280; opts.height = 720; }
         if timing.has_threshold && timing.bases.len == 0 {
-            write_stderr("error: --threshold is for --compare\n"); return 2;
+            write_stderr("error: --threshold is for --compare\n"); return 1;
         }
         if pos_args.len > 0 {
-            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 2; }
+            if pos_args.len > 1 || opts.game_dir.len > 0 { write_stderr("error: select one game\n"); return 1; }
             opts.game_dir.append(pos_pool);
         }
         if opts.frames < 0 { opts.frames = 600; }
@@ -718,24 +699,24 @@ fn cli_main() -> i64 {
         } else if out_path.len > 0 {
             opts.packets_dir.append(out_path);
         }
-        if opts.packets_dir.len == 0 { write_stderr("error: packets requires DIR\n"); return 2; }
+        if opts.packets_dir.len == 0 { write_stderr("error: packets requires DIR\n"); return 1; }
         if !prepare_game(opts) { return 1; }
         return cmd_packets(opts,timing);
     }
     if str_eq(cmd, "report") {
-        if pos_args.len != 1 { write_stderr("error: report requires FILE\n"); return 2; }
+        if pos_args.len != 1 { write_stderr("error: report requires FILE\n"); return 1; }
         let sp = pos_args[0];
         return cmd_report(pos_pool[sp.start..sp.start+sp.len], out_path);
     }
     if str_eq(cmd, "inspect") {
-        if pos_args.len == 0 { write_stderr("error: inspect requires FILE\n"); return 2; }
+        if pos_args.len == 0 { write_stderr("error: inspect requires FILE\n"); return 1; }
         let p0 = pos_args[0];
         return cmd_inspect(pos_pool[p0.start..p0.start + p0.len]);
     }
     if project_tests {
         if !tests_request.session && (update_flag || tests_request.software || out_path.len > 0 || tests_request.golden.len > 0) {
             write_stderr("--out, --golden, --update and --software need --session\n");
-            return 2;
+            return 1;
         }
         if opts.game_dir.len > 0 {
             tests_request.enabled = true;
@@ -745,10 +726,10 @@ fn cli_main() -> i64 {
             if tests_request.session { return session_tests(opts.game_dir,out_path,update_flag); }
             return if run_plugin(opts.game_dir,"","",false,true) { 0 } else { 1 };
         }
-        if tests_request.session { write_stderr("--session needs a checkout\n"); return 2; }
+        if tests_request.session { write_stderr("--session needs a checkout\n"); return 1; }
         if !prepare_test_suite() { return 1; }
         finish_compilation();
-        if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 2; }
+        if pos_args.len == 0 { write_stderr("error: test-guest requires FILE.wasm\n"); return 1; }
         plan_test_modules(pos_args.len);
         var total_pass: i64 = 0;
         var total_fail: i64 = 0;
@@ -777,7 +758,7 @@ fn cli_main() -> i64 {
             path_join(base, "tests/visual/scenarios.json", spath);
         }
         if (suite.last || suite.port != FREE_PORT) && !suite.review {
-            write_stderr("--last and --port require --review\n"); return 2;
+            write_stderr("--last and --port require --review\n"); return 1;
         }
         if suite.last { finish_compilation(); }
         else if !prepare_game(opts) { return 1; }
@@ -788,18 +769,18 @@ fn cli_main() -> i64 {
             let p0 = pos_args[0];
             opts.replay_file.append(pos_pool[p0.start..p0.start + p0.len]);
         }
-        if opts.replay_file.len == 0 { write_stderr("error: diverge requires RECORDING path\n"); return 2; }
+        if opts.replay_file.len == 0 { write_stderr("error: diverge requires RECORDING path\n"); return 1; }
         if !prepare_game(opts) { return 1; }
         return cmd_diverge(opts);
     }
     if str_eq(cmd, "new") {
-        if pos_args.len == 0 { write_stderr("error: new requires DIR\n"); return 2; }
+        if pos_args.len == 0 { write_stderr("error: new requires DIR\n"); return 1; }
         let p0 = pos_args[0];
         let target = pos_pool[p0.start..p0.start+p0.len];
         if squid_arg.len > 0 || (plugin_arg[..] == "squid" && entry_arg.len == 0) {
             if (plugin_arg.len > 0 && plugin_arg[..] != "squid") || entry_arg.len > 0 {
                 write_stderr("error: --squid cannot select a different plugin or entry\n");
-                return 2;
+                return 1;
             }
             return squid_starter(target,squid_arg,name_arg);
         }
@@ -832,25 +813,25 @@ fn cli_main() -> i64 {
     if cmd[..] == "build" || cmd[..] == "export" {
         let loose = cmd[..] == "export";
         if out_path.len == 0 {
-            if loose { write_stderr("error: export requires --out DIR\n"); return 2; }
+            if loose { write_stderr("error: export requires --out DIR\n"); return 1; }
             let root = if file_exists(opts.game_dir) { path_dir(opts.game_dir) } else { opts.game_dir[..] };
             path_join(root,if web { ".pen/web-export" } else { ".pen/package" },out_path);
         }
-        if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 2; }
-        if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 2; }
-        if (web || loose) && opts.aot { write_stderr("error: --aot requires a native build\n"); return 2; }
-        if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 2; }
-        if compact && !web { write_stderr("--web-compact goes with --web\n"); return 2; }
-        if has_features && !web { write_stderr("--web-features goes with --web\n"); return 2; }
+        if opts.gpu && !desktop && !web { write_stderr("error: --gpu packaging requires --desktop or --web\n"); return 1; }
+        if loose && (desktop || web) { write_stderr("error: export writes a loose game bundle, use build for a player\n"); return 1; }
+        if (web || loose) && opts.aot { write_stderr("error: --aot requires a native build\n"); return 1; }
+        if archive.len > 0 && !web { write_stderr("--zip goes with --web\n"); return 1; }
+        if compact && !web { write_stderr("--web-compact goes with --web\n"); return 1; }
+        if has_features && !web { write_stderr("--web-features goes with --web\n"); return 1; }
         var plan = WebPlan { compact:compact, gpu:opts.gpu };
-        if web && !web_plan(plan,opts.game_dir,opts.checkout,has_features,feature_list) { return 2; }
-        if web && bundle_id.len > 0 { write_stderr("--bundle-id requires a macOS build\n"); return 2; }
+        if web && !web_plan(plan,opts.game_dir,opts.checkout,has_features,feature_list) { return 1; }
+        if web && bundle_id.len > 0 { write_stderr("--bundle-id requires a macOS build\n"); return 1; }
         if web && (runtime.len > 0 || target.len > 0) {
-            write_stderr("--runtime and --target require a native build\n"); return 2;
+            write_stderr("--runtime and --target require a native build\n"); return 1;
         }
-        if (web || loose) && network { write_stderr("--network requires a native build\n"); return 2; }
-        if web && desktop { write_stderr("error: select one packaging target\n"); return 2; }
-        if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 2; }
+        if (web || loose) && network { write_stderr("--network requires a native build\n"); return 1; }
+        if web && desktop { write_stderr("error: select one packaging target\n"); return 1; }
+        if !store_plan(stores,opts.game_dir,out_path,opts.checkout,web) { return 1; }
         compiler.check_devtools = web && opts.checkout;
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
         if compiled && web {
@@ -858,7 +839,7 @@ fn cli_main() -> i64 {
                          else { file_exists(str(opts.game_dir,"/devtools.wasm")) };
             if compact && plan.tools {
                 write_stderr("--web-compact cannot include a dev tools program\n");
-                return 2;
+                return 1;
             }
         }
         var package_out = Package {
@@ -877,17 +858,17 @@ fn cli_main() -> i64 {
         return 0;
     }
     if str_eq(cmd, "compile") {
-        if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 2; }
+        if opts.game_dir.len == 0 { write_stderr("error: compile requires --project DIR\n"); return 1; }
         return if run_plugin(opts.game_dir,"",out_path,false,true) { 0 } else { 1 };
     }
     if str_eq(cmd, "codegen") {
         if rust_path.len > 0 && (schema_path.len > 0 || out_path.len > 0) {
             write_stderr("error: --rust exports the built-in protocol, omit --schema and --out\n");
-            return 2;
+            return 1;
         }
         if opts.game_dir.len == 0 { finish_compilation(); }
         if opts.game_dir.len > 0 {
-            if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 2; }
+            if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 1; }
             if !run_plugin(opts.game_dir,schema_path,"",check_flag,false) { return 1; }
         } else if rust_path.len == 0 {
             let sp = if schema_path.len > 0 { schema_path[..] } else { "protocol/schema.json" };
@@ -898,7 +879,7 @@ fn cli_main() -> i64 {
     }
 
     write_stderr("error: unknown command\n");
-    return 2;
+    return 1;
 }
 
 fn main() {

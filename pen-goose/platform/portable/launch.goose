@@ -4,6 +4,7 @@ import transport;
 import binary;
 import codec;
 import delivery;
+import cli;
 import worker_pool;
 
 // A packaged AOT guest has two independent slots so a checkpoint can
@@ -160,16 +161,30 @@ fn restart_requested(device:const u8[:]) -> bool {
 fn start_player() {
     var dir = resource_dir();
     for i in dir.len { if dir[i]==92 { dir[i]='/'; } }
-    let argv = host_args();
-    if argv.len==4 && argv[1]=="--kernel-worker" {
-        pool.child_root.append(argv[3]);
-        for word in argv[..3] { push_arg(word); }
+    let raw = host_args();
+    if raw.len==4 && raw[1]=="--kernel-worker" {
+        pool.child_root.append(raw[3]);
+        for word in raw[..3] { push_arg(word); }
         return;
     }
-    if argv.len==4 && argv[1]=="send-reports" {
+    if raw.len==4 && raw[1]=="send-reports" {
         delivery.sending=true;
-        for word in argv { push_arg(word); }
+        for word in raw { push_arg(word); }
         return;
+    }
+    // The launcher needs paths such as --game=DIR and --record=FILE
+    // before device selection. Leave invalid flags intact for the player.
+    var argv: const u8[:][>..]=[];
+    for word,i in raw {
+        let key,value,has_value=split_once(word,'=');
+        var split=false;
+        if i!=0 && has_value && starts_with(key,"--") {
+            for opt in CLI_OPTIONS {
+                if opt.name==key && opt.value.len>0 && cli_allows(opt.commands,"-") { split=true; break; }
+            }
+        }
+        if split { argv.push(key); argv.push(value); }
+        else { argv.push(word); }
     }
     let gpu_path=str(dir,DEVICE_GPU);
     let sdl_path=str(dir,DEVICE);
@@ -177,7 +192,6 @@ fn start_player() {
     var headless=false;
     var request=false;
     var software=false;
-    var help=false;
     var game=false;
     var window=false;
     for word in argv {
@@ -185,12 +199,15 @@ fn start_player() {
         if word=="--window" { window=true; }
         if word=="--gpu" { request=true; }
         if word=="--software" { software=true; }
-        if word=="--help" { help=true; }
+        if word=="--help" || word=="-h" || word=="--version" || word=="-V" {
+            push_arg(argv[0]);
+            push_arg(word);
+            return;
+        }
         if word=="--game" { game=true; }
     }
     if argv.len==0 { exit(1); }
     push_arg(argv[0]);
-    if help { push_arg("--help"); return; }
     for word,i in argv {
         if word=="--record" {
             if i+1>=argv.len { write_stderr("expected --record FILE\n"); exit(2); }

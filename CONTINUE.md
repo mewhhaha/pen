@@ -2566,3 +2566,11 @@ before collecting the prior reply. It waits before starting a new upload
 or committing settings. Both 724-frame games kept exact recordings and
 traces. Wchair medians fell from 5.22–5.29 to 3.62–4.26 ms in paired
 runs. See pen-goose/QUALIFICATION.md for load sensitivity and hashes.
+
+Goose wtime `160d9317` reproduced both compiler ELFs. CLI `2ffbc239`
+and player `9f06f697` passed the package checks on native x86-64, QEMU
+v2 and v3, AArch64 and Windows under Wine. Rebuild the guest worker
+with the CLI for CPU mismatch diagnostics. All ten Gdev determinism
+artifacts matched Rust. With Squid `0aed3090` and Ink `24babbb8`,
+Gdev `a23e70c4` passed 1,464 guest tests and 17 native tests. Wchair
+`b1cb8dbe` passed 82 guest tests.

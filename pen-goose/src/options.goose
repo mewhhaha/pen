@@ -21,6 +21,14 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 fn run_option(opts: RunOpts&, cur: const u8[:], i: i64) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
+    if cur == "--assets" || cur == "--scene" {
+        if i+1 >= argc { write_stderr(str("missing path for ",cur,"\n")); return -1; }
+        arg(i+1,next_arg);
+        if next_arg.len == 0 { write_stderr(str("empty path for ",cur,"\n")); return -1; }
+        if cur == "--assets" { opts.asset_path.clear(); opts.asset_path.append(next_arg); }
+        else { opts.scene_file.clear(); opts.scene_file.append(next_arg); }
+        return 2;
+    }
     if cur == "--history" { opts.history = true; return 1; }
     if cur == "--mute" { opts.mute = true; return 1; }
     if cur == "--audio-buffer" {
@@ -127,7 +135,7 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64) -> i64 {
         next_arg.clear();
         arg(i + 1, next_arg);
         let n, ok = parse_int(next_arg);
-        if !ok || n < 0 { write_stderr("error: invalid --frames N\n"); return -1; }
+        if !ok || n < 0 { write_stderr(str("error: --frames takes a number, not ",next_arg,"\n")); return -1; }
         opts.frames = n;
         return 2;
     }

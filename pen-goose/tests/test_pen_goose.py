@@ -96,6 +96,33 @@ def check_guest_memory(tmp, *hosts):
     print("[PASS] CLI and player retain guest memory across growth to 256 MiB and a refused page")
 
 
+def check_arguments(pen, game, tmp):
+    root = Path(tmp) / "arguments"
+    root.mkdir()
+
+    def reject(args, message):
+        result = subprocess.run([pen, *args], cwd=root, text=True, capture_output=True, timeout=15)
+        assert result.returncode == 1 and message in result.stderr, result
+
+    # A misplaced option used to build a package anyway. A missing --out
+    # value could even turn the next flag into its output directory.
+    reject(["build", "--game", game, "--out", "bad", "--frames", "3"], "--frames is for pen")
+    reject(["build", "--game", game, "--out", "--web"], "--out takes a value")
+    assert not (root / "bad").exists() and not (root / "--web").exists()
+    reject(["tset"], "did you mean test?")
+    reject(["run", "--frame=3"], "did you mean --frames?")
+    reject(["run", "--port", "8000"], "--port is for pen web and pen test")
+    reject(["dev", "--overlay=1"], "--overlay takes no value")
+    reject(["test", "one.json", "two.json"], "two.json")
+    reject(["run", "--project", "missing", "--script", "bogus=1"], "unknown script step bogus=1")
+    for step in ("glide=1,2,4294967296", "wait=4294967296", "press=unknown", "wheel=1,2",
+                 "wheel=1,2,x", "console=2.1", "console=1,2,3", "console=1,x", "save=", "load="):
+        result = run([pen, "packets", "out", "--game", game, "--frames", "1", "--script", step],
+                     cwd=root, check=False)
+        assert result.returncode == 1 and not (root / "out").exists(), (step, result)
+    print("[PASS] argument checks precede builds, project loading and packet writes")
+
+
 def check_recent(pen, bundle, tmp):
     # The inline steps run before both files. The half-second replay on
     # tick 72 starts at checkpoint 30, crossing an embedded save load.
@@ -495,6 +522,7 @@ def main():
         for variable in ("PEN_COLOR_FILTER", "PEN_TEXT_SCALE", "PEN_REDUCED_MOTION"):
             os.environ.pop(variable, None)
         bundle_dir, mod_path = ensure_rust_guest_bundle(tmp)
+        check_arguments(PEN_GOOSE, bundle_dir, tmp)
         check_development_paths(tmp, bundle_dir)
         game_wasm = os.path.join(bundle_dir, "game.wasm")
 

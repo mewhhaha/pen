@@ -158,7 +158,7 @@ if ((window)); then
     mode+=(--window)
 fi
 for arg in "$@"; do
-    if [[ $arg == --help ]]; then exec "${player[@]}" -- "${mode[@]}" --help; fi
+    case "$arg" in --help|-h|--version|-V) exec "${player[@]}" -- "${mode[@]}" "$arg" ;; esac
 done
 if ((window)) && [[ -n ${PEN_STEAM_APP_ID:-} && ${PEN_STEAM:-1} == 1 &&
                     ( ! -x $dir/player-bin || -n ${PEN_STEAM:-} || -n ${PEN_STEAM_DEBUG:-} ) ]]; then

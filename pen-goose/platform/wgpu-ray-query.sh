@@ -32,7 +32,10 @@ if [[ ! -d $tree ]]; then
     mv "$tmp/source" "$tree"
 fi
 build=(cargo build --target "$target")
-if [[ $arch == aarch64 && $(uname -m) == x86_64 ]]; then
+if [[ $arch == x86_64 && -z ${CC:-} && -z ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER:-} ]] &&
+    command -v cargo-zigbuild >/dev/null 2>&1 && command -v zig >/dev/null 2>&1; then
+    build=(cargo zigbuild --target "$target.2.28")
+elif [[ $arch == aarch64 && $(uname -m) == x86_64 ]]; then
     if [[ -n ${AARCH64_CC:-} ]]; then
         export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER="$AARCH64_CC"
     elif command -v cargo-zigbuild >/dev/null 2>&1 && command -v zig >/dev/null 2>&1; then

@@ -50,7 +50,7 @@ jobs:
             ubuntu=(-o Dir::Etc::sourceparts=- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources)
           fi
           sudo apt-get "${ubuntu[@]}" update
-          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends wabt at-spi2-core dbus-daemon libglib2.0-bin gir1.2-atspi-2.0 python3-gi libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
+          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends wabt qemu-user at-spi2-core dbus-daemon libglib2.0-bin gir1.2-atspi-2.0 python3-gi libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
           rustup toolchain install --profile minimal
           rustup target add wasm32-unknown-unknown
       - name: Binaryen for shipping builds
@@ -61,12 +61,15 @@ jobs:
           echo "$BINARYEN_SHA256  $archive" | sha256sum -c
           tar -xzf "$archive"
           echo "$RUNNER_TEMP/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
       - name: Build with the pinned Linux releases and test
         run: |
           bash pen-goose/build.sh --desktop --guest-aot --gpu --http
           bash pen-goose/build.sh --session
           bash pen-goose/build.sh --web
-          python3 pen-goose/tests/test_pen_goose.py --sessions
+          QEMU_X86_64=qemu-x86_64 python3 pen-goose/tests/test_pen_goose.py --sessions
           /usr/bin/python3 pen-goose/tests/test_atspi.py
           /usr/bin/python3 pen-goose/tests/test_desktop.py
           /usr/bin/python3 pen-goose/tests/test_gpu.py
@@ -82,10 +85,6 @@ jobs:
           client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
           node "$client/cli.js" install --only-shell chromium
           PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
-      - uses: mlugg/setup-zig@v2
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
-        with:
-          version: ${{ env.ZIG_VERSION }}
       - name: Cross-build native game packages with the Goose wtime compiler
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: |

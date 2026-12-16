@@ -181,6 +181,13 @@ fn aot_reply(c: PenSession&, m: const WasmModule&, vm: WasmVm&, response: f32[>.
         if !read_exact(c.aot_bytes,4) { err.append("guest worker disconnected"); return false; }
         size = binary::u32le(c.aot_bytes,0);
     }
+    if size == AOT_UNSUPPORTED_CPU {
+        if !read_exact(c.aot_bytes,4) || binary::u32le(c.aot_bytes,0) != AOT_FAILED {
+            err.append("invalid guest worker CPU reply"); return false;
+        }
+        err.append("this game requires CPU features unavailable on this machine. Rebuild with a compatible --cpu preset");
+        return false;
+    }
     if size == AOT_DEADLINE {
         c.timed_out = true;
         err.append("execution deadline exceeded");

@@ -10,6 +10,9 @@ const AOT_SYSTEMS: i64 = 64;
 const AOT_METERED: i64 = 128;
 const TRACE_BYTES: const u8[:] = "pen:trace_bytes";
 const TRACE_ALLOCATIONS: const u8[:] = "pen:trace_allocations";
+// Sent before the launcher's failure word if a compiled game cannot
+// run on this CPU. wtime's library protocol v1 assigns trap 22 to ISA.
+const AOT_UNSUPPORTED_CPU: u32 = 0xfffffff8;
 // Private tracing messages precede a normal guest reply. The resume
 // message excludes the host's reply array from the span being opened.
 const AOT_RESUMED: u32 = 0xfffffff9;

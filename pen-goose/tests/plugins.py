@@ -1609,7 +1609,8 @@ fn main() {
     assert ran.returncode == 0 and ran.stdout.startswith("|".join(args) + " with input\npen-goose "), ran
     assert tool("echo", "--project", root).returncode == 1
     assert "no tool other" in tool("other").stderr
-    assert tool("echo", "--unexpected").returncode == 2
+    unknown = tool("echo", "--unexpected")
+    assert unknown.returncode == 1 and "pen tool has no option --unexpected" in unknown.stderr, unknown
     alias = root / "outside"
     alias.symlink_to(Path(tmp), target_is_directory=True)
     (Path(tmp) / "other.toml").write_text("outside")

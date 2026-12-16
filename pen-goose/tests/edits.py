@@ -119,6 +119,8 @@ def check_edits(tmp, run, pen):
     # The player keeps independent quicksaves and leaves data/main.scene alone.
     custom = tmp / "custom bundle"
     editor(custom, [(45, "write"), (89, ""), (None, "read"), (None, "save")], verify={1: 21, 4: 45})
+    package = tmp / "packaged editor"
+    run([pen, "build", "--no-optimize", "--game", custom, "--out", package])
     art = tmp / "separate assets"
     (custom / "assets").rename(art)
     scene = tmp / "working scene"
@@ -135,7 +137,17 @@ def check_edits(tmp, run, pen):
     assert read_slot(data / "quicksave.bin")[1] == 45
     assert hashlib.sha256(rec.read_bytes()).hexdigest() == (
         "d128e93e077fbead406a831f15b5731f82c753f2822778ffe3ea83becd994426")
-    print("[PASS] external asset catalog, editable scene and independent player data")
+    (package / "game/assets").rename(package / art.name)
+    (package / scene.name).write_bytes(prefix + struct.pack("<f", 21))
+    (package / "saves").mkdir()
+    (package / "saves/main.scene").write_bytes((data / "main.scene").read_bytes())
+    run(["./play", "--headless", f"--assets={art.name}", "--scene", scene.name, "--data", "saves",
+         "--size", "320x240", "--script", "move=10,20 " * 4, "--record-input", "game.penrec"], cwd=package)
+    assert (package / scene.name).read_bytes() == scene.read_bytes()
+    assert read_slot(package / "saves/main.scene") == (105,)
+    assert read_slot(package / "saves/quicksave.bin")[1] == 45
+    assert (package / "game.penrec").read_bytes() == rec.read_bytes()
+    print("[PASS] external assets, editable scene and independent data in the CLI and packaged player")
     modes = [("vm", [])]
     if Path(pen).with_name("pen-guest").exists():
         modes.append(("native", ["--aot"]))

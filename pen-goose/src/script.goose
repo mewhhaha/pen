@@ -1,5 +1,6 @@
 // Scripted input parser and frame stepper (matching crates/pen/src/script.rs).
 import std;
+import math;
 import extensions;
 import tunables;
 import math_ext;
@@ -56,6 +57,13 @@ struct ScriptStep {
     touch_id: u64 = 0,
 }
 
+// Both the immutable CLI plan and an in-progress fuzz run build the same
+// steps. Text is addressed by span, so no borrowed argument escapes.
+struct ScriptBuilder {
+    text: u8[>..]&,
+    steps: ScriptStep[>..]&,
+}
+
 root struct ScriptRunner {
     text: u8[>..] = [],
     steps: ScriptStep[>..] = [],
@@ -95,7 +103,7 @@ fn set_paused(sc: ScriptRunner&, paused: bool) {
     sc.resume_after_reload = false;
 }
 
-fn sc_push_str(sc: ScriptRunner&, s: const u8[:]) -> StrSpan {
+fn sc_push_str(sc: ScriptBuilder&, s: const u8[:]) -> StrSpan {
     let st = sc.text.len;
     sc.text.append(s);
     return StrSpan { start: st, len: s.len };
@@ -134,10 +142,10 @@ fn split_comma(s: const u8[:], out: StrSpan[>..]&, base: i64) {
 }
 
 fn parse_button(s: const u8[:]) -> f64 {
-    if str_eq(s, "left") || str_eq(s, "0") { return 0.0; }
-    if str_eq(s, "middle") || str_eq(s, "1") { return 1.0; }
-    if str_eq(s, "right") || str_eq(s, "2") { return 2.0; }
-    return 0.0;
+    if s == "left" { return 0.0; }
+    if s == "middle" { return 1.0; }
+    if s == "right" { return 2.0; }
+    return -1.0;
 }
 
 const UI_NAMES: const u8[:][UI_ACTION_COUNT] = [
@@ -151,13 +159,13 @@ fn parse_ui_action(s: const u8[:]) -> f64 {
     return -1.0;
 }
 
-fn add_character(sc: ScriptRunner&, kind: i64, cp: f32) {
+fn add_character(sc: ScriptBuilder&, kind: i64, cp: f32) {
     let code = character_key(cp);
     sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 },
         a: code, b: cp, c: 0.0, d: 0.0, count: 0 });
 }
 
-fn add_key(sc: ScriptRunner&, kind: i64, key: const u8[:]) {
+fn add_key(sc: ScriptBuilder&, kind: i64, key: const u8[:]) {
     if str_eq(key, "Space") { add_character(sc, kind, 32.0); return; }
     if str_eq(key, "Backquote") { add_character(sc, kind, 96.0); return; }
     if key.len == 4 && str_eq(key[0..3], "Key") {
@@ -177,25 +185,26 @@ fn add_key(sc: ScriptRunner&, kind: i64, key: const u8[:]) {
         a: key_code(key), b: 0.0, c: 0.0, d: 0.0, count: 0 });
 }
 
-fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[:], err_out: u8[>..]&) -> bool {
+fn script_add_token(sc: ScriptBuilder&, decl: const Declarations?, tok: const u8[:], err_out: u8[>..]&) -> bool {
     if tok.len == 0 { return true; }
-    if str_eq(tok, "quit") {
+    let key,val,_ = split_once(tok,'=');
+    if key == "quit" {
         sc.steps.push(ScriptStep { kind: STEP_QUIT, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
-    if str_eq(tok, "pause") {
+    if key == "pause" {
         sc.steps.push(ScriptStep { kind: STEP_PAUSE, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
-    if str_eq(tok, "resume") {
+    if key == "resume" {
         sc.steps.push(ScriptStep { kind: STEP_RESUME, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
 
-    if tok == "step" || (tok.len >= 5 && tok[0..5] == "step=") {
+    if key == "step" {
         var count: i64 = 1;
-        if tok.len > 5 {
-            let n, ok = parse_i64_simple(tok[5..]);
+        if val.len > 0 {
+            let n, ok = parse_i64_simple(val);
             if !ok || n < 0 || n > 4294967295 { err_out.append("invalid step count"); return false; }
             count = n;
         }
@@ -203,26 +212,14 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
             a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: count });
         return true;
     }
-    if tok == "report" || (tok.len >= 7 && tok[0..7] == "report=") {
-        let sp = sc_push_str(sc, tok[if tok.len == 6 { 6 } else { 7 }..]);
+    if key == "report" {
+        let sp = sc_push_str(sc,val);
         sc.steps.push(ScriptStep { kind: STEP_REPORT, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
-    var eq: i64 = -1;
-    for i in tok.len {
-        if tok[i] == '=' { eq = i; break; }
-    }
-    if eq < 0 {
-        err_out.append("unknown script step: ");
-        err_out.append(tok);
-        return false;
-    }
-    let key = tok[0..eq];
-    let val = tok[eq + 1..tok.len];
-
     if str_eq(key, "wait") {
         let n, ok = parse_i64_simple(val);
-        if !ok || n < 0 { err_out.append("invalid wait=N"); return false; }
+        if !ok || n < 0 || n > 4294967295 { err_out.append("invalid wait=N"); return false; }
         sc.steps.push(ScriptStep { kind: STEP_WAIT, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: n });
         return true;
     }
@@ -278,12 +275,12 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         sc.steps.push(ScriptStep { kind: STEP_SHOT, text_span: sp, a: if key == "overlay-shot" { 1.0 } else { 0.0 }, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
-    if str_eq(key, "save") {
+    if key == "save" && val.len != 0 {
         let sp = sc_push_str(sc, val);
         sc.steps.push(ScriptStep { kind: STEP_SAVE, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
-    if str_eq(key, "load") {
+    if key == "load" && val.len != 0 {
         let sp = sc_push_str(sc, val);
         sc.steps.push(ScriptStep { kind: STEP_LOAD, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
@@ -302,12 +299,11 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         sc.steps.push(ScriptStep { kind: STEP_REWIND, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: n });
         return true;
     }
-    if str_eq(key, "press") {
-        sc.steps.push(ScriptStep { kind: STEP_PRESS, text_span: StrSpan { start: 0, len: 0 }, a: parse_button(val), b: 0.0, c: 0.0, d: 0.0, count: 0 });
-        return true;
-    }
-    if str_eq(key, "release") {
-        sc.steps.push(ScriptStep { kind: STEP_RELEASE, text_span: StrSpan { start: 0, len: 0 }, a: parse_button(val), b: 0.0, c: 0.0, d: 0.0, count: 0 });
+    if key == "press" || key == "release" {
+        let button = parse_button(val);
+        if button < 0.0 { err_out.append("button must be left, middle or right"); return false; }
+        let kind = if key == "press" { STEP_PRESS } else { STEP_RELEASE };
+        sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 }, a: button, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
 
@@ -373,7 +369,10 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         let x, okx = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         let y, oky = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
         let n, okn = parse_i64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
-        if !okx || !oky || !okn || n < 1 { err_out.append("invalid glide=X,Y,FRAMES"); return false; }
+        if !okx || !oky || !okn || !is_finite_f32(x as! f32) || !is_finite_f32(y as! f32) ||
+           n < 1 || n > 4294967295 {
+            err_out.append("glide takes finite coordinates and a positive whole frame count"); return false;
+        }
         sc.steps.push(ScriptStep { kind: STEP_GLIDE, text_span: StrSpan { start: 0, len: 0 }, a: x, b: y, c: 0.0, d: 0.0, count: n });
         return true;
     }
@@ -388,27 +387,34 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
             a: x1, b: y1, c: x2, d: y2, count: DRAG_FRAMES });
         return true;
     }
-    if str_eq(key, "wheel") {
+    if key == "wheel" {
+        if parts.len != 1 && parts.len != 3 { err_out.append("wheel takes DELTA[,X,Y]"); return false; }
         let dl, okd = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         if !okd { err_out.append("invalid wheel delta"); return false; }
         var has_xy = 0;
         var wx = 0.0; var wy = 0.0;
-        if parts.len >= 3 {
+        if parts.len == 3 {
             let x, okx = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
             let y, oky = parse_f64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
-            if okx && oky { wx = x; wy = y; has_xy = 1; }
+            if !okx || !oky { err_out.append("invalid wheel coordinates"); return false; }
+            wx = x; wy = y; has_xy = 1;
         }
         sc.steps.push(ScriptStep { kind: STEP_WHEEL, text_span: StrSpan { start: 0, len: 0 }, a: dl, b: wx, c: wy, d: 0.0, count: has_xy });
         return true;
     }
-    if str_eq(key, "console") {
+    if key == "console" {
+        if parts.len > 2 { err_out.append("console takes CODE[,ARGUMENT]"); return false; }
         let code, okc = parse_f64_simple(val[parts[0].start..parts[0].start + parts[0].len]);
         var arg_v = 0.0;
         if parts.len >= 2 {
             let av, oka = parse_f64_simple(val[parts[1].start..parts[1].start + parts[1].len]);
-            if oka { arg_v = av; }
+            if !oka { err_out.append("invalid console argument"); return false; }
+            arg_v = av;
         }
-        if !okc { err_out.append("invalid console step"); return false; }
+        let lane = code as! f32;
+        if !okc || !is_finite_f32(lane) || lane < 0.0 || floor(lane) != lane {
+            err_out.append("console takes a nonnegative integer code"); return false;
+        }
         sc.steps.push(ScriptStep { kind: STEP_CONSOLE, text_span: StrSpan { start: 0, len: 0 }, a: code, b: arg_v, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
@@ -420,7 +426,7 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         let nid = node as f64;
         let act = parse_ui_action(val[parts[1].start..parts[1].start + parts[1].len]);
         var uval = 0.0;
-        if parts.len >= 3 {
+        if parts.len == 3 {
             let uv, oku = parse_f64_simple(val[parts[2].start..parts[2].start + parts[2].len]);
             if !oku || !is_finite_f32(uv as! f32) { err_out.append("invalid ui value"); return false; }
             uval = uv;
@@ -441,20 +447,27 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
             if !ok || !is_finite_f32(v as! f32) { err_out.append("game takes finite numbers"); return false; }
             lanes[i-1] = v as! f32;
         }
-        let tag = event_tag(decl,val[..parts[0].len],lanes[..parts.len-1],err_out);
-        if tag < 0 { return false; }
-        sc.steps.push(ScriptStep { kind: STEP_GAME, text_span: StrSpan { start: 0, len: 0 },
-            a: tag as f64, b: lanes[0], c: lanes[1], d: lanes[2], count: 0 });
+        let event = val[..parts[0].len];
+        // Generated steps already have a project. CLI steps are parsed
+        // before selecting one, so keep the name until declarations load.
+        var tag: i64 = 0;
+        var name = StrSpan { start: 0, len: 0 };
+        if decl {
+            tag = event_tag(decl,event,lanes[..parts.len-1],err_out);
+            if tag < 0 { return false; }
+        } else { name = sc_push_str(sc,event); }
+        sc.steps.push(ScriptStep { kind: STEP_GAME, text_span: name,
+            a: tag as f64, b: lanes[0], c: lanes[1], d: lanes[2], count: parts.len-1 });
         return true;
     }
 
-    err_out.append("unsupported script step: ");
+    err_out.append("unknown script step ");
     err_out.append(tok);
     return false;
 }
 
 // Parses a whitespace-separated script string (supporting # comments per line).
-fn script_parse(sc: ScriptRunner&, decl: const Declarations&, text: const u8[:], err_out: u8[>..]&) -> bool {
+fn script_parse(sc: ScriptBuilder&, text: const u8[:], err_out: u8[>..]&) -> bool {
     var i: i64 = 0;
     while i < text.len {
         let c = text[i];
@@ -470,7 +483,7 @@ fn script_parse(sc: ScriptRunner&, decl: const Declarations&, text: const u8[:],
         while i < text.len && text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n' {
             i += 1;
         }
-        if !script_add_token(sc,decl,text[st..i], err_out) {
+        if !script_add_token(sc,null,text[st..i], err_out) {
             return false;
         }
     }

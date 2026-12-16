@@ -119,12 +119,15 @@ fn occluded(center: vec3f, radius: f32) -> bool {
   let rect_max = floor(max_uv * cull.hiz_size.xy);
   let span = max(rect_max.x - rect_min.x + 1.0, rect_max.y - rect_min.y + 1.0);
   var mip = min(u32(ceil(log2(max(span, 1.0)))), cull.hiz_mips - 1u);
-  var dims = vec2i(textureDimensions(hiz, i32(mip)));
+  // Neighbouring invocations can choose different mips. Some drivers
+  // return one lane's textureDimensions for the whole group. Halving
+  // each base dimension per level also handles odd sizes and 1xN levels.
+  var dims = max(vec2i(cull.hiz_size.xy) >> vec2u(mip), vec2i(1));
   var p0 = clamp(vec2i(floor(min_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
   var p1 = clamp(vec2i(floor(max_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
   if ((p1.x - p0.x > 1 || p1.y - p0.y > 1) && mip + 1u < cull.hiz_mips) {
     mip = mip + 1u;
-    dims = vec2i(textureDimensions(hiz, i32(mip)));
+    dims = max(dims >> vec2u(1), vec2i(1));
     p0 = clamp(vec2i(floor(min_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
     p1 = clamp(vec2i(floor(max_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
   }

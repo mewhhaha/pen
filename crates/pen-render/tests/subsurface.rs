@@ -477,9 +477,15 @@ fn worst(got: &[V3], want: &[V3]) -> (f64, usize) {
     worst
 }
 
-/// The relative error of a half-float result: a half-float step (up to 2^-10 of a
-/// value, and the GPU truncates rather than rounds) for the intermediate picture and
-/// another for the scene it is drawn back into.
+/// Distance between adjacent positive binary16 values. Subnormals share the
+/// spacing of the lowest normal binade.
+fn half_step(value: f64) -> f64 {
+    let exponent = value.max(2.0_f64.powi(-14)).log2().floor() as i32;
+    2.0_f64.powi(exponent - 10)
+}
+
+/// Allow one half-float step for each of the two render targets. Some devices
+/// truncate on store, others round to nearest.
 const TOLERANCE: f64 = 2.0e-3;
 
 fn light(parameters_mode: f32, column: u32, row: u32) -> [f32; 4] {
@@ -568,7 +574,9 @@ fn a_line_a_row_and_a_point_of_light_diffuse_as_the_kernel_says() {
         if taa {
             continue;
         }
-        // A point: the product of the two axes' profiles.
+        // A point is the product of the two profiles. The vertical pass reads
+        // an RGBA16F horizontal result. Model truncation at that store before
+        // applying the second weight, especially for dim blue texels.
         let picture = rig.settle(&frame_of(draw(3.0), samples, taa), frames);
         let along = |position: u32| -> Vec<V3> {
             diffuse_line(&(0..SIZE).map(|i| lit([1.0; 3], i == position)).collect::<Vec<_>>(), &marked, &depth)
@@ -579,7 +587,11 @@ fn a_line_a_row_and_a_point_of_light_diffuse_as_the_kernel_says() {
         for y in y0 - 14..=y0 + 14 {
             for x in x0 - 14..=x0 + 14 {
                 got.push(picture.at(x, y));
-                want.push(std::array::from_fn(|c| colour[c] * across[x as usize][c] * down[y as usize][c]));
+                want.push(std::array::from_fn(|c| {
+                    let horizontal = colour[c] * across[x as usize][c];
+                    let step = half_step(horizontal);
+                    (horizontal / step).floor() * step * down[y as usize][c]
+                }));
             }
         }
         let (error, at) = worst(&got, &want);
@@ -825,7 +837,11 @@ fn glass_over_a_diffused_surface_is_drawn_over_the_diffused_picture() {
         got[span.start + at],
         want[span.start + at]
     );
-    assert!(got[x0 as usize][0] > 0.4 && got[x0 as usize + 3][0] > 0.125 + 0.5 * 0.0058);
+    // At this neighbour the f64 reference is just below 0.1279. Check
+    // that the halo is visible and within one output step of its reference.
+    let near = x0 as usize + 3;
+    assert!(got[x0 as usize][0] > 0.4 && got[near][0] > 0.125);
+    assert!((got[near][0] - want[near][0]).abs() <= half_step(want[near][0]));
 }
 
 /// A unit sphere's mesh, `rings` by `segments`, its normals its positions.

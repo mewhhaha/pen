@@ -12,6 +12,23 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Visibility and lighting
+
+The Linux CI renderer failure reproduced with Ubuntu 24.04's Mesa
+25.2.8 software Vulkan driver and LLVM 20. The occlusion scene has one
+wall and 64 cards, half behind the wall. It reported 29 visible
+instances where 33 should be visible. Computing mip dimensions
+independently for each lane restored all 33 in three trials. Restoring
+the original mixed-level texture size query reproduced 29. Both hosts
+embed these shaders for instances and meshlets.
+
+The point-light reference includes the horizontal pass's half-float
+store before weighting the vertical pass. Worst relative error on Mesa
+went from 0.207% to 0.146%, against a 0.2% tolerance. It measured 0.074%
+on the RTX 4080 SUPER. The glass test now checks the halo against the
+analytic colour within one half-float step. Its previous threshold was
+above the expected value of 0.127882.
+
 ### Squid plugin and starter
 
 The current Squid component (`2d2fbeb2`) used compiler `38bc50f2` built

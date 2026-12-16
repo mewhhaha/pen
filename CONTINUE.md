@@ -2547,3 +2547,8 @@ Squid 50d74c64 (compiler 38bc50f2) and plugin 2d2fbeb2 built and ran
 the starter from a binary or gzip. Rebuild the plugin with `just plugins`
 when switching to this generator. All 17 bundled Squid tests passed
 with Ink 226aef8.
+
+Rebuild players that embed the Hi-Z shaders. On Ubuntu's Mesa 25.2.8,
+per-invocation mip dimensions restored 33 of 33 visible instances in
+the occlusion test. The subsurface reference includes the horizontal
+RGBA16F store. Its point-light tolerance remains 0.2%.

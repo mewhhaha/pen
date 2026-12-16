@@ -513,7 +513,15 @@ batches can accept immediate draws with the same mesh and catalog material.
 Poses, morph targets, outlined geometry, mesh-owned
 instance streams and custom uniform data stay separate. Each directional
 cascade and local shadow face uses its own visibility test. A mesh outside
-the main camera can still cast a shadow.
+the main camera can still cast a shadow. Only opaque, lit materials with
+shadows enabled write the depth used for contact shadows.
+
+A material can use one image for several purposes. Pen builds mip levels
+in the image's color space and shares the storage across GPU views.
+Normal maps and scalar factors in the surface atlas read the stored
+bytes directly. A standalone occlusion, roughness and metallic texture
+at binding 4 uses the image's original format. Supply a linear texture
+when the shader expects linear values.
 
 The camera divides the view into 16×9 tiles and 24 depth slices for
 local lighting. A cell holds the first 256 overlapping lights in packet

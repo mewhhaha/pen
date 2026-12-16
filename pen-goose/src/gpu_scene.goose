@@ -962,7 +962,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     }
     let casts = m.shadow && m.lit && !translucent;
     var depth: u32 = 0;
-    if !inset && s.need_depth && !translucent {
+    if !inset && s.need_depth && casts {
         depth = mesh_pipeline(g,s,shader,skinned,persistent,false,-1,true,0,false);
     }
     let batchable = reuse && !translucent && g.programs[m.shader_id].stages.instanced;

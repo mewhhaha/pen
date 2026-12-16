@@ -124,7 +124,7 @@ fn web_texture(id: u32, r: GpuReader&) {
     let format = next_word(r);
     if (format&G_SRGB_VIEW) != 0 {
         w_list();
-        w_text("",web_format(G_SRGBA8));
+        w_text("",web_format(g_srgb_format(format)));
         w_field("viewFormats");
     }
     w_text("format",web_format(format & ~G_SRGB_VIEW));

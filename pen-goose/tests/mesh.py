@@ -227,6 +227,67 @@ def check_filtering(tmp, run):
     print("[PASS] mesh filtering switches between level zero and mipmapped sampling during play")
 
 
+def material_views_fixture(game):
+    prepare_mesh(game)
+    assets = game / "assets"
+    # This one sRGB image is both an unmodified color map and a normal map.
+    # Filtering two black and two white texels gives 0.5 in linear light and
+    # stores approximately 188/255. The normal view reads that stored byte.
+    row = bytes([0, 0, 0, 0, 255, 255, 255, 255, 255])
+    (assets / "split.png").write_bytes(png(2, 2, 8, 6, row * 2))
+    names = ["opaque.json", "no-shadow.json", "unlit.json"]
+    for name in names:
+        (assets / name).write_text(json.dumps({
+            "shader": "mesh.wgsl", "color": [1, 1, 1, 1], "lighting": "unlit" if name == names[2] else "lit",
+            "shadow": name != names[1], "texture": "split.png",
+            "normalTexture": "split.png", "ormTexture": "split.png",
+        }))
+    (assets / "catalog.json").write_text(json.dumps({
+        "meshes": ["quad.mesh.json"], "materials": names, "sounds": [],
+    }))
+    (assets / "mesh.wgsl").write_text("""
+        @group(0) @binding(9) var contact: texture_depth_2d;
+        @group(1) @binding(1) var base: texture_2d<f32>;
+        @group(1) @binding(3) var normal: texture_2d<f32>;
+        @group(1) @binding(4) var orm: texture_2d<f32>;
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
+          return vec4f(p, 1.0);
+        }
+        @fragment fn fragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+          if (p.x > 160.0) {
+            // The quad is at 0.5 and the cleared map is at 1.0.
+            // Avoid a half-byte rounding tie on different GPU backends.
+            let blocked = textureLoad(contact,vec2i(16),0) < 0.75;
+            return vec4f(select(0.75,0.25,blocked),0.,0.,1.);
+          }
+          return vec4f(textureLoad(base,vec2i(0),1).r, textureLoad(normal,vec2i(0),1).r,
+                       textureLoad(orm,vec2i(0),1).r, 1.);
+        }
+    """)
+    header = frame_header()
+    header[3] = header[69] = 1
+    header[20:36] = header[128:144] = IDENTITY
+    header[36:52] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1.01, -1, 0, 0, -0.101, 0]
+    header[144], header[147], header[148], header[169] = 32, 8, 0.5, 1
+    model = IDENTITY.copy()
+    model[14] = -1.5
+    make_frames(game, *([*header, 0, i, *model, 0, 0, 0, 0, 0, 0, *IDENTITY, 0.1, 4] for i in range(3)))
+
+
+def check_material_views(tmp, run):
+    game = tmp / "material-views"
+    material_views_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    for name in "abc":
+        pixels = shot_pixels(game / f"{name}.png")
+        left = tuple(pixels[(120*320+80)*4:][:3])
+        right = pixels[(120*320+240)*4]
+        assert all(abs(a-b) <= 2 for a, b in zip(left, (128, 188, 128))), (name, left)
+        # Only the lit, shadow-casting quad should occlude the contact map.
+        assert right == (64 if name == "a" else 191), (name, right)
+    print("[PASS] shared color and normal mips, standalone ORM, and contact shadow eligibility")
+
+
 def check_mesh(tmp, run):
     game = tmp / "mesh"
     prepare_mesh(game)

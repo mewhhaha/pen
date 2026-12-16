@@ -63,14 +63,20 @@ fn mesh_layers<Flush>(g: GpuFrame&, a: AtlasPacker&, list: SurfaceAtlas[>..]&, d
     var sources: u32[24] = [0;24];
     var mask: u32 = 0;
     for id,i in m.tile_sources {
-        if id < 0 { continue; }
-        // Albedo-like layers use the texture's transfer function. Factors,
-        // directions and occlusion always use the linear view.
+        if id < 0 || i == 0 { continue; }
+        // Albedo-like layers use the texture's transfer function.
+        // Read factors and directions as linear data.
         let linear = i != 2 && i != 4 && i != 10 && i != 16;
         sources[i] = g_image<Flush>(g,dir,assets,id,linear,0);
         if sources[i] != 0 { mask |= 1 << ((i/2) as u32); }
     }
-    if sources[0] != 0 { maps.orm = 1.0; }
+    // A standalone occlusion/roughness/metallic image uses its original
+    // view at binding 4. An atlas reads raw factors from a linear view.
+    if m.tile_sources[0] >= 0 {
+        let packed = !m.indexed && mask != 0;
+        sources[0] = g_image<Flush>(g,dir,assets,m.tile_sources[0],packed,0);
+        if sources[0] != 0 { maps.orm = 1.0; mask |= 1; }
+    }
     if sources[2] != 0 { maps.emissive = 1.0; }
     maps.layer = clear;
     if !m.indexed && (mask >= 8 || (mask != 0 && (mask & (mask-1)) != 0)) {

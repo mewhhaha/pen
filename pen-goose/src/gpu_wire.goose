@@ -132,7 +132,7 @@ const G_RG16F: u32 = 21;
 const G_RGBA8: u32 = 22;
 const G_RGB10A2: u32 = 30;
 const G_SRGBA8: u32 = 23;
-// Allow both a linear attachment and a sampling view over the same RGBA8 bytes.
+// Also allow an sRGB sampling or attachment view on the same storage.
 const G_SRGB_VIEW: u32 = 0x80000000;
 const G_RGBA16F: u32 = 40;
 const G_RGBA32F: u32 = 41;
@@ -143,6 +143,11 @@ const G_DEPTH: u32 = 48;
 const G_BC7: u32 = 62;
 const G_ETC2: u32 = 68;
 const G_ASTC4: u32 = 74;
+// RGBA8, BC7, ETC2 RGBA8 and ASTC 4x4 use adjacent linear/sRGB
+// format numbers in the WebGPU headers and the device packet.
+fn g_srgb_format(format: u32) -> u32 {
+    return (format & ~G_SRGB_VIEW)+1;
+}
 const G_TEX_READ: u32 = 1;
 const G_TEX_UPLOAD: u32 = 2;
 const G_TEX_SAMPLE: u32 = 4;

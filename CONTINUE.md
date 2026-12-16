@@ -2461,3 +2461,11 @@ the GPU as new geometry arrived. The 724-frame Gdev and Wchair traces
 and recordings matched Rust 11402b7. See pen-goose/QUALIFICATION.md
 for timing and remaining pixel differences. The GPU, desktop, host,
 ARM64, browser and packaged Windows checks passed.
+
+## Material sampling and contact shadows on PR #5
+
+CLI a89609fb and GPU 9fed165f matched both Rust traces and recordings.
+Across 46 pictures per game, pixels differing by more than 24 levels
+fell from 807 to zero in Gdev and 10,489 to 110 in Wchair. The latter
+are on high-contrast edges. Joint palettes matched at frames 165 and
+480. See pen-goose/QUALIFICATION.md for the two Rust runs.

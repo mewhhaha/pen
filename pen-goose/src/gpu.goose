@@ -410,13 +410,12 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     }
     let tex = if staged { request_texture(raw) } else { load_texture(raw,pixels,g.texture_families) };
     if tex.levels == 0 { g.images[key].failed = true; return fallback; }
-    var fmt = if tex.srgb && !linear { G_SRGBA8 } else { G_RGBA8 };
+    var fmt = G_RGBA8;
     if tex.channels == 1 { fmt = G_R8; }
     if tex.channels == 2 { fmt = G_RG8; }
     if tex.compression != 0 {
         if (tex.width&3) != 0 || (tex.height&3) != 0 { g.images[key].failed = true; return fallback; }
         fmt = if tex.compression == KTX_BC { G_BC7 } else if tex.compression == KTX_ASTC { G_ASTC4 } else { G_ETC2 };
-        if tex.srgb && !linear { fmt += 1; }
     }
     // Decals may request a persistent material image while building a
     // size-dependent group. Its mip generator is shared by all sizes.
@@ -426,7 +425,11 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     let levels = if tex.generate_mips { mip_count(tex.width,tex.height) } else { tex.levels };
     var usage = G_TEX_UPLOAD|G_TEX_SAMPLE;
     if levels > tex.levels { usage |= G_TEX_DRAW; }
-    g_words(g,[G_TEXTURE,id,tex.width as u32,tex.height as u32,1,levels as u32,1,fmt,usage,G_D2]);
+    // Build the mip chain once in the image's transfer function. Normals
+    // and atlas factors read those same stored bytes through a linear view.
+    let storage = if tex.srgb { fmt|G_SRGB_VIEW } else { fmt };
+    let color_format = if tex.srgb { g_srgb_format(fmt) } else { fmt };
+    g_words(g,[G_TEXTURE,id,tex.width as u32,tex.height as u32,1,levels as u32,1,storage,usage,G_D2]);
     if staged {
         g_words(g,[G_DECODED_TEXELS,id]);
     } else {
@@ -443,11 +446,16 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
             }
         }
     }
-    if levels > tex.levels { g_image_mips(g,id,fmt,levels); }
+    if levels > tex.levels { g_image_mips(g,id,color_format,levels); }
+    var color = id;
+    if tex.srgb {
+        color = g_id(g);
+        g_words(g,[G_VIEW,color,id,color_format,G_D2,1,0,levels as u32,0,1]);
+    }
     g.sized = sized;
-    if !tex.srgb || !linear { g.images[key].color = id; }
-    if !tex.srgb || linear { g.images[key].data = id; }
-    return id;
+    g.images[key].color = color;
+    g.images[key].data = id;
+    return if linear { id } else { color };
 }
 
 fn g_bind_group(g: GpuFrame&, layout: u32, ids: const u32[:]) -> u32 {

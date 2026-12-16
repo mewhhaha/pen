@@ -25,7 +25,7 @@ from audio import audio_blocks, bus_frames, check_opus_streams
 from instances import instance_fixture
 from occlusion import deferred_fixture, occlusion_fixture
 from mesh_filters import mesh_filter_fixture
-from mesh import cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, moving_shadow, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
+from mesh import material_views_fixture, cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, moving_shadow, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from accessibility import controls
 from traps import trap_game
 from services import frame_header, ONCE, kernel_context, make_guest
@@ -442,7 +442,7 @@ def check_browser_access(tmp):
 def compare(tmp, game, mode, script, *, settle=True):
     site = tmp / mode
     expected = tmp / f"{mode}.png"
-    gpu = ["--gpu"] if mode in ("undo", "video", "webgpu", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
+    gpu = ["--gpu"] if mode in ("undo", "video", "webgpu", "material-views", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
     if mode in ("shapes", "world"):
@@ -583,6 +583,8 @@ if __name__ == "__main__":
             catalog_path.write_text(json.dumps(catalog))
             make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")
+            material_views_fixture(tmp / "shared-images")
+            compare(tmp, tmp / "shared-images", "material-views", "wait=1")
             compare(tmp, video_game(tmp), "video", "wait=2")
             marks = tmp / "decal-game"
             decal_fixture(marks, 4)

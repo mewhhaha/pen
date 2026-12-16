@@ -519,7 +519,7 @@ fn draw_history<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pack
 }
 
 fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
-    return scene.swarm.pending || needs_history(p) || fog_level(p) > 0 ||
+    return p[HDR_CAMERA_TARGET_COUNT] > 0.0 || scene.swarm.pending || needs_history(p) || fog_level(p) > 0 ||
            p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0 ||
            scene.reflections.planned > 0 ||
            (p[HDR_EXPOSURE_AUTO] != 0.0 &&

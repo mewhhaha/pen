@@ -118,6 +118,8 @@ const G_DISPATCH_BATCH: u32 = 38;
 const G_DECODED_TEXELS: u32 = 39;
 // Copy the first n bytes between two different buffers in the current encoder.
 const G_COPY_BUFFER: u32 = 40;
+// Submit completed views before overwriting shared camera and draw uniforms.
+const G_CAMERA_END: u32 = 41;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;

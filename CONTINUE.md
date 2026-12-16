@@ -2519,3 +2519,9 @@ sprites at binding 4. Check run-time scale changes in tests/mesh.py
 and preserve the separate previous-filter input. All seven Gdev visuals
 passed against fresh Rust Pen 11402b7 captures. Both implementations
 fail the stored Gdev goldens, which remain unchanged.
+
+CLI 102a98c3 and player 0aa27482 submit secondary views before the
+primary picture. Rebuild the GPU device alongside the host for the new
+end-of-view command. Keep camera texture overrides separate from HUD
+sprites and per-view histories separate from shared GPU resources.
+Use tests/cameras.py through test_gpu.py and test_browser.py --gpu.

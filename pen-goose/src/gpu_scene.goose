@@ -17,6 +17,7 @@ import retained_scene;
 import gpu;
 import gpu_wire;
 import gpu_video;
+import gpu_cameras;
 import video;
 import window_wire;
 import scene_data;
@@ -78,7 +79,47 @@ struct FieldImage {
     bottom: i64 = 0,
 }
 
+fn camera_switch(g: GpuFrame&, s: GpuScene&, index: i64) {
+    camera_swap(g.width,s.cameras[index].width);
+    camera_swap(g.height,s.cameras[index].height);
+    camera_swap(g.target,s.cameras[index].target);
+    camera_swap(g.scene_w,s.cameras[index].scene_w);
+    camera_swap(g.scene_h,s.cameras[index].scene_h);
+    camera_swap(g.post_w,s.cameras[index].post_w);
+    camera_swap(g.post_h,s.cameras[index].post_h);
+    camera_swap(g.reversed_z,s.cameras[index].reversed_z);
+    camera_swap(s.color,s.cameras[index].color);
+    camera_swap(s.resolved,s.cameras[index].resolved);
+    camera_swap(s.depth,s.cameras[index].depth);
+    camera_swap(s.contact,s.cameras[index].contact);
+    camera_swap(s.multisample,s.cameras[index].multisample);
+    camera_swap(s.samples,s.cameras[index].samples);
+    camera_swap(s.temporal,s.cameras[index].temporal);
+    camera_swap(s.post,s.cameras[index].post);
+    camera_swap(s.opaque,s.cameras[index].opaque);
+    camera_swap(s.pyramid,s.cameras[index].pyramid);
+    camera_swap(s.velocity,s.cameras[index].velocity);
+    camera_swap(s.tracing,s.cameras[index].tracing);
+    camera_swap(s.oit,s.cameras[index].oit);
+    camera_swap(s.outdoors,s.cameras[index].outdoors);
+    camera_swap(s.outline,s.cameras[index].outline);
+    camera_swap(s.inspection,s.cameras[index].inspection);
+    camera_swap(s.decals,s.cameras[index].decals);
+    camera_swap(s.pbr_decals,s.cameras[index].pbr_decals);
+    // Shared bind groups can hold depth views from the last camera.
+    s.sun_count = -1;
+    s.swarm.depth = 0;
+    s.cull.depth_view = 0;
+    for &slot in s.clusters.slots { slot.depth = 0; }
+}
+
 root struct GpuScene {
+    pipeline_samples: u32 = 0,
+    pipeline_reverse: bool = false,
+    drop_cameras: bool = false,
+    cameras: CameraState[>..] = [],
+    decal_groups: u32[>..] = [],
+    pbr_groups: u32[>..] = [],
     instance_buffer: InstanceBuffer = InstanceBuffer {},
     ranges: InstanceRange[>..] = [],
     placements: f32[>..] = [],
@@ -249,7 +290,23 @@ fn solid_image(g: GpuFrame&, rgba: const u8[:]) -> u32 {
 // and texture residency, field patches and the exposure meter outlive
 // resolution changes. At constant output size the temporal upscaler can
 // also keep both of its color and confidence histories.
-fn drop_targets(g: GpuFrame&, s: GpuScene&, change_pipelines: bool, preserve: bool) {
+fn release_sized(g: GpuFrame&, camera: i64, exposure: u32, keep: const TemporalView&) {
+    var live: i64 = 0;
+    for i in g.resize_ids.len {
+        let id = g.resize_ids[i].id;
+        if g.resize_ids[i].camera != camera || id == exposure ||
+           id == keep.colors[0] || id == keep.colors[1] || id == keep.locks[0] || id == keep.locks[1] {
+            g.resize_ids[live] = g.resize_ids[i];
+            live += 1;
+        } else {
+            g_words(g,[G_DROP,id]);
+            g.unused_ids.push(id);
+        }
+    }
+    g.resize_ids.resize(live,SizedResource {0,0});
+}
+
+fn drop_targets(g: GpuFrame&, s: GpuScene&, preserve: bool) {
     var keep = TemporalView { configured: s.temporal.configured, lighting: s.temporal.lighting,
                               upscale: s.temporal.upscale, phase: s.temporal.phase };
     if preserve {
@@ -264,36 +321,17 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, change_pipelines: bool, preserve: bo
     let frame = s.post.effects.frame;
     let reset = s.post.meter.reset;
     g_drop_sprite_scene(g,s.color);
-    for id in g.resize_ids {
-        if id == exposure || id == keep.colors[0] || id == keep.colors[1] ||
-           id == keep.locks[0] || id == keep.locks[1] { continue; }
-        g_words(g,[G_DROP,id]);
-        g.unused_ids.push(id);
-    }
-    g.resize_ids.clear();
-    if exposure != 0 { g.resize_ids.push(exposure); }
-    if keep.colors[0] != 0 { g.resize_ids.append(keep.colors); g.resize_ids.append(keep.locks); }
-    if change_pipelines {
-        s.swarm.samples = 0;
-        s.pipelines.each() { key,id => g_words(g,[G_DROP,id]); g.unused_ids.push(id); };
-        s.pipelines.clear();
-        for &id in s.lines.pipelines[..3] {
-            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
-        }
-        for &id in s.particles.pipelines {
-            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
-        }
-    }
+    release_sized(g,g.camera,exposure,keep);
     s.swarm.depth = 0;
     s.temporal = keep;
     s.tracing = RayLighting {};
     s.velocity = VelocityPass {};
-    for &slot in s.palettes { slot.motion = 0; }
     s.post = GpuPost { exposure: exposure };
     s.post.meter.reset = reset;
     s.post.effects.frame = frame;
     s.opaque = OpaqueScene {};
     s.pyramid = DepthPyramid {};
+    s.contact = DepthMaps {};
     s.cull.depth_view = 0;
     for &slot in s.clusters.slots { slot.depth = 0; }
     s.outline = OutlinePass {};
@@ -343,7 +381,20 @@ fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
         g.flat_scene = 0;
     }
     if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output || resize_rays) {
-        drop_targets(g,s,change_pipelines,!change_depth && same_output && temporal_enabled(p));
+        drop_targets(g,s,!change_depth && same_output && temporal_enabled(p));
+    }
+    // Mesh pipelines cache the format variant. Lines and particles
+    // share a single set across views and must follow the active format.
+    if s.pipeline_samples != samples || s.pipeline_reverse != reverse {
+        s.swarm.samples = 0;
+        s.pipeline_samples = samples;
+        s.pipeline_reverse = reverse;
+        for &id in s.lines.pipelines[..3] {
+            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
+        }
+        for &id in s.particles.pipelines {
+            if id != 0 { g_words(g,[G_DROP,id]); g.unused_ids.push(id); id = 0; }
+        }
     }
     g.reversed_z = reverse;
     g.scene_w = w;
@@ -525,8 +576,14 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
     s.swarm.pending = swarm_offset(p,lay) != 0;
     s.elapsed += dt;
-    if fog_level(p) == 0 { s.opaque.volume.remembered = false; }
-    if p[HDR_QUALITY_RAY_TRACING] == 0.0 { s.tracing.remembered = false; }
+    if fog_level(p) == 0 {
+        s.opaque.volume.remembered = false;
+        for &view in s.cameras { view.opaque.volume.remembered = false; }
+    }
+    if p[HDR_QUALITY_RAY_TRACING] == 0.0 {
+        s.tracing.remembered = false;
+        for &view in s.cameras { view.tracing.remembered = false; }
+    }
     if p[HDR_QUALITY_DDGI] == 0.0 {
         for &grid in s.indirect.grids { grid.rays = 0; }
     }
@@ -607,6 +664,9 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.next_id = 1;
     g.sized = false;
     g.resize_ids.clear();
+    s.cameras.clear();
+    s.decal_groups.clear();
+    s.pbr_groups.clear();
     g.unused_ids.clear();
     s.color = 0;
     s.multisample = 0;
@@ -625,6 +685,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.sprite_groups.clear();
     g.programs.clear();
     g.images.clear();
+    g.camera_images.clear();
     g.loads = Preload {};
     g.video = VideoCache {};
     g.video_bytes.clear();
@@ -690,6 +751,12 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
 }
 
 fn mesh_cut(s: GpuScene&) {
+    for &view in s.cameras {
+        view.post.meter.reset = true;
+        temporal_cut(view.temporal);
+        view.tracing.remembered = false;
+        view.pyramid.ready = false;
+    }
     s.post.meter.reset = true;
     temporal_cut(s.temporal);
     s.tracing.remembered = false;
@@ -698,6 +765,7 @@ fn mesh_cut(s: GpuScene&) {
 
 fn mesh_forget(s: GpuScene&) {
     mesh_cut(s);
+    s.drop_cameras = s.cameras.len > 0;
     s.reflections.memory = ProbeMemory {};
     s.reflections.planned = 0;
     s.swarm.time = 0.0;
@@ -795,7 +863,7 @@ fn mesh_material<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     var binding = s.materials[id];
     if binding.group != 0 && binding.field == field { return; }
     var maps = DrawTextures {};
-    maps.albedo = g_image<Flush>(g,dir,assets,m.texture_id,false,g.white);
+    maps.albedo = g_material_image<Flush>(g,dir,assets,m.texture_id,g.white);
     maps.normal = g_image<Flush>(g,dir,assets,m.normal_id,true,s.flat);
     mesh_layers<Flush>(g,s.packer,s.atlases,dir,assets,m,maps,s.clear);
     if maps.albedo != g.white { maps.has_base = 1.0; }
@@ -833,7 +901,7 @@ fn mesh_variant(g: GpuFrame&, s: GpuScene&, shader: u32, skinned: bool, persiste
                 inset: bool, reverse: bool, depth_only: bool, layer: u32, instanced: bool) -> u32 {
     // A material can use separate pipelines for depth, instancing and
     // overlays. Look up that variant directly for every draw.
-    let key = ((shader as u64)<<32) | ((layer as u64)<<7) |
+    let key = ((shader as u64)<<32) | ((s.samples as u64)<<9) | ((layer as u64)<<7) |
               ((inset as u64)<<6) | ((reverse as u64)<<5) | ((depth_only as u64)<<4) |
               ((skinned as u64)<<3) | ((persistent as u64)<<2) | ((instanced as u64)<<1) | (translucent as u64);
     let known = s.pipelines.get(key);
@@ -1277,6 +1345,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     var reflected = s.clear;
     if contact {
         changed = true;
+        g.sized = true;
         if depth_maps(g,s.contact,g.scene_w,g.scene_h,2) { s.temporal.contacts = 0; }
         s.temporal.layer = 1-s.temporal.layer;
         s.temporal.contacts += 1;
@@ -1289,6 +1358,7 @@ fn shadow_passes(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
             layer.camera = mesh_camera(g,s,layer.uniform,s.sky_data);
             s.contact.layers[index] = layer;
         }
+        g.sized = false;
         var contact_proj: f32[16] = [0.0;16];
         contact_projection(g,p,contact_proj);
         depth_uniform(g,layer,p,p[HDR_VIEW..HDR_VIEW+16],contact_proj);
@@ -1644,7 +1714,7 @@ fn picture_passes(p: const f32[:], lay: const PacketLayout&, retained: bool, fil
     let sharp = post_sharpness(p,scale);
     let fx = post_has_fx(p);
     let temporal = needs_history(p) || focus_enabled(p);
-    let scene_needed = swarm || world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
+    let scene_needed = lay.cameras_count > 0 || swarm || world_lines || temporal || lay.emitters_count > 0 || lay.ribbons_count > 0 ||
                        p[HDR_REFLECTION_PROBE_COUNT] > 0.0 || outdoors_present(p,lay) ||
                        lay.solids_count > 0 || lay.draws_count > 0 || retained || lay.fields_count > 0 ||
                        lay.insets_count > 0 || opaque_enabled(p) || p[HDR_EXPOSURE_AUTO] > 0.0 || filters || fx || sharp > 0.0;
@@ -1653,9 +1723,8 @@ fn picture_passes(p: const f32[:], lay: const PacketLayout&, retained: bool, fil
 
 // Both browser tiers and the desktop renderer use the same test for
 // scene passes. The 2D entry never references the 3D shader pipelines.
-fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: const f32[:],
-             lay: const PacketLayout&, retained: const RetainedScene&, width: i64, height: i64,
-             moved: f32[>..]&) -> PicturePasses {
+fn gpu_open(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: const f32[:],
+            lay: const PacketLayout&, width: i64, height: i64) {
     if s.inspector.showing { viewport_update(s.inspector,original,lay,width,height,g.stats.calls); }
     g.stats = DrawStats {};
     s.cull.entries = 0;
@@ -1668,7 +1737,18 @@ fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: co
         g_words(g,[G_DROP,g.discard_before]);
     }
     if g.target == 0 { g_init(g,width,height,assets); }
+    if s.drop_cameras {
+        for i in s.cameras.len { camera_clear(g,s,i); }
+        s.cameras.clear();
+        g.camera_images.clear();
+        for &binding in s.materials { binding.field = 0xffffffff; }
+        s.drop_cameras = false;
+    }
     g_stamp(g,G_TOTAL_MS);
+}
+
+fn gpu_begin(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, original: const f32[:],
+             lay: const PacketLayout&, retained: const RetainedScene&, moved: f32[>..]&) -> PicturePasses {
     scene_size(g,s,original);
     if temporal_camera(s.temporal,original,g,moved) { s.post.meter.reset = true; }
     let p = if moved.len == 0 { original } else { moved[..] };
@@ -1708,6 +1788,7 @@ fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: cons
         g_words(g,[G_END]);
     }
     g_stamp(g,G_OVERLAY_MS);
+    if g.camera > 0 { g_words(g,[G_CAMERA_END]); return true; }
     if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
     else { g_picture(g); }
     return true;
@@ -1716,8 +1797,9 @@ fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: cons
 fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                      original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                      width: i64, height: i64) -> bool {
+    gpu_open(g,s,assets,original,lay,width,height);
     var moved: f32[>..] = [];
-    let passes = gpu_begin(g,s,assets,original,lay,retained,width,height,moved);
+    let passes = gpu_begin(g,s,assets,original,lay,retained,moved);
     let p = if moved.len == 0 { original } else { moved[..] };
     if passes.scene {
         write_stderr("This picture requires the full web renderer. Build with --web-features web-3d.\n");
@@ -1740,19 +1822,30 @@ fn gpu_record_native<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets
 fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                      original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                      width: i64, height: i64) -> bool {
-    var moved: f32[>..] = [];
-    let passes = gpu_begin(g,s,assets,original,lay,retained,width,height,moved);
-    let p = if moved.len == 0 { original } else { moved[..] };
-    if video_update<Flush>(g,dir,assets,p,lay) {
+    gpu_open(g,s,assets,original,lay,width,height);
+    if video_update<Flush>(g,dir,assets,original,lay) {
         for &binding in s.materials { binding.field = 0xffffffff; }
     }
+    if (lay.cameras_count > 0 || s.cameras.len > 0) && !g.loading_assets {
+        var views: ScreenView[>..] = [];
+        if !camera_render_all<Flush,Prepare>(g,s,dir,assets,original,lay,retained,views) { return false; }
+        if views.len > 0 { return split_present<Flush>(g,s,dir,assets,original,lay,retained,views); }
+    }
+    return gpu_view<Flush,Prepare>(g,s,dir,assets,original,lay,retained);
+}
+
+fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&) -> bool {
+    var moved: f32[>..] = [];
+    let passes = gpu_begin(g,s,assets,original,lay,retained,moved);
+    let p = if moved.len == 0 { original } else { moved[..] };
     let filters = passes.filters;
     let sharp = passes.sharp;
     let fx = passes.fx;
     let temporal = passes.temporal;
     let world_lines = passes.world_lines;
     if passes.scene {
-        let measure = g.timing.submission && !g.preview && !g.trial && !g.history_only;
+        let measure = g.camera == 0 && g.timing.submission && !g.preview && !g.trial && !g.history_only;
         if measure {
             g.stats.boundaries[0] = clock_ns();
             g_words(g,[G_SUBMISSION]);
@@ -1911,8 +2004,8 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         }
         outdoor_prepare(g,s.outdoors,s.samples,p,lay);
         var batches: DecalBatch[>..] = [];
-        decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,batches);
-        decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,batches);
+        decal_prepare<Flush>(g,s.decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,false,s.decal_groups,batches);
+        decal_prepare<Flush>(g,s.pbr_decals,dir,assets,p,lay,s.samples,s.opaque.depth_view,s.flat,true,s.pbr_groups,batches);
         if s.oit.active { oit_init(g,s.oit,s.samples); }
         if trails.len > 0 {
             let mist = if s.opaque.volume.level > 0 { s.opaque.volume.integrated } else { s.empty_volume };
@@ -1939,7 +2032,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         }
         s.temporal.previous = s.temporal.current;
         s.temporal.valid = true;
-        if g.history_only {
+        if g.history_only && g.camera == 0 {
             meter_picture(g,s.post.meter,s.resolved,s.post.exposure,p);
             g.sized = false;
             g_words(g,[G_SUBMIT]);
@@ -2041,4 +2134,114 @@ fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const Pack
         }
     }
     probe_table(g,s.reflections,p);
+}
+
+// Only active split-screen slots retain targets. Named camera feeds
+// stay available even when the guest stops updating them, until a reset.
+fn camera_clear(g: GpuFrame&, s: GpuScene&, index: i64) {
+    let key = s.cameras[index].key;
+    let empty = TemporalView {};
+    release_sized(g,index+1,0,empty);
+    camera_release(g,s.cameras[index],0);
+    camera_release(g,s.cameras[index],1);
+    s.cameras[index] = CameraState {key:key};
+}
+
+fn camera_slot(s: GpuScene&, key: i64) -> i64 {
+    for i in s.cameras.len { if s.cameras[i].key == key { return i; } }
+    s.cameras.push(CameraState {key:key});
+    return s.cameras.len-1;
+}
+
+fn camera_render<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                     input: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                     index: i64, w: u32, h: u32) -> bool {
+    let key = s.cameras[index].key;
+    let resized = w != s.cameras[index].width || h != s.cameras[index].height;
+    camera_output(g,s.cameras[index],w,h,resized);
+    let frame = s.post.effects.frame;
+    g.camera = index+1;
+    camera_switch(g,s,index);
+    s.post.effects.frame = frame;
+    let ok = gpu_view<Flush,Prepare>(g,s,dir,assets,input,lay,retained);
+    camera_switch(g,s,index);
+    g.camera = 0;
+    if !ok { return false; }
+    if key >= 0 {
+        let front = s.cameras[index].front;
+        if resized { camera_release(g,s.cameras[index],1-front); }
+        if g.camera_images.len < g.images.len { g.camera_images.resize(g.images.len,0); }
+        g.camera_images[key] = s.cameras[index].views[front];
+        for mat,i in assets.materials {
+            if mat.texture_id == key && i < s.materials.len { s.materials[i].field = 0xffffffff; }
+        }
+    }
+    return true;
+}
+
+fn camera_render_all<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                 p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&, views: ScreenView[>..]&) -> bool {
+    if !camera_rectangles(g,p,lay,views) { return false; }
+    for i in s.cameras.len {
+        let key = s.cameras[i].key;
+        if key < -views.len && s.cameras[i].width != 0 { camera_clear(g,s,i); }
+    }
+    var packet: f32[>..] = [];
+    var child = lay;
+    for i in lay.cameras_count {
+        let c = lay.cameras_start+i*CAMERA_TARGET_FLOATS;
+        if p[c+LANE_CAMERA_TARGET_SPLIT_SCREEN] != 0.0 { continue; }
+        let mat = p[c+LANE_CAMERA_TARGET_MATERIAL] as! i64;
+        if mat < 0 || mat >= assets.materials.len || !assets.materials[mat].loaded { continue; }
+        let key = assets.materials[mat].texture_id;
+        if key < 0 || key >= g.images.len { continue; }
+        if !camera_right_handed(p[c+LANE_CAMERA_TARGET_VIEW..c+LANE_CAMERA_TARGET_VIEW+16]) { return false; }
+        let w = camera_dimension(p[c+LANE_CAMERA_TARGET_WIDTH]);
+        let h = camera_dimension(p[c+LANE_CAMERA_TARGET_HEIGHT]);
+        let index = camera_slot(s,key);
+        if packet.len == 0 { camera_packet(p,lay,false,packet,child); }
+        camera_matrices(packet,p,c);
+        if !camera_render<Flush,Prepare>(g,s,dir,assets,packet,child,retained,index,w,h) { return false; }
+    }
+    if views.len > 0 { camera_packet(p,lay,true,packet,child); }
+    for i in views.len {
+        let index = camera_slot(s,-1-i);
+        camera_matrices(packet,p,views[i].camera);
+        if !camera_render<Flush,Prepare>(g,s,dir,assets,packet,child,retained,index,views[i].width,views[i].height) {
+            return false;
+        }
+        views[i].image = s.cameras[index].target;
+    }
+    return true;
+}
+
+fn split_present<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+                        p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
+                        views: const ScreenView[:]) -> bool {
+    scene_size(g,s,p);
+    s.inset_order.clear();
+    if lay.insets_count > 0 {
+        if s.scene_layout == 0 { mesh_initialize(g,s,assets,p); }
+        mesh_fields(g,s);
+        if !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
+    }
+    // Clear the uncovered area. Later views win where rectangles overlap.
+    g_words(g,[G_BEGIN,1,g.target,0,2,0,0,0,0x3f800000,0,G_END]);
+    for v in views { g_words(g,[G_COPY,v.image,g.target,v.width,v.height,v.x,v.y]); }
+    var filters = false;
+    for i in lay.sprites_count {
+        let id = p[lay.sprites_start+i*SPRITE_FLOATS+LANE_SPRITE_MATERIAL] as! i64;
+        if assets.materials[id].scene_filter { filters = true; break; }
+    }
+    if filters && g.previous == 0 {
+        g.previous = g_texture(g,g.width,g.height,g.drawing,G_TEX_SAMPLE|G_TEX_UPLOAD);
+    }
+    let background = if filters { g.previous } else { g.white };
+    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay,background) { return false; }
+    if filters { g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,0,0]); }
+    mesh_overlay(g,s,p,lay,assets);
+    g_stamp(g,G_OVERLAY_MS);
+    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
+    else { g_picture(g); }
+    return true;
 }

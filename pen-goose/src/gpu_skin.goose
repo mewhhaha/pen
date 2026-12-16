@@ -39,6 +39,7 @@ fn target_lists(p: const f32[:], offsets: const i64[:], first: i64, count: i64, 
         let i = count-1-reverse;
         let at = first+i*stride;
         let inset = p[at+inset_lane] as! i64;
+        if inset+1 >= offsets.len { continue; }
         let draw = offsets[inset]+(p[at+draw_lane] as! i64);
         next[i] = head[draw];
         head[draw] = i;
@@ -65,8 +66,8 @@ fn joint_palette(g: GpuFrame&, frames: PaletteFrames&, palettes: SkinSlot[>..]&,
     var next_bone: i64[>..] = [];
     first_pose.resize(draws,-1);
     first_bone.resize(draws,-1);
-    target_lists(p,offsets,base,poses,POSE_FLOATS,LANE_POSE_INSET,LANE_POSE_DRAW,first_pose,next_pose);
-    target_lists(p,offsets,lay.bones_start,lay.bones_count,BONE_MATRIX_FLOATS,
+    target_lists(p,offsets[..lay.insets_count+2],base,poses,POSE_FLOATS,LANE_POSE_INSET,LANE_POSE_DRAW,first_pose,next_pose);
+    target_lists(p,offsets[..lay.insets_count+2],lay.bones_start,lay.bones_count,BONE_MATRIX_FLOATS,
                  LANE_BONE_MATRIX_INSET,LANE_BONE_MATRIX_DRAW,first_bone,next_bone);
     let frame = frames.epoch%2;
     if frames.buffers[frame] == 0 { frames.buffers[frame] = g_id(g); }

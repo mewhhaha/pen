@@ -691,6 +691,18 @@ The physical sky path builds transmittance and scattering tables, then draws clo
 
 Materials opt into decals with `"decals": true`. The renderer batches projected boxes by material, uses the stencil to select receivers, and reads depth without changing the surface. Lit decals multiply the surface color. Unlit decals paint over it. Physically based decals can combine color, normal, occlusion, roughness, metallic and emission.
 
+A packet can render secondary cameras into material textures or normalized
+split-screen rectangles. A material that shows its own feed sees the previous
+completed picture. Sprites using that file name still see the authored image.
+A target with zero width or height uses 256 for that dimension. Nonzero
+dimensions have a minimum of 16. The view must be right-handed.
+
+Split cameras have separate depth, exposure and motion history. Their
+rectangles follow packet order, with black outside the views and the last
+view on top. Scene filters, insets and HUD sprites run over the composite
+at the full viewport size. Use the full WebGPU browser profile for these
+cameras. The same renderer runs on desktop and in headless captures.
+
 Rectangular, disk and tube lights use the same LTC lookup tables as the reference renderer. Projectors can share up to eight 32×32 images. The renderer repacks a slot when its source changes.
 
 Skinned meshes support looping step, linear and cubic clips. Pen blends weighted layers, applies inverse bind matrices and uses explicit joint updates last. A compute pass applies per-draw morph weights before skinning. Shadows, velocity and visible surfaces share each deformed vertex buffer.

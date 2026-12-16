@@ -70,6 +70,10 @@ fn scene_needs(n: SceneNeeds&, p: const f32[:], lay: const PacketLayout&) {
         n.scene = picture_passes(p,lay,lay.retained_after > 0,false,lines,swarm_offset(p,lay) != 0,1.0).scene;
     }
     if n.samples == 0 { n.samples = p[HDR_QUALITY_MSAA] as! i64; }
+    for i in lay.cameras_count {
+        let c = lay.cameras_start+i*CAMERA_TARGET_FLOATS;
+        if p[c+LANE_CAMERA_TARGET_SPLIT_SCREEN] == 0.0 { need_material(n,p[c+LANE_CAMERA_TARGET_MATERIAL] as! i64); }
+    }
     need_draws(n,p,lay.draws_start,lay.draws_count);
     var at = lay.solids_start;
     for _ in lay.solids_count {

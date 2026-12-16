@@ -26,7 +26,6 @@ struct DecalLayer {
     data: u32 = 0,
     paint: u32 = 0,
     multiply: u32 = 0,
-    groups: u32[>..] = [],
 }
 
 fn decal_pipeline(g: GpuFrame&, layout: u32, samples: u32, pbr: bool, paint: bool) -> u32 {
@@ -48,7 +47,7 @@ fn decal_pipeline(g: GpuFrame&, layout: u32, samples: u32, pbr: bool, paint: boo
     return id;
 }
 
-fn decal_init(g: GpuFrame&, d: DecalLayer&, samples: u32, pbr: bool, materials: i64) {
+fn decal_init(g: GpuFrame&, d: DecalLayer&, samples: u32, pbr: bool) {
     d.layout = g_id(g);
     let ms: u32 = if samples > 1 { 1 } else { 0 };
     let n: u32 = if pbr { 7 } else { 5 };
@@ -61,7 +60,6 @@ fn decal_init(g: GpuFrame&, d: DecalLayer&, samples: u32, pbr: bool, materials: 
     d.view = g_buffer(g,if pbr { 224 } else { 144 },G_BUF_UNIFORM);
     let capacity = if pbr { 44*MAX_PBR_DECALS } else { 36*MAX_DECALS };
     d.data = g_buffer(g,capacity*4,G_BUF_STORAGE);
-    d.groups.resize(materials,0);
 }
 
 fn decal_view(g: GpuFrame&, d: const DecalLayer&, p: const f32[:], pbr: bool) {
@@ -120,11 +118,18 @@ fn decal_record(row: f32[:], packet: const f32[:], m: const MaterialRec&, pbr: b
 
 fn decal_prepare<Flush>(g: GpuFrame&, d: DecalLayer&, dir: const u8[:], assets: const AssetStore&,
                         p: const f32[:], lay: const PacketLayout&, samples: u32, depth: u32,
-                        flat: u32, pbr: bool, batches: DecalBatch[>..]&) {
+                        flat: u32, pbr: bool, bindings: u32[>..]&, batches: DecalBatch[>..]&) {
     let start = batches.len;
     let count = if pbr { lay.pbr_decals_count } else { lay.decals_count };
     if count == 0 || g.loading_assets { return; }
-    if d.layout == 0 { decal_init(g,d,samples,pbr,assets.materials.len); }
+    let first = g.camera*assets.materials.len;
+    let end = first+assets.materials.len;
+    if d.layout == 0 {
+        decal_init(g,d,samples,pbr);
+        if bindings.len < end { bindings.resize(end,0); }
+        for i in first..end { bindings[i] = 0; }
+    }
+    let groups = bindings[first..end];
     let base = if pbr { lay.pbr_decals_start } else { lay.decals_start };
     let stride = if pbr { PBR_DECAL_FLOATS } else { DECAL_FLOATS };
     var by_material: i64[>..] = [];
@@ -136,22 +141,22 @@ fn decal_prepare<Flush>(g: GpuFrame&, d: DecalLayer&, dir: const u8[:], assets: 
         let m = assets.materials[id];
         if !m.loaded || (!pbr && m.texture_id < 0) { continue; }
         if by_material[id] < 0 {
-            if d.groups[id] == 0 {
+            if groups[id] == 0 {
                 let albedo = g_image<Flush>(g,dir,assets,m.texture_id,false,g.white);
                 if pbr {
                     let normal = g_image<Flush>(g,dir,assets,m.normal_id,true,flat);
                     let orm = g_image<Flush>(g,dir,assets,m.tile_sources[0],true,g.white);
-                    d.groups[id] = g_bind_group(g,d.layout,[d.view,d.data,depth,albedo,normal,orm,d.sampler_id]);
+                    groups[id] = g_bind_group(g,d.layout,[d.view,d.data,depth,albedo,normal,orm,d.sampler_id]);
                 } else {
                     if albedo == g.white { continue; }
-                    d.groups[id] = g_bind_group(g,d.layout,[d.view,d.data,depth,albedo,d.sampler_id]);
+                    groups[id] = g_bind_group(g,d.layout,[d.view,d.data,depth,albedo,d.sampler_id]);
                 }
             }
             let paint = pbr || !m.lit;
             if paint && d.paint == 0 { d.paint = decal_pipeline(g,d.layout,samples,pbr,true); }
             if !paint && d.multiply == 0 { d.multiply = decal_pipeline(g,d.layout,samples,false,false); }
             by_material[id] = batches.len;
-            batches.push(DecalBatch { group: d.groups[id],
+            batches.push(DecalBatch { group: groups[id],
                                        pipeline: if paint { d.paint } else { d.multiply } });
         }
         batches[by_material[id]].count += 1;

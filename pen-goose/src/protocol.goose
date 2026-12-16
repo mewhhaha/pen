@@ -300,6 +300,8 @@ struct PacketLayout {
     ribbons_count: i64,
     pbr_decals_start: i64,
     pbr_decals_count: i64,
+    cameras_start: i64,
+    cameras_count: i64,
     extras_start: i64,
     extras_end: i64,
     extensions_count: i64,
@@ -341,6 +343,7 @@ fn empty_layout() -> PacketLayout {
         bones_start: 0, bones_count: 0,
         ribbons_start: 0, ribbons_count: 0,
         pbr_decals_start: 0, pbr_decals_count: 0,
+        cameras_start: 0, cameras_count: 0,
         extras_start: 0, extras_end: 0, extensions_count: 0,
         save_requested: false, load_requested: false,
         scene_save_requested: false, scene_load_requested: false,
@@ -769,6 +772,26 @@ fn decode_render_packet(
        !valid_records(packet,haptic_start,haptic_count,HAPTIC_FLOATS,BOUNDS_HAPTIC,cat) {
         err_out.append("invalid camera, video or haptic request"); return lay;
     }
+    for i in cam_target_count {
+        let c = cam_target_start+i*CAMERA_TARGET_FLOATS;
+        if packet[c+LANE_CAMERA_TARGET_SPLIT_SCREEN] == 0.0 { continue; }
+        let x = packet[c+LANE_CAMERA_TARGET_VIEWPORT_X];
+        let y = packet[c+LANE_CAMERA_TARGET_VIEWPORT_Y];
+        let w = packet[c+LANE_CAMERA_TARGET_VIEWPORT_W];
+        let h = packet[c+LANE_CAMERA_TARGET_VIEWPORT_H];
+        if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 || w <= 0.0 || h <= 0.0 ||
+           x+w > 1.0001 || y+h > 1.0001 {
+            err_out.append("split-screen camera target viewport must lie within [0, 1] with positive size");
+            return lay;
+        }
+    }
+    for i in video_count {
+        let v = video_start+i*VIDEO_STREAM_FLOATS;
+        if packet[v+LANE_VIDEO_STREAM_TIME] < 0.0 || packet[v+LANE_VIDEO_STREAM_SPEED] < 0.0 {
+            err_out.append("video stream time and speed must be non-negative");
+            return lay;
+        }
+    }
     if !valid_records(packet,instances_start,instances_count,INSTANCE_FLOATS,BOUNDS_INSTANCE,cat) {
         err_out.append("invalid retained identity, order or asset reference"); return lay;
     }
@@ -973,6 +996,8 @@ fn decode_render_packet(
     lay.ribbons_count = ribbon_count;
     lay.pbr_decals_start = pbr_decal_start;
     lay.pbr_decals_count = pbr_decal_count;
+    lay.cameras_start = cam_target_start;
+    lay.cameras_count = cam_target_count;
     lay.extras_start = extras_start;
     lay.extras_end = extras_end;
     lay.extensions_count = ext_count;

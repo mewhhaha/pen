@@ -1742,6 +1742,11 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: Sta
             d.encoding = clock_ns();
         } else if op == G_STAMP {
             if !gpu_stamp(d,next_word(r)) { return false; }
+        } else if op == G_CAMERA_END {
+            if d.pass != 0 || !gpu_submit(d) { return false; }
+            d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
+            if d.encoder == 0 { return false; }
+            if d.encoding != 0 { d.encoding = clock_ns(); }
         } else if op == G_SUBMIT && d.marks == 0 {
             return finish && r.pos == input.len && d.pass == 0 && gpu_submit(d);
         } else if op == G_READ || op == G_READ_RGBA32F || op == G_SUBMIT {

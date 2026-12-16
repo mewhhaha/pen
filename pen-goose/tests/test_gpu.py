@@ -19,6 +19,7 @@ import zlib
 import subprocess
 import tempfile
 
+from cameras import check_cameras
 from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import recorded_events
 from mesh import check_scene_sprites, check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
@@ -455,6 +456,7 @@ if __name__ == "__main__":
         check_tool_pictures(PEN_GOOSE, tmp, "--gpu")
         if Path(PEN_GOOSE).with_name("pen-socket").is_file():
             check_materials(PEN_GOOSE, tmp, "--gpu")
+        check_cameras(tmp, PEN_GOOSE)
         check_depth_and_insets(tmp, draw_scene)
         check_transmission(tmp, draw_scene)
         check_post(tmp, draw_scene)

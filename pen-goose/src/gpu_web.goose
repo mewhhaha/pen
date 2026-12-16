@@ -521,6 +521,9 @@ fn web_execute(d: WebDevice&, bytes: const u8[:], pixels: u8[>..]&, finish: bool
             w_viewport(next_float(r),next_float(r),next_float(r),next_float(r));
         } else if op == G_SCISSOR {
             w_scissor(next_word(r),next_word(r),next_word(r),next_word(r));
+        } else if op == G_CAMERA_END {
+            w_submit();
+            w_encoder();
         } else if op == G_SUBMIT {
             if !finish || r.pos != bytes.len { return false; }
             w_submit();

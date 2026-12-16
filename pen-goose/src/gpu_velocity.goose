@@ -162,7 +162,13 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
         if draw.skin_group == 0 || draw.translucent { continue; }
         let index = packet_draw(draw.source,lay,retained);
         var slot = palettes[index];
-        if slot.motion == 0 { slot.motion = g_id(g); palettes[index] = slot; }
+        if slot.motion == 0 {
+            let sized = g.sized;
+            g.sized = false;
+            slot.motion = g_id(g);
+            g.sized = sized;
+            palettes[index] = slot;
+        }
         let a = slot.now;
         let b = if t.valid && earlier_skin(slot) { slot.before } else { a };
         g_words(g,[G_GROUP,slot.motion,v.skin_layout,2,0,a.buffer,a.offset,a.size,1,b.buffer,b.offset,b.size]);

@@ -103,7 +103,7 @@ fn area_upload<Flush>(g: GpuFrame&, a: AreaLights&, dir: const u8[:], assets: co
         var slot: i64 = -1;
         if light[LANE_AREA_LIGHT_KIND] == 3.0 && mat >= 0 && mat < assets.materials.len && !g.loading_assets {
             let key = assets.materials[mat].texture_id;
-            let image = g_image<Flush>(g,dir,assets,key,false,0);
+            let image = g_material_image<Flush>(g,dir,assets,key,0);
             if image != 0 {
                 for j in used {
                     if a.slots[j].image == image { slot = j; break; }

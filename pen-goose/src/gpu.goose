@@ -127,6 +127,11 @@ struct DisplayCopy {
     capture_groups: u32[2] = [0;2],
 }
 
+struct SizedResource {
+    id: u32,
+    camera: i64,
+}
+
 root struct GpuFrame {
     output_display: GpuDisplay = GpuDisplay {},
     drawing: u32 = G_RGBA8,
@@ -172,7 +177,8 @@ root struct GpuFrame {
     post_w: u32 = 0,
     post_h: u32 = 0,
     sized: bool = false,
-    resize_ids: u32[>..] = [],
+    camera: i64 = 0,
+    resize_ids: SizedResource[>..] = [],
     unused_ids: u32[>..] = [],
     target: u32 = 0,
     console_target: u32 = 0,
@@ -189,13 +195,14 @@ root struct GpuFrame {
     sprite_groups: SpriteBinding[>..] = [],
     programs: GpuProgram[>..] = [],
     images: GpuImage[>..] = [],
+    camera_images: u32[>..] = [],
 }
 
 fn g_id(g: GpuFrame&) -> u32 {
     var id = g.next_id;
     if g.unused_ids.len > 0 { id = g.unused_ids.pop(); }
     else { g.next_id += 1; }
-    if g.sized { g.resize_ids.push(id); }
+    if g.sized { g.resize_ids.push(SizedResource {id,g.camera}); }
     return id;
 }
 
@@ -207,7 +214,7 @@ fn g_depth_clear(g: const GpuFrame&) -> u32 { return if g.reversed_z { 0 } else 
 fn g_reverse_flag(g: const GpuFrame&) -> f32 { return if g.reversed_z { 1.0 } else { 0.0 }; }
 
 fn g_stamp(g: GpuFrame&, section: u32) {
-    if g.timing.active { g_words(g,[G_STAMP,section]); }
+    if g.timing.active && g.camera == 0 { g_words(g,[G_STAMP,section]); }
 }
 
 fn g_words(g: GpuFrame&, words: const u32[:]) { g.bytes.append(bytes_of(words)); }
@@ -401,6 +408,17 @@ fn g_image_mips(g: GpuFrame&, texture_id: u32, format: u32, levels: i64) {
 // A GPU texture owns its pixels after the queue upload. Decode one
 // image at a time, retaining only its device registrations. Small batches
 // keep the command buffer bounded on platforms with a small data region.
+// Render-to-texture feeds apply to world materials and light cookies.
+// Sprite, decal and normal-map lookups still use the authored image.
+fn g_material_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64, fallback: u32) -> u32 {
+    if key >= 0 && key < g.camera_images.len && g.camera_images[key] != 0 {
+        var video = false;
+        for stream in g.video_streams { if stream.key == key { video = true; break; } }
+        if !video { return g.camera_images[key]; }
+    }
+    return g_image<Flush>(g,dir,assets,key,false,fallback);
+}
+
 fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i64, linear: bool, fallback: u32) -> u32 {
     if key < 0 || key >= g.images.len || g.images[key].failed { return fallback; }
     let known = if linear { g.images[key].data } else { g.images[key].color };

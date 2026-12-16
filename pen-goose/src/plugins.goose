@@ -328,7 +328,7 @@ fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path:
     if source {
         let wasm, ok = json::as_string(source);
         if !ok || wasm.len == 0 || contains(wasm,0) { return plugin_error("invalid plugin wasm path"); }
-        if wasm[0] == '/' { path.clear(); path.append(wasm); }
+        if path_root(wasm) > 0 { path.clear(); path.append(wasm); }
         else { path_join(dir,wasm,path); }
         return true;
     }
@@ -699,6 +699,16 @@ fn diagnostic_source(file: const u8[:], plan: const TestPlan&, index: i64,
     return read_file(path,text) && !contains(text,0) && valid_utf8_bytes(text);
 }
 
+// A valid list of bytes may still contain a broken game. Let publish_module
+// reject that build and keep watching. Test modules bypass publication.
+fn copy_build(bytes: const u8[:], wasm: u8[>..]&, index: i64) -> bool {
+    if index >= 0 && (bytes.len < 8 || mem_r32(bytes,0) != 0x6d736100 || mem_r32(bytes,4) != 1) {
+        return plugin_error("invalid compiler output");
+    }
+    wasm.append(bytes);
+    return true;
+}
+
 fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, diagnostics: u8[>..]&,
                 plan: const TestPlan&, index: i64) -> bool {
     if !plugin_success(encoding,mem,result) || result+16 > mem.len { return false; }
@@ -732,11 +742,8 @@ fn build_result(encoding: u8, mem: const u8[:], result: i64, wasm: u8[>..]&, dia
         return n > 0;
     }
     let p, n, ok = plugin_list(mem,result+8,1);
-    if mem[result+4] != 0 || !ok || n < 8 || mem_r32(mem,p) != 0x6d736100 || mem_r32(mem,p+4) != 1 {
-        return plugin_error("invalid compiler output");
-    }
-    wasm.append(mem[p..p+n]);
-    return true;
+    if mem[result+4] != 0 || !ok { return plugin_error("invalid compiler output"); }
+    return copy_build(mem[p..p+n],wasm,index);
 }
 
 fn compile_project(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: const PluginGraph&, dir: const u8[:], entry: const u8[:],
@@ -810,7 +817,7 @@ root struct WatchPaths {
 }
 
 fn watch_path(watch: WatchPaths&, path: const u8[:]) -> bool {
-    if path.len == 0 || path[0] != '/' || path.len > 4096 || contains(path,0) { return false; }
+    if path_root(path) == 0 || path.len > 4096 || contains(path,0) { return false; }
     var full: u8[>..] = [];
     if !readable_path(path,full) {
         // A generator may refer to a source that has yet to be created.
@@ -845,7 +852,7 @@ fn watch_inputs(vm: WasmVm&, m: const WasmModule&, handle: u64, watch: WatchPath
     return watch.roots.len > 0 || watch_path(watch,compiler.root_dir);
 }
 
-// The bundled host has no file timestamps. Ask the launcher's Linux adapter
+// The bundled host has no file timestamps. Ask the platform launcher
 // for a digest of file names and metadata without loading entire asset trees.
 fn watch_snapshot(watch: const WatchPaths&, output: const u8[:], digest: u8[>..]&) -> bool {
     child_request("snapshot",1,compiler.timeout*1000);
@@ -1102,7 +1109,7 @@ fn configure_read_roots() -> bool {
         let name,ok = json::as_string(cur);
         if !ok || name.len == 0 || contains(name,0) { return plugin_error("invalid plugin read root"); }
         var full: u8[>..] = [];
-        if name[0] == '/' { full.append(name); } else { path_join(compiler.root_dir,name,full); }
+        if path_root(name) > 0 { full.append(name); } else { path_join(compiler.root_dir,name,full); }
         let start = compiler.root_paths.len;
         if resolve_path(full,compiler.root_paths) {
             compiler.roots.push(StrSpan { start,compiler.root_paths.len-start });
@@ -1449,10 +1456,7 @@ fn graph_build(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentI
     let built = inst.children[result.first];
     let payload = inst.children[built.first];
     if built.bits == 0 {
-        let bytes = wcomp::byte_contents(inst,payload);
-        if bytes.len < 8 || mem_r32(bytes,0) != 0x6d736100 || mem_r32(bytes,4) != 1 { return plugin_error("invalid compiler output"); }
-        wasm.append(bytes);
-        return true;
+        return copy_build(wcomp::byte_contents(inst,payload),wasm,index);
     }
     if payload.length == 0 || payload.length > MAX_PLUGIN_FILES { return plugin_error("invalid build diagnostics"); }
     var shown: u8[>..] = [];

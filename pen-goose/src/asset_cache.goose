@@ -14,9 +14,9 @@ import protocol;
 import text_util;
 
 fn platform_cache_root(out: u8[>..]&) -> bool {
-    if !env("XDG_CACHE_HOME",out) || out.len == 0 || out[0] != '/' {
+    if !env("XDG_CACHE_HOME",out) || path_root(out) == 0 {
         out.clear();
-        if !env("HOME",out) || out.len == 0 || out[0] != '/' { return false; }
+        if !env("HOME",out) || path_root(out) == 0 { return false; }
         out.append("/.cache");
     }
     while out.len > 0 && out[out.len-1] == '/' { out.resize(out.len-1,0); }

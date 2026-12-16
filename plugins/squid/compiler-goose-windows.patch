@@ -1,0 +1,80 @@
+--- a/compiler-goose/src/reuse/source_overlays.goose
++++ b/compiler-goose/src/reuse/source_overlays.goose
+@@ -8,6 +8,7 @@
+ import support.error;
+ import support.native;
+ import support.option;
++import support.path;
+
+ type Error = err::Error;
+ struct Source { path: const u8[:], contents: opt::Option<const u8[:]> }
+@@ -58,29 +59,12 @@
+     }
+     return true;
+ }
+-fn normalize(raw: const u8[:], out: u8[>..<]&) {
+-    out.clear(); out.push('/');
+-    var components: i64[>..<] = [];
+-    var at: i64 = 0;
+-    while at < raw.len {
+-        while at < raw.len && raw[at] == '/' { at++; }
+-        let start = at;
+-        while at < raw.len && raw[at] != '/' { at++; }
+-        let count = at - start;
+-        if count == 0 || count == 1 && raw[start] == '.' { continue; }
+-        if count == 2 && raw[start] == '.' && raw[start + 1] == '.' {
+-            if components.len != 0 { let previous = components.pop(); out.resize(previous, 0); }
+-            continue;
+-        }
+-        let previous = out.len;
+-        if out.len > 1 { out.push('/'); }
+-        components.push(previous); out.append(raw[start..at]);
+-    }
+-}
+ fn canonicalPath(raw: const u8[:], out: u8[>..<]&) -> Error {
+-    if raw.len == 0 || raw[0] != '/' || !utf8_valid(raw) { return Error.invalid_source_path; }
++    if !squid_support_path::isAbsolute(raw) || !utf8_valid(raw) { return Error.invalid_source_path; }
+     for byte in raw { if byte == 0 { return Error.invalid_source_path; } }
+-    var normalized: u8[>..<] = []; normalize(raw, normalized);
++    var normalized: u8[>..<] = [];
++    if squid_support_path::normalize(raw, normalized) != Error.none { return Error.invalid_source_path; }
++    let root: i64 = if squid_support_path::hasDrive(normalized) { 3 } else { 1 };
+     var end = normalized.len;
+     var prefix: u8[>..<] = [];
+     var resolved: u8[>..<] = []; resolved.resize(4096, 0);
+@@ -96,13 +80,13 @@
+                 if joined.len == 0 || joined[joined.len - 1] != '/' { joined.push('/'); }
+                 joined.append(normalized[suffix..]);
+             }
+-            normalize(joined, out); return Error.none;
++            out.clear(); return squid_support_path::normalize(joined, out);
+         }
+         if count != -2 { return Error.io; }
+-        if end <= 1 { return Error.io; }
++        if end <= root { return Error.io; }
+         var parent = end;
+-        while parent > 1 && normalized[parent - 1] != '/' { parent--; }
+-        if parent > 1 { parent--; }
++        while parent > root && normalized[parent - 1] != '/' { parent--; }
++        if parent > root { parent--; }
+         if parent == end { return Error.io; }
+         end = parent;
+     }
+@@ -115,13 +99,14 @@
+     self_.dir_canon.clear();
+ }
+ fn canonicalPathCached(cache: PathCache&, raw: const u8[:], out: u8[>..<]&) -> Error {
+-    if raw.len == 0 || raw[0] != '/' || !utf8_valid(raw) { return Error.invalid_source_path; }
++    if !squid_support_path::isAbsolute(raw) || !utf8_valid(raw) { return Error.invalid_source_path; }
+     for byte in raw { if byte == 0 { return Error.invalid_source_path; } }
+-    var normalized: u8[>..<] = []; normalize(raw, normalized);
++    var normalized: u8[>..<] = [];
++    if squid_support_path::normalize(raw, normalized) != Error.none { return Error.invalid_source_path; }
+     var slash: i64 = -1;
+     var i = normalized.len;
+     while i > 0 { i--; if normalized[i] == '/' { slash = i; break; } }
+-    if slash > 0 && slash + 1 < normalized.len {
++    if slash > 0 && slash + 1 < normalized.len && !(slash == 2 && squid_support_path::hasDrive(normalized)) {
+         let dir: const u8[:] = normalized[..slash];
+         let leaf: const u8[:] = normalized[slash + 1..];
+         var canon_dir = default<const u8[:]>();

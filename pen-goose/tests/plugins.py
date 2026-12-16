@@ -1521,9 +1521,13 @@ def check_compiler(pen, tmp, game):
             source.write_bytes(b"?")
             wait_for_build(2)
             assert "build rejected" in log.read_text() and output.read_bytes() == expected
+            # A plugin may answer successfully with an incomplete module.
+            source.write_bytes(b"not a module")
+            wait_for_build(3)
+            assert "invalid game module" in log.read_text() and output.read_bytes() == expected
             changed = expected + b"\0\x05\x04edit"
             source.write_bytes(changed)
-            wait_for_build(3)
+            wait_for_build(4)
             assert output.read_bytes() == changed
         finally:
             watcher.terminate()

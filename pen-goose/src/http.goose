@@ -1,4 +1,4 @@
-// One request per connection. Only the Linux device owns sockets. The
+// One request per connection. Only the network device owns sockets. The
 // compiled host checks the authority, parses the request and serves files.
 import std;
 import os;
@@ -123,6 +123,10 @@ fn http_file(root: const u8[:], path: const u8[:], mime: const u8[:]) {
 }
 
 fn local_open(choice: u32, label: const u8[:]) -> u32 {
+    // On Linux the launcher already handed the stream to the socket
+    // worker. The portable CLI must switch after the final GPU reply.
+    var pipe: u8[>..] = [];
+    if env("PEN_HTTP_PIPE",pipe) && pipe[..] == "pen:http" && !write_file("pen:http","open") { return 0; }
     var bytes: u8[>..] = [];
     send_word(choice);
     if !read_exact(bytes,4) { return 0; }

@@ -11,6 +11,7 @@
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
 #   bash pen-goose/build.sh --ray-query  # WebGPU with native ray queries, HDR and pipeline cache
+#   bash pen-goose/build.sh --windows --cli  # Include the desktop development CLI with the player
 #   bash pen-goose/build.sh --windows --desktop  # Cross-compile the Windows x64 player
 #   bash pen-goose/build.sh --macos-arm64 --desktop  # Also --macos-x64
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)
@@ -38,10 +39,14 @@ http=0
 audio=0
 guest_aot=0
 portable=""
+developer=0
+player_args=()
 max_pages=524288
 entry=main
 output=pen
 for arg in "$@"; do
+  if [[ $arg == --cli ]]; then developer=1; continue; fi
+  player_args+=("$arg")
   case "$arg" in
     --O0|-O0) opt_flag="-O0" ;;
     --O1|-O1) opt_flag="-O1" ;;
@@ -74,8 +79,17 @@ if [[ -n $portable ]]; then
     echo "pen-goose: select one player platform. Linux device options cannot be cross-linked." >&2
     exit 2
   fi
-  entry=player
-  output=player
+  if ((developer)); then
+    if [[ $entry != main ]]; then echo "pen-goose: --cli already includes the player" >&2; exit 2; fi
+    # Compile the matching player and devices once, before the CLI.
+    bash "$here/build.sh" "${player_args[@]}"
+  else
+    entry=player
+    output=player
+  fi
+elif ((developer)); then
+  echo "pen-goose: --cli is for --windows, --macos-arm64 or --macos-x64" >&2
+  exit 2
 fi
 
 # goosew divides the memory64 address space between the program's data
@@ -88,7 +102,14 @@ if [[ $entry == main || $entry == player ]]; then max_pages=4194304; fi
 # wasm-opt -Oz here (it slows Gdev's 437-frame run by about half).
 compact_player=()
 wasm_opt="${opt_flag:--O2}"
-if [[ -z "$opt_flag" && "$entry" == main ]]; then wasm_opt=-O1; fi
+if [[ -z "$opt_flag" && "$entry" == main && -z $portable ]]; then wasm_opt=-O1; fi
+if ((developer)) && [[ -z $opt_flag ]]; then
+  wasm_opt=-O0
+  if command -v wasm-opt >/dev/null; then
+    compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions
+                    --precompute --simplify-locals)
+  fi
+fi
 if [[ $entry == player && -z $opt_flag && ( -z $portable || $portable == windows ) ]]; then
   if [[ -z $portable ]]; then wasm_opt=-O1; fi
   if (( ${#aot_extra[@]} == 0 )); then
@@ -226,7 +247,7 @@ mv -f "$generated"/* "$here/out/"
 rmdir "$generated"
 trap - EXIT
 
-if [[ "$entry" == main ]]; then
+if [[ "$entry" == main && -z $portable ]]; then
   device_cc=("${CC:-cc}")
   # A distribution's C startup objects can require a newer CPU than
   # the shipped game. Use a baseline Linux sysroot where available.
@@ -249,7 +270,7 @@ publish_device() {
   mv "$bin/$1.new" "$bin/$1"
 }
 
-if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
+if [[ "$guest_aot" == 1 && "$entry" == main && -z $portable ]]; then
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --check "$here/src/test_aot.goose"
     "$GOOSEW" --check "$here/src/aot_callback.goose"
@@ -268,7 +289,7 @@ if [[ "$guest_aot" == 1 && "$entry" == main ]]; then
   fi
 fi
 
-if [[ "$entry" == main ]]; then
+if [[ "$entry" == main && -z $portable ]]; then
   for device in socket audio access window; do
     if [[ ($device == access || $device == window) && "$desktop" == 0 ]]; then continue; fi
     if [[ "$device" == socket && "$http" == 0 || "$device" == audio && "$audio" == 0 ]]; then continue; fi
@@ -284,7 +305,7 @@ if [[ "$entry" == main ]]; then
   done
 fi
 
-if [[ "$gpu" == 1 && "$entry" == main ]]; then
+if [[ "$gpu" == 1 && "$entry" == main && -z $portable ]]; then
   # Share compiler arguments and device stamps. Keep the GPU build's
   # scratch variables and check-only exit local to its subshell.
   (source "$here/gpu-build.sh")
@@ -335,21 +356,26 @@ fi
 if [[ -n $portable ]]; then
   sources=$(bash "$here/wtime.sh" "$GOOSEW" --sources)
   cross=(python3 "$here/tools/portable.py" "$portable" "$bin" "$GOOSEW" "$sources" "${stamp%% *}")
-  if ((desktop)); then cross+=(--desktop); fi
-  if ((guest_aot)); then cross+=(--guest-aot); fi
-  if ((http)); then cross+=(--network); fi
-  if ((gpu)); then cross+=(--gpu); fi
+  if ((developer)); then
+    cross+=(--cli)
+    if ((guest_aot)); then cross+=(--guest-aot); fi
+  else
+    if ((desktop)); then cross+=(--desktop); fi
+    if ((guest_aot)); then cross+=(--guest-aot); fi
+    if ((http)); then cross+=(--network); fi
+    if ((gpu)); then cross+=(--gpu); fi
+  fi
   if ((${#aot_extra[@]})); then cross+=(--baseline); fi
   if ((check_only)); then "${cross[@]}" --check; fi
 fi
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
   "$GOOSEW" "${modules[@]}" --check "$here/src/$entry.goose"
-  if [[ $entry == main && $backend == aarch64 ]]; then bash "$here/build.sh" "$@" --player; fi
+  if [[ $entry == main && $backend == aarch64 && -z $portable ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
 WTIME_AOT=$(bash "$here/wtime.sh" "$GOOSEW" ${portable:+--portable})
-if [[ $entry == main && $arm == 0 ]]; then
+if [[ $entry == main && $arm == 0 && -z $portable ]]; then
   # The compiler launcher finds wtime-aot.elf relative to its real path.
   ln -sfn "$WTIME_AOT" "$bin/test-compiler"
   if ((guest_aot)); then
@@ -370,7 +396,7 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   -o "$bin/${output}.wasm"
 
 if ((${#compact_player[@]})); then
-  echo "pen-goose: compacting the shipping player with wasm-opt"
+  echo "pen-goose: compacting $output.wasm with wasm-opt"
   wasm-opt --all-features "$bin/$output.wasm" "${compact_player[@]}" --vacuum -o "$bin/$output.compact.wasm"
   mv -f "$bin/$output.compact.wasm" "$bin/$output.wasm"
 fi

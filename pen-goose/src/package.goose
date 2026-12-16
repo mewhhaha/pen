@@ -549,20 +549,29 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     var arm_devices = false;
     var machine: u16 = 0;
     if !web && !out.loose {
+        var cli: u8[>..] = [];
+        if image_header(exe,cli) < 0 { return package_error(str("cannot read CLI ",exe)); }
+        let local = native_target(cli,false);
+        if local.len > 0 {
+            // The portable host embeds its role before the platform signs it.
+            // Get the running image's linked mark through the host import.
+            var stamp: u8[>..] = [];
+            if !env("PEN_CLI_MARK",stamp) { return package_error("portable CLI is missing its source mark"); }
+            cli.append(stamp);
+        }
         if out.runtime.len == 0 {
             let selected = cross_player(out.target);
-            let name = if selected.len > 0 { selected }
-                       else if arm_target(out.target) && file_exists(str(path_dir(exe),"/aarch64/player-bin")) {
+            let name = if local.len > 0 && (out.target.len == 0 || out.target[..] == local) {
+                if local == WINDOWS_X64 { "player.exe" } else { "player" }
+            } else if selected.len > 0 { selected }
+            else if arm_target(out.target) && file_exists(str(path_dir(exe),"/aarch64/player-bin")) {
                 "aarch64/player-bin"
             } else { "player-bin" };
             path_join(path_dir(exe),name,out.runtime);
         }
-        var cli: u8[>..] = [];
         var player: u8[>..] = [];
         let size = image_header(out.runtime,player);
-        if size < 0 || image_header(exe,cli) < 0 {
-            return package_error(str("cannot read CLI or player ",out.runtime));
-        }
+        if size < 0 { return package_error(str("cannot read CLI or player ",out.runtime)); }
         if !player_match(cli,player,out.target) { return false; }
         let platform = native_target(player,false);
         cross = platform.len > 0;

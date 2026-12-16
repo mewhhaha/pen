@@ -55,9 +55,10 @@ fn resolve_path(input: const u8[:], path: u8[>..]&) -> bool {
     if input.len == 0 || input.len >= 4096 || contains(input,0) { return false; }
     var buf: u8[4096] = [0;4096];
     var pending: u8[>..] = [];
-    if input[0] == '/' { pending.push('/'); } else { pending.push('.'); }
-    var first: i64 = 0;
-    for i in input.len+1 {
+    let prefix = path_root(input);
+    if prefix > 0 { pending.append(input[..prefix]); } else { pending.push('.'); }
+    var first = prefix;
+    for i in prefix..input.len+1 {
         if i < input.len && input[i] != '/' { continue; }
         let part = input[first..i];
         first = i+1;
@@ -73,11 +74,11 @@ fn resolve_path(input: const u8[:], path: u8[>..]&) -> bool {
         }
     }
     let n = gs_os_realpath(pending,buf[..]);
-    if n <= 0 || n >= buf.len || buf[0] != '/' { return false; }
+    if n <= 0 || n >= buf.len || path_root(buf[..n]) == 0 { return false; }
     path.append(buf[..n]);
     return true;
 }
 
 fn within_root(path: const u8[:], root: const u8[:]) -> bool {
-    return path == root || (starts_with(path,root) && (root == "/" || path[root.len] == '/'));
+    return path == root || (starts_with(path,root) && ((root.len > 0 && root[root.len-1] == '/') || path[root.len] == '/'));
 }

@@ -199,7 +199,7 @@ fn apply_patch(path: const u8[:], dir: const u8[:]) -> bool {
     if before.version[..] != from || before.game[..] != after.game[..] {
         return patch_error("patch is for a different version or game");
     }
-    if before.source[..] == "/" || is_dir(str(before.source,"/.git")) || file_exists(str(before.source,"/.git")) {
+    if before.source.len <= path_root(before.source) || is_dir(str(before.source,"/.git")) || file_exists(str(before.source,"/.git")) {
         return patch_error("expected a package directory");
     }
     var stage = Staging {};

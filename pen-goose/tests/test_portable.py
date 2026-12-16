@@ -347,10 +347,18 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--aot", action="store_true")
+    parser.add_argument("--cli", action="store_true", help="also test the desktop developer tools")
     parser.add_argument("--network", action="store_true")
     parser.add_argument("--movie", action="store_true")
     args = parser.parse_args()
     if args.mode != "run":
         prepare(args.root.resolve(), args.platform, args.gpu, args.aot, args.network)
+        if args.cli:
+            from test_pen_goose import PEN_GOOSE
+            from portable_cli import prepare_cli
+            prepare_cli(args.root.resolve(), Path(PEN_GOOSE).resolve().parent / args.platform)
     if args.mode != "prepare":
+        if args.cli:
+            from portable_cli import run_cli
+            run_cli(args.root.resolve(), args.platform, executable)
         run(args.root.resolve(), args.platform, args.gpu, args.aot, args.network, args.movie)

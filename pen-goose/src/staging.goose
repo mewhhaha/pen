@@ -22,26 +22,27 @@ fn staging_error(message: const u8[:]) -> bool {
 fn destination_path(input: const u8[:], path: u8[>..]&) -> bool {
     if input.len == 0 || input.len > 4095 || contains(input,0) { return false; }
     var cursor: u8[>..] = [];
-    if input[0] == '/' { cursor.push('/'); }
+    let prefix = path_root(input);
+    if prefix > 0 { cursor.append(input[..prefix]); }
     else if !resolve_path(".",cursor) { return false; }
-    for part in split(input,'/') {
+    for part in split(input[prefix..],'/') {
         if part.len == 0 || part == "." { continue; }
         if part == ".." {
             let count = path_dir(cursor).len;
             cursor.resize(count,0);
         } else {
-            if cursor.len > 1 { cursor.push('/'); }
+            if cursor[cursor.len-1] != '/' { cursor.push('/'); }
             cursor.append(part);
         }
     }
     var n = cursor.len;
-    while n > 1 && !is_dir(cursor[..n]) {
+    let base = path_root(cursor);
+    while n > base && !is_dir(cursor[..n]) {
         if file_exists(cursor[..n]) { return false; }
         n = path_dir(cursor[..n]).len;
     }
     if !resolve_path(cursor[..n],path) { return false; }
-    if n == 1 && cursor.len > 1 { path.append(cursor[1..]); }
-    else { path.append(cursor[n..]); }
+    path.append(cursor[n..]);
     return true;
 }
 
@@ -60,14 +61,15 @@ fn staging_open(stage: Staging&, source: const u8[:], output: const u8[:]) -> bo
     let dest = stage.target[..];
     if within_root(root,dest) { return staging_error("output contains the checkout"); }
     var cursor = dest.len;
-    while cursor > 1 {
+    let prefix = path_root(dest);
+    while cursor > prefix {
         let git = str(dest[..cursor],"/.git");
         if is_dir(git) || file_exists(git) { break; }
         cursor = path_dir(dest[..cursor]).len;
     }
     let checkout = dest[..cursor];
     let nested = within_root(root,checkout) && within_root(dest,root);
-    if !build_subdir(root,dest) || (cursor > 1 && !nested && !build_subdir(checkout,dest)) {
+    if !build_subdir(root,dest) || (cursor > prefix && !nested && !build_subdir(checkout,dest)) {
         return staging_error("output overlaps checkout sources. Use .pen, dist, target or a directory outside the checkout");
     }
     let parent = str(path_dir(dest));

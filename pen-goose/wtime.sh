@@ -35,10 +35,24 @@ if [[ ${2:-} == --sources ]]; then
     exit 0
 fi
 patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch")
-if [[ ${2:-} == --portable ]]; then
+if [[ ${2:-} == --portable || ${2:-} == --stage-portable ]]; then
     # Extend only the portable compiler's C emitter. Native ELF and
     # Linux guest builds use the ordinary rewrite/goose backend.
     patches+=("$here/platform/wtime-process.patch" "$here/platform/wtime-guest.patch")
+fi
+stage_sources() {
+    # Never patch the cached checkout. Both the cross-compiler and
+    # the native CLI emitter use this same private copy of wtime.
+    mkdir "$1"
+    cp -R "$sources/." "$1"
+    local file
+    for file in "${patches[@]}"; do
+        patch -s -d "$1" -p1 --fuzz=0 <"$file" >&2
+    done
+}
+if [[ ${2:-} == --stage-portable ]]; then
+    stage_sources "${3:?missing private staging directory}"
+    exit 0
 fi
 key=$({
     printf '%s\n' "$backend"
@@ -49,10 +63,7 @@ key=$({
 dest="$root/wtime-$rev-${key%% *}"
 if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then
     echo "pen-goose: bootstrapping wtime rewrite/goose at $rev" >&2
-    cp -R "$sources/." "$tmp/src"
-    for file in "${patches[@]}"; do
-        patch -s -d "$tmp/src" -p1 --fuzz=0 <"$file" >&2
-    done
+    stage_sources "$tmp/src"
     # Reuse wtime's staging of embedded number and process support. The
     # native bootstrap only compiles wtime-aot.wasm, never Pen or a guest.
     (

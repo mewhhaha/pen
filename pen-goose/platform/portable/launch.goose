@@ -19,14 +19,14 @@ struct GuestWorker {
 // These names only identify in-process request channels. Each channel
 // has one outstanding request. Netplay and a broadcast may run together.
 const LINKS: const u8[:][2] = ["pen:link","pen:network"];
-const LINK_FIRST: i64 = 2;
+const LINK_FIRST: i64 = 3;
 
 root struct Desktop {
     process: Connection = Connection {},
     connected: bool = false,
     gpu: bool = false,
     audio: bool = false,
-    guest: GuestWorker[2] = [GuestWorker {}; 2],
+    guest: GuestWorker[3] = [GuestWorker {}; 3],
     network_path: u8[>..] = [],
     links: Connection[2] = [Connection {}; 2],
     linked: bool[2] = [false; 2],
@@ -83,7 +83,7 @@ fn player_write(path:const u8[:], data:const u8[:]) -> bool {
         }
     }
     if desktop.directory.len>0 {
-        for i in 2 {
+        for i in desktop.guest.len {
             if path==str(desktop.directory,"/",i+1,"/requests") {
                 desktop.active=i;
                 return guest_write(desktop.guest[i],desktop.directory,data);
@@ -253,11 +253,20 @@ fn start_player() {
     }
 }
 
+fn stop_guests() {
+    for i in desktop.guest.len {
+        if desktop.guest[i].running {
+            let _=close_device(desktop.guest[i].process);
+            desktop.guest[i].running=false;
+        }
+    }
+}
+
 fn stop_player(status: i64) {
+    stop_guests();
     stop_workers();
     if delivery.background { release_worker(delivery.worker); }
     for i in 2 {
-        if desktop.guest[i].running { let _=close_device(desktop.guest[i].process); }
         if desktop.linked[i] { let _=close_device(desktop.links[i]); }
     }
     if desktop.connected {

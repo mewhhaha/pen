@@ -87,16 +87,16 @@ jobs:
           client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
           node "$client/cli.js" install --only-shell chromium
           PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
-      - name: Cross-build native game packages with the Goose wtime compiler
+      - name: Cross-build the native CLI and game packages with the Goose wtime compiler
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: |
           for target in windows macos-arm64 macos-x64; do
             # Exercise the shipping Windows player and the Intel player
             # under Rosetta. Keep the quicker build on native Apple Silicon.
-            flags=(--desktop --gpu --guest-aot --network)
+            flags=(--cli --desktop --gpu --guest-aot --network)
             if [[ "$target" == macos-arm64 ]]; then flags+=(--baseline); fi
             bash pen-goose/build.sh "--$target" "${flags[@]}"
-            python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --gpu --aot --network
+            python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --cli --gpu --aot --network
             tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
           done
           bash scripts/size-budget.sh pen-goose/out/player-bin 19 pen-goose/out/windows/player.exe 15
@@ -109,7 +109,7 @@ jobs:
           retention-days: 1
 
   goose-players:
-    name: Goose packaged player on ${{ matrix.os }}
+    name: Goose CLI and packaged player on ${{ matrix.os }}
     needs: goose
     if: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
     permissions:
@@ -125,6 +125,9 @@ jobs:
         with:
           name: goose-players
           path: players
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
       - name: Install FFmpeg for the recording checks
         shell: bash
         run: |
@@ -135,7 +138,7 @@ jobs:
           cp "$tools/imageio_ffmpeg/binaries/"ffmpeg-* "$tools/$exe"
           chmod +x "$tools/$exe"
           echo "$tools" >> "$GITHUB_PATH"
-      - name: Launch the exported game outside its folder, replay and check device samples
+      - name: Compile a checkout, run guest tests, export locally and compare with Linux
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -147,7 +150,7 @@ jobs:
           for target in "${targets[@]}"; do
             mkdir "$target"
             tar -xzf "players/player-$target.tar.gz" -C "$target"
-            flags=(--aot --network --movie)
+            flags=(--cli --aot --network --movie)
             if [[ "$RUNNER_OS" == Windows ]]; then
               export WGPU_BACKEND=dx12
               flags+=(--gpu)

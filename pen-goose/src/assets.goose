@@ -14,6 +14,17 @@ import texture;
 import texture_formats;
 import math_ext;
 
+// Canonical paths use forward slashes. Preserve the separator at a drive
+// root, since "C:" on its own means the drive's current directory.
+fn path_root(p: const u8[:]) -> i64 {
+    if p.len == 0 { return 0; }
+    if p[0] == '/' { return 1; }
+    if p.len < 3 || p[1] != ':' || p[2] != '/' ||
+       !((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) { return 0; }
+    var name: u8[>..] = [];
+    return if env("PEN_REPORT_SYSTEM",name) && starts_with(name,"windows ") { 3 } else { 0 };
+}
+
 fn ensure_directory(path: const u8[:]) -> bool {
     if path.len == 0 || path == "." || path == "/" { return true; }
     if make_dir(path) { return true; }
@@ -49,6 +60,7 @@ fn path_dir(p: const u8[:]) -> const u8[:] {
     while i >= 0 {
         if p[i] == '/' {
             if i == 0 { return "/"; }
+            if i == 2 && path_root(p) == 3 { return p[..3]; }
             return p[0..i];
         }
         i -= 1;

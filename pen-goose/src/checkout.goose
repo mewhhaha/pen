@@ -12,7 +12,8 @@ fn find_checkout(start: const u8[:], root: u8[>..]&) -> bool {
     var path: u8[>..] = [];
     if !resolve_path(if start.len == 0 { "." } else { start },path) { return false; }
     var n = path.len;
-    while n > 1 {
+    let prefix = path_root(path);
+    while n > prefix {
         if file_exists(str(path[..n],"/pen.json")) { root.append(path[..n]); return true; }
         n = path_dir(path[..n]).len;
     }

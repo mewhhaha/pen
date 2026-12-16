@@ -1,6 +1,6 @@
 # Pen in Goose (`pen-goose`)
 
-A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)). The Linux CLI and player are static ELF executables. The same player also builds for Windows and macOS. The optional desktop device and web host use the platform dependencies below.
+A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)). The Linux CLI and player are static ELF executables. The CLI and player also build for Windows and macOS. The optional desktop device and web host use the platform dependencies below.
 
 ## Compilation pipeline
 
@@ -90,7 +90,30 @@ python3 pen-goose/tests/test_aarch64.py --desktop --gpu --aot
 python3 pen-goose/tests/test_atspi.py --aarch64
 ```
 
-## Windows and macOS players
+## Windows and macOS
+
+### Develop on Windows or macOS
+
+Add `--cli` to a target build on Linux x86-64 to include the development tools and a matching player. For example, to prepare a Windows development kit with local guest compilation, desktop devices and networking, run
+
+```sh
+bash pen-goose/build.sh --windows --cli --desktop --gpu --guest-aot --network
+```
+
+For Apple Silicon or Intel Macs use `--macos-arm64` or `--macos-x64` in place of `--windows`. Copy the corresponding directory under `pen-goose/out/` to the target machine. Keep the executable, workers and shared libraries together. For `pen web`, build with `bash pen-goose/build.sh --web` and copy `out/browser/` beside the executable as `browser/`. Put language plugins in `plugins/` beside the executable or set `PEN_PLUGINS`. Each plugin's granted compiler must run on the target machine.
+
+Put that directory on your path. From a project with a compiler plugin, try
+
+```sh
+pen compile --project .
+pen test-guest --project . --jobs 2
+pen dev --project .
+pen build --game .pen/runtime --assets src/assets --out dist/local --aot
+```
+
+For `--aot` the local CLI runs `wtime-emit`, built from the same Goose wtime sources as the cross-builder. It looks for Zig on the path or in `PEN_ZIG`, then tries MinGW GCC on Windows or `cc` on macOS. Zig supports building an Intel guest when the Intel CLI runs under Rosetta. The local guest compiler targets the architecture of the running CLI. Use the Linux cross-builder for other targets. The exported game carries its own guest library and runs without a compiler.
+
+### Export players from Linux
 
 On Linux x86-64, build the CLI and the players you want to ship. Cross-compilation uses Zig 0.17, a host C compiler, Python 3.12+, curl and 7-Zip (`7z` or `7zz` for macOS). For example, with `GAME` set to a game directory containing `game.wasm`, run
 
@@ -140,10 +163,12 @@ For Pen’s Squid starter, use a Squid Wasm plugin built for the same compiler a
 pen-goose/out/pen new demo --squid ../squid-lang
 pen-goose/out/pen check --project demo
 pen-goose/out/pen test-squid --project demo
-pen-goose/out/pen run demo --headless --frames 15 --shot cube.png
+pen-goose/out/pen run --project demo --headless --frames 15 --shot cube.png
 ```
 
-With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then looks for `squid-lang` beside the project or its ancestors. It prefers `compiler-goose/build/squidc-goose` and enables runtime index checks for that compiler. If only `generated/compiler/squidc.gz` is available it configures the packed compiler. For any language, the launcher can run a granted gzip-compressed compiler. Goose checks the gzip member and reuses the decompressed bytes in a private directory for that invocation.
+With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then looks for `squid-lang` beside the project or its ancestors. It prefers `compiler-goose/build/squidc-goose` (`squidc-goose.exe` on Windows) and enables runtime index checks for that compiler. If only `generated/compiler/squidc.gz` is available it configures the packed compiler. For any language, the launcher can run a granted gzip-compressed compiler. Goose checks the gzip member and reuses the decompressed bytes in a private directory for that invocation.
+
+Squid revision `0aed3090` rejects Windows drive paths in its native asset reader. For that revision, apply [the compiler path fix](../plugins/squid/compiler-goose-windows.patch) in a separate Squid checkout before building the Windows compiler. From the Pen repository root, `git -C ../squid-lang apply --check "$PWD/plugins/squid/compiler-goose-windows.patch"` checks whether the patch fits. Remove `--check` to apply it. Point `plugins.squid.run.squidc` in an existing project's `pen.json` at that compiler. The Wasm plugin and Pen runtime need no changes for this fix.
 
 Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid revision `50d74c64`](https://github.com/mewhhaha/squid-lang/commit/50d74c644a8fb381934a3d79b01775632956ef02) and `goosew` v2026.6-2. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
 
@@ -180,7 +205,7 @@ pen-goose/out/pen build --project "$GAME" --out game.tar
 
 With `--project DIR`, the commands `run`, `bench`, `packets`, `diverge`, `fuzz`, `test` and `build` compile once before using the checkout. A failed build stops the command and preserves the previous module. Use `--game DIR` or `run DIR` for prebuilt games. To compile without running, use `pen compile --project DIR`.
 
-The Linux CLI and the packaged Linux, Windows and macOS players accept both `--size 320x240` and `--size=320x240` for options with values. Only the first equals sign separates the option from its value, so a quoted argument such as `"--script=wait=2 shot=title"` stays intact. The launcher passes arguments following `pen tool … --` through unchanged.
+The CLI and packaged players on Linux, Windows and macOS accept both `--size 320x240` and `--size=320x240` for options with values. Only the first equals sign separates the option from its value, so a quoted argument such as `"--script=wait=2 shot=title"` stays intact. The launcher passes arguments following `pen tool … --` through unchanged.
 
 In a GPU build, use `--software` with `run`, `dev`, `desktop` or the packaged `./play` to request a software WebGPU adapter such as Mesa lavapipe. This runs the WebGPU shaders, as does `PEN_SOFTWARE=1` with `--gpu`. It requires an installed software Vulkan driver.
 
@@ -241,7 +266,7 @@ Configure `assets.lints` in `pen.json` with `maxTextureSize` (4096 pixels), `max
 
 On Linux, build with `--hdr` or `--ray-query` for full offline WGSL checks. The matching helper uses Naga in wgpu-native with all capabilities enabled. It needs no GPU. Pen expands includes, checks a shared shader once and prints diagnostics in file order. With the stock library, without a matching helper or for modules over 8 MiB, the CLI checks includes, declaration structure and simple return types. Pass `--gpu` to `check` to validate against the installed WebGPU adapter, which may have fewer capabilities.
 
-## Live development on Linux
+## Live development
 
 ```sh
 pen-goose/out/pen dev --project "$CHECKOUT" --headless --frames 300
@@ -319,10 +344,13 @@ An explicit file is resolved first from the current directory and then from the 
 
 In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.
 
-On Linux, `test-guest` and `test-squid` use the installed Goose wtime
+`test-guest` and `test-squid` use the installed Goose wtime
 worker for a checkout with multiple test modules or a single module of
 at least 128 KiB. This includes a single file selected on the command
-line. A small module runs in the interpreter by default. Standalone
+line. On Linux, Windows and macOS a single large test module can
+reuse the compiled library across filter changes. Each case still runs
+in a fresh worker. A multi-module run leaves the temporary libraries
+out of the cache. A small module runs in the interpreter by default. Standalone
 Wasm files and session scenarios keep their selected backend.
 Use `--aot` to require the worker or set `PEN_WTIME_AOT=0` to turn
 off automatic compilation. Only run compiled guests you trust.

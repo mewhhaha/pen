@@ -81,10 +81,7 @@ fn open_device(conn:Connection&, path:const u8[:], arg:const u8[:], timeout_ms:u
     return open_command(conn,path,words[..if arg.len==0 { 0 } else { 1 }],timeout_ms);
 }
 
-fn open_command(conn:Connection&, path:const u8[:], words:const u8[:][:], timeout_ms:u32=0) -> bool {
-    conn.timeout_ms=timeout_ms;
-    var file:u16[>..] = [];
-    var cmd:u16[>..] = [];
+fn command_line(path:const u8[:], words:const u8[:][:], file:u16[>..]&, cmd:u16[>..]&) -> bool {
     // Give each argument its own quoted field using the Windows CRT
     // rules for runs of backslashes before quotes and at the end.
     var line:u8[>..]=[];
@@ -102,7 +99,14 @@ fn open_command(conn:Connection&, path:const u8[:], words:const u8[:][:], timeou
         for _ in 2*slashes { line.push(92); }
         line.push(34);
     }
-    if !wide(path,file) || !wide(line,cmd) { return false; }
+    return wide(path,file) && wide(line,cmd);
+}
+
+fn open_command(conn:Connection&, path:const u8[:], words:const u8[:][:], timeout_ms:u32=0) -> bool {
+    conn.timeout_ms=timeout_ms;
+    var file:u16[>..] = [];
+    var cmd:u16[>..] = [];
+    if !command_line(path,words,file,cmd) { return false; }
     let security:u64[3] = [24,0,1];
     var input:u64=0;
     var output:u64=0;
@@ -276,4 +280,258 @@ fn worker_running(conn:Connection) -> bool { return WaitForSingleObject(conn.pro
 fn stop_worker(conn:Connection) {
     let _=TerminateProcess(conn.process,0);
     let _=close_device(conn);
+}
+
+// Compiler processes have separate input and output deadlines, a private
+// stderr file and an explicit working directory and environment.
+extern "kernel32.dll" {
+    fn spawn_explicit(path:const u16&, cmd:u16&, process:u64, thread:u64, inherit:i32,
+                      flags:u32, envp:const u16&, cwd:const u16&, start:u64&, info:u64&) -> i32 = "CreateProcessW";
+    fn write_pending(fd:u64, bytes:const u8&, n:u32, count:u32&, op:u64&) -> i32 = "WriteFile";
+    fn GetFileAttributesExW(path:const u16&, level:u32, info:u32&) -> i32;
+    fn SetFileTime(fd:u64, created:u64, accessed:u64, modified:const u64&) -> i32;
+}
+
+fn tool_file_size(path:const u8[:]) -> i64 {
+    var p:u16[>..]=[];
+    var info:u32[9]=[0;9];
+    if !wide(path,p) || GetFileAttributesExW(p[0],0,info[0])==0 { return -1; }
+    return ((info[7] as i64)<<32) | (info[8] as i64);
+}
+fn set_program_mode(path:const u8[:]) -> bool { return file_exists(path); }
+
+fn tool_env_block(vars:const u8[:][:], environment:u16[>..]&) -> bool {
+    for s in vars {
+        var entry:u16[>..]=[];
+        if !wide(s,entry) { return false; }
+        environment.append(entry);
+    }
+    environment.push(0);
+    if vars.len==0 { environment.push(0); }
+    return true;
+}
+
+fn tool_input(conn:Connection&, input:u64&, security:const u64&) -> bool {
+    var name:u16[>..]=[];
+    if !wide(str("\\\\.\\pipe\\pen-",random_seed()),name) { return false; }
+    conn.write=CreateNamedPipeW(name[0],0x40080002,8,1,65536,65536,0,0);
+    if conn.write==0xffffffffffffffff { conn.write=0; return false; }
+    input=CreateFileW(name[0],0x80000000,0,security,3,128,0);
+    if input==0xffffffffffffffff { input=0; return false; }
+    return true;
+}
+
+fn open_tool(conn:Connection&, path:const u8[:], words:const u8[:][:], vars:const u8[:][:],
+             cwd:const u8[:], err_path:const u8[:]) -> bool {
+    var file:u16[>..]=[];
+    var cmd:u16[>..]=[];
+    var dir:u16[>..]=[];
+    var environment:u16[>..]=[];
+    var err:u16[>..]=[];
+    if !command_line(path,words,file,cmd) || !wide(cwd,dir) || !wide(err_path,err) || !tool_env_block(vars,environment) {
+        return false;
+    }
+    let security:u64[3]=[24,0,1];
+    let errors=CreateFileW(err[0],0x40000000,7,security[0],2,128,0);
+    if errors==0xffffffffffffffff { return false; }
+    conn.timeout_ms=1;
+    var input:u64=0;
+    var output:u64=0;
+    let pipes=tool_input(conn,input,security[0]) && reply_pipe(conn,output,security[0]);
+    var startup:u64[13]=[0;13];
+    var info:u64[3]=[0;3];
+    startup[0]=104;
+    startup[7]=0x10000000000;
+    startup[10]=input;
+    startup[11]=output;
+    startup[12]=errors;
+    // CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT
+    let ok=pipes && spawn_explicit(file[0],cmd[0],0,0,1,0x08000400,environment[0],dir[0],startup[0],info[0])!=0;
+    close_handle(input);
+    close_handle(output);
+    close_handle(errors);
+    if !ok {
+        close_handle(conn.read);
+        close_handle(conn.write);
+        return false;
+    }
+    conn.process=info[0];
+    close_handle(info[1]);
+    return true;
+}
+
+fn tool_complete(handle:u64, op:u64[:], n:u32&, ms:i64) -> bool {
+    if GetLastError()!=997 { n=0; return true; }
+    if WaitForSingleObject(handle,min(0xfffffffe,ms) as! u32)!=0 {
+        let _=CancelIoEx(handle,op[0]);
+        let _=GetOverlappedResult(handle,op[0],n,1);
+        return false;
+    }
+    if GetOverlappedResult(handle,op[0],n,0)==0 { n=0; }
+    return true;
+}
+
+fn tool_read(conn:Connection, out:u8[>..]&, size:i64, ms:i64) -> bool {
+    out.resize(size,0);
+    var n:u32=0;
+    var op:u64[4]=[0;4];
+    if read_pending(conn.read,out[0],size as! u32,n,op[0])==0 && !tool_complete(conn.read,op[..],n,ms) { return false; }
+    out.resize(n,0);
+    return true;
+}
+fn tool_write(conn:Connection, bytes:const u8[:], ms:i64) -> bool {
+    let end=clock_ns()+min(0xfffffffe,ms)*1000000;
+    var pos:i64=0;
+    while pos<bytes.len {
+        var n:u32=0;
+        var op:u64[4]=[0;4];
+        let time=(end-clock_ns()+999999)/1000000;
+        if time<=0 { return false; }
+        if write_pending(conn.write,bytes[pos],min(1048576,bytes.len-pos) as! u32,n,op[0])==0 &&
+           !tool_complete(conn.write,op[..],n,time) { return false; }
+        if n==0 { return false; }
+        pos+=n;
+    }
+    return true;
+}
+fn tool_wait(conn:Connection, ms:i64) -> i64 {
+    var status:u32=0;
+    if WaitForSingleObject(conn.process,min(0xfffffffe,ms) as! u32)!=0 { return -1; }
+    if GetExitCodeProcess(conn.process,status)==0 || status>=999999999 { return 1; }
+    return status as i64;
+}
+fn tool_close_input(conn:Connection&) { close_handle(conn.write); conn.write=0; }
+fn tool_kill(conn:Connection) { let _=TerminateProcess(conn.process,142); }
+fn tool_release(conn:Connection) { release_worker(conn); }
+
+struct FileMetadata {
+    kind: i64 = 0,
+    size: i64 = 0,
+    modified: i64 = 0,
+    changed: i64 = 0,
+    node: i64 = 0,
+}
+
+fn file_clock(low:u32, high:u32) -> i64 {
+    let ticks=((high as i64)<<32) | (low as i64);
+    return (ticks-116444736000000000)*100;
+}
+fn tool_stat(path:const u8[:]) -> FileMetadata {
+    var p:u16[>..]=[];
+    var data:u32[9]=[0;9];
+    if !wide(path,p) || GetFileAttributesExW(p[0],0,data[0])==0 { return FileMetadata {}; }
+    if (data[0] & 1024)!=0 { return FileMetadata { kind:3 }; } // reparse point
+    if (data[0] & 16)!=0 { return FileMetadata { kind:2 }; }
+    return FileMetadata { kind:1, size:((data[7] as i64)<<32) | (data[8] as i64),
+        modified:file_clock(data[5],data[6]), changed:file_clock(data[1],data[2]) };
+}
+fn file_timestamp(path:const u8[:], seconds:i64) -> bool {
+    if seconds<0 || seconds>0x7fffffffffffffff/10000000-11644473600 { return false; }
+    var p:u16[>..]=[];
+    if !wide(path,p) { return false; }
+    let security:u64[3]=[24,0,0];
+    let handle=CreateFileW(p[0],256,7,security[0],3,0x02200000,0);
+    if handle==0xffffffffffffffff { return false; }
+    let value=((seconds+11644473600)*10000000) as u64;
+    let ok=SetFileTime(handle,0,0,value)!=0;
+    close_handle(handle);
+    return ok;
+}
+
+// Commands selected by the user inherit the CLI environment. Compiler
+// plugin grants go through open_tool with a separate environment block.
+extern "kernel32.dll" {
+    fn create_local(path:const u16&, cmd:u16&, process:u64, thread:u64, inherit:i32,
+                    flags:u32, envp:u64, cwd:const u16&, start:u64&, info:u64&) -> i32 = "CreateProcessW";
+    fn change_variable(name:const u16&, value:const u16&) -> i32 = "SetEnvironmentVariableW";
+    fn clear_variable(name:const u16&, value:u64) -> i32 = "SetEnvironmentVariableW";
+}
+fn program_variable(key:const u8[:], value:const u8[:], present:bool) -> bool {
+    var name:u16[>..]=[];
+    if !wide(key,name) { return false; }
+    if !present { return clear_variable(name[0],0)!=0; }
+    var strval:u16[>..]=[];
+    if value.len==0 { strval.push(0); }
+    else if !wide(value,strval) { return false; }
+    return change_variable(name[0],strval[0])!=0;
+}
+fn program_executable(path:const u8[:]) -> bool {
+    return ends_with(path,".exe") || ends_with(path,".EXE");
+}
+fn program_spawn(conn:Connection&, path:const u8[:], words:const u8[:][:],
+                 cwd:const u8[:], capture:const u8[:], interactive:bool, log:bool, together:bool=false) -> bool {
+    var file:u16[>..]=[];
+    var cmd:u16[>..]=[];
+    var dir:u16[>..]=[];
+    var dest:u16[>..]=[];
+    var nul:u16[>..]=[];
+    if !command_line(path,words,file,cmd) || !wide(cwd,dir) || !wide("NUL",nul) ||
+       (capture.len!=0 && !wide(capture,dest)) { return false; }
+    let security:u64[3]=[24,0,1];
+    let input=if interactive { GetStdHandle(0xfffffff6) }
+              else { CreateFileW(nul[0],0x80000000,3,security[0],3,128,0) };
+    if input==0xffffffffffffffff { return false; }
+    let output=if capture.len!=0 { CreateFileW(dest[0],0x40000000,7,security[0],2,128,0) }
+               else if log { GetStdHandle(0xfffffff4) } else { GetStdHandle(0xfffffff5) };
+    var startup:u64[13]=[0;13];
+    var info:u64[3]=[0;3];
+    startup[0]=104;
+    startup[7]=0x10000000000;
+    startup[10]=input;
+    startup[11]=output;
+    startup[12]=if together { output } else { GetStdHandle(0xfffffff4) };
+    let ok=output!=0xffffffffffffffff && create_local(file[0],cmd[0],0,0,1,0,0,dir[0],startup[0],info[0])!=0;
+    if !interactive { close_handle(input); }
+    if capture.len!=0 && output!=0xffffffffffffffff { close_handle(output); }
+    if !ok { return false; }
+    conn.process=info[0];
+    close_handle(info[1]);
+    return true;
+}
+fn program_wait(conn:Connection) -> i64 {
+    let code=tool_wait(conn,0xfffffffe);
+    close_handle(conn.process);
+    return if code<0 { 1 } else { code };
+}
+
+fn program_close(conn:Connection) { close_handle(conn.process); }
+extern "kernel32.dll" {
+    fn GetConsoleMode(handle:u64, mode:u32&) -> i32;
+    fn CreateEventW(attr:u64, manual:i32, initial:i32, name:const u16&) -> u64;
+    fn OpenEventW(access:u32, inherit:i32, name:const u16&) -> u64;
+}
+fn interactive_player() -> bool {
+    var flags:u32=0;
+    return GetConsoleMode(GetStdHandle(0xfffffff6),flags)!=0 && GetConsoleMode(GetStdHandle(0xfffffff5),flags)!=0;
+}
+// A non-inherited named event exists exactly while the owning CLI runs.
+// Watchers also exit if a hard stop skipped the normal stop marker.
+var watch_event:u64=0;
+fn owner_set() -> bool {
+    let name=str("Local\\PenDev",random_seed());
+    var wide_name:u16[>..]=[];
+    if !wide(name,wide_name) { return false; }
+    watch_event=CreateEventW(0,1,0,wide_name[0]);
+    return watch_event!=0 && program_variable("PEN_DEV_OWNER",name,true);
+}
+fn owner_clear() { let _=program_variable("PEN_DEV_OWNER","",false); }
+fn owner_alive() -> bool {
+    var name:u8[>..]=[];
+    if !host_env("PEN_DEV_OWNER",name) { return true; }
+    var wide_name:u16[>..]=[];
+    if !wide(name,wide_name) { return false; }
+    let event=OpenEventW(0x100000,0,wide_name[0]);
+    if event==0 { return false; }
+    close_handle(event);
+    return true;
+}
+
+
+fn private_cache_root(folder:u8[>..]&) -> bool {
+    if !host_env("LOCALAPPDATA",folder) || folder.len<3 || folder[1]!=':' { return false; }
+    for i in folder.len { if folder[i]==92 { folder[i]='/'; } }
+    return folder[2]=='/';
+}
+fn private_cache_folder(path:const u8[:]) -> bool {
+    return make_dir(path) && tool_stat(path).kind==2;
 }

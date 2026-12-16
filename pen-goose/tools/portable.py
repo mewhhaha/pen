@@ -1,4 +1,4 @@
-"""Cross-link a Goose player translated by the pinned Goose wtime-aot."""
+"""Cross-link a Goose player or development CLI translated by the pinned Goose wtime-aot."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -48,9 +48,17 @@ def units(source):
 def translate(args, source, cc, jobs):
     # Let wtime emit scalar temporaries even for the largest functions.
     # This keeps the Windows player small after Zig optimizes each unit.
-    compact = args.platform == "windows" and not args.baseline
-    options = ["--c-opt", "O2"] if compact else []
-    subprocess.run([args.compiler, args.out / "player.wasm", "--backend", "c", *options, "-o", source], check=True)
+    compact = not args.cli and args.platform == "windows" and not args.baseline
+    options = ["--c-opt", "O2"] if compact or args.cli else []
+    if args.cli:
+        # The complete CLI includes the Component Model interpreter. Its
+        # generated C can exceed the compiler launcher's 256 MiB budget.
+        compiler = [args.compiler + ".elf", "--allow-files", "/", "--allow-env", "*",
+                    "--output-limit", "4294967296", "--"]
+    else:
+        compiler = [args.compiler]
+    module = args.out / ("pen.wasm" if args.cli else "player.wasm")
+    subprocess.run([*compiler, module, "--backend", "c", *options, "-o", source], check=True)
     return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline, compact=compact)
 
 
@@ -141,6 +149,25 @@ def device_sources(root, platform, windows):
     return folder
 
 
+def guest_emitter(args, root, cc):
+    # Ship the same decoder, validator and C emitter as the pinned
+    # wtime-aot. Zig or the system compiler links the resulting library.
+    path = root / "wtime"
+    subprocess.run(["bash", PEN / "wtime.sh", args.goosew, "--stage-portable", path], check=True)
+    src = path / "src" / "emit.goose"
+    shutil.copy(PORT / "emit.goose", src)
+    if args.check:
+        subprocess.run([args.goosew, "--check", src], check=True)
+        return
+    c = root / "emit.c"
+    subprocess.run([args.goosew, src, "--target", "c", "-O1", "--stack-reserve", "1G", "-o", c], check=True)
+    windows = args.platform == "windows"
+    name = "wtime-emit.exe" if windows else "wtime-emit"
+    flags = ["-s", "-Wl,--stack,67108864"] if windows else ["-Wl,-stack_size,0x4000000"]
+    subprocess.run([*cc, "-O1", c, *flags, "-o", root / name], check=True)
+    (root / name).replace(args.out / name)
+
+
 def guest_device(args, root, device, cc):
     win = args.platform == "windows"
     cb = "pen-aot-callback.dll" if win else "libpen-aot-callback.dylib"
@@ -171,12 +198,16 @@ def build(args, root):
     host = root / "host"
     host.mkdir()
     for src in PORT.glob("*.goose"):
-        shutil.copy(src, host)
+        if src.name != "emit.goose":
+            shutil.copy(src, host)
     shutil.copy(platform / "transport.goose", host)
     shutil.copy(PEN / "src" / "cli.goose", host)
+    shutil.copy(PEN / "src" / "sha256.goose", host)
     shutil.copy(args.sources / "types" / "decimal.goose", host)
-    player = f"pen-goose-player-v1:{args.stamp}"
-    (host / "version.txt").write_text(player)
+    role = "cli" if args.cli else "player"
+    mark = f"pen-goose-{role}-v1:{args.stamp}"
+    (host / "version.txt").write_text(mark)
+    (host / "build_mode.goose").write_text(f"const BUILD_CLI: bool = {str(args.cli).lower()};\n")
     family = "windows" if windows else "macos"
     (host / "platform.txt").write_text(f"{family} {TARGETS[args.platform].split('-')[0]}")
     goose(args, host / "native.goose", root / "host.c", host=True)
@@ -189,7 +220,17 @@ def build(args, root):
         if not args.check:
             link(args, root, cc, [root / "socket.c"], "pen-socket", socket)
     if args.guest_aot:
-        guest_device(args, root, device, cc)
+        if args.cli:
+            guest_emitter(args, root, cc)
+            (device / "version.txt").write_text(mark)
+            goose(args, device / "test_aot.goose", root / "test.c")
+            if not args.check:
+                name = "test-aot.exe" if windows else "test-aot"
+                flags = ["-s", "-Wl,--stack,67108864"] if windows else ["-Wl,-stack_size,0x4000000"]
+                subprocess.run([*cc, "-O1", root / "test.c", *flags, "-o", root / name], check=True)
+                (root / name).replace(args.out / name)
+        else:
+            guest_device(args, root, device, cc)
     if args.desktop:
         window = f"pen-goose-window-v1:{args.stamp}"
         (device / "version.txt").write_text(window)
@@ -206,8 +247,8 @@ def build(args, root):
             sdl_device(CACHE, args.out, windows)
             opus_device(CACHE, args.out, cc, jobs, windows)
         link(args, root, cc, [root / "window.c"], "pen-window", window)
-    link(args, root, cc, [root / "host.c", *objects], "player", player)
-    print(f"pen-goose: built {args.platform} player in {args.out}")
+    link(args, root, cc, [root / "host.c", *objects], "pen" if args.cli else "player", mark)
+    print(f"pen-goose: built {args.platform} {role} in {args.out}")
 
 
 def main():
@@ -222,6 +263,7 @@ def main():
     parser.add_argument("--network", action="store_true")
     parser.add_argument("--gpu", action="store_true")
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument("--cli", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--compiler")

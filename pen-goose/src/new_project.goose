@@ -62,10 +62,12 @@ fn cmd_new(dir: const u8[:], name_in: const u8[:], plugin: const u8[:], entry: c
 // Optional starter for the repository's Squid plugin. The session, player
 // and default project scaffold have no dependency on a language checkout.
 const SQUID_GOOSE: const u8[:] = "compiler-goose/build/squidc-goose";
+const SQUID_WINDOWS: const u8[:] = "compiler-goose/build/squidc-goose.exe";
 const SQUID_PACKED: const u8[:] = "generated/compiler/squidc.gz";
 
 fn compiler_at(dir: const u8[:]) -> const u8[:] {
     if file_exists(str(dir,"/std/prelude.sq")) {
+        if path_root(dir) == 3 && file_exists(str(dir,"/",SQUID_WINDOWS)) { return SQUID_WINDOWS; }
         if file_exists(str(dir,"/",SQUID_GOOSE)) { return SQUID_GOOSE; }
         if file_exists(str(dir,"/",SQUID_PACKED)) { return SQUID_PACKED; }
     }
@@ -76,27 +78,35 @@ fn find_squid(dir: const u8[:], given: const u8[:], root: u8[>..]&) -> bool {
     var path: u8[>..] = [];
     if given.len > 0 { path.append(given); }
     else { let _ = env("PEN_SQUID",path); }
-    if path.len > 0 { return resolve_path(path,root) && compiler_at(root).len > 0; }
+    if path.len > 0 {
+        if path_root(dir) == 3 {
+            for i in path.len { if path[i] == 92 { path[i] = '/'; } }
+        }
+        return resolve_path(path,root) && compiler_at(root).len > 0;
+    }
+    let prefix = path_root(dir);
     var parent = path_dir(dir);
     loop {
         path_join(parent,"squid-lang",path);
         if compiler_at(path).len > 0 { return resolve_path(path,root); }
-        if parent == "/" { return false; }
+        if parent.len <= prefix { return false; }
         parent = path_dir(parent);
     }
 }
 
 fn relative_checkout(from: const u8[:], target: const u8[:], out: u8[>..]&) {
+    let prefix = path_root(from);
+    // A project and its compiler can live on different Windows drives.
+    if !starts_with(target,from[..prefix]) { out.append(target); return; }
     var parent = from;
     while !within_root(target,parent) {
         if out.len > 0 { out.push('/'); }
         out.append("..");
         parent = path_dir(parent);
-        if parent == "/" { break; }
     }
     if target.len > parent.len {
         if out.len > 0 { out.push('/'); }
-        out.append(target[if parent.len == 1 { 1 } else { parent.len+1 }..]);
+        out.append(target[if parent.len == prefix { prefix } else { parent.len+1 }..]);
     }
     if out.len == 0 { out.push('.'); }
 }

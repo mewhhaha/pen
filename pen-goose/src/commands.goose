@@ -2716,8 +2716,17 @@ fn cmd_packets(opts: const RunOpts&, timing: const BenchOptions&) -> i64 {
     let started = clock_ns();
     if !read_file(path,wasm) { write_stderr(str("error: cannot read ",path,"\n")); return 1; }
     if opts.aot { sess.aot_slot = 1; }
-    if !decode_game(sess,game_mod,wasm,offered_worker(1)) || (sess.aot_slot != 0 && !aot_compile(sess,wasm,game_mod)) {
+    if !decode_game(sess,game_mod,wasm,offered_worker(1)) {
         write_stderr(str("error: ",sess.err,"\n")); return 1;
+    }
+    if sess.aot_slot != 0 {
+        // Bench measures compilation separately. Packet capture uses the
+        // same cache and post-handshake publication as ordinary sessions.
+        sess.aot_cache = opts.packets_dir.len > 0 && !opts.no_wasm_cache;
+        if !aot_stage(sess,wasm,game_mod,sess.err) ||
+           (!sess.aot_cache && !aot_build(sess,"","0")) {
+            write_stderr(str("error: ",sess.err,"\n")); return 1;
+        }
     }
     keep_best(best,3,((clock_ns()-started) as f64)/1000000.0);
     if !read_catalog_file(str(assets_dir,"/catalog.json"),cat,sess.err) {

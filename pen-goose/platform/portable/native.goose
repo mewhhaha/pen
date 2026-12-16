@@ -3,6 +3,10 @@
 // Builders and slices never point into guest memory.
 import os;
 import std;
+import developer;
+import checkout_host;
+import guest_compiler;
+import build_mode;
 import binary;
 import decimal;
 import player_stamp;
@@ -94,14 +98,28 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
     if name == "gs_os_arg_count" { s[0] = desktop.ends.len as u64; }
     else if name == "gs_os_clock_ns" {
         let now=clock_ns();
+        const if BUILD_CLI { if watchers.owner.len!=0 || watchers.game.active { watcher_check(now); } }
         if delivery.background { poll_delivery(now); }
         s[0] = now as u64;
     }
     else if name == "gs_os_time_ns" { s[0] = time_ns() as u64; }
-    else if name == "gs_os_sleep_ms" { sleep_ms(s[0] as! i64); }
+    else if name == "gs_os_sleep_ms" { sleep_ms(s[0] as! i64); const if BUILD_CLI { if watchers.owner.len!=0 { watcher_check(clock_ns()); } } }
+    else if name == "gs_os_random_bytes" {
+        if !contains(view,s[0],s[2]) || s[2]>0x7fff_ffff { return 2; }
+        buf.resize(s[2] as i64,0);
+        let ok = random_bytes(buf[..]);
+        if ok && !store_slice(view,s[0],buf) { return 2; }
+        s[0]=flag(ok);
+    }
     else if name == "gs_os_random_u64" { s[0] = random_seed(); }
-    else if name == "gs_os_flush_stdout" { flush_stdout(); }
-    else if name == "exit" { stop_player(s[0] as! i64); }
+    else if name == "gs_os_flush_stdout" {
+        const if BUILD_CLI { if !launch_flush() { return 1; } }
+        flush_stdout();
+    }
+    else if name == "exit" {
+        const if BUILD_CLI { dev_end(s[0] as! i64); }
+        else { stop_player(s[0] as! i64); }
+    }
     else if name == "newline" { write_stdout("\n"); }
     else if name == "print_i64" { write_stdout(str(s[0] as! i64)); }
     else if name == "print_u64" { write_stdout(str(s[0])); }
@@ -110,7 +128,9 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         player_arg(s[0] as! i64,buf);
         if !append_slice(view,s[2],buf) { return 2; }
     } else if name == "gs_os_read_stdin_max" {
-        let ok = player_read(buf,s[2] as! i64);
+        var ok = false;
+        const if BUILD_CLI { ok = launch_read(buf,s[2] as! i64); }
+        else { ok = player_read(buf,s[2] as! i64); }
         if !append_slice(view,s[0],buf) { return 2; }
         s[0] = flag(ok);
     } else if name == "write" || name == "abort" || (name.len >= 6 && name[..6] == "gs_os_") {
@@ -125,10 +145,15 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
         }
         if name=="gs_os_write_stdout" && delivery.sending {
             delivery.request.append(path);
-        } else if name=="gs_os_write_stdout" && desktop.connected {
-            desktop.active=-1;
-            if !device_write(desktop.process,path) { return 1; }
-        } else if name == "write" || name == "gs_os_write_stdout" { write_stdout(path); }
+        } else if name=="gs_os_write_stdout" {
+            const if BUILD_CLI {
+                if dev_host.pending { dev_host.request.append(path); return 0; }
+            }
+            if desktop.connected {
+                desktop.active=-1;
+                if !device_write(desktop.process,path) { return 1; }
+            } else { write_stdout(path); }
+        } else if name == "write" { write_stdout(path); }
         else if name == "gs_os_write_stderr" { write_stderr(path); }
         else if name == "abort" { write_stderr(str(path," at line ",s[4],"\n")); return 1; }
         else if name == "gs_os_file_exists" { s[0] = flag(player_file_exists(path)); }
@@ -148,13 +173,20 @@ fn process_import(view: AddressSpace, name: const u8[:], s: u64[10]&) -> u8 {
             if !append_slice(view,s[8],buf) { return 2; }
             s[0] = count as! u64;
         } else if name == "gs_os_read_file" || name == "gs_os_list_dir" || name == "gs_os_getenv" {
-            let ok = if name == "gs_os_read_file" { read_file(path,buf) }
-                     else if name == "gs_os_getenv" { player_env(path,buf) } else { list_dir(path,buf) };
+            var ok = false;
+            if name == "gs_os_read_file" { ok = read_file(path,buf); }
+            else if name == "gs_os_getenv" {
+                const if BUILD_CLI { ok = dev_environment(path,buf); }
+                else { ok = player_env(path,buf); }
+            } else { ok = list_dir(path,buf); }
             if !append_slice(view,s[4],buf) { return 2; }
             s[0] = flag(ok);
         } else {
             if !read_slice(view,s[4],s[6],buf) { return 2; }
-            if name == "gs_os_write_file" { s[0] = flag(player_write(path,buf)); }
+            if name == "gs_os_write_file" {
+                const if BUILD_CLI { s[0] = flag(developer_write(path,buf)); }
+                else { s[0] = flag(player_write(path,buf)); }
+            }
             else if name == "gs_os_write_file_atomic" { s[0] = flag(write_file_atomic(path,buf)); }
             else if name == "gs_os_append_file" { s[0] = flag(recording_append(path,buf)); }
             else if name == "gs_os_rename_file" { s[0] = flag(rename_file(path,buf)); }
@@ -171,4 +203,7 @@ export fn wt_import(ctx:u64, base:u64, bytes:u64, field:u64, n:i64, slot:u64[10]
     return process_import(AddressSpace {ctx:ctx,base:base,length:bytes},name[..n],slot);
 }
 
-fn main() { display_build(); start_player(); }
+fn main() {
+    const if BUILD_CLI { dev_start(); }
+    else { display_build(); start_player(); }
+}

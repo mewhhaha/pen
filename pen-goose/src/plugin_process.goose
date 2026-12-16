@@ -44,9 +44,9 @@ fn plugin_message(msg: const u8[:],error: bool) {
 
 fn plugin_cache_path(name: const u8[:], out: u8[>..]&) {
     var base: u8[>..] = [];
-    if !env("XDG_CACHE_HOME",base) || base.len == 0 || base[0] != '/' {
+    if !env("XDG_CACHE_HOME",base) || path_root(base) == 0 {
         base.clear();
-        if env("HOME",base) && base.len > 0 && base[0] == '/' { base.append("/.cache"); }
+        if env("HOME",base) && path_root(base) > 0 { base.append("/.cache"); }
         else { base.clear(); base.append("/var/tmp"); }
     }
     path_join(base,str("pen/plugins/",name),out);
@@ -63,7 +63,7 @@ fn spawn_program(name: const u8[:], vars: const u8[:], count: i64,
         return true;
     }
     var exe: u8[>..] = [];
-    if program[0] == '/' { exe.append(program); }
+    if path_root(program) > 0 { exe.append(program); }
     else { path_join(compiler.root_dir,program,exe); }
     var digest: u8[>..] = [];
     if ends_with(exe,".gz") && !unpack_program(exe,digest) {
@@ -135,7 +135,7 @@ fn child_tail(id: i64, remaining: i64, text: u8[>..]&) -> bool {
 }
 
 fn readable_path(input: const u8[:], path: u8[>..]&) -> bool {
-    if input.len == 0 || input[0] != '/' || !resolve_path(input,path) { return false; }
+    if path_root(input) == 0 || !resolve_path(input,path) { return false; }
     if within_root(path,compiler.root_dir) { return true; }
     for span in compiler.roots {
         if within_root(path,compiler.root_paths[span.start..span.start+span.len]) { return true; }

@@ -2224,8 +2224,8 @@ Hardware support is optional. No consistent speedup from traversal alone.
 
 Build from Linux with `bash pen-goose/build.sh`, then use `--windows`,
 `--macos-arm64` or `--macos-x64` plus `--desktop --gpu`. See the [package
-commands](pen-goose/README.md#windows-and-macos-players) and [candidate
-hashes](pen-goose/QUALIFICATION.md#windows-and-macos-players). All three
+commands](pen-goose/README.md#windows-and-macos) and [candidate
+hashes](pen-goose/QUALIFICATION.md#windows-and-macos). All three
 start from Wasm64 `9fcb3e8560f4eab6eda2b1cf3010e39e2946a18a45d162df99ecac848057a09e`.
 The portable compiler ELF was
 `c5132726906c0c46a62086acc2fcfe826b86f359623c7992bfe275f3e22b321e`
@@ -2628,4 +2628,16 @@ Full checkout runs with `282d4577` passed all 82 Wchair and 1,464 Gdev
 guest tests plus 17 native tests. CLI `8835f112` and player `d3d0de85`
 use clip W directly on D3D12 for weighted transparency. The depth
 ordering case matched Vulkan at shader models 6.0 and 6.8 through
-Wine. Verify the eight wired pipeline tests on native Windows WARP.
+Wine. Both Windows WARP jobs at `6c541ca` passed the eight tests.
+
+The [development CLI](pen-goose/README.md#develop-on-windows-or-macos)
+builds alongside the Windows and macOS players with `--cli`. Add
+`--guest-aot` for the pinned Goose wtime emitter. Developer tools
+use target-native compilers and separate checkout and test workers.
+See [the checkout qualifications](pen-goose/QUALIFICATION.md#checkout-cli)
+for the Squid path patch, real game identities and Wine results.
+
+Linux CLI `bb760df0` and player `6a7c24fd` staged the Windows CLI
+`79d78aeb` and Mac CLIs `57a10f47` (ARM64) and `119fd072` (Intel).
+The Windows CLI passed the checkout and package tests under Wine,
+including editing and reverting a large test module between runs.

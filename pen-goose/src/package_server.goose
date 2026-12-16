@@ -239,7 +239,7 @@ fn transfer_receive(t: Transfer&,root: const u8[:],token: const u8[:],allow_run:
 
 fn package_server(t: Transfer&,address: const u8[:],dir: const u8[:],token: const u8[:],allow_run: bool) -> bool {
     var root: u8[>..] = [];
-    if !ensure_directory(dir) || !resolve_path(dir,root) || root[..] == "/" { return false; }
+    if !ensure_directory(dir) || !resolve_path(dir,root) || root.len <= path_root(root) { return false; }
     var spec: u8[>..] = [];
     if !stream_address(address,spec) { return false; }
     let port = link_call(t.pipe,LINK_BIND,spec);

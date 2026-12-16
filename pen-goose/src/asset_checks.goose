@@ -21,6 +21,7 @@ struct AssetMessage {
 }
 
 root struct AssetChecks {
+    native_checks: bool = false,
     max_texture: i64 = 4096,
     max_file: i64 = 16000000,
     deny: bool[6] = [false; 6],

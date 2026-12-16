@@ -6,6 +6,8 @@ import png;
 import jpeg;
 import texture;
 import asset_checks;
+import gpu_wire;
+import check_payload;
 
 struct TextureDetails {
     width: i64 = 0,
@@ -46,7 +48,7 @@ fn inspect_jpeg(raw: const u8[:], info: TextureDetails&, name: u8[>..]&) -> bool
     return false;
 }
 
-fn inspect_texture(raw: const u8[:], info: TextureDetails&, name: u8[>..]&) -> bool {
+fn inspect_texture(device: bool, raw: u8[:], info: TextureDetails&, name: u8[>..]&) -> bool {
     info.levels = 1;
     if raw.len >= 8 && png_read_be32(raw,0) == 0x89504e47 && png_read_be32(raw,4) == 0x0d0a1a0a {
         if raw.len < 29 || raw[12..16] != "IHDR" { name.append("PNG has no header"); return false; }
@@ -63,15 +65,14 @@ fn inspect_texture(raw: const u8[:], info: TextureDetails&, name: u8[>..]&) -> b
     } else if raw.len >= 2 && raw[0] == 255 && raw[1] == 216 {
         if !inspect_jpeg(raw,info,name) { return false; }
     } else if starts_with(raw,"GTEX") {
-        var pixels: u8[>..] = [];
-        var tex = TextureInfo {};
-        if !read_gtex(raw,pixels,tex) { name.append("invalid packed texture or mip chain"); return false; }
+        if !validate_payload(device,G_CHECK_GTEX,raw) { name.append("invalid packed texture or mip chain"); return false; }
         let kinds: const u8[:][6] = ["exact","color","cutout","data","normals","raw"];
         name.append(str("gtex ",kinds[raw[6]]));
-        info.width = tex.width;
-        info.height = tex.height;
-        info.levels = tex.levels;
-        info.sampled = tex.levels;
+        let w,h,levels = gtex_dimensions(raw);
+        info.width = w;
+        info.height = h;
+        info.levels = levels;
+        info.sampled = levels;
         info.single = raw[6] == 0 || raw[6] == 5;
     } else if is_ktx2(raw) {
         if raw.len < 80 { name.append("KTX2 header ends early"); return false; }
@@ -93,10 +94,10 @@ fn inspect_texture(raw: const u8[:], info: TextureDetails&, name: u8[>..]&) -> b
     return true;
 }
 
-fn lint_texture(c: AssetChecks&, key: const u8[:], raw: const u8[:], material: const u8[:]) {
+fn lint_texture(c: AssetChecks&, key: const u8[:], raw: u8[:], material: const u8[:]) {
     var info = TextureDetails {};
     var name: u8[>..] = [];
-    if !inspect_texture(raw,info,name) {
+    if !inspect_texture(c.native_checks,raw,info,name) {
         asset_finding(c,LINT_FORMAT,key,name,true);
         return;
     }

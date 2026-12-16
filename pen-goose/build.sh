@@ -212,7 +212,8 @@ if [[ "$entry" == main ]]; then
 fi
 
 publish_device() {
-  if [[ $backend == aarch64 ]]; then
+  # The packaged ARM devices and the optional CLI asset checker must match the host.
+  if [[ $backend == aarch64 || $1 == pen-gpu ]]; then
     printf 'pen-goose-%s-v1:%s' "$2" "${stamp%% *}" >>"$bin/$1.new"
   fi
   mv "$bin/$1.new" "$bin/$1"

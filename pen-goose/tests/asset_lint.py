@@ -1,6 +1,8 @@
 """Asset checks without a compiler, window, GPU or installed game."""
 import json
 from pathlib import Path
+import re
+import shutil
 import struct
 
 from images import gtex, png
@@ -80,3 +82,40 @@ def check_lints(tmp, run, pen):
     settings(deny=["unknown"])
     assert "no lint unknown" in lint()
     print("[PASS] asset formats, shader dependencies, reachability, locale checks and lint policy")
+
+    # A bad payload must consume exactly its own reply. Check diagnostics
+    # after it, including a file too large for the native decoder's pipe.
+    settings(allow=allow, maxTextureSize=256)
+    (assets / "broken.gtex").write_bytes((assets / "stone.gtex").read_bytes()[:-1])
+    (assets / "empty.mesh.json").write_bytes(b"")
+    (assets / "rig.mesh.json").write_text('{"indices":[4,8,3]}')
+    (assets / "bad.sound").write_text('{"pen_sound":1,"nodes":[]}')
+    (assets / "large.gtex").write_bytes(b"GTEX" + bytes(8 * 1024 * 1024))
+    (assets / "tone.sound").write_text(json.dumps(dict(
+        pen_sound=1, rate=8000, frames=8000, crossfade=400, seed=81, peak=0.7,
+        nodes=[dict(op="noise")])))
+
+    def diagnostics(*cmd):
+        result = run(["env", "VK_DRIVER_FILES=/nonexistent", *cmd, "check", "--project",
+                      str(project), "--assets-only"], check=False)
+        assert result.returncode == 1, result
+        return result.stdout, re.sub(r"linted in \d+ ms", "linted", result.stderr)
+
+    cli = Path(pen).with_name("pen-bin")
+    local = diagnostics(str(cli), "--allow-files", "/", "--allow-env", "*", "--")
+    for bad in ("broken.gtex", "empty.mesh.json", "rig.mesh.json", "large.gtex", "bad.sound"):
+        assert f"error: format: {bad}:" in local[1], local
+    assert "oversized: stone.gtex" in local[1] and "format: tone.sound" not in local[1], local
+    assert diagnostics(pen) == local
+
+    # An incremental CLI build can leave an incompatible helper installed.
+    stale = Path(tmp) / "old-device"
+    stale.mkdir()
+    shutil.copy2(pen, stale / "pen")
+    (stale / "pen-bin").symlink_to(cli.absolute())
+    for lib in ("libwgpu_native.so", "libpen-gpu-callbacks.so"):
+        (stale / lib).touch()
+    (stale / "pen-gpu").write_text("#!/bin/sh\nexit 42\n")
+    (stale / "pen-gpu").chmod(0o755)
+    assert diagnostics(str(stale / "pen")) == local
+    print("[PASS] identical CPU asset diagnostics with native, standalone and stale devices")

@@ -12,6 +12,10 @@ const G_MORE: u32 = 0x40000000;
 // A console preview uses isolated resources like a trial, but returns
 // its color attachment to the console. Only set on the first chunk.
 const G_PREVIEW: u32 = 0x20000000;
+// CPU asset validation, before an optional graphics adapter is opened.
+const G_CHECK_GTEX: u32 = 0x3ffffff6;
+const G_CHECK_MESH: u32 = 0x3ffffff7;
+const G_CHECK_SOUND: u32 = 0x3ffffff8;
 // Only devices advertising G_FEATURE_RECIPES accept the asset requests.
 // Instance expansion is a separate exchange between frames. Texture
 // metadata is requested between chunks and consumed by G_DECODED_TEXELS.

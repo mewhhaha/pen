@@ -2435,3 +2435,11 @@ locals across branches and the parallel path handles vector drop and select.
 Both compilers reproduced themselves byte for byte. The composed Squid
 plugin reproduced Gdev and Wchair's game and tools, including checks
 against the same 184-frame Rust recordings. See pen-goose/QUALIFICATION.md.
+
+## Goose asset checks on PR #5
+
+CLI 110c6a6e and device e378b0c8 share CPU decoders for mesh, GTEX and
+sound validation. Rebuild both with `bash pen-goose/build.sh --gpu`.
+The launcher compares their source stamps. `check --assets-only` needs
+no Vulkan adapter. Median lint time fell from 8680 to 1476 ms on Gdev
+and 598 to 231 ms on Wchair. See pen-goose/QUALIFICATION.md.

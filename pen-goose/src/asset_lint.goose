@@ -3,7 +3,6 @@ import std;
 import os;
 import json;
 import assets;
-import asset_data;
 import asset_graph;
 import asset_checks;
 import asset_inspect;
@@ -11,9 +10,9 @@ import material_checks;
 import locale_checks;
 import wgsl_checks;
 import text_util;
-import geometry;
+import gpu_wire;
 import protocol;
-import recipe;
+import check_payload;
 import globs;
 import wgsl;
 
@@ -129,11 +128,9 @@ fn megabytes(size: i64, text: u8[>..]&) {
     text.append(str(tenths/10,".",tenths%10," MB"));
 }
 
-fn inspect_asset(key: const u8[:], raw: u8[:], error: u8[>..]&) -> bool {
+fn inspect_asset(device: bool, key: const u8[:], raw: u8[:], error: u8[>..]&) -> bool {
     if ends_with(key,".mesh.json") {
-        var pool = AssetStore {};
-        reset_geometry(pool,1);
-        if !read_mesh(raw,pool,0) { error.append("invalid mesh geometry, rig or packed stream"); }
+        if !validate_payload(device,G_CHECK_MESH,raw) { error.append("invalid mesh geometry, rig or packed stream"); }
     } else if ends_with(key,".json") {
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
@@ -141,8 +138,7 @@ fn inspect_asset(key: const u8[:], raw: u8[:], error: u8[>..]&) -> bool {
         if !root { error.append(reason); }
         else if ends_with(key,".material.json") { let _ = inspect_material(root,error); }
     } else if ends_with(key,".sound") {
-        var samples: f32[>..] = [];
-        if render_recipe(raw,samples) < 0 { error.append("invalid sound recipe"); }
+        if !validate_payload(device,G_CHECK_SOUND,raw) { error.append("invalid sound recipe"); }
     } else if ends_with(key,".wav") || ends_with(key,".ogg") {
         inspect_audio(raw,ends_with(key,".ogg"),error);
     } else {
@@ -184,12 +180,12 @@ fn lint_file(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, i: i64
         return;
     }
     var error: u8[>..] = [];
-    let fatal = inspect_asset(lower,raw,error);
+    let fatal = inspect_asset(c.native_checks,lower,raw,error);
     if error.len != 0 { asset_finding(c,LINT_FORMAT,key,error,fatal); }
 }
 
-fn lint_project(root: const u8[:], gpu: bool) -> i64, i64 {
-    var c = AssetChecks {};
+fn lint_project(root: const u8[:], gpu: bool, device: bool) -> i64, i64 {
+    var c = AssetChecks {native_checks: device};
     var manifest: u8[>..] = [];
     let checkout = read_file(str(root,"/pen.json"),manifest);
     if !checkout && !read_file(str(root,"/game.json"),manifest) {

@@ -6,6 +6,7 @@ import window_wire;
 import gpu_wire;
 import texture;
 import instance_recipe;
+import check_payload;
 
 fn device_read_asset(input: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
@@ -39,5 +40,11 @@ fn stage_texture(input: u8[>..]&, families: u32, stage: StagedTexture&) -> bool 
                         tex.srgb as u32,tex.levels as u32,tex.generate_mips as u32];
     write_stdout(bytes_of(meta[..]));
     flush_stdout();
+    return true;
+}
+
+fn device_check_payload(op: u32, input: u8[>..]&) -> bool {
+    if !device_read_asset(input) { return false; }
+    send_word(if check_payload(op,input) { 1 } else { 0 });
     return true;
 }

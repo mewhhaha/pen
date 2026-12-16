@@ -83,13 +83,16 @@ fn read_ktx2(raw: const u8[:], pixels: u8[>..]&, tex: TextureInfo&, families: u3
     return true;
 }
 
+// Call only after checking the fixed 16-byte header.
+fn gtex_dimensions(raw: const u8[:]) -> i64, i64, i64 {
+    return binary::u32le(raw,8) as i64,binary::u32le(raw,12) as i64,raw[7] as i64;
+}
+
 fn read_gtex(raw: const u8[:], pixels: u8[>..]&, tex: TextureInfo&) -> bool {
     if raw.len < 16 || (raw[4] != 2 && raw[4] != 3) { return false; }
     let channels = raw[5] as i64;
     let kind = raw[6];
-    let levels = raw[7] as i64;
-    let w = binary::u32le(raw,8) as i64;
-    let h = binary::u32le(raw,12) as i64;
+    let w,h,levels = gtex_dimensions(raw);
     if w < 1 || h < 1 || w > 16384 || h > 16384 || kind > 5 { return false; }
     if channels != 1 && channels != 2 && channels != 4 { return false; }
     if (kind == 1 || kind == 2) && channels != 4 { return false; }

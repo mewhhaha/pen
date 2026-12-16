@@ -218,6 +218,8 @@ The full player and `check` share the material validator. A material needs a sha
 
 `check` visits every asset, including files that would be left out of a package. It checks mesh, material, image and audio formats, shader includes, catalog references, texture size and mip levels. It checks translations against the base table, including placeholders and plural forms. An existing game module counts toward asset reachability even with `--assets-only`.
 
+On Linux, `check` uses the native Goose decoders in `pen-gpu` when the helper and CLI have matching source fingerprints. The CLI reads each mesh, GTEX image and sound recipe and sends only the bytes. These checks run on the CPU even when Vulkan is unavailable. Files over 8 MiB, empty files and installations without a matching helper use the same decoders in the CLI.
+
 Configure `assets.lints` in `pen.json` with `maxTextureSize` (4096 pixels), `maxFileSize` (16000000 bytes), `deny` (lint names to make fatal) and `allow` (lint names mapped to lists of relative globs). The lint names are `format`, `missing`, `unused`, `oversized`, `mips` and `locale`. For example, `{"deny":["unused"],"allow":{"unused":["drafts/**"]}}` rejects unused assets outside the drafts folder.
 
 The default offline shader check handles includes, declaration structure and simple return types. To validate complete WGSL modules on a WebGPU adapter, build with `--gpu` and pass `--gpu` to `check`. The device runs without a window.

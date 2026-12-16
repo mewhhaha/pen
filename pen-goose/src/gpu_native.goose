@@ -1839,6 +1839,7 @@ fn gpu_adapter(d: GpuDevice&, output: u8[>..]&, hardware: bool) {
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
     let size = binary::u32le(input,0);
+    if size >= G_CHECK_GTEX && size <= G_CHECK_SOUND { return device_check_payload(size,input); }
     if d.device == 0 && !gpu_device_open(d,size == G_QUERY_STARTUP) {
         write_stderr("cannot open a Vulkan WebGPU adapter\n");
         send_word(0);

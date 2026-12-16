@@ -775,8 +775,10 @@ fn cli_main() -> i64 {
             if !read_adapter(adapter,str(dir,"/src/assets"),true) { return 1; }
         }
         finish_compilation();
-        let w, e = lint_project(dir,opts.gpu);
-        if opts.gpu {
+        var marker: u8[>..] = [];
+        let device = env("PEN_GPU_PIPE",marker) && marker[..] == "1";
+        let w, e = lint_project(dir,opts.gpu,device);
+        if device {
             send_word(0);
             var ack: u8[>..] = [];
             if !read_exact(ack,4) || binary::u32le(ack,0) != 0 { return 1; }

@@ -60,7 +60,7 @@ run_cli() {
   # wtime charges all writes in a process, including the second copy
   # of each object when a package is also published to a local store.
   case "${1:-}" in
-    build|export|patch|apply|remote|push|serve)
+    build|export|patch|apply|remote|push|serve|check)
       pen=("$dir/pen-bin" --output-limit 1099511627776 --allow-files / --allow-env '*' --) ;;
   esac
   case "${1:-}" in
@@ -90,9 +90,22 @@ run_cli() {
         if [[ $arg == --devtools-listen || $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
       done ;;
   esac
+  # CPU asset checks can reuse the native decoders without a graphics
+  # adapter. A CLI-only rebuild may leave an older device in this directory.
+  if [[ ${1:-} == check && -x "$dir/pen-gpu" && -r "$dir/libwgpu_native.so" &&
+        -r "$dir/libpen-gpu-callbacks.so" ]] &&
+     cmp -s <(tail -c 64 "$dir/pen-bin") <(tail -c 64 "$dir/pen-gpu"); then
+    gpu=1
+  fi
   if [[ ${1:-} == bake-lightmaps || ${1:-} == run || ${1:-} == check || ${1:-} == -* ]]; then
     for arg in "$@"; do
-      if [[ $arg == --gpu && $1 != --web-host ]]; then gpu=1; fi
+      if [[ $arg == --gpu && $1 != --web-host ]]; then
+        if [[ $1 == check ]] && ((!gpu)); then
+          echo "Rebuild the CLI and its shader checker with just pen-goose --gpu" >&2
+          return 1
+        fi
+        gpu=1
+      fi
       if [[ $arg == --software && ( $1 == run || $1 == -* ) ]]; then gpu=1; software=1; fi
     done
     if ((gpu)) && [[ ! -x "$dir/pen-gpu" ]]; then

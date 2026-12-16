@@ -144,33 +144,36 @@ def draw_scene(game, *args):
 
 
 def check_shadow_motion(tmp, hardware):
-    game = tmp / "placements"
-    moving_shadow(game)
+    expected = {}
     samples = []
     for mode in ([True, False] if hardware else [False]):
-        result = subprocess.run(
-            [PEN_GOOSE, "run", game, "--gpu", "--headless", "--size", "320x240",
-             "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game],
-            env=dict(os.environ, PEN_GPU_SURFACE_LOG="1", PEN_GPU_RAY_QUERY=str(int(mode))),
-            capture_output=True, text=True, check=True,
-        )
-        builds = re.search(r"blas=(\d+) tlas=(\d+)", result.stderr)
-        assert builds, result.stderr
-        # The 11 stationary frames at the end must reuse the structure.
-        bottom, top = map(int, builds.groups())
-        if mode:
-            assert 0 < bottom < top < 7, (bottom, top)
-        else:
-            assert bottom == top == 0
-        pixels = [shot_pixels(game / (name + ".png")) for name in "abcd"]
-        left, right = (4 * (120 * 320 + x) for x in (160, 232))
-        a, b, c, d = pixels
-        assert a[left] < 30 and a[right] > 80
-        assert b[left] > a[left] and b[right] < 30
-        assert c[right] > b[right] and d[right] > 75 and d[left] > 75
-        samples.append([(pic[left], pic[right]) for pic in pixels])
+        for late in (False, True):
+            game = tmp / f"placements-{mode}-{late}"
+            moving_shadow(game, late_mesh=late)
+            result = subprocess.run(
+                [PEN_GOOSE, "run", game, "--gpu", "--headless", "--size", "320x240",
+                 "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game],
+                env=dict(os.environ, PEN_GPU_SURFACE_LOG="1", PEN_GPU_RAY_QUERY=str(int(mode))),
+                capture_output=True, text=True, check=True,
+            )
+            builds = re.search(r"blas=(\d+) tlas=(\d+)", result.stderr)
+            assert builds, result.stderr
+            # The 11 stationary frames at the end must reuse the structure.
+            bottom, top = map(int, builds.groups())
+            if mode:
+                assert bottom == 1 + late and bottom < top < 7, (bottom, top)
+            else:
+                assert bottom == top == 0
+            pixels = [shot_pixels(game / (name + ".png")) for name in "abcd"]
+            left, right = (4 * (120 * 320 + x) for x in (160, 232))
+            assert pixels == expected.setdefault(mode, pixels)
+            a, b, c, d = pixels
+            assert a[left] < 30 and a[right] > 80
+            assert b[left] > a[left] and b[right] < 30
+            assert c[right] > b[right] and d[right] > 75 and d[left] > 75
+            samples.append([(pic[left], pic[right]) for pic in pixels])
     assert samples[0] == samples[-1], samples
-    print("[PASS] moving and removed shadow casters, stationary reuse" +
+    print("[PASS] moving and removed shadow casters, late mesh growth, stationary reuse" +
           (" and hardware/compute agreement" if hardware else ""))
 
 

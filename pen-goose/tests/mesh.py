@@ -1398,12 +1398,24 @@ def ray_fixture(game, samples=1, reservoirs=False):
     return a, b, c
 
 
-def moving_shadow(game):
+def moving_shadow(game, late_mesh=False):
     _, shadow, _ = ray_fixture(game)
     # The second draw is the occluder. Move it along x, then drop its
     # instance while retaining the receiver and the same underlying mesh.
     moved = shadow.copy()
     moved[-24 + 2 + 12] = 0.79
+    if late_mesh:
+        # Start with mesh 1. Adding mesh 0 on the next frame grows both
+        # buffers. The wider occluder with half the scale casts the same shadow.
+        assets = game / "assets"
+        catalog = json.loads((assets / "catalog.json").read_text())
+        mesh = json.loads((assets / "quad.mesh.json").read_text())
+        mesh["positions"][::3] = [-2, 2, 2, -2]
+        (assets / "wide.mesh.json").write_text(json.dumps(mesh))
+        catalog["meshes"].insert(0, "wide.mesh.json")
+        (assets / "catalog.json").write_text(json.dumps(catalog))
+        shadow[-48] = shadow[-24] = moved[-48] = 1
+        moved[-24 + 2] *= 0.5
     removed = shadow[:-24]
     removed[3] = 1
     make_frames(game, shadow, moved, removed, startup=shadow, save_clock=True)

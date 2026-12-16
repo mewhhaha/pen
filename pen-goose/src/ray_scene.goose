@@ -40,6 +40,9 @@ struct RayObject {
 struct RayPool {
     geometry: u32 = 0, triangles: u32 = 0, instances: u32 = 0, tree: u32 = 0,
     tree_bytes: i64 = 0, instance_bytes: i64 = 0,
+    geometry_bytes: i64 = 0, triangle_bytes: i64 = 0,
+    // Float lanes before the replaceable solid meshes in each buffer.
+    static_geometry: i64 = 0, static_triangles: i64 = 0,
     solid_revision: i64 = -1,
     world: RayBox = RayBox {},
     count: i64 = 0, node_count: i64 = 0, tri_count: i64 = 0,
@@ -218,12 +221,12 @@ fn ray_mesh(store: const AssetStore&, mesh: const MeshRec&, hardware: bool,
     return result;
 }
 
-fn ray_upload<Flush>(g: GpuFrame&, id: u32, values: const f32[:]) {
+fn ray_upload<Flush>(g: GpuFrame&, id: u32, values: const f32[:], offset: i64 = 0) {
     var start: i64 = 0;
     while start < values.len {
         let end = min(start+G_CHUNK/4,values.len);
         if g.bytes.len+4*(end-start) > G_CHUNK { Flush(g); }
-        g_upload(g,id,(4*start) as u32,bytes_of(values[start..end]));
+        g_upload(g,id,(4*(offset+start)) as u32,bytes_of(values[start..end]));
         start = end;
     }
 }
@@ -238,54 +241,88 @@ fn ray_truncate(g: GpuFrame&, pool: RayPool&, length: i64) {
     }
 }
 
+// Keep the prefix on the GPU even if the buffer outgrows its allocation.
+// Queue writes target only the new suffix, so the encoder can copy the
+// old range before the first traversal or acceleration structure build.
+fn ray_buffer<Flush>(g: GpuFrame&, id: u32&, capacity: i64&, usage: u32, keep: i64, data: const f32[:]) {
+    let size = (keep+data.len)*4;
+    if size > capacity {
+        capacity = max(size,min(2*capacity,134217728));
+        let next = g_buffer(g,capacity,usage|G_BUF_COPY_SRC);
+        if keep > 0 { g_words(g,[G_COPY_BUFFER,id,next,(keep*4) as u32]); }
+        if id != 0 {
+            g_words(g,[G_DROP,id]);
+            g.unused_ids.push(id);
+        }
+        id = next;
+    }
+    ray_upload<Flush>(g,id,data,keep);
+}
+
 fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, draws: const MeshDraw[:]) -> bool {
-    if pool.geometry == 0 {
-        pool.geometry = g_id(g);
-        pool.triangles = g_id(g);
+    if pool.instances == 0 {
         pool.instances = g_id(g);
         pool.tree = g_id(g);
     }
     if pool.solid_revision != assets.solid_revision {
         ray_truncate(g,pool,assets.solid_base);
         pool.solid_revision = assets.solid_revision;
+        pool.tri_count = pool.static_triangles/24;
     }
     pool.meshes.resize(assets.meshes.len,RayMesh {});
     var changed = false;
+    var update: i64[>..] = [];
     for draw in draws {
         if draw.translucent || !assets.materials[draw.material].raytrace { continue; }
         if !pool.meshes[draw.mesh].attempted {
             pool.meshes[draw.mesh].attempted = true;
+            if draw.mesh < assets.solid_base { update.push(draw.mesh); }
             changed = true;
         }
     }
-    if !changed { return true; }
+    if !changed { return pool.tri_count > 0; }
+
+    // Catalog entries live until asset replacement. Newly visible meshes
+    // append in catalog order. Regenerated brushes always occupy the tail.
+    sort(update);
+    for i in assets.solid_base..pool.meshes.len {
+        if pool.meshes[i].attempted { update.push(i); }
+    }
+    let keep_geo = pool.static_geometry;
+    let keep_tris = pool.static_triangles;
     var geometry: f32[>..] = [];
     var tris: f32[>..] = [];
-    for &entry,i in pool.meshes {
-        if !entry.attempted { continue; }
+    for i in update {
         let mesh .= assets.meshes[i];
-        if tris.len+mesh.idx_count*8 > 33554432 {
+        if keep_tris+tris.len+mesh.idx_count*8 > 33554432 {
             ray_truncate(g,pool,0);
+            pool.static_geometry = 0;
+            pool.static_triangles = 0;
+            pool.tri_count = 0;
             return false;
         }
-        let blas = entry.blas;
-        entry = ray_mesh(assets,mesh,g.ray_query,geometry,tris);
-        entry.blas = blas;
+        var entry = ray_mesh(assets,mesh,g.ray_query,geometry,tris);
+        entry.blas = pool.meshes[i].blas;
+        if !g.ray_query { entry.nodes += keep_geo/8; }
+        entry.triangles += keep_tris/24;
+        pool.meshes[i] = entry;
+        if i < assets.solid_base {
+            pool.static_geometry = keep_geo+geometry.len;
+            pool.static_triangles = keep_tris+tris.len;
+        }
     }
-    pool.tri_count = tris.len/24;
-    if tris.len == 0 { return false; }
+    pool.tri_count = (keep_tris+tris.len)/24;
+    if pool.tri_count == 0 { return false; }
     let usage = if g.ray_query { G_BUF_STORAGE|G_BUF_BLAS } else { G_BUF_STORAGE };
-    g_words(g,[G_BUFFER,pool.geometry,(geometry.len*4) as u32,usage,
-               G_BUFFER,pool.triangles,(tris.len*4) as u32,G_BUF_STORAGE]);
-    ray_upload<Flush>(g,pool.geometry,geometry);
-    ray_upload<Flush>(g,pool.triangles,tris);
+    ray_buffer<Flush>(g,pool.geometry,pool.geometry_bytes,usage,keep_geo,geometry);
+    ray_buffer<Flush>(g,pool.triangles,pool.triangle_bytes,G_BUF_STORAGE,keep_tris,tris);
     if g.ray_query {
-        for &mesh in pool.meshes {
+        for i in update {
+            let mesh .= pool.meshes[i];
             if mesh.vertices == 0 { continue; }
             if mesh.blas == 0 { mesh.blas = g_id(g); }
             g_words(g,[G_BLAS,mesh.blas,pool.geometry,(mesh.triangles*3) as u32,mesh.vertices as u32]);
         }
-        // All previous placements referenced the replaced BLAS handles.
         pool.count = 0;
     }
     return true;

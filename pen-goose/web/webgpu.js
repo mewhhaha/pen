@@ -143,6 +143,8 @@ export function webGPU(memory, canvas) {
     wgpu_texels: (id, mipLevel, x, y, z, w, h, stride, p, n) =>
       device.queue.writeTexture({texture: resources.get(id), mipLevel, origin: [x,y,z]},
         bytes(p, n), {bytesPerRow: stride}, [w,h]),
+    wgpu_copy_buffer: (src, dst, size) => encoder.copyBufferToBuffer(
+        resources.get(src), 0, resources.get(dst), 0, size),
     wgpu_copy: (src, dst, w, h, x, y) => encoder.copyTextureToTexture(
       {texture: resources.get(src)}, {texture: resources.get(dst), origin: [x,y]}, [w,h]),
     wgpu_render_pass: () => { pass = encoder.beginRenderPass(stack.pop()); },

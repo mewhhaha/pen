@@ -1716,6 +1716,12 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: Sta
             let buffer = gpu_handle(d,next_word(r),G_BUFFER);
             let offset = next_word(r);
             wgpuCommandEncoderClearBuffer(d.encoder,buffer,offset as u64,next_word(r) as u64);
+        } else if op == G_COPY_BUFFER {
+            let from = gpu_handle(d,next_word(r),G_BUFFER);
+            let to = gpu_handle(d,next_word(r),G_BUFFER);
+            let n = next_word(r);
+            if from == 0 || to == 0 || from == to || d.pass != 0 || (n&3) != 0 { return false; }
+            wgpuCommandEncoderCopyBufferToBuffer(d.encoder,from,0,to,0,n as u64);
         } else if op == G_COPY {
             let src = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };
             var dst = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,next_word(r),G_TEXTURE), aspect: WGPUTextureAspect_All };

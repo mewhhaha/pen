@@ -102,6 +102,8 @@ const G_TLAS: u32 = 37;
 // One pipeline, followed by (bind group 0, workgroups x) pairs, y = z = 1.
 const G_DISPATCH_BATCH: u32 = 38;
 const G_DECODED_TEXELS: u32 = 39;
+// Copy the first n bytes between two different buffers in the current encoder.
+const G_COPY_BUFFER: u32 = 40;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;
@@ -146,6 +148,7 @@ const G_TEX_UPLOAD: u32 = 2;
 const G_TEX_SAMPLE: u32 = 4;
 const G_TEX_STORAGE: u32 = 8;
 const G_TEX_DRAW: u32 = 16;
+const G_BUF_COPY_SRC: u32 = 4;
 const G_BUF_INDEX: u32 = 16;
 const G_BUF_VERTEX: u32 = 32;
 const G_BUF_UNIFORM: u32 = 64;

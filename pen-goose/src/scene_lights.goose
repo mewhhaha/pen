@@ -40,8 +40,12 @@ fn clipping_planes(vp: const Mat4&) -> Frustum {
 
 fn intersects(frustum: const Frustum&, center: Vec3, radius: f64) -> bool {
     let edge = -radius*1.0001-0.00001;
-    for plane in frustum.planes {
-        if v3_dot(plane.normal,center)+plane.offset < edge { return false; }
+    let x = center.x;
+    let y = center.y;
+    let z = center.z;
+    for i in 6 {
+        let plane .= frustum.planes[i];
+        if plane.normal.x*x + plane.normal.y*y + plane.normal.z*z + plane.offset < edge { return false; }
     }
     return true;
 }

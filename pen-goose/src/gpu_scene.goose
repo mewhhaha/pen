@@ -178,6 +178,7 @@ root struct GpuScene {
     ordered: MeshDraw[>..] = [],
     uniforms: f32[>..] = [],
     uniform_keys: UniformKey[>..] = [],
+    material_draw: i64[>..] = [],
     dirty_start: i64 = 0,
     dirty_end: i64 = 0,
     row_uploads: i64 = 0,
@@ -912,6 +913,21 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     }
     if g.bytes.len >= G_CHUNK { Flush(g); }
     let m .= assets.materials[mat];
+    // Before sorting, ordinary draws with the same material differ
+    // only in their geometry, packet position and uniform row. The first
+    // draw already bound the textures and selected the color/depth passes.
+    let reuse = !inset && bones == 0 && extra.len == 0 && mesh < assets.solid_base && s.meshes[mesh].instances == 0;
+    if reuse && s.material_draw[mat] >= 0 {
+        var draw = s.draws[s.material_draw[mat]];
+        draw.source = source;
+        draw.mesh = mesh;
+        draw.vertex = s.meshes[mesh].vertex;
+        draw.count = assets.meshes[mesh].idx_count as u32;
+        draw.offset = (s.draws.len*DRAW_STRIDE*4) as u32;
+        mesh_row(g,s,mat,m,model,params,extra);
+        s.draws.push(draw);
+        return true;
+    }
     let shader = g_program(g,dir,assets,m.shader_id);
     if shader == 0 {
         if !g.trial && m.shader_id >= 0 && m.shader_id < g.programs.len && g.programs[m.shader_id].unavailable {
@@ -949,9 +965,9 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
     if !inset && s.need_depth && !translucent {
         depth = mesh_pipeline(g,s,shader,skinned,persistent,false,-1,true,0,false);
     }
-    let batchable = !inset && mesh < assets.solid_base && !persistent && !translucent &&
-        bones == 0 && extra.len == 0 && g.programs[m.shader_id].stages.instanced;
+    let batchable = reuse && !translucent && g.programs[m.shader_id].stages.instanced;
     let at = s.draws.len*DRAW_STRIDE;
+    if reuse { s.material_draw[mat] = s.draws.len; }
     mesh_row(g,s,mat,m,model,params,extra);
     s.draws.push(MeshDraw { source: source, count: assets.meshes[mesh].idx_count as u32,
         solid: mesh >= assets.solid_base, batch_shader: if batchable { shader } else { 0 },
@@ -1077,6 +1093,8 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     s.dirty_start = 0;
     s.dirty_end = 0;
     s.uniform_keys.resize(n,UniformKey {});
+    s.material_draw.clear();
+    s.material_draw.resize(s.materials.len,-1);
     s.uniforms.resize(n*DRAW_STRIDE,0.0);
     s.draws.clear();
     s.translucent = false;
@@ -1724,7 +1742,10 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         if measure { g.stats.boundaries[2] = clock_ns(); }
         g_stamp(g,G_SCENE_MS);
         var shared = dictionary<InstanceState,i64> {};
-        var resolved: i64[>..] = [];
+        // Sorting changed the draw indices. Resolve each instanced pipeline
+        // once per material in the new order, excluding masked geometry.
+        s.material_draw.clear();
+        s.material_draw.resize(s.materials.len,-1);
         for i in s.main_count {
             let draw .= s.draws[i];
             if draw.batch_shader == 0 || draw.vertex != s.meshes[draw.mesh].vertex { continue; }
@@ -1732,19 +1753,23 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
                 let index = packet_draw(draw.source,lay,retained);
                 if index >= 0 && index < masked.len && masked[index] != 0 { continue; }
             }
+            let mat = draw.material;
+            let previous = s.material_draw[mat];
+            if previous >= 0 {
+                s.draws[i].batch = s.draws[previous].batch;
+                s.draws[i].batch_depth = s.draws[previous].batch_depth;
+                s.draws[i].batch_material = s.draws[previous].batch_material;
+                continue;
+            }
+            s.material_draw[mat] = i;
             let color = mesh_pipeline(g,s,draw.batch_shader,false,false,false,-1,false,0,true);
             s.draws[i].batch = color;
-            let mat = draw.material;
             s.draws[i].batch_material = mat;
             if assets.materials[mat].parameterized {
-                if resolved.len == 0 { resolved.resize(s.materials.len,-1); }
-                if resolved[mat] < 0 {
-                    var m = assets.materials[mat];
-                    m.parameters = [0.0;4];
-                    m.sprite_checked = false;
-                    resolved[mat] = shared.get_or_insert(InstanceState {material:m,field:s.materials[mat].field},mat);
-                }
-                s.draws[i].batch_material = resolved[mat];
+                var m = assets.materials[mat];
+                m.parameters = [0.0;4];
+                m.sprite_checked = false;
+                s.draws[i].batch_material = shared.get_or_insert(InstanceState {material:m,field:s.materials[mat].field},mat);
             }
             if draw.depth_pipeline != 0 {
                 let depth = mesh_pipeline(g,s,draw.batch_shader,false,false,false,-1,true,0,true);

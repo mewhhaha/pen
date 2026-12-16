@@ -2453,3 +2453,11 @@ The macOS ARM64 baseline also bounds object size before linking.
 loose Wasm. Sender-provided native files never run. CLI 007987d0 and
 player f9c4de3f passed both senders, Xvfb, per-game replacement and
 shutdown checks. Use `--http --desktop` for windowed playback.
+
+## Streaming geometry on PR #5
+
+CLI 2a136e46 and GPU device 2583208c kept Wchair's catalog meshes on
+the GPU as new geometry arrived. The 724-frame Gdev and Wchair traces
+and recordings matched Rust 11402b7. See pen-goose/QUALIFICATION.md
+for timing and remaining pixel differences. The GPU, desktop, host,
+ARM64, browser and packaged Windows checks passed.

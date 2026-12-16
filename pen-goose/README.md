@@ -583,8 +583,10 @@ at startup. Pictures requested during HDR play use Pen's display decoder
 to convert to sRGB before PNG readback.
 
 Goose selects the shared Pen hardware traversal shader for shadows,
-reflections, ReSTIR and DDGI when supported. It builds each mesh once,
-then updates the instance hierarchy when the scene changes. Set
+reflections, ReSTIR and DDGI when supported. Newly visible catalog meshes
+append to the existing ray data. When a buffer grows, the GPU copies
+the old range and the renderer uploads only the new geometry. Generated
+brushes occupy a replaceable range at the end. Set
 `PEN_GPU_SURFACE_LOG=1` to see the mesh and instance build counts
 (`blas` and `tlas`). Set `PEN_GPU_RAY_QUERY=0` to use the portable compute
 path. This path is automatic in the browser and on devices without the
@@ -855,6 +857,11 @@ camera uniforms in pages of 64 draws. With `PEN_GPU_TIMES=1`, `meshlet_slots`
 counts the available records across both phases, `multi_draw` reports the
 active device feature and `draws` counts each scene draw once, even when
 the second phase retests occluded geometry.
+
+Within a frame, ordinary draws with the same material reuse the first
+draw's pipeline choices. Mesh buffers, shader parameters and packet order
+remain specific to each draw. Insets, posed meshes, persistent instances
+and extended inputs retain their own setup.
 
 GPU players reuse per-draw uniforms when the transform, material binding, parameters and extra shader inputs match the preceding frame. If a shader receives fewer extra inputs, unused lanes return to zero. The renderer combines adjacent changes into at most 32 buffer writes per scene and retests visibility against the current camera.
 

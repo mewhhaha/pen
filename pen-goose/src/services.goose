@@ -294,7 +294,7 @@ fn services_forget(svcs: HostServices&) {
     svcs.cap_voice_clips.clear();
 }
 
-fn services_take_answers(svcs: HostServices&, out: EventRecord[>..]&) {
+fn services_take_preferences(svcs: HostServices&, out: EventRecord[>..]&) {
     if svcs.replay_preferences {
         if svcs.game_preferences.len == 0 { out.append(svcs.graphics_preset); }
         for value, i in svcs.game_preferences {
@@ -307,9 +307,10 @@ fn services_take_answers(svcs: HostServices&, out: EventRecord[>..]&) {
         }
         svcs.replay_preferences = false;
     }
-    for ev in svcs.pending_answers {
-        out.push(ev);
-    }
+}
+
+fn services_take_answers(svcs: HostServices&, out: EventRecord[>..]&) {
+    out.append(svcs.pending_answers);
     svcs.pending_answers.clear();
 }
 

@@ -385,6 +385,18 @@ run_cli() {
           recipe_pid=''
           reply "$status"
         fi ;;
+      timestamp)
+        # The bundled filesystem has no set-mtime import. Apply the validated
+        # release time to a complete staging tree before its atomic rename.
+        field output && field value || exit 1
+        if [[ $output != /* ]]; then output=$PWD/$output; fi
+        if [[ $1 == build && ${output##*/} =~ ^\.pen-build-[0-9]+$ && ! -L $output &&
+              $value =~ ^[0-9]+$ ]] &&
+           find "$output" -depth -exec touch -m -h -d "@$value" -- {} +; then
+          reply 0
+        else
+          reply 1
+        fi ;;
       executable)
         # Goose writes files itself. The bundled host has no chmod import.
         field output || exit 1
@@ -446,6 +458,12 @@ run_cli() {
         writers[id]=$fd
         exec {fd}<"$work/out"
         readers[id]=$fd
+        # A compiler can send a large Wasm module in a single burst.
+        # Let the pipe hold one full plugin read when the OS permits it.
+        # A short reply must still return immediately.
+        if command -v pipesz >/dev/null; then
+          pipesz -q -s 1048576 --stdin <&"$fd" || true
+        fi
         rm "$work/in" "$work/out"
         reply 0 ;;
       write)

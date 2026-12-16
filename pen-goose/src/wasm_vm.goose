@@ -177,6 +177,23 @@ fn mem_w64(mem: u8[>..]&, a: i64, v: u64) {
     mem_w32(mem, a + 4, (v >> 32) as! u32);
 }
 
+// Bulk instructions check both ranges before entering these operations.
+// copy_from proceeds forwards. Move backwards only when a later destination
+// would overwrite source bytes that have not been read yet.
+fn vm_move_bytes(bytes: u8[:], d: i64, s: i64, n: i64) {
+    if n == 0 || d == s { return; }
+    let source = bytes[s..s+n];
+    var dest = bytes[d..d+n];
+    if d <= s || d >= s+n {
+        copy_from(dest,source);
+    } else {
+        for step in n {
+            let i = n-1-step;
+            dest[i] = source[i];
+        }
+    }
+}
+
 fn mem_grow(vm: WasmVm&, delta: i64) -> i64 {
     let old = vm.mem_pages;
     if delta < 0 || old + delta > vm.mem_max || old + delta > MAX_MEM_PAGES {
@@ -1968,7 +1985,8 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm.frames[f_top].pc = pc;
                         return vm_trap(vm, m, "memory.init out of bounds");
                     }
-                    for i in n { vm.mem[d + i] = m.data_bytes[seg.data_start + s + i]; }
+                    let offset = seg.data_start+s;
+                    copy_from(vm.mem[d..d+n],m.data_bytes[offset..offset+n]);
                 } else if sub == 9 {
                     let seg_i = code[pc] as i64; pc += 1;
                     vm.data_dropped[seg_i] = 1;
@@ -1981,12 +1999,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm.frames[f_top].pc = pc;
                         return vm_trap(vm, m, "memory.copy out of bounds");
                     }
-                    if d <= s {
-                        for i in n { vm.mem[d + i] = vm.mem[s + i]; }
-                    } else {
-                        var i = n - 1;
-                        while i >= 0 { vm.mem[d + i] = vm.mem[s + i]; i -= 1; }
-                    }
+                    vm_move_bytes(vm.mem,d,s,n);
                 } else if sub == 11 {
                     // memory.fill
                     let n = u32v(vm_pop(vm)) as i64;
@@ -1996,7 +2009,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm.frames[f_top].pc = pc;
                         return vm_trap(vm, m, "memory.fill out of bounds");
                     }
-                    for i in n { vm.mem[d + i] = v; }
+                    fill(vm.mem[d..d+n],v);
                 } else if sub == 12 {
                     // table.init
                     let elem_i = code[pc] as i64; let tbl = code[pc + 1] as i64; pc += 2;

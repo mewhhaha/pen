@@ -43,6 +43,8 @@ root struct ToolsGuest {
     typing: bool = false,
     console: bool = false,
     over: bool = false,
+    pointer_x: f32 = 0.0,
+    pointer_y: f32 = 0.0,
     buttons: u32 = 0,
     layout: PacketLayout,
     err: u8[>..] = [],
@@ -77,9 +79,10 @@ fn tools_inside(t: const ToolsGuest&,x: f32,y: f32) -> bool {
 
 // Use the previous layout for window events. A drag begun outside a dialog
 // belongs to the game until release, even if it crosses the dialog.
-fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&,v: Viewport&,inspect: bool,running: bool) {
-    var kept: i64 = 0;
-    for i in events.len {
+fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&,start: i64,v: Viewport&,inspect: bool,running: bool) {
+    var kept = start;
+    for offset in events.len-start {
+        let i = start+offset;
         let ev = events[i];
         let tag = ev.a as! i64;
         if inspect && (tag == EV_KEY_DOWN || tag == EV_KEY_UP) && ev.b == KEY_F8 as f32 {
@@ -102,6 +105,8 @@ fn tools_route(t: ToolsGuest&,events: EventRecord[>..]&,v: Viewport&,inspect: bo
                     v.click_y = v.y;
                 }
             }
+            t.pointer_x = ev.c;
+            t.pointer_y = ev.d;
             t.over = over;
             if tag == EV_WHEEL && over { continue; }
             if (tag == EV_POINTER_MOVE || tag == EV_POINTER_DOWN) && t.buttons == 0 && over { continue; }
@@ -242,6 +247,7 @@ fn tools_tick(t: ToolsGuest&,program: LiveGame&,game: LiveGame&,w: i64,h: i64,
         }
         at += UI_NODE_FLOATS+(t.packet[at+LANE_UI_NODE_TEXT_LENGTH] as! i64);
     }
+    t.over = tools_inside(t,t.pointer_x,t.pointer_y);
     if t.typing && !was_typing { events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0)); }
     return true;
 }

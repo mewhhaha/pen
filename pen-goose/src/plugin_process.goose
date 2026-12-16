@@ -2,6 +2,7 @@
 // Both paths resolve the program name against the current checkout and
 // pass a copied environment and argument vector to the same launcher.
 import std;
+import build_report;
 import os;
 import assets;
 import json;
@@ -16,8 +17,9 @@ root struct Compiler {
     watch: bool = false,
     check_devtools: bool = false,
     tools_only: bool = false,
-    game_ms: i64 = -1,
-    tools_ms: i64 = -1,
+    last_build: BuildReport = BuildReport {},
+    game_build: BuildReport = BuildReport {},
+    tools_build: BuildReport = BuildReport {},
     children: bool[>..] = [],
     first_child: i64 = 0,
     squid_hints: bool = false,

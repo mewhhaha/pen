@@ -14,6 +14,7 @@ import browser_hooks;
 import developer_tuning;
 import asset_data;
 import std;
+import build_report;
 import mods;
 import os;
 import json;
@@ -110,8 +111,8 @@ root struct RunOpts {
     script_steps: ScriptStep[>..] = [],
     script_pool: u8[>..] = [],
     shots_dir: u8[>..] = [],
-    game_ms: i64 = -1,
-    tools_ms: i64 = -1,
+    game_build: BuildReport = BuildReport {},
+    tools_build: BuildReport = BuildReport {},
     overlay: bool = false,
     overlay_file: u8[>..] = [],
     shot_file: u8[>..] = [],
@@ -609,6 +610,14 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
     return status;
 }
 
+fn log_build(host: RemoteHost&, name: const u8[:], build: BuildReport) {
+    if build.elapsed_ns < 0 { return; }
+    var line = str("plugins: ",name," compiled (");
+    phase_ms(line,(build.elapsed_ns/1000000000.0) as! f32,100);
+    if build.changed { line.append(" s)"); } else { line.append(" s, unchanged)"); }
+    log_line(host,1.0,line,false);
+}
+
 fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool,
                                       session_a: PenSession&, metrics: ReportTimings&,
                                       graphics: GpuFrame&, gpu_scene: GpuScene&, asset_store: AssetStore&,
@@ -784,7 +793,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let local = !networking && !recorded && !streaming;
     let inspectable = !opts.browser && opts.gpu && (opts.checkout || developing) && local && !driven;
     let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven &&
-        (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
+        (!opts.checkout || opts.tools_build.elapsed_ns >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
     if available && !local {
         write_stderr("error: the developer console needs a local live session\n"); return 2;
     }
@@ -1084,8 +1093,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             monitor.buffer = binary::u32le(device,0) as i64;
         }
         if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
-        if opts.game_ms >= 0 { log_line(debug,1.0,str("plugins: game compiled (",opts.game_ms," ms)"),false); }
-        if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
+        log_build(debug,"dev tools",opts.tools_build);
+        log_build(debug,"game",opts.game_build);
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
     // A replay file is a timeline with the cursor at the first input.
@@ -1286,7 +1295,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             sc.has_report = false;
             request_report = desktop_shortcuts(debug,sc,history,tl,events,!networking && !watching && !recovering);
         }
-        if inspectable && !debugging { tools_route(tools,events,gpu_scene.inspector,true,false); }
+        if inspectable && !debugging { tools_route(tools,events,0,gpu_scene.inspector,true,false); }
         var timing = FrameClock {};
         if profile.active || debug.measuring { timing.start = clock_ns(); }
         var past = false;
@@ -1488,7 +1497,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     audit_read(audit,ui,empty,0,0,0);
                 }
             }
-            if running || inspectable { tools_route(tools,events,gpu_scene.inspector,inspectable,running); }
+            if running || inspectable { tools_route(tools,events,0,gpu_scene.inspector,inspectable,running); }
             if running && !tools_tick(tools,program,active,replacement.width,replacement.height,
                                      events,debug,packet_trace,audit,sc,history,tl) {
                 write_stderr(str("devtools: stopped ",tools.err,tools_session.err,"\n"));
@@ -1570,12 +1579,17 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
         }
+        // The overlay laid out this tick before the asset notifications.
+        // Its focus changes belong with the window events already received.
+        let live_count = events.len;
         if has_script && !watching && !recovering {
             let stepping = (desktop || debugging) && sc.advancing;
-            let start = events.len;
             script_tick(sc, replacement.width, events);
+            // The tools consume script input on their next tick. Route
+            // against the layout they just published, preserving live input.
+            if running { tools_route(tools,events,live_count,gpu_scene.inspector,false,true); }
             if inspectable {
-                for ev in events[start..] {
+                for ev in events[live_count..] {
                     if ev.a == EV_POINTER_MOVE as f32 {
                         gpu_scene.inspector.x = ev.c;
                         gpu_scene.inspector.y = ev.d;
@@ -1886,7 +1900,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     write_stderr("error: invalid Workshop response from display device\n");
                     return 1;
                 }
-                services_take_answers(svcs, queued);
+                services_take_preferences(svcs,queued);
+                queued.append(events[..live_count]);
                 if reloaded || refreshed || (opening_assets && (settle || frames_run > 0)) {
                     opening_assets = false;
                     let loaded = active.cat.meshes.len + active.cat.materials.len + asset_store.dependencies.len;
@@ -1896,10 +1911,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     queued.push(ev_make(EV_RENDERER_READY, 0.0, 0.0, 0.0, 0.0));
                     startup_loading = false;
                 }
+                services_take_answers(svcs,queued);
                 if queued.len > 0 {
-                    for ev in events { queued.push(ev); }
+                    queued.append(events[live_count..]);
                     events.clear();
-                    for ev in queued { events.push(ev); }
+                    events.append(queued);
                 }
                 actions_map_events(svcs, events);
                 let dt = if realtime { live_seconds(clock,reset_time || reloaded,sc.paused) }

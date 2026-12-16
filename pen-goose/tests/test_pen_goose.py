@@ -434,6 +434,20 @@ def check_player(tmp, bundle):
     assert failed.returncode and "ustar path too long" in failed.stderr, failed
     assert archive.read_bytes() == previous and not list(archive.parent.glob(".pen-build-*"))
     invalid.unlink()
+    # Release times apply to the root, nested directories, and archive
+    # members. An invalid replacement must leave the published build intact.
+    for output, epoch in [(Path(tmp) / "release with space", 0), (archive, 1764000000)]:
+        cmd = [PEN_GOOSE, "build", "--game", project, "--out", output, "--no-optimize"]
+        subprocess.run(cmd, check=True, env={**os.environ, "SOURCE_DATE_EPOCH": f" +{epoch} "})
+        paths = [output, *output.rglob("*")]
+        assert all(p.stat().st_mtime_ns == epoch * 10**9 for p in paths)
+        if output == archive:
+            with tarfile.open(output) as package:
+                assert {m.mtime for m in package} == {epoch}
+        failed = subprocess.run(cmd, capture_output=True, env={**os.environ, "SOURCE_DATE_EPOCH": "-1"})
+        assert failed.returncode and b"SOURCE_DATE_EPOCH" in failed.stderr, failed
+        assert all(p.stat().st_mtime_ns == epoch * 10**9 for p in paths)
+    print("[PASS] reproducible release directory and tar timestamps, including the Unix epoch")
     assert json.loads((dest / "game/game.json").read_text()) == {"name": "sample"}
     assert (dest / "game/assets" / asset.relative_to(assets)).read_bytes() == b"nested"
     assert b"pen:plugin/compiler" not in (dest / "pen").read_bytes()

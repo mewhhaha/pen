@@ -393,11 +393,14 @@ def check_web_profiles(tmp):
 
     def check(profile, *flags):
         config.write_text(json.dumps(manifest))
-        subprocess.run([*cmd, *flags], check=True)
+        epoch = 1764000000
+        subprocess.run([*cmd, *flags], check=True, env={**os.environ, "SOURCE_DATE_EPOCH": str(epoch)})
+        assert all(p.stat().st_mtime_ns == epoch * 10**9 for p in [site, *site.rglob("*")])
         assert sorted(f.name for f in site.glob("*.wasm")) == ["player.wasm"]
         assert (site / "player.wasm").read_bytes() == (host / f"player{profile}.wasm").read_bytes()
         with tarfile.open(site / "game.tar") as archive:
             assert ("webgpu" in archive.getnames()) == (profile != "_compact")
+            assert {m.mtime for m in archive} == {epoch}
 
     check("_2d", "--web-compact", "--gpu")
     manifest["web"] = {"mode": "3d", "features": ["render-2d", "gamepad"]}

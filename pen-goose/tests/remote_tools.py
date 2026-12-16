@@ -11,7 +11,7 @@ import struct
 import subprocess
 import time
 
-from services import frame_header, packet, recorded_events
+from services import frame_header, make_guest, packet, recorded_events
 
 
 def counter_guest(game, *, declarations='', on_frame='', frame=None):
@@ -420,3 +420,20 @@ def check_overlay(pen, scratch, mode=()):
     assert shot_pixels(game / "clean.png")[:4] != bytes([0, 0, 255, 255])
     assert not (game / ".pen/devtools.state").exists()
     print("[PASS] isolated console, paused overlay capture, clean screenshot and unaffected game recording", *mode)
+
+    # A focused textbox consumes keys and text. The dialog also owns
+    # pointer events inside it, but a move outside still reaches the game.
+    dialog = [1, 0, 10, 0, 0, 32, 32, 0, 0] + [0] * 15
+    textbox = [2, 1, 22, 0, 0, 24, 16, 1, 1] + [0] * 15
+    make_guest(tools, [], ui=[dialog, textbox])
+    (tools / "game.wasm").replace(tools / "devtools.wasm")
+    script = "key=KeyA type=abc move=8,8 wheel=8,8,2 move=720,630"
+    subprocess.run([*cmd, "--overlay", "--record-input", tracked, "--script", script],
+                   check=True, capture_output=True, timeout=30)
+    frames = list(recorded_events(tracked))
+    kinds = [int(e[0]) for frame in frames for e in frame]
+    assert kinds.index(7) < kinds.index(8)  # Focus lost before the first asset notification.
+    assert not set(kinds).intersection({1, 2, 6, 20, 21}), frames
+    moves = [e[2:4] for frame in frames for e in frame if e[0] == 5]
+    assert len(moves) == 1 and abs(moves[0][0] - 48) < 1e-4 and abs(moves[0][1] - 42) < 1e-4, frames
+    print("[PASS] scripted keyboard, text, wheel and pointer input routed through a focused dialog", *mode)

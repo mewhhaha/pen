@@ -238,8 +238,8 @@ fn run_selected(opts: RunOpts&) -> i64 {
     var assets = AssetStore {};
     var view = Presentation {source,module,catalog,frame,scene,assets};
     if !prepare_game(opts,view) { return 1; }
-    opts.game_ms = compiler.game_ms;
-    opts.tools_ms = compiler.tools_ms;
+    opts.game_build = compiler.game_build;
+    opts.tools_build = compiler.tools_build;
     if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
     return present_game(opts,view);
 }
@@ -835,7 +835,7 @@ fn cli_main() -> i64 {
         compiler.check_devtools = web && opts.checkout;
         let compiled = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
         if compiled && web {
-            plan.tools = if opts.checkout { compiler.tools_ms >= 0 }
+            plan.tools = if opts.checkout { compiler.tools_build.elapsed_ns >= 0 }
                          else { file_exists(str(opts.game_dir,"/devtools.wasm")) };
             if compact && plan.tools {
                 write_stderr("--web-compact cannot include a dev tools program\n");

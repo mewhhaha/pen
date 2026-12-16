@@ -1,6 +1,7 @@
 // Canonical wasm32 bindings for wit/pen-plugin.wit. Resolve
 // component lifts or use the export names of a bare core reactor.
 import std;
+import build_report;
 import os;
 import json;
 import assets;
@@ -459,18 +460,16 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
             return compile_project(vm,m,bytes,graph,dir,tools_entry,settings,
                 if output.len == 0 { target } else { output },timeout);
         }
-        let started = clock_ns();
         if !compile_project(vm,m,bytes,graph,dir,if has_entry { entry } else { "src/main.sq" },
             settings,output,timeout) { return false; }
-        compiler.game_ms = (clock_ns()-started)/1000000;
+        compiler.game_build = compiler.last_build;
         if tests_request.enabled && !tests_request.session && tests_request.paths.len == 0 {
             return plan_reference_checks(json::member(root,"tests"));
         }
         if tools_entry.len > 0 {
             path_join(compiler.root_dir,tools_entry,compiler.entry);
-            let then = clock_ns();
             if !compile_once(vm,m,bytes,graph,settings,target) { return false; }
-            compiler.tools_ms = (clock_ns()-then)/1000000;
+            compiler.tools_build = compiler.last_build;
         }
         return true;
     }
@@ -756,6 +755,7 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: c
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
     var empty = TestPlan {};
+    let started = clock_ns();
     if graph.component.len > 0 {
         reset_plugin_resources(compiler.timeout);
         let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
@@ -781,7 +781,9 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: c
         if compiler.watch { return true; }
     }
     if diagnostics.len > 0 { write_stderr(diagnostics); return plugin_error("build rejected"); }
-    let ok,_ = publish_module(path,wasm);
+    let elapsed = clock_ns()-started;
+    let ok,changed = publish_module(path,wasm);
+    compiler.last_build = BuildReport {elapsed_ns: elapsed, changed: changed};
     return ok;
 }
 

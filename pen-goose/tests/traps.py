@@ -27,7 +27,39 @@ def trap_game(game):
     return wasm
 
 
+def check_bulk(pen, tmp):
+    # A passive segment, two overlapping moves, a disjoint move and a fill
+    # ending exactly at the memory boundary. Zero length still checks bounds.
+    path = Path(tmp) / "bulk.wasm"
+    source = r"""(module
+      (memory (export "memory") 1)
+      (data $digits "0123456789")
+      (func (export "check") (result i32)
+        i32.const 101 i32.const 1 i32.const 8 memory.init $digits
+        data.drop $digits
+        i32.const 104 i32.const 101 i32.const 8 memory.copy
+        i32.const 99 i32.const 104 i32.const 8 memory.copy
+        i32.const 65527 i32.const 99 i32.const 8 memory.copy
+        i32.const 65535 i32.const 0x141 i32.const 1 memory.fill
+        i32.const 65536 i32.const 65536 i32.const 0 memory.copy
+        i32.const 65527 i64.load i64.const 0x3837363534333231 i64.eq
+        i32.const 65535 i32.load8_u i32.const 65 i32.eq i32.and)
+      (func (export "past")
+        i32.const 0 i32.const 65537 i32.const 0 memory.copy)
+      (func (export "end")
+        i32.const 65535 i32.const 0 i32.const 2 memory.fill))"""
+    subprocess.run(["wat2wasm", "-", "-o", path], input=source, text=True, check=True)
+    tests = b"\x01\x03"
+    for mode, name in [(0, b"check"), (1, b"past"), (1, b"end")]:
+        tests += bytes([mode]) + (bytes([len(name)]) + name) * 2 + b"\x04bulk\x01"
+    path.write_bytes(path.read_bytes() + section(b"squid:tests", tests))
+    result = subprocess.run([pen, "test-guest", path], text=True, capture_output=True, timeout=10)
+    assert result.returncode == 0 and "3 passed, 0 failed" in result.stdout, result
+    print("[PASS] passive segment, overlapping bulk copies in both directions and memory limits")
+
+
 def check_traps(pen, tmp):
+    check_bulk(pen, tmp)
     game = Path(tmp) / "trap-game"
     wasm = trap_game(game)
     path = game / "game.wasm"

@@ -2581,3 +2581,9 @@ compiled after the update. The Windows GNU test build passed nine
 Direct3D 12 tests through Wine. Check WARP independently on GitHub.
 Use QEMU 11.1.4 for x86-64 package tests. Ubuntu 24.04's QEMU 8.2
 returned ENOSYS for openat2 on Nehalem and Haswell.
+
+Linux CLI `bb3df190` matched 2,676 Rust packet pairs, four snapshots
+and four 52-frame console recordings on Gdev `a23e70c4` and Wchair
+`b1cb8dbe`. Rebuild the launcher along with the host for plugin pipe
+sizing and SOURCE_DATE_EPOCH. Bounce passed scripts/reproducible.sh
+with native, guest AOT and browser exports.

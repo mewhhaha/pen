@@ -59,7 +59,39 @@ root struct Package {
     bytes: u8[>..] = [],
     index: u8[>..] = [],
     written: i64 = 0,
+    epoch: i64 = 0,
+    timestamped: bool = false,
     web: bool = false,
+}
+
+// Keep the timestamp out of the game identity. A builder can choose a
+// release time for the staged tree, including a web export's sidecars.
+fn package_epoch(out: Package&, tar: bool) -> bool {
+    var raw: u8[>..] = [];
+    if !env("SOURCE_DATE_EPOCH",raw) { return true; }
+    let text = trim(raw);
+    let digits = if starts_with(text,"+") { text[1..] } else { text };
+    let seconds,ok = parse_int(digits);
+    var valid = ok && seconds >= 0;
+    for b in digits { if b < '0' || b > '9' { valid = false; } }
+    if !valid { return package_error("SOURCE_DATE_EPOCH must be seconds since 1970"); }
+    // A ustar member has eleven octal digits before the terminator.
+    if tar && seconds > 8589934591 { return package_error("SOURCE_DATE_EPOCH exceeds the ustar limit"); }
+    out.epoch = seconds;
+    out.timestamped = true;
+    return true;
+}
+
+fn package_touch(out: const Package&, path: const u8[:]) -> bool {
+    if !out.timestamped { return true; }
+    var pipe: u8[>..] = [];
+    if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" {
+        return package_error("SOURCE_DATE_EPOCH requires the pen launcher");
+    }
+    child_request("timestamp",1,1);
+    pipe_field(path);
+    pipe_field(str(out.epoch));
+    return child_reply() == 0 || package_error("could not set package modification times");
 }
 
 fn package_flush(out: Package&) -> bool {
@@ -90,7 +122,7 @@ fn package_binary(out: Package&, source: const u8[:], key: const u8[:], size: i6
     let archive = out.folder.len == 0;
     var dest: u8[>..] = [];
     if archive {
-        if !tar_header(out.bytes,key,size,if executable { 493 } else { 420 },0) || !package_flush(out) { return false; }
+        if !tar_header(out.bytes,key,size,if executable { 493 } else { 420 },out.epoch) || !package_flush(out) { return false; }
         dest.append(out.temp);
     } else {
         path_join(out.folder,key,dest);
@@ -151,7 +183,7 @@ fn package_member(out: Package&, key: const u8[:], data: const u8[:], mode: i64)
         return true;
     }
     let offset = out.written+out.bytes.len;
-    if !tar_member(out.bytes,name,data,mode,0) { return package_error(str("ustar path too long: ",name)); }
+    if !tar_member(out.bytes,name,data,mode,out.epoch) { return package_error(str("ustar path too long: ",name)); }
     if out.web {
         out.index.push('[');
         json::format_string(out.index,name);
@@ -247,11 +279,14 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
                 archive: const u8[:], checkout: bool, store: const u8[:]) -> bool {
     let web = out.web;
     let loose = out.loose;
-    if !web && !loose && ends_with(output,".tar") {
+    let tar = !web && !loose && ends_with(output,".tar");
+    if !loose && !package_epoch(out,tar || web) { return false; }
+    if tar {
         if !ensure_directory(path_dir(output)) { return package_error("cannot create package directory"); }
         path_join(path_dir(output),str(".pen-build-",random_seed()),out.temp);
         if file_exists(out.temp) || !write_file_atomic(out.temp,"") { return package_error("cannot create temporary archive"); }
-        if !package_files(out,dir,checkout) || !rename_file(out.temp,output) {
+        if !package_files(out,dir,checkout) || !package_touch(out,out.temp) ||
+           !rename_file(out.temp,output) {
             let _ = delete_file(out.temp);
             return package_error(str("cannot publish ",output));
         }
@@ -306,6 +341,7 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
                 prepare_site(stage.work,out.written,zip);
         if !built { write_stderr("build: could not finish web export\n"); }
     }
+    if built { built = package_touch(out,stage.work); }
     let published = staging_finish(stage,built);
     if zip.partial.len > 0 && (!published || !rename_file(zip.partial,zip.target)) {
         let _ = delete_file(zip.partial);

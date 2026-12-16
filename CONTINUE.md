@@ -2525,3 +2525,7 @@ primary picture. Rebuild the GPU device alongside the host for the new
 end-of-view command. Keep camera texture overrides separate from HUD
 sprites and per-view histories separate from shared GPU resources.
 Use tests/cameras.py through test_gpu.py and test_browser.py --gpu.
+
+Goose wtime is pinned to rewrite/goose 7912b973. Native cd80f0d2 and
+portable f58de750 reproduced their ELFs. Linux CLI b3bc1025 matched
+Rust Pen 11402b7 across 901 Gdev packet pairs and the final snapshot.

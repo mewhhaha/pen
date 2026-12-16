@@ -3,7 +3,7 @@
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=cd747d7ccd423737ff09cfd5992dc89c4cc44f0f
+rev=7912b973430507f8adb9d516891028201fb8e550
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"

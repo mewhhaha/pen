@@ -127,7 +127,7 @@ def check_guest_symbols(pen, tmp):
           (func $outer call $inner)
           (func $wrap (local v128) i32.const 77 call $recurse {after})
           (func (export "test") (param i32) (result i32) call $wrap i32.const 1))"""
-        subprocess.run(["wat2wasm", "--debug-names", "--enable-tail-call", "-", "-o", wasm], input=source, text=True, check=True)
+        subprocess.run(["wat2wasm", "--debug-names", "--enable-all", "-", "-o", wasm], input=source, text=True, check=True)
         body = wasm.read_bytes()
         body += custom(b"squid:abi", b"\x08\x01\x04test\0\0\0")
         body += custom(b"squid:tests", b"\x01\x01\x00\x04test\x04test\x04a.sq\x01")

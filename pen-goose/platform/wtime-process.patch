@@ -69,7 +69,7 @@
      if !c_initialization(m,rt,code) { return c_error("unsupported C constant expression"); }
 -    rt.append(C_EXPORTS);
 +    if process {
-+        if m.memories.len!=1 || !mem0_is64 || maximum>1048576 { return c_error("expected bounded memory64 program"); }
++        if m.memories.len!=1 || !mem0_is64 || maximum>4194304 { return c_error("expected bounded memory64 program"); }
 +        var start=false;
 +        var reserve=false;
 +        for ex in m.exports {

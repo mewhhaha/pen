@@ -2505,3 +2505,11 @@ in tests/test_pen_goose.py. Rust 11402b7 loses 38 inputs when writing
 this case but replays the Goose file correctly. Check replay limits on
 both headless and windowed hosts. See pen-goose/QUALIFICATION.md for
 the controlled Wchair fog capture and desktop shortcuts.
+
+CLI 5d0e89e0 and player 164807a7 retain the interpreter's 256 MiB guest
+limit on Linux x64 and AArch64. Keep the AArch64 bounded memory64 hunk
+in pen-goose/wtime.patch until the upstream executable supports the
+same virtual range. With --guest-aot installed, the Gdev checkout ran
+1,464 guest and 17 native tests in 347 s via test-squid --jobs 4.
+Use PEN_WTIME_AOT=0 to force interpretation. Two speech bubble cases
+exceeded 600 s each in that mode.

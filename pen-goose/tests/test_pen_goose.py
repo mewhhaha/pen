@@ -44,7 +44,7 @@ from traps import check_traps
 from dev import check_deadline, check_dev, check_recovery
 from retained import check_retained
 from packets import check_packet_errors, check_packets_and_bench
-from services import check_services, check_worker_package, check_worker_slots, fnv, recorded_events
+from services import check_services, check_worker_package, check_worker_slots, fnv, make_guest, recorded_events
 from shipping import check_optimization
 from scenarios import check_scenarios
 from visual import check_visual
@@ -61,7 +61,7 @@ def run(cmd, cwd=REPO_ROOT, check=True):
     res = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
     if check and res.returncode != 0:
         raise AssertionError(
-            f"command failed ({res.returncode}): {' '.join(cmd)}\n"
+            f"command failed ({res.returncode}): {' '.join(map(str, cmd))}\n"
             f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}"
         )
     return res
@@ -70,6 +70,30 @@ def run(cmd, cwd=REPO_ROOT, check=True):
 def sha256_file(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
+
+
+def check_guest_memory(tmp, *hosts):
+    # Gdev grows in small steps and retains live state across memory.grow.
+    # Exercise the whole interpreter allowance, including a refused grow.
+    game = Path(tmp) / "growing"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    make_guest(game, [], declarations="""
+        (func $grow (local $old i32)
+          (loop $page
+            (local.set $old (memory.size))
+            (if (i32.ne (memory.grow (i32.const 1)) (local.get $old)) (then unreachable))
+            (if (i32.load8_u (i32.shl (local.get $old) (i32.const 16))) (then unreachable))
+            (i32.store8 (i32.shl (local.get $old) (i32.const 16)) (i32.const 55))
+            (br_if $page (i32.lt_u (memory.size) (i32.const 4096))))
+          (if (i32.ne (memory.grow (i32.const 1)) (i32.const -1)) (then unreachable))
+          (if (i32.ne (i32.load8_u (i32.const 131072)) (i32.const 55)) (then unreachable)))
+        (start $grow)
+    """)
+    for host in hosts:
+        run([host, "--allow-files", game, "--", "--headless", "--game", game,
+             "--frames", "2", "--data", game / "data"], cwd=game)
+    print("[PASS] CLI and player retain guest memory across growth to 256 MiB and a refused page")
 
 
 def check_recent(pen, bundle, tmp):
@@ -619,6 +643,7 @@ def main():
             f.write(data[:-8] + struct.pack("<II", 2, 0))
         assert run([PEN_GOOSE, "run", bundle_dir, "--replay", copy], check=False).returncode != 0
         print("[PASS] branched recordings, embedded saves and truncated replay")
+        check_guest_memory(tmp, PEN_GOOSE_BIN, Path(PEN_GOOSE).with_name("player-bin"))
         check_recent(PEN_GOOSE, bundle_dir, tmp)
 
         check_visual(PEN_GOOSE, bundle_dir, tmp)

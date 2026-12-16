@@ -78,9 +78,10 @@ if [[ -n $portable ]]; then
   output=player
 fi
 
-# The packager reads the entire CLI and player. Give the CLI enough virtual
-# address space for both ARM64 images in separate Goose allocation regions.
-if [[ $entry == main ]]; then max_pages=1048576; fi
+# goosew divides the memory64 address space between the program's data
+# regions. Leave room for a 256 MiB guest in a single region even in the
+# full CLI. The native hosts back only the pages that are touched.
+if [[ $entry == main || $entry == player ]]; then max_pages=4194304; fi
 
 # Keep the CLI smaller for packaging. Both optimization levels build.
 wasm_opt="${opt_flag:--O2}"

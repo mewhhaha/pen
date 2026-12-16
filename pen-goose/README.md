@@ -31,6 +31,12 @@ SIMD lanes. Both patches apply in the temporary wtime source directory.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
+The native CLI and player reserve 256 GiB of **virtual address space**.
+Goose partitions this range between allocation regions, including the
+interpreter's linear memory. Only touched pages need physical backing.
+The same build patch lets bounded AArch64 programs request the x64 range.
+A guest still gets at most 4,096 ordinary Wasm pages (256 MiB).
+
 The Linux development launcher grants the CLI access to the filesystem
 root. It accepts absolute asset links and paths such as `../game/assets`.
 The packaged launcher keeps its directory grants. To test a scoped run
@@ -304,7 +310,10 @@ An explicit file is resolved first from the current directory and then from the 
 
 In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.
 
-For large suites on Linux use the optional ahead-of-time test runner.
+On Linux a full checkout suite with multiple modules uses the installed
+Goose wtime worker automatically. Set `PEN_WTIME_AOT=0` for the interpreter.
+Individual test files, standalone Wasm and session scenarios still use
+their selected backend. To require the compiled worker, use `--aot`.
 
 ```sh
 just pen-goose --guest-aot

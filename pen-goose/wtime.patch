@@ -129,3 +129,15 @@
      else if name == "sys_read" { a64_process_syscall(a,63,2); }
      else if name == "sys_write" { a64_process_syscall(a,64,2); }
      else if name == "sys_close" { a64_syscall(a,57); }
+--- a/src/aot/a64_host.goose
++++ b/src/aot/a64_host.goose
+@@ -464,7 +464,8 @@
+         let mem = m.memories[0];
+         let shift = mem.page_size_log2;
+         limit = if mem.index_type == wtype::IndexType.I64 {
+-            if library { 1 << 44 } else { 1 << 36 }
++            // Match the x64 standalone ceiling for bounded memory64 modules.
++            if library { 1 << 44 } else if mem.limits.has_max { 1 << 38 } else { 1 << 36 }
+         } else if shift == 0 { 0xffffffff } else { 4294967296 };
+         if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
+         if mem.limits.min > (limit>>shift) { return false; }

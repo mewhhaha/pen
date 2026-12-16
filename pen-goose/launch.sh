@@ -532,7 +532,15 @@ run_checkout_tests() (
   trap 'exit 130' INT TERM
   # Gdev alone can write about 800 MiB of staged Wasm over the full suite.
   local pen=("$dir/pen-bin" --output-limit 4294967296 --allow-files / --allow-env '*' --)
-  (export PEN_TEST_PLAN PEN_TEST_CPUS="$(nproc)"; run_cli "$@")
+  (
+    export PEN_TEST_PLAN PEN_TEST_CPUS="$(nproc)" PEN_TEST_AOT=0
+    local value=${PEN_WTIME_AOT-1}
+    if [[ -n $value && $value != 0 && ${value,,} != false &&
+          -x $dir/test-aot && -x ${WTIME_AOT_BIN:-"$dir/test-compiler"} ]]; then
+      PEN_TEST_AOT=1
+    fi
+    run_cli "$@"
+  )
   [[ -f $PEN_TEST_PLAN/jobs ]] || exit 0
   read -r jobs <"$PEN_TEST_PLAN/jobs"
   [[ $jobs =~ ^[1-9][0-9]*$ ]] || exit 1

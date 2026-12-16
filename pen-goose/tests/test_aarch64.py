@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle
+from test_pen_goose import PEN_GOOSE, check_guest_memory, ensure_rust_guest_bundle
 
 OUT = Path(PEN_GOOSE).parent
 ARM = OUT / "aarch64"
@@ -237,6 +237,7 @@ def check(tmp):
     project = tmp / "démo"
     subprocess.run([dev / "pen", "new", project], check=True)
     subprocess.run([dev / "pen", "check", "--project", project], check=True)
+    check_guest_memory(tmp, dev / "pen-bin", dest / "pen")
     flags = ["--headless", "--frames", "4", "--size", "160x128"]
     for folder, cmd in (
         (tmp, [PEN_GOOSE, "run", bundle, "--data", tmp / "native-data"]),

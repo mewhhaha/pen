@@ -2469,3 +2469,11 @@ Across 46 pictures per game, pixels differing by more than 24 levels
 fell from 807 to zero in Gdev and 10,489 to 110 in Wchair. The latter
 are on high-contrast edges. Joint palettes matched at frames 165 and
 480. See pen-goose/QUALIFICATION.md for the two Rust runs.
+
+## Late loads on PR #5
+
+CLI ecc35ef2 and GPU 778940a0 kept the 724-frame records and traces.
+Wchair's first complete frame with an empty geometry cache fell from
+4.43 s to 2.58 s. Frame 271 took 25 ms on repeat runs and 150 ms with
+`PEN_ASSET_PREFETCH=0`. Use `PEN_FRAME_TIMES=1` for prefetch counters.
+The loose asset and driver comparisons are in pen-goose/QUALIFICATION.md.

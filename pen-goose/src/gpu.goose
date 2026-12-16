@@ -12,6 +12,7 @@ import assets;
 import protocol;
 import texture;
 import recipe_wire;
+import preload;
 import video;
 import texture_formats;
 import gpu_wire;
@@ -145,6 +146,7 @@ root struct GpuFrame {
     next_id: u32 = 1,
     texture_families: u32 = 0,
     native_images: bool = false,
+    loads: Preload = Preload {},
     discard_before: u32 = 0,
     trial: bool = false,
     preview: bool = false,
@@ -453,6 +455,7 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
         g_words(g,[G_VIEW,color,id,color_format,G_D2,1,0,levels as u32,0,1]);
     }
     g.sized = sized;
+    if staged && raw.len >= G_PRELOAD_MIN { remember_load(g.loads,IMAGE_HINT|(key as u32)); }
     g.images[key].color = color;
     g.images[key].data = id;
     return if linear { id } else { color };

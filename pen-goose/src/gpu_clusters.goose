@@ -169,7 +169,7 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
             let index = packet_draw(draw.source,lay,retained);
             if index >= 0 && index < targets.len && targets[index] != 0 { continue; }
         }
-        Prepare(assets,draw.mesh,near > 1.0e-5);
+        Prepare(assets,draw.mesh,near > 1.0e-5,g.streaming);
         let rec .= assets.meshes[draw.mesh];
         let kind: i64 = if near > 1.0e-5 && rec.clusters[1].count > 1 { 1 } else { 0 };
         let c = rec.clusters[kind];

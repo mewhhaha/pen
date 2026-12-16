@@ -216,7 +216,7 @@ fn run_scenario(code: const WasmModule&, name: const u8[:], directory: const u8[
     opts.gpu = gpu;
     opts.aot = tests_request.aot;
     let ran = execute_scenario(s,opts,code,index) { kind,events,rgba,catalog,packet,layout,assets,graphics,renderer,store,retained =>
-        kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,packet,layout,retained,s.width,s.height,rgba)
+        kind != WINDOW_GPU || gpu_present(graphics,renderer,assets,store,catalog,packet,layout,retained,s.width,s.height,rgba)
     };
     let written = scenario_report(s);
     if !ran || !written {

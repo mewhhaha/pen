@@ -2,6 +2,7 @@
 from pathlib import Path
 from packed import check_instances, instance_recipe
 from instances import check_frame_batches
+from late_assets import check_late_assets, check_replaced_assets
 from local_lights import check_light_grid, check_local_lights
 from occlusion import check_occlusion, check_reversed_depth
 from mesh_filters import check_mesh_filters
@@ -356,9 +357,11 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         features, budget, closed = struct.unpack("<III", answer)
         assert 64 <= budget <= 128 * 1024 * 1024
-        assert not closed and not (features & ~0xD0000007)
-        assert features & 0x10000000
+        assert not closed and not (features & ~0xD8000007)
+        assert features & 0x18000000 == 0x18000000
         check_device_assets()
+        check_replaced_assets(PEN_GOOSE)
+        check_late_assets(PEN_GOOSE, tmp)
         families = features & 7
         multi_draw = bool(features & 0x80000000)
         query = struct.pack("<III", 6, 0x3ffffffd, 0)

@@ -582,6 +582,19 @@ adapter checks. It replaces the file atomically on shutdown after creating
 pipelines. An incompatible cache starts empty. A missing extension,
 unwritable cache directory or unsupported adapter still permits rendering.
 
+For loose assets, the native WebGPU device can decode mesh JSON and build
+meshlets on a cache miss. After the opening scene, Pen remembers up to
+128 large meshes and images used during play. A successful run saves
+catalog and dependency indexes in `$XDG_CACHE_HOME/pen/assets/preload-v1`
+under a hash of the ordered names. On subsequent runs the host reads at
+most one candidate per picture (32 KiB through 8 MiB). A Goose worker
+prepares one job at a time and retains up to 64 MiB of file and decoded
+data. Pen reopens each file when the scene needs it and reuses a result
+only if every source byte matches. Missing, stale or unfinished entries
+use the normal loader. Set `PEN_ASSET_PREFETCH=0` to skip learning and
+background work. `PEN_FRAME_TIMES=1` reports hits, prepared entries and
+retained bytes when the worker shuts down.
+
 Set `PEN_HDR=1` for a window on a compatible display. For example,
 `PEN_HDR=1 pen-goose/out/pen desktop "$GAME" --gpu` asks the window
 for extended sRGB, scRGB or HDR10 in that order. Goose uses the reported

@@ -27,6 +27,15 @@ const G_CHECK_SOUND: u32 = 0x3ffffff8;
 const G_EXPAND_INSTANCES: u32 = 0x3ffffff9;
 const G_DECODE_TEXTURE: u32 = 0x3ffffffa;
 const G_FEATURE_RECIPES: u32 = 0x10000000;
+// Late-load hints and mesh decoding are only exchanged between frames.
+const G_FEATURE_PREPARE: u32 = 0x08000000;
+const G_PRELOAD_MIN: i64 = 32768;
+const G_PRELOAD_LIMIT: i64 = 128;
+const G_PREPARE_IMAGE: u32 = 0x3ffffff4;
+const G_DECODE_MESH: u32 = 0x3ffffff3;
+const G_PREPARE_MESH: u32 = 0x3ffffff2;
+// A meshlet cache miss can also occur during a streamed frame.
+const G_BAKE_MESH: u32 = 0x3ffffff1;
 // Reserved control exchange before preparing the first GPU frame.
 const G_QUERY_STARTUP: u32 = 0x3ffffffb;
 const G_QUERY_HARDWARE: u32 = 0x3ffffffc;

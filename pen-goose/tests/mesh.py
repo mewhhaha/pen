@@ -74,7 +74,7 @@ def frame(second):
     return [*header, *draw, *filters, *patch, 0, 0, 0, *bone, 16, 0, 0, 0, *style]
 
 
-def make_frames(game, first, second, third=None, *, startup=None, save_clock=False):
+def make_frames(game, first, second, third=None, *, startup=None, save_clock=False, third_after=2):
     # The validation frame defaults to empty. The next two calls each send a
     # different packet. The host can skip rendering the first real frame.
     startup = frame_header() if startup is None else startup
@@ -115,7 +115,7 @@ def make_frames(game, first, second, third=None, *, startup=None, save_clock=Fal
             (local.set $reply (select (i32.const {stride}) (i32.const 64)
               (i32.gt_u (local.get $frames) (i32.const 1))))
             (if (i32.eqz (local.get $frames)) (then (local.set $reply (i32.const {2 * stride}))))
-            (if (i32.gt_u (local.get $frames) (i32.const 2))
+            (if (i32.gt_u (local.get $frames) (i32.const {third_after}))
                 (then (local.set $reply (i32.const {3 * stride if third is not None else stride}))))
             (local.set $frames (i32.add (local.get $frames) (i32.const 1)))))
           br $next)))"""
@@ -231,10 +231,12 @@ def material_views_fixture(game):
     prepare_mesh(game)
     assets = game / "assets"
     # This one sRGB image is both an unmodified color map and a normal map.
-    # Filtering two black and two white texels gives 0.5 in linear light and
-    # stores approximately 188/255. The normal view reads that stored byte.
-    row = bytes([0, 0, 0, 0, 255, 255, 255, 255, 255])
-    (assets / "split.png").write_bytes(png(2, 2, 8, 6, row * 2))
+    # One white texel gives 0.25 in linear light and stores 137/255 in sRGB.
+    # At 0.5 Mesa and SwiftShader can round the mip to different bytes.
+    black = bytes([0, 0, 0, 255])
+    white = bytes([255, 255, 255, 255])
+    rows = b"\0" + black + white + b"\0" + black * 2
+    (assets / "split.png").write_bytes(png(2, 2, 8, 6, rows))
     names = ["opaque.json", "no-shadow.json", "unlit.json"]
     for name in names:
         (assets / name).write_text(json.dumps({
@@ -282,7 +284,7 @@ def check_material_views(tmp, run):
         pixels = shot_pixels(game / f"{name}.png")
         left = tuple(pixels[(120*320+80)*4:][:3])
         right = pixels[(120*320+240)*4]
-        assert all(abs(a-b) <= 2 for a, b in zip(left, (128, 188, 128))), (name, left)
+        assert all(abs(a-b) <= 2 for a, b in zip(left, (64, 137, 64))), (name, left)
         # Only the lit, shadow-casting quad should occlude the contact map.
         assert right == (64 if name == "a" else 191), (name, right)
     print("[PASS] shared color and normal mips, standalone ORM, and contact shadow eligibility")

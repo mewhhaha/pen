@@ -1,6 +1,7 @@
 import native_library;
 import gpu_cache;
 import device_recipes;
+import asset_worker;
 import device_wgsl;
 import texture;
 // A small native WebGPU command consumer. Only Goose's native FFI
@@ -177,6 +178,7 @@ struct GpuSample {
 }
 
 root struct GpuDevice {
+    loader: AssetLoader = AssetLoader {},
     cache: NativeCache = NativeCache {},
     callbacks: u64 = 0,
     on_map: u64 = 0,
@@ -841,6 +843,7 @@ fn release_resource(r: DeviceResource) {
 }
 
 fn gpu_device_close(d: GpuDevice&) {
+    stop_loader(d.loader);
     var log: u8[>..] = [];
     if env("PEN_GPU_SURFACE_LOG",log) && log.len > 0 {
         let on: i64 = if d.surface != 0 { 1 } else { 0 };
@@ -1757,8 +1760,13 @@ fn gpu_receive_rows<Read>(d: GpuDevice&, input: u8[>..]&, first: u32) -> bool {
     while true {
         // Reply even when draining a rejected trial. The host needs
         // the image dimensions before it can finish sending the frame.
+        if header == G_BAKE_MESH {
+            if !device_clusters(input) || !read_exact(input,4) { return false; }
+            header = binary::u32le(input,0);
+            continue;
+        }
         if header == G_DECODE_TEXTURE {
-            if !stage_texture(input,d.features,stage) || !read_exact(input,4) { return false; }
+            if !stage_texture(d.loader,input,d.features,stage) || !read_exact(input,4) { return false; }
             header = binary::u32le(input,0);
             continue;
         }
@@ -1853,6 +1861,13 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if size == G_BAKE_MESH { return device_clusters(input); }
+    if size == G_DECODE_MESH { return device_mesh(d.loader,input); }
+    if size == G_PREPARE_MESH || size == G_PREPARE_IMAGE {
+        if !device_read_asset(input) { return false; }
+        send_word(start_load(d.loader,input,size == G_PREPARE_MESH));
+        return true;
+    }
     if size == G_EXPAND_INSTANCES { return device_instances(input); }
     if size == G_CHECK_SHADER {
         if !read_exact(input,4) { return false; }
@@ -1873,7 +1888,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     }
     if size == G_QUERY_FEATURES {
         let hdr = d.screen.space != 0;
-        send_word(d.features | G_FEATURE_RECIPES | (if hdr { G_FEATURE_HDR } else { 0 }));
+        send_word(d.features | G_FEATURE_RECIPES | G_FEATURE_PREPARE | (if hdr { G_FEATURE_HDR } else { 0 }));
         send_word(d.storage_budget);
         if hdr {
             send_word(d.screen.space);

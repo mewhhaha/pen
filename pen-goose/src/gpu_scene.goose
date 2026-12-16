@@ -29,6 +29,7 @@ import gpu_swarm;
 import gpu_detail;
 import gpu_clusters;
 import mesh_runtime;
+import preload;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -614,6 +615,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.sprite_groups.clear();
     g.programs.clear();
     g.images.clear();
+    g.loads = Preload {};
     g.video = VideoCache {};
     g.video_bytes.clear();
     g.video_offsets.clear();
@@ -1504,7 +1506,7 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
     g_sprite_range(g,assets,p,lay,cursor,lay.sprites_count);
 }
 
-fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
+fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, cat: const Catalog&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
     let width = if g.preview { g.width as i64 } else { viewport_w };
@@ -1520,7 +1522,8 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
         g.native_images = (features&G_FEATURE_RECIPES) != 0;
         assets.native_recipes = g.native_images;
-        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES);
+        assets.native_meshes = (features & G_FEATURE_PREPARE) != 0;
+        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE);
         g.output_display = GpuDisplay {};
         if (features&G_FEATURE_HDR) != 0 {
             if !read_exact(answer,12) { return false; }
@@ -1533,6 +1536,14 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
                    !is_finite_f32(g.output_display.white) || g.output_display.white <= 0.0 { return false; }
             }
         }
+    }
+    let live_loads = assets.native_meshes && !g.trial && !g.preview && !g.history_only && !g.settling;
+    if live_loads {
+        if g.loads.active {
+            for id in assets.recent_meshes { remember_load(g.loads,id); }
+            if !advance_preload(g.loads,cat,assets,dir) { return false; }
+        }
+        assets.recent_meshes.clear();
     }
     g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
@@ -1548,6 +1559,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     }
     if g.stats.boundaries[0] != 0 { g.stats.boundaries[5] = clock_ns(); }
     if !g_finish(g,width,height,pixels) { return false; }
+    if live_loads && !g.loads.initialized { start_preload(g.loads,cat,assets); }
     if g.timing.active {
         var times: u8[>..] = [];
         if !read_exact(times,(G_TIME_COUNT+1)*4) { return false; }
@@ -1689,8 +1701,8 @@ fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
 fn gpu_record_native<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                      original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                      width: i64, height: i64) -> bool {
-    return gpu_record<Flush>(g,s,dir,assets,original,lay,retained,width,height) { store,mesh,dag =>
-        prepare_loose(store,mesh,dag);
+    return gpu_record<Flush>(g,s,dir,assets,original,lay,retained,width,height) { store,mesh,dag,streaming =>
+        prepare_loose(store,mesh,dag,streaming);
     };
 }
 

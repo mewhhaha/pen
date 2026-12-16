@@ -14,7 +14,7 @@ import retained_scene;
 fn gpu_record_web<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
                      original: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                      width: i64, height: i64) -> bool {
-    return gpu_record<Flush>(g,s,dir,assets,original,lay,retained,width,height) { store,mesh,dag =>
+    return gpu_record<Flush>(g,s,dir,assets,original,lay,retained,width,height) { store,mesh,dag,streaming =>
         // Web players use the acceleration data supplied by the bundle.
     };
 }

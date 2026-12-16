@@ -1,6 +1,7 @@
 // High-level Pen CLI commands implemented in pure Goose:
 // run/--game, bench, packets, inspect, test-guest, test (visual), new, check, diverge, codegen.
 import engine;
+import preload;
 import viewport;
 import frame_profile;
 import game_clock;
@@ -533,6 +534,9 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
     let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics,
         view.frame,view.scene,view.assets,view.source,view.catalog);
     if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
+    const if !WEB_GUEST {
+        if status == 0 { save_preload(view.frame.loads); }
+    }
     if metrics.crash_at > 0 && metrics.crash_at == metrics.count {
         let why = str("PEN_CRASH_TEST: a crash at frame ",metrics.count,", as asked");
         report_stopped(metrics,why,true);

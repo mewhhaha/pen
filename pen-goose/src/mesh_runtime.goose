@@ -6,6 +6,7 @@ import geometry;
 import mesh_format;
 import mesh_pack;
 import mesh_cache;
+import recipe_wire;
 import sha256;
 
 fn load_cluster_block(rec: MeshRec&, data: const u8[:], out: u8[>..]&) -> bool {
@@ -22,7 +23,7 @@ fn load_cluster_block(rec: MeshRec&, data: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-fn prepare_loose(assets: AssetStore&, mesh: i64, perspective: bool) {
+fn prepare_loose(assets: AssetStore&, mesh: i64, perspective: bool, streaming: bool) {
     var rec = assets.meshes[mesh];
     if rec.idx_count < 384 || rec.clusters[1].count > 0 { return; }
     let dag = perspective && rec.idx_count >= 768*3;
@@ -41,7 +42,10 @@ fn prepare_loose(assets: AssetStore&, mesh: i64, perspective: bool) {
     var data: u8[>..] = [];
     if !mesh_cache_read(kind,digest,data) || !load_cluster_block(rec,data,assets.clusters) {
         data.clear();
-        mesh_bake(points,indices,0,dag,data);
+        if !assets.native_meshes || !request_clusters(points,indices,dag,streaming,data) {
+            data.clear();
+            mesh_bake(points,indices,0,dag,data);
+        }
         if load_cluster_block(rec,data,assets.clusters) { mesh_cache_write(kind,digest,data); }
     }
     assets.meshes[mesh] = rec;

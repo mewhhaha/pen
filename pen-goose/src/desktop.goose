@@ -114,7 +114,7 @@ fn native_display(io: WindowIO&, opts: const RunOpts&, mix: Mixer&, offline: Mix
                            !opts.headless || opts.gpu || opts.audio_pipe,rgba,assets,catalog,packet,layout);
     }
     if kind == WINDOW_GPU {
-        return gpu_present(graphics,renderer,assets,store,packet,layout,retained,opts.width,opts.height,rgba);
+        return gpu_present(graphics,renderer,assets,store,catalog,packet,layout,retained,opts.width,opts.height,rgba);
     }
     if opts.headless { return true; }
     if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {

@@ -2603,7 +2603,10 @@ five runs on a quiet machine. Keep measured host loads with the times.
 Linux CLI `49c99e4f`, player `6019a0b4` and Windows player `519e3dd3`
 include the shared secondary ray loop. Linux and Windows fit the 19 MB
 and 15 MB release budgets. Use Binaryen 133 for both. WARP passed all
-three ray tests at `8d61e03` and failed the combined lighting case with
-FXC. Follow the DXC run on PR #5. Under Wine the DXC renderer passed
-274 unit tests with three ignored, and the Windows player's four-frame
+274 renderer unit tests at `484f5c2` with DXC and three ignored. Use
+Windows file names for shader labels. DXC failed four exposure tests
+reading the colon in the bloom label. All four passed with the revised
+label under Wine. Both native Vulkan drivers passed all eight cases.
+Check native WARP on PR #5. Two grading cases fail under vkd3d-proton
+on NVIDIA with either label. The Windows Goose player's four-frame
 Direct3D 12 capture matched Linux Vulkan.

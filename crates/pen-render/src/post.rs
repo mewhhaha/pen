@@ -523,7 +523,9 @@ pub(crate) fn pipeline(context: &PipelineContext, which: BuiltIn) -> wgpu::Rende
             unreachable!("not a pass around the scene: {which:?}")
         }
     };
-    let label = format!("{which:?}");
+    // DXC treats the label as a source file name on Windows. Debug
+    // output for struct variants such as BloomDown contains a colon.
+    let label = format!("{which:?}").replace(": ", "=");
     let module = context.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(&label),
         source: wgpu::ShaderSource::Wgsl(code.into()),

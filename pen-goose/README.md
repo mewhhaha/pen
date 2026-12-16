@@ -523,8 +523,9 @@ as well. The build respects an explicit `CC` or Cargo target linker.
 With the system compiler, the helpers can inherit your distribution's
 minimum CPU and glibc requirements. The `--cpu` option only changes the
 guest. To exercise complete packages on older CPU models, set
-`QEMU_X86_64=qemu-x86_64` when running the Linux tests with `--guest-aot`
-installed.
+`QEMU_X86_64` to an emulator with `openat2` support when running the Linux
+tests with `--guest-aot` installed. CI uses QEMU 11.1.4. Ubuntu 24.04's
+QEMU 8.2 returns an unknown system call when opening the packaged game.
 
 Use `pen build --worker-deadlines` to give each kernel batch a 500 ms budget, including context setup. A timeout produces error 14 and discards the worker. The next batch starts with a fresh VM. Gameplay can use `--aot` independently. Headless runs default to a synchronous, isolated interpreter.
 

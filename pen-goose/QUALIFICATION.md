@@ -1,6 +1,7 @@
 # Linux x86-64 candidate
 
-These SHA-256 digests identify the tested executables for the current checkpoint.
+The SHA-256 digests below identify the cross-platform set at `3996e15`.
+The later lighting tests identify their own builds below.
 Both Linux GPU builds use `--ray-query` with wgpu-native v29.0.1.1
 (`6aed50955d934ac36049ba8d002034841633ae02`) plus the ray query, display,
 pipeline cache and WGSL patches in `platform/` with wgpu-core 30.0.1. The x86-64 run
@@ -43,6 +44,26 @@ went from 0.207% to 0.146%, against a 0.2% tolerance. It measured 0.074%
 on the RTX 4080 SUPER. The glass test now checks the halo against the
 analytic colour within one half-float step. Its previous threshold was
 above the expected value of 0.127882.
+
+### Direct3D shader compilation
+
+With Naga 30.0.1 and the x64 FXC library `4432bbd1` under Wine, both
+lighting compatibility shaders reproduced X3550 and X3511 on the
+indexed write to `forms`. Both compiled after the lobe accumulator
+switched to named components. The software traversal previously
+allocated 26 indexable arrays when FXC inlined all the ray calls.
+Using invocation-private stacks cut the count to four. It reduced
+indexed registers from 676 to 104 per thread and removed warning X4714.
+The compiled ray shader shrank from 225,376 to 211,296 bytes.
+
+The Windows GNU renderer passed nine ray and surface tests through
+Direct3D 12 under Wine with vkd3d. That driver also passed the three
+original ray tests. Windows WARP needs its own check. Linux passed
+406 renderer tests on Mesa 25.2.8 with seven ignored. The NVIDIA run
+passed 274 unit tests with three ignored after preloading the driver’s
+TLS library to avoid exhausting glibc's static TLS block when loading
+the driver repeatedly. All 68 native GPU checks passed with the revised
+shaders, Linux CLI `dd445c5f` and WebGPU device `d536e59d`.
 
 ### Squid plugin and starter
 

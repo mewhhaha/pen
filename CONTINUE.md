@@ -2574,3 +2574,10 @@ with the CLI for CPU mismatch diagnostics. All ten Gdev determinism
 artifacts matched Rust. With Squid `0aed3090` and Ink `24babbb8`,
 Gdev `a23e70c4` passed 1,464 guest tests and 17 native tests. Wchair
 `b1cb8dbe` passed 82 guest tests.
+
+Rebuild every GPU device and browser host after changing lights.wgsl
+and tlas_traversal.wgsl. Both lighting failures reproduced in FXC and
+compiled after the update. The Windows GNU test build passed nine
+Direct3D 12 tests through Wine. Check WARP independently on GitHub.
+Use QEMU 11.1.4 for x86-64 package tests. Ubuntu 24.04's QEMU 8.2
+returned ENOSYS for openat2 on Nehalem and Haswell.

@@ -43,14 +43,8 @@ jobs:
           tool: just
       - name: Example guest and service fixtures
         run: |
-          # The runner has unrelated third-party feeds. All fixtures
-          # and device libraries here come from the Ubuntu archive.
-          ubuntu=()
-          if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-            ubuntu=(-o Dir::Etc::sourceparts=- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources)
-          fi
-          sudo apt-get "${ubuntu[@]}" update
-          sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends wabt qemu-user at-spi2-core dbus-daemon libglib2.0-bin gir1.2-atspi-2.0 python3-gi libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
+          bash scripts/ci-ubuntu.sh wabt at-spi2-core dbus-daemon libglib2.0-bin gir1.2-atspi-2.0 python3-gi \
+            libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
           rustup toolchain install --profile minimal
           rustup target add wasm32-unknown-unknown
       - name: Binaryen for shipping builds
@@ -64,12 +58,20 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
+      - name: QEMU for x86-64 package tests
+        # Ubuntu 24.04's QEMU 8.2 cannot emulate the player's openat2 calls.
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=qemu-user-static-11.1.4-1-x86_64.pkg.tar.zst
+          curl -fsSLO --retry 3 "https://archive.archlinux.org/packages/q/qemu-user-static/$archive"
+          echo "ca3960899834df9a04dce1771ed49de4683568b84f85e4ad6813b0c1561ce030  $archive" | sha256sum -c
+          tar --zstd -xf "$archive" usr/bin/qemu-x86_64-static
       - name: Build with the pinned Linux releases and test
         run: |
           bash pen-goose/build.sh --desktop --guest-aot --gpu --http
           bash pen-goose/build.sh --session
           bash pen-goose/build.sh --web
-          QEMU_X86_64=qemu-x86_64 python3 pen-goose/tests/test_pen_goose.py --sessions
+          QEMU_X86_64="$RUNNER_TEMP/usr/bin/qemu-x86_64-static" python3 pen-goose/tests/test_pen_goose.py --sessions
           /usr/bin/python3 pen-goose/tests/test_atspi.py
           /usr/bin/python3 pen-goose/tests/test_desktop.py
           /usr/bin/python3 pen-goose/tests/test_gpu.py
@@ -165,8 +167,7 @@ jobs:
         # for libopus, lavapipe for the GPU tests, ffmpeg for the recording
         # tests.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          bash scripts/ci-ubuntu.sh \
             pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev mesa-vulkan-drivers ffmpeg
       - name: Rust (rust-toolchain.toml)
         run: |
@@ -265,8 +266,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: System libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev
+          bash scripts/ci-ubuntu.sh pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev
       - name: Rust (rust-toolchain.toml)
         run: |
           rustup toolchain install --profile minimal
@@ -298,7 +298,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if [ -n "$WINDOWS_CERTIFICATE" ]; then
-            sudo apt-get install -y --no-install-recommends osslsigncode
+            bash scripts/ci-ubuntu.sh osslsigncode
           fi
           scripts/sign-windows.sh target/x86_64-pc-windows-gnu/dist/player/pen.exe
       - name: Player size budgets
@@ -407,8 +407,7 @@ jobs:
           path: ink
       - name: System libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          bash scripts/ci-ubuntu.sh \
             pkg-config cmake clang ninja-build libasound2-dev libdbus-1-dev libudev-dev mesa-vulkan-drivers ffmpeg
       - name: Rust (rust-toolchain.toml)
         run: rustup toolchain install --profile minimal
@@ -543,8 +542,7 @@ jobs:
       - name: System libraries
         # pen's own, and lavapipe for the Linux package's smoke.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libdbus-1-dev mesa-vulkan-drivers
+          bash scripts/ci-ubuntu.sh libasound2-dev libdbus-1-dev mesa-vulkan-drivers
       - uses: actions/download-artifact@v8
         with:
           name: player-runtimes

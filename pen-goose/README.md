@@ -18,14 +18,16 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime’s `rewrite/goose` branch at 7dd38f4](https://github.com/mewhhaha/wtime/tree/7dd38f4322fe64b52f873637844812b2386b3d9a). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime’s `rewrite/goose` branch at cd747d7](https://github.com/mewhhaha/wtime/tree/cd747d7ccd423737ff09cfd5992dc89c4cc44f0f). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
 Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
 
 [The x64 compiler patch](platform/wtime-simd.patch) preserves vector
 locals across branches after local coalescing. It also keeps the
 16-byte operand width for SIMD `drop` and `select` when validating
-functions in parallel.
+functions in parallel. [The rounding patch](platform/wtime-round.patch)
+tells the register allocator which scalar values to save while rounding
+SIMD lanes. Both patches apply in the temporary wtime source directory.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
@@ -353,7 +355,22 @@ The default output under `.pen/session-tests/run-*/` includes the loose game bun
 
 ### Compiled gameplay on Linux
 
-The CLI and player run guest Wasm in Goose by default. To compile gameplay too, build the optional worker with `just pen-goose --guest-aot`. Combine that flag with `--desktop --gpu` for accelerated desktop rendering.
+Build the Linux worker with `just pen-goose --guest-aot`. Combine it with
+`--desktop --gpu` for accelerated desktop rendering. With this worker
+installed, `pen run`, `pen --game` and the development `pen desktop` select
+Goose wtime automatically for eligible Squid ABI 8 games. The CLI inspects
+the module after the language plugin finishes building it. The same bytes
+are used for playback. Plain `pen:guest/1` games, live development, traced
+sessions and runs without a worker use the Goose interpreter.
+
+- Set `PEN_WTIME_AOT=0` to select the interpreter. `--no-wasm-cache` also
+  disables automatic compilation.
+- Set `PEN_WTIME_AOT=1` to extend automatic selection to `bench`, `packets`,
+  `diverge` and `test`.
+- Pass `--aot` to force the worker, including for plain games. Combining
+  it with `--no-wasm-cache` requests a new compilation without storing it.
+- Packaged games follow the backend chosen at build time. The receiver
+  for `serve --allow-run` always uses its installed interpreter.
 
 ```sh
 pen-goose/out/pen run --game "$GAME" --aot --frames 120 --record-input demo.penrec
@@ -364,7 +381,7 @@ pen-goose/out/pen bench --project "$CHECKOUT" --aot --frames 600
 
 The game exposes a Pen session over `pen:guest/1::exchange` or the Squid ABI 8 callback. Plain games export `pen:main` with no arguments or results. The host accepts repeated imports of the same exchange function. It uses `memory`, `pen:allocate` and optional `pen:reset`, falling back to `squid:memory`, `squid:allocate` and `squid:reset` when needed. Plain mods require `pen:allocate`. The Goose host binds `wtime:allocate` to the chosen allocator in a private copy and invokes `wtime-aot --cdylib`. Each guest runs in a separate process. A restore reuses the compiled library with new linear memory and globals. The Goose host and worker exchange copied, length-prefixed numeric packets. Guest memory views stay inside the callback, which reacquires the base after guest allocation. Mods and kernel batches continue to use the interpreter.
 
-Development `run --aot` and `desktop --aot` sessions cache native guests of at least 128 KiB under the platform cache's `pen/wasm/guest-v1` directory. Smaller modules compile directly. Pen uses the staged module, compiler launcher and ELF, backend and native CPU features to identify a build. It checks the SHA-256 digest of a private copy before loading it. Only a guest that passes the opening handshake can populate the cache. Use a trusted cache directory. If the launcher cannot establish ownership and permissions, it skips the cache. Use `--no-wasm-cache` to skip reads and writes for one run or `pen clean` to remove the entries. Shipping builds and benchmarks compile independently.
+Development `run` and `desktop` sessions using the worker cache native guests of at least 128 KiB under the platform cache's `pen/wasm/guest-v1` directory. Smaller modules compile directly. Pen uses the staged module, compiler launcher and ELF, backend and native CPU features to identify a build. It checks the SHA-256 digest of a private copy before loading it. Only a guest that passes the opening handshake can populate the cache. Use a trusted cache directory. If the launcher cannot establish ownership and permissions, it skips the cache. Use `--no-wasm-cache` to skip reads and writes for one run or `pen clean` to remove the entries. Shipping builds and benchmarks compile independently.
 
 This mode uses Bash, named pipes, and two native Goose FFI targets built with `goosew --target c` and the system C compiler. It trades a cold compilation and interprocess copies for faster guest execution. Run trusted game builds. The native worker is a separate process with the current user's permissions.
 

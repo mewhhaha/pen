@@ -472,6 +472,7 @@ fn trace_tick(trace: FrameTrace&, path: const u8[:], input: const f32[:], packet
 // A case always has its own guest VM, services, retained scene and saves.
 // The renderer keeps only copied data between cases.
 root struct GameSource {
+    compiled: bool = false,
     wasm: u8[>..] = [],
     assets: u8[>..] = [],
     scene: u8[>..] = [],
@@ -479,6 +480,7 @@ root struct GameSource {
 
 struct Presentation {
     source: GameSource&,
+    code: WasmModule&,
     catalog: Catalog&,
     frame: GpuFrame&,
     scene: GpuScene&,
@@ -524,12 +526,13 @@ fn drive_session<Display,Advance>(opts: const RunOpts&, monitor: AudioMonitor&, 
 
 fn drive_devices<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, view: Presentation?, driven: bool) -> i64 {
     if view { return drive_view<Display,Advance,Page>(opts,monitor,view,driven); }
+    var module = WasmModule {};
     var source = GameSource {};
     var catalog = Catalog {};
     var frame = GpuFrame {};
     var scene = GpuScene {};
     var assets = AssetStore {};
-    var local_view = Presentation {source,catalog,frame,scene,assets};
+    var local_view = Presentation {source,module,catalog,frame,scene,assets};
     return drive_view<Display,Advance,Page>(opts,monitor,local_view,driven);
 }
 
@@ -547,7 +550,7 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
         report_open(metrics,opts.game_dir,path,opts.shipping);
     }
     let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics,
-        view.frame,view.scene,view.assets,view.source,view.catalog);
+        view.frame,view.scene,view.assets,view.source,view.code,view.catalog);
     // Also drain on an early guest or host error, before device shutdown.
     const if !WEB_GUEST { if !gpu_collect(view.frame,view.scene) { return 1; } }
     if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
@@ -571,7 +574,7 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
 fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool,
                                       session_a: PenSession&, metrics: ReportTimings&,
                                       graphics: GpuFrame&, gpu_scene: GpuScene&, asset_store: AssetStore&,
-                                      source: GameSource&, cat_a: Catalog&) -> i64 {
+                                      source: GameSource&, module_a: WasmModule&, cat_a: Catalog&) -> i64 {
     if opts.frame_budget > 0.0 && !opts.gpu {
         write_stderr("error: --frame-budget requires --gpu\n"); return 2;
     }
@@ -581,7 +584,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if opts.replay_file.len > 0 { write_stderr("error: cannot reload during replay\n"); return 2; }
         let _,_ = dev_poll(dev,opts.dev_dir);
     }
-    var module_a = WasmModule {};
     var module_b = WasmModule {};
     var vm_a = WasmVm {};
     var vm_b = WasmVm {};
@@ -598,9 +600,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if opts.browser { session_a.web_slot = 1; session_b.web_slot = 2; }
     if opts.aot {
         session_a.aot_slot = 1;
-        session_b.aot_slot = 2;
         session_a.aot_cache = !opts.no_wasm_cache;
-        session_b.aot_cache = !opts.no_wasm_cache;
     }
     var bytes_b: u8[>..] = [];
     var cat_b = Catalog {};
@@ -625,9 +625,17 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
 
     if !read_adapter(active.adapter,assets_dir,false) { return 1; }
 
-    if !session_start(active.sess, active.code, active.vm, active.bytes) {
+    let offer = !opts.aot && !opts.no_wasm_cache && !developing && !driven;
+    if source.compiled { session_a.aot_slot = 1; }
+    if offer { session_a.aot_cache = true; }
+    if !session_start(active.sess,active.code,active.vm,active.bytes,if offer { 1 } else { 0 },source.compiled) {
         write_stderr("error: "); write_stderr(active.sess.err); write_stderr("\n");
         return 1;
+    }
+
+    if session_a.aot_slot != 0 {
+        session_b.aot_slot = 2;
+        session_b.aot_cache = session_a.aot_cache;
     }
 
     var mod_mod = WasmModule {};
@@ -2528,7 +2536,7 @@ fn cmd_packets(opts: const RunOpts&, timing: const BenchOptions&) -> i64 {
     let started = clock_ns();
     if !read_file(path,wasm) { write_stderr(str("error: cannot read ",path,"\n")); return 1; }
     if opts.aot { sess.aot_slot = 1; }
-    if !decode_game(sess,game_mod,wasm) || (opts.aot && !aot_compile(sess,wasm,game_mod)) {
+    if !decode_game(sess,game_mod,wasm,offered_worker(1)) || (sess.aot_slot != 0 && !aot_compile(sess,wasm,game_mod)) {
         write_stderr(str("error: ",sess.err,"\n")); return 1;
     }
     keep_best(best,3,((clock_ns()-started) as f64)/1000000.0);
@@ -2538,7 +2546,7 @@ fn cmd_packets(opts: const RunOpts&, timing: const BenchOptions&) -> i64 {
     for _ in timing.runs {
         if packet_session(opts,sess,game_mod,cat,scene_path,best) != 0 { return 1; }
     }
-    if opts.packets_dir.len == 0 && !bench_report(timing,best,wasm,opts.frames,opts.aot) { return 1; }
+    if opts.packets_dir.len == 0 && !bench_report(timing,best,wasm,opts.frames,sess.aot_slot != 0) { return 1; }
     return 0;
 }
 

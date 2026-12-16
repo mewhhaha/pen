@@ -426,7 +426,9 @@ def check_worker_slots(pen, tmp):
     if Path(pen).resolve().with_name("pen-guest").is_file():
         # Compiled gameplay skips interpreter translation. Exercise the
         # first local kernel batch, with no external workers to handle it.
-        env = dict(os.environ, PEN_KERNEL_WORKERS="0", PEN_KERNELS="1")
+        # Compare the interpreter with an explicitly compiled run even on
+        # development installations that compile Squid games by default.
+        env = dict(os.environ, PEN_KERNEL_WORKERS="0", PEN_KERNELS="1", PEN_WTIME_AOT="0")
         local = game / "local.penrec"
         compiled = game / "compiled.penrec"
         for path, flags in ((local, []), (compiled, ["--aot"])):

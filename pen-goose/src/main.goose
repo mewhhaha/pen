@@ -16,6 +16,10 @@ import binary;
 import gltf;
 import codegen;
 import commands;
+import gpu;
+import gpu_scene;
+import asset_data;
+import wasm_dec;
 import tools_guest;
 import worker_package;
 import diverge;
@@ -152,8 +156,8 @@ fn print_usage() {
     print("  --window                      Play in SDL (default on a desktop terminal)");
     print("  --headless                    Run offscreen (default with redirected input or output)");
     print("  --size WxH                    Viewport dimensions (headless default 1920x1280)");
-    print("  --aot                         Run gameplay in an isolated wtime-aot worker on Linux");
-    print("  --no-wasm-cache               Skip compiled guest cache reads and writes for this run");
+    print("  --aot                         Force an isolated Linux wtime-aot worker for gameplay");
+    print("  --no-wasm-cache               Skip automatic compilation and guest cache reuse");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
     print("  --script-file FILE            Read scripted input steps from file");
@@ -188,11 +192,55 @@ fn print_usage() {
 }
 
 // Run once per command, even for a suite with many visual scenarios.
-fn prepare_game(opts: const RunOpts&) -> bool {
+fn prepare_game(opts: const RunOpts&, view: Presentation? = null) -> bool {
     let built = !opts.checkout || run_plugin(opts.game_dir,"","",false,true);
+    if built && view {
+        var offer: u8[>..] = [];
+        if env("PEN_GUEST_OFFER",offer) && !open_run_source(opts,view) {
+            finish_compilation();
+            return false;
+        }
+    }
     if built && !opts.headless { child_request("window",1,1); }
     finish_compilation();
     return built;
+}
+
+// Inspect the same bytes playback will use while the launcher can still
+// start a worker. Simple reactors do not need any guest worker processes.
+fn open_run_source(opts: const RunOpts&, view: Presentation&) -> bool {
+    var err: u8[>..] = [];
+    let source = view.source;
+    let root_dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
+    if !load_game_and_catalog(root_dir,source.wasm,source.assets,source.scene,view.catalog,err,opts,false) {
+        write_stderr(str("error: ",err,"\n")); return false;
+    }
+    var trace: u8[>..] = [];
+    if env("PEN_TRACE_SYSTEMS",trace) { return true; }
+    if !decode_with_code(source.wasm,view.code,[],[],true) {
+        write_stderr(str("error: wasm decode failed: ",view.code.err,"\n")); return false;
+    }
+    if prefer_compiled_guest(opts.checkout,view.code) {
+        child_request("guest",1,1);
+        if child_reply() != 0 { write_stderr("could not start guest worker\n"); return false; }
+        source.compiled = true;
+    }
+    return true;
+}
+
+fn run_selected(opts: RunOpts&, size_set: bool) -> i64 {
+    var module = WasmModule {};
+    var source = GameSource {};
+    var catalog = Catalog {};
+    var frame = GpuFrame {};
+    var scene = GpuScene {};
+    var assets = AssetStore {};
+    var view = Presentation {source,module,catalog,frame,scene,assets};
+    if !prepare_game(opts,view) { return 1; }
+    opts.game_ms = compiler.game_ms;
+    opts.tools_ms = compiler.tools_ms;
+    if opts.headless && !size_set { opts.width = 1920; opts.height = 1280; }
+    return present_game(opts,view);
 }
 
 fn cli_main() -> i64 {
@@ -636,11 +684,7 @@ fn cli_main() -> i64 {
         }
         compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
             opts.script_file.len > 0 || tool_script(opts.script_text) || tool_environment();
-        if !prepare_game(opts) { return 1; }
-        opts.game_ms = compiler.game_ms;
-        opts.tools_ms = compiler.tools_ms;
-        if opts.headless && !size_set { opts.width = 1920; opts.height = 1280; }
-        return cmd_run(opts);
+        return run_selected(opts,size_set);
     }
     if cmd[..] == "fuzz" {
         if pos_args.len > 0 {

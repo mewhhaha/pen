@@ -90,7 +90,19 @@ fn session_extract_yield_packet(sess: PenSession&, vm: const WasmVm&, out: f32[>
     return guest_read_f32_array(vm, vm.yield_args[1], out, sess.err);
 }
 
-fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bool {
+// Prefer native calls on eligible cached runs. Plain Pen reactors and
+// live system tracing retain the interpreter unless --aot was explicit.
+fn prefer_compiled_guest(capture: bool, m: const WasmModule&) -> bool {
+    if m.abi_kind != ABI_SQUID || m.abi_version != 8 || !game_exchange_import(m) { return false; }
+    if capture {
+        for sig in m.signatures {
+            if mod_str(m,sig.name) == "main_trace" { return false; }
+        }
+    }
+    return true;
+}
+
+fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:], prefer_slot: i64 = 0) -> bool {
     sess.calls = 0;
     sess.failed_calls = 0;
     sess.callbacks = 0;
@@ -104,11 +116,21 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:]) -> bo
 
     // External engines compile the function bodies themselves. Only a
     // local kernel batch needs interpreter code in such a session.
-    let external = sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.capture);
+    let offered = prefer_slot > 0 && sess.aot_slot == 0 && !trace_metered(sess);
+    let external = offered || sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.capture);
     if !decode_with_code(wasm_bytes,m,[],[],external) {
         sess.err.append("wasm decode failed: ");
         sess.err.append(m.err);
         return false;
+    }
+    if offered {
+        if prefer_compiled_guest(sess.capture != null,m) {
+            sess.aot_slot = prefer_slot;
+        } else if !decode_wasm_module(wasm_bytes,m) {
+            sess.err.append("wasm decode failed: ");
+            sess.err.append(m.err);
+            return false;
+        }
     }
     const if WEB_GUEST {
         sess.web_compiled = external && web_compile_game(sess,wasm_bytes,m);
@@ -128,10 +150,11 @@ fn copy_game_module(dst: PenSession&, src: const PenSession&) -> bool {
     return aot_copy_module(dst);
 }
 
-fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:]) -> bool {
+fn session_start(sess: PenSession&, m: WasmModule&, vm: WasmVm&, wasm_bytes: const u8[:],
+                 prefer_slot: i64 = 0, decoded: bool = false) -> bool {
     vm.profile.clear();
     vm.sampling = SampleClock {};
-    if !decode_game(sess,m,wasm_bytes) { return false; }
+    if !decoded && !decode_game(sess,m,wasm_bytes,offered_worker(prefer_slot)) { return false; }
     if sess.aot_slot > 0 && !aot_stage(sess,wasm_bytes,m,sess.err) { return false; }
     return session_open(sess, m, vm);
 }

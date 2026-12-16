@@ -48,7 +48,8 @@ if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^(auto|[1-9][0-9]{0,8
 fi
 pen=("$dir/pen-bin" --allow-files / --allow-env '*' --)
 run_cli() {
-  local mods=0 net=0 link=0 gpu=0 http=0 audio=0 aot=0 software=${PEN_SOFTWARE:-0}
+  unset PEN_GUEST_OFFER PEN_GUEST_AOT
+  local mods=0 net=0 link=0 gpu=0 http=0 audio=0 aot=0 offer=0 software=${PEN_SOFTWARE:-0}
   local hdr=${PEN_HDR:-0}
   for arg in "$@"; do
     case "$arg" in --record|--shot|--screenshot|--script|--script-file) hdr=0 ;; esac
@@ -90,6 +91,18 @@ run_cli() {
         if [[ $arg == --devtools-listen || $arg == --spectate || $arg == --broadcast ]]; then link=1; fi
       done ;;
   esac
+  if [[ -f $dir/aot.sh ]]; then
+    source "$dir/aot.sh"
+    if ((!aot)) && aot_preferred "$@"; then
+      case "$1" in
+        run|-*) offer=1 ;;
+        *) aot=1 ;;
+      esac
+    fi
+  elif ((aot)); then
+    echo "Build the guest worker with just pen-goose --guest-aot first" >&2
+    return 1
+  fi
   # CPU asset checks can reuse the native decoders without a graphics
   # adapter. A CLI-only rebuild may leave an older device in this directory.
   if [[ ${1:-} == check && -x "$dir/pen-gpu" && -r "$dir/libwgpu_native.so" &&
@@ -119,7 +132,7 @@ run_cli() {
     run|bench|packets|diverge|fuzz|-*)
       # A checkout can be inferred from the current directory. Only an
       # explicit bundle can bypass compiler setup without consulting Pen.
-      if (( !window && !gpu && !aot && !link && !net && !audio && mods<2 )); then
+      if (( !window && !gpu && !aot && !offer && !link && !net && !audio && mods<2 )); then
         for arg in "$@"; do
           if [[ $arg == --game ]]; then exec "${pen[@]}" "$@"; fi
         done
@@ -199,17 +212,18 @@ run_cli() {
   cleanup_launch() {
     local work=$1 aot=$2 link=$3 net=$4
     cleanup_children
-    if declare -F mods_stop >/dev/null; then mods_stop; fi
+    # A worker started after module inspection inherits any open mod pipes.
     if ((aot)); then aot_stop; fi
+    if declare -F mods_stop >/dev/null; then mods_stop; fi
     if ((link || net)); then link_stop; fi
     rm -rf -- "$work"
   }
-  if ((aot)); then source "$dir/aot.sh"; fi
   # An errexit can unwind the local scope before EXIT runs.
   local cleanup_command
-  printf -v cleanup_command 'cleanup_launch %q %q %q %q' "$work" "$aot" "$link" "$net"
+  printf -v cleanup_command 'cleanup_launch %q %q %q %q' "$work" "$((aot || offer))" "$link" "$net"
   trap "$cleanup_command" EXIT
   if ((link || net)); then source "$dir/link.sh"; link_prepare "$work"; fi
+  if ((offer)); then export PEN_GUEST_OFFER="$work/aot"; fi
   if ((aot)); then aot_prepare "$work"; fi
   if ((mods>1)); then source "$dir/mods.sh"; mods_prepare "$work" "$mods"; fi
   local butler_ready=0
@@ -244,6 +258,12 @@ run_cli() {
     [[ $id =~ ^[1-9][0-9]*$ && $ms =~ ^[0-9]+$ ]] || exit 1
     printf -v limit '%d.%03d' "$((ms/1000))" "$((ms%1000))"
     case $op in
+      guest)
+        ((offer && !aot)) || exit 1
+        aot_prepare "$work"
+        aot_start >&4
+        aot=1
+        reply 0 ;;
       window)
         ((window)) || exit 1
         show=1 ;;

@@ -95,9 +95,23 @@ fn aot_cached(c: PenSession&, dir: const u8[:]) -> bool {
            aot_digest(c,"guest.so",c.aot_entry,check) && check[..] == library[end..];
 }
 
+// Only development launchers offer workers. Keep access to the process
+// environment out of the embeddable session's Wasm decoder.
+fn offered_worker(slot: i64) -> i64 {
+    var worker: u8[>..] = [];
+    if slot > 0 && env("PEN_GUEST_AOT",worker) && worker.len != 0 { return slot; }
+    return 0;
+}
+
+// The CLI can start its workers after reading the guest metadata.
+// Its environment still holds the path it received before that request.
+fn guest_directory(dir: u8[>..]&) -> bool {
+    return (env("PEN_GUEST_AOT",dir) || env("PEN_GUEST_OFFER",dir)) && dir.len != 0;
+}
+
 fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
-    if !env("PEN_GUEST_AOT",dir) || dir.len == 0 {
+    if !guest_directory(dir) {
         err.append("build the guest worker or use an --aot package");
         return false;
     }
@@ -182,7 +196,11 @@ fn aot_reply(c: PenSession&, m: const WasmModule&, vm: WasmVm&, response: f32[>.
         describe_trap(err,m,binary::u32le(c.aot_bytes,0));
         return false;
     }
-    if size == AOT_FAILED { err.append("guest worker failed"); return false; }
+    if size == AOT_FAILED {
+        if stop { err.append("guest cleanup failed: "); }
+        err.append("guest worker failed");
+        return false;
+    }
     let n = size as i64;
     if stop && n == 0 { return true; }
     if stop || n == 0 || 4+n*4 > MAX_MEM_PAGES*65536 {
@@ -206,7 +224,7 @@ fn aot_reply(c: PenSession&, m: const WasmModule&, vm: WasmVm&, response: f32[>.
 fn aot_copy_module(c: PenSession&) -> bool {
     if c.aot_slot == 0 { return true; }
     var dir: u8[>..] = [];
-    if !env("PEN_GUEST_AOT",dir) || dir.len == 0 { return false; }
+    if !guest_directory(dir) { return false; }
     c.aot_pipe.clear();
     format(c.aot_pipe,dir,"/",c.aot_slot,"/requests");
     if !write_file(c.aot_pipe,"copy 0\n") || !aot_ack(c) { return false; }
@@ -260,7 +278,7 @@ fn aot_open(c: PenSession&, m: const WasmModule&, reset: i64, finish: i64,
 fn aot_publish(c: PenSession&, digest: const u8[:]) {
     var dir: u8[>..] = [];
     var library: u8[>..] = [];
-    if env("PEN_GUEST_AOT",dir) && read_file(str(dir,"/",c.aot_slot,"/guest.so"),library) {
+    if guest_directory(dir) && read_file(str(dir,"/",c.aot_slot,"/guest.so"),library) {
         library.append(digest);
         let _ = write_file_atomic(c.aot_entry,library);
     }

@@ -3,7 +3,7 @@
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=7dd38f4322fe64b52f873637844812b2386b3d9a
+rev=cd747d7ccd423737ff09cfd5992dc89c4cc44f0f
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -34,7 +34,7 @@ if [[ ${2:-} == --sources ]]; then
     printf '%s\n' "$sources/src"
     exit 0
 fi
-patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch")
+patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch")
 if [[ ${2:-} == --portable ]]; then
     # Extend only the portable compiler's C emitter. Native ELF and
     # Linux guest builds use the ordinary rewrite/goose backend.

@@ -1,6 +1,7 @@
 // Named visual scenarios use the same fixed-step game loop, script parser
 // and screenshot path as run. Only files produced in this invocation count.
 import std;
+import wasm_dec;
 import asset_data;
 import gpu;
 import gpu_scene;
@@ -263,12 +264,13 @@ fn run_visual_suite(s: VisualOptions&, opts: const RunOpts&, path: const u8[:]) 
     // As in the native reference, all cases draw the same checkout at
     // the same size. Share the module, catalog and renderer.
     // Each case creates a new VM, services, input and save directory.
+    var module = WasmModule {};
     var source = GameSource {};
     var catalog = Catalog {};
     var frame = GpuFrame {};
     var scene = GpuScene {};
     var assets = AssetStore {};
-    var view = Presentation {source,catalog,frame,scene,assets};
+    var view = Presentation {source,module,catalog,frame,scene,assets};
     sort_paths(names);
     for _,i in names.names {
         let name = file_key(names,i);

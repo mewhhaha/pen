@@ -2485,3 +2485,15 @@ the next guest call using `--headless --gpu --overlap`. Both games
 matched Rust over 724 frames. Wchair's median went from 7.31–7.65 ms
 to 5.40–5.70 ms. Rust measured 3.28 ms. See pen-goose/QUALIFICATION.md
 for the timing order, Gdev tail latency and failure checks.
+
+## Automatic compiled gameplay on PR #5
+
+CLI 0ce5436f and player d0e263ab use wtime rewrite/goose
+cd747d7ccd423737ff09cfd5992dc89c4cc44f0f. Linux development launchers
+select installed workers for eligible ABI 8 games. Use `PEN_WTIME_AOT=0`
+for the interpreter. Gdev and Wchair matched all four Rust-built modules
+and the 60-frame recordings and traces of both execution paths.
+Keep platform/wtime-round.patch until vector rounding preserves live
+x64 registers upstream. Without it, tests/determinism.steps on Gdev
+first produced a nonfinite camera coordinate at tick 219 (960×640).
+The patched candidate matched Rust Pen for all 901 ticks.

@@ -27,6 +27,23 @@ aot_identity() (
   printf '%s' "${digest:0:64}"
 )
 
+# Only offer worker pipes from a development build. The host chooses
+# the guest backend after checking the module and its trace protocol.
+aot_preferred() {
+  local flag value=${PEN_WTIME_AOT-1}
+  [[ -n $value && $value != 0 && ${value,,} != false ]] || return 1
+  case "${1:-}" in
+    --web-host) return 1 ;;
+    run|-*) ;;
+    bench|packets|diverge|test) [[ -v PEN_WTIME_AOT ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  for flag in "$@"; do
+    case "$flag" in --no-wasm-cache|--dev-session) return 1 ;; esac
+  done
+  [[ -x $dir/pen-guest && -f $dir/libpen-aot-callback.so && -x ${WTIME_AOT_BIN:-"$dir/test-compiler"} ]]
+}
+
 aot_prepare() {
   local root=$1
   guest_compiler=${WTIME_AOT_BIN:-"$dir/test-compiler"}

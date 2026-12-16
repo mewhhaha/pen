@@ -120,6 +120,29 @@ def check_simd_widths(compiler, root, padding):
     print("[PASS] standalone SIMD drop and select in small and parallel x64 builds")
 
 
+def check_simd_rounding(compiler, root):
+    """Keep scalar arguments live across the lane rounding used by Gdev's camera."""
+    if platform.machine() not in ("x86_64", "amd64"):
+        return
+    module = root / "round.wasm"
+    binary = root / "round"
+    for scalar, vector in (("f32", "f32x4"), ("f64", "f64x2")):
+        for mode, expected in (("floor", 1), ("ceil", 2), ("trunc", 1), ("nearest", 2)):
+            wat = f"""(module
+              (func $probe (param i32 i32 i32) (result i32)
+                {scalar}.const 1.5 {vector}.splat {vector}.{mode}
+                {vector}.extract_lane 0 {scalar}.const {expected} {scalar}.ne
+                local.get 0 local.get 1 i32.add local.get 2 i32.add i32.const 24 i32.ne i32.or
+                local.get 0 local.get 1 i32.mul local.get 2 i32.mul i32.const 504 i32.ne i32.or)
+              (func (export "_start") (result i32)
+                i32.const 7 i32.const 8 i32.const 9 call $probe))"""
+            subprocess.run(["wat2wasm", "-", "-o", module], input=wat, text=True, check=True)
+            subprocess.run([compiler, module, "--backend", "x64", "-o", binary], check=True, timeout=30)
+            binary.chmod(0o700)
+            assert subprocess.run([binary], timeout=5).returncode == 0, (vector, mode)
+    print("[PASS] scalar arguments across all x64 f32x4 and f64x2 rounding modes")
+
+
 def check_game_aot(pen, bundle, tmp):
     if not Path(pen).with_name("pen-guest").exists():
         print("[SKIP] Linux guest worker (build with --guest-aot)")
@@ -163,6 +186,7 @@ def check_game_aot(pen, bundle, tmp):
     padding = b"\0\x80\x80\x08" + bytes(128 * 1024)
     tool = env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler").resolve())
     check_simd_widths(tool, root, padding)
+    check_simd_rounding(tool, root)
     (large / "game.wasm").write_bytes(original + padding)
     invoke(pen, "run", large, "--aot", "--frames", "2")
     entries = set(store.iterdir())
@@ -238,10 +262,35 @@ def check_game_aot(pen, bundle, tmp):
     (squid / "assets").mkdir(parents=True)
     (squid / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
     make_guest(squid, [(1, 3, 0, [0] * 4, [])])
-    for backend in ("vm", "aot"):
-        invoke(pen, "run", squid, "--frames", "3", "--record-input", backend + ".penrec",
-               *(["--aot"] if backend == "aot" else []))
+    # A worker-capable development build should leave plain reactors,
+    # uncached runs and diagnostics on the interpreter. Count real builds
+    # instead of inferring the engine from runtime or log messages.
+    selected = root / "selected"
+    env.update(COMPILER=tool, CALLS=str(selected), WTIME_AOT_BIN=str(compiler))
+    env.pop("PEN_WTIME_AOT", None)
+    invoke(pen, "--game", bundle, "--headless", "--frames", "2")
+    invoke(pen, "run", squid, "--headless", "--no-wasm-cache", "--frames", "2")
+    invoke(pen, "packets", "default-packets", "--game", squid, "--frames", "3")
+    for value in ("0", "False", ""):
+        env["PEN_WTIME_AOT"] = value
+        invoke(pen, "run", squid, "--headless", "--frames", "3", "--record-input", "vm.penrec")
+    assert not selected.exists()
+    env.pop("PEN_WTIME_AOT")
+    invoke(pen, "--game", squid, "--headless", "--frames", "3", "--record-input", "selected.penrec")
+    assert selected.read_text().splitlines() == ["build"]
+    assert (root / "vm.penrec").read_bytes() == (root / "selected.penrec").read_bytes()
+    invoke(pen, "run", squid, "--headless", "--replay", "selected.penrec")
+    assert selected.read_text().splitlines() == ["build"] * 2
+    env["PEN_WTIME_AOT"] = "1"
+    invoke(pen, "packets", "selected-packets", "--game", squid, "--frames", "3")
+    assert selected.read_text().splitlines() == ["build"] * 3
+    for name in ("native.snapshot", "hashes.txt"):
+        assert (root / "default-packets" / name).read_bytes() == (root / "selected-packets" / name).read_bytes()
+    env["PEN_WTIME_AOT"] = "0"
+    invoke(pen, "run", squid, "--headless", "--aot", "--frames", "3", "--record-input", "aot.penrec")
+    assert selected.read_text().splitlines() == ["build"] * 4
     assert (root / "vm.penrec").read_bytes() == (root / "aot.penrec").read_bytes()
+    print("[PASS] automatic guest compiler selection, replay, diagnostics and explicit overrides")
     handshake = struct.pack("<ff", 4670544, 2)
     raw = (squid / "game.wasm").read_bytes()
     assert raw.count(handshake) == 1

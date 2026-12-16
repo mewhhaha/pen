@@ -2,6 +2,7 @@
 # The shipping player has no compiler. Optional AOT packages carry a
 # precompiled guest and use the same request pipes as a development run.
 set -euo pipefail
+unset PEN_GUEST_OFFER PEN_GUEST_AOT
 dir="$(cd "$(dirname "$0")" && pwd)"
 if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
     if [[ -x "$dir/pen-access" ]]; then
@@ -39,6 +40,7 @@ export PEN_REPORT_SYSTEM="linux $HOSTTYPE"
 if [[ -r /proc/sys/kernel/osrelease ]]; then PEN_REPORT_SYSTEM+=", $(</proc/sys/kernel/osrelease)"; fi
 device="$dir/pen-window"
 aot=0
+may_compile=0
 link=0
 net=0
 mods=0
@@ -55,6 +57,7 @@ if [[ -x "$dir/player-bin" ]]; then
         set -- --game "$game" --data "$2/data"
         if [[ ! -x $device || -z ${DISPLAY:-}${WAYLAND_DISPLAY:-}${SDL_VIDEODRIVER:-} ]]; then window=0; fi
     else
+        may_compile=1
         player=("$dir/player-bin" --allow-files / --allow-env '*')
         if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
     fi
@@ -123,6 +126,10 @@ for arg in "$@"; do
         if [[ $arg == --software ]]; then export PEN_SOFTWARE=1; fi ;;
     esac
 done
+if ((may_compile || aot)) && [[ -f $dir/aot.sh ]]; then
+    source "$dir/aot.sh"
+    if ((may_compile && !aot)) && aot_preferred run "$@"; then aot=1; fi
+fi
 codec=()
 if ((!window && gpu)); then
     # The GPU device also services movie audio on this channel.
@@ -214,12 +221,11 @@ if ((link || net)); then
 fi
 if ((aot)); then
     if [[ ! -f $dir/aot.sh ]]; then echo "This player needs an --aot package" >&2; exit 1; fi
-    source "$dir/aot.sh"
     aot_prepare "$work"
     if [[ ! -x "$dir/player-bin" ]]; then
         player+=(--allow-files "$PEN_GUEST_AOT" --allow-env PEN_GUEST_AOT)
+        mode+=(--aot)
     fi
-    mode+=(--aot)
 fi
 if ((mods>1)); then
     if [[ ! -x "$dir/player-bin" ]]; then echo "Multiple mods need the development launcher" >&2; exit 1; fi

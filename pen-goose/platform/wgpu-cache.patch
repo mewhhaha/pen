@@ -1,0 +1,93 @@
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -33,2 +33,3 @@
+ mod acceleration;
++mod pipeline_cache;
+ pub mod conv;
+@@ -2102,3 +2103,3 @@
+         // TODO(wgpu.h)
+-        cache: None,
++        cache: pipeline_cache::entry(descriptor.nextInChain),
+     };
+@@ -2387,3 +2388,3 @@
+         // TODO(wgpu.h)
+-        cache: None,
++        cache: pipeline_cache::entry(descriptor.nextInChain),
+     };
+diff --git a/src/pipeline_cache.rs b/src/pipeline_cache.rs
+new file mode 100644
+--- /dev/null
++++ b/src/pipeline_cache.rs
+@@ -0,0 +1,71 @@
++// C bindings for wgpu-core's explicit pipeline cache. The application
++// supplies the descriptor chain, persisted bytes and lifetime.
++use super::*;
++
++pub const ENTRY: u32 = 0x6E010003;
++
++pub struct PipelineCache {
++    context: Arc<Context>,
++    id: id::PipelineCacheId,
++    bytes: Vec<u8>,
++}
++
++#[repr(C)]
++struct CacheEntry {
++    chain: native::WGPUChainedStruct,
++    cache: *const PipelineCache,
++}
++
++pub unsafe fn entry(chain: *const native::WGPUChainedStruct) -> Option<id::PipelineCacheId> {
++    if chain.as_ref()?.sType != ENTRY {
++        return None;
++    }
++    let entry = &*chain.cast::<CacheEntry>();
++    Some(entry.cache.as_ref()?.id)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtDeviceCreatePipelineCache(
++    device: &WGPUDeviceImpl,
++    bytes: *const u8,
++    length: usize,
++) -> *mut PipelineCache {
++    let desc = wgc::pipeline::PipelineCacheDescriptor {
++        label: None,
++        data: (!bytes.is_null() && length != 0)
++            .then(|| Cow::Borrowed(std::slice::from_raw_parts(bytes, length))),
++        fallback: true,
++    };
++    let (id, error) = device
++        .context
++        .device_create_pipeline_cache(device.id, &desc, None);
++    if error.is_some() {
++        device.context.pipeline_cache_drop(id);
++        return std::ptr::null_mut();
++    }
++    Box::into_raw(Box::new(PipelineCache {
++        context: device.context.clone(),
++        id,
++        bytes: Vec::new(),
++    }))
++}
++
++// The borrowed data is valid until the next get or release of this handle.
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtPipelineCacheGetData(
++    cache: &mut PipelineCache,
++    data: *mut *const u8,
++) -> usize {
++    cache.bytes = cache
++        .context
++        .pipeline_cache_get_data(cache.id)
++        .unwrap_or_default();
++    *data = cache.bytes.as_ptr();
++    cache.bytes.len()
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtPipelineCacheRelease(cache: *mut PipelineCache) {
++    let cache = Box::from_raw(cache);
++    cache.context.pipeline_cache_drop(cache.id);
++}

@@ -1,4 +1,5 @@
 import native_library;
+import gpu_cache;
 import device_recipes;
 import texture;
 // A small native WebGPU command consumer. Only Goose's native FFI
@@ -175,6 +176,7 @@ struct GpuSample {
 }
 
 root struct GpuDevice {
+    cache: NativeCache = NativeCache {},
     callbacks: u64 = 0,
     on_map: u64 = 0,
     period: f32 = 0.0,
@@ -751,7 +753,7 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     d.storage_budget = min(G_STORAGE_BUDGET as u64,min(limits.maxStorageBufferBindingSize,limits.maxBufferSize)) as u32;
     let compression: u32[3] = [WGPUFeatureName_TextureCompressionBC,WGPUFeatureName_TextureCompressionASTC,
                                WGPUFeatureName_TextureCompressionETC2];
-    var required: u32[7] = [0; 7];
+    var required: u32[8] = [0; 8];
     var count: i64 = 0;
     for feature,i in compression {
         if wgpuAdapterHasFeature(d.adapter,feature) != 0 {
@@ -773,6 +775,16 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
         required[count] = NATIVE_RAY_QUERY;
         count += 1;
         d.features |= G_FEATURE_RAY_QUERY;
+    }
+    if wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_PipelineCache) != 0 && gpu_cache_supported() {
+        var info = WGPUAdapterInfo {};
+        if wgpuAdapterGetInfo(d.adapter,info) == WGPUStatus_Success {
+            if gpu_cache_path(d.cache,info) {
+                required[count] = WGPUNativeFeature_PipelineCache;
+                count += 1;
+            }
+            wgpuAdapterInfoFreeMembers(info);
+        }
     }
     let timestamps = wgpuAdapterHasFeature(d.adapter,WGPUFeatureName_TimestampQuery) != 0 &&
                      wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_TimestampQueryInsideEncoders) != 0;
@@ -799,6 +811,7 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     let _ = wgpuAdapterRequestDevice(d.adapter,desc,device_cb);
     if result[0] != WGPURequestDeviceStatus_Success || result[1] == 0 { return false; }
     d.device = result[1];
+    if d.cache.path.len != 0 { gpu_cache_open(d.cache,d.device); }
     if startup { send_word(2); }
     d.queue = wgpuDeviceGetQueue(d.device);
     if timestamps && d.queue != 0 { d.period = wgpuQueueGetTimestampPeriod(d.queue); }
@@ -853,6 +866,7 @@ fn gpu_device_close(d: GpuDevice&) {
     if d.queries != 0 { wgpuQuerySetRelease(d.queries); }
     if d.resolved != 0 { wgpuBufferRelease(d.resolved); }
     if d.queue != 0 { wgpuQueueRelease(d.queue); }
+    gpu_cache_close(d.cache);
     if d.device != 0 { wgpuDeviceRelease(d.device); }
     if d.adapter != 0 { wgpuAdapterRelease(d.adapter); }
     if d.instance != 0 { wgpuInstanceRelease(d.instance); }
@@ -1073,6 +1087,7 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
 
 fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
     var desc = WGPURenderPipelineDescriptor {};
+    if d.cache.entry.cache != 0 { desc.nextInChain = gpu_address(d.cache.entry.chain); }
     desc.vertex.module_ = gpu_handle(d,next_word(r),G_SHADER);
     desc.vertex.entryPoint = next_string(r);
     var fragment = WGPUFragmentState {};
@@ -1155,6 +1170,7 @@ fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
 
 fn gpu_make_compute(d: const GpuDevice&, r: GpuReader&) -> u64 {
     var desc = WGPUComputePipelineDescriptor {};
+    if d.cache.entry.cache != 0 { desc.nextInChain = gpu_address(d.cache.entry.chain); }
     desc.compute.module_ = gpu_handle(d,next_word(r),G_SHADER);
     desc.compute.entryPoint = next_string(r);
     desc.layout = gpu_make_pipeline_layout(d,r);
@@ -1244,6 +1260,7 @@ fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     else if op == G_COMPUTE { obj.handle = gpu_make_compute(d,r); }
     else if op == G_PIPELINE { obj.handle = gpu_make_pipeline(d,r); }
     else { return false; }
+    if obj.handle != 0 && (op == G_COMPUTE || op == G_PIPELINE) { d.cache.dirty = true; }
     gpu_resource(d,id,obj);
     return obj.handle != 0 || obj.view != 0;
 }

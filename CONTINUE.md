@@ -2411,3 +2411,11 @@ CLI 227ca266 and device 1b2927f9 reduced the first complete Gdev frame
 from 6.66 to 1.30 seconds. Wchair took 4.75 seconds with repeated
 Vulkan pipeline compilation. Both 184-frame scripts kept the same
 PNG, with traces, recordings and upload counts matching Rust 11402b7.
+
+## Vulkan pipeline cache on PR #5
+
+CLI 1fd64d05 and GPU device c536e0f9 share the Vulkan pipeline file
+with Rust Pen. With the driver's disk cache disabled, warm startup to
+settled dropped from 5.76 to 1.36 seconds on Wchair and 2.88 to 1.29
+on Gdev. Both 184-frame runs kept the previous PNG, matching Rust
+recordings, traces and upload counts. See pen-goose/QUALIFICATION.md.

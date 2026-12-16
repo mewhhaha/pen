@@ -550,14 +550,22 @@ texels until the upload and returns only the format and dimensions.
 The host receives copied instance records for culling. Larger inputs,
 the software renderer and web players use the local decoders.
 
-For hardware ray queries and HDR output on Linux, build with
+For Vulkan pipeline caching, hardware ray queries and HDR on Linux, build with
 `just pen-goose --hdr --desktop` and run with `--gpu`. The `--ray-query`
-flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch)
-and [display](platform/wgpu-display.patch) extensions keep the public
+flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch),
+[display](platform/wgpu-display.patch) and [pipeline cache](platform/wgpu-cache.patch)
+extensions keep the public
 wgpu-native v29.0.1.1 headers and link wgpu-core 30.0.1. Building that
 platform library requires Cargo, libclang, Git and patch. Cross-compiling
 it for ARM64 also needs the Rust target and an ARM linker or cargo-zigbuild.
 The ordinary `--gpu` build uses the release binary.
+
+On a supported Vulkan adapter the extended device reuses Rust Pen's
+per-adapter pipeline cache in `$XDG_CACHE_HOME/pen/pipelines` (by default
+`~/.cache/pen/pipelines`). Goose passes the bytes to wgpu for driver and
+adapter checks. It replaces the file atomically on shutdown after creating
+pipelines. An incompatible cache starts empty. A missing extension,
+unwritable cache directory or unsupported adapter still permits rendering.
 
 Set `PEN_HDR=1` for a window on a compatible display. For example,
 `PEN_HDR=1 pen-goose/out/pen desktop "$GAME" --gpu` asks the window

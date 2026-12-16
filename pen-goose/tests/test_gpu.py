@@ -264,28 +264,43 @@ if __name__ == "__main__":
         # the same command pipe as ordinary drawing.
         phases = ["program loaded", "GPU adapter found", "GPU device open", "GPU ready",
                   "game's first frame", "first complete frame", "settled"]
+        # These runs share an isolated user cache. The release library
+        # and adapters without a pipeline cache still run the same draws.
+        cache = tmp / "user-cache"
+        pipelines = cache / "pen/pipelines"
         for settle in (True, False):
             result = subprocess.run(
                 [PEN_GOOSE, "run", bundle, "--gpu", "--headless", "--frames", "3", "--size", "320x240",
                  "--settle" if settle else "--no-settle", "--shot", Path(tmp) / "boot.png"],
-                env=dict(os.environ, PEN_STARTUP="1"), text=True, capture_output=True, check=True,
+                env=dict(os.environ, PEN_STARTUP="1", XDG_CACHE_HOME=str(cache)), text=True, capture_output=True, check=True,
             )
             marks = re.findall(r"^startup: (.+) at (\d+) ms$", result.stderr, re.MULTILINE)
             assert [name for name, _ in marks] == (phases if settle else phases[:-1]), result.stderr
             times = [int(ms) for _, ms in marks]
             assert times == sorted(times), result.stderr
         print("[PASS] startup phases through first picture with and without settling")
+        if pipelines.exists():
+            # After a cold run and a warm run, interrupt a hypothetical
+            # old writer. A stale header must be replaced on normal exit.
+            saved, = pipelines.iterdir()
+            assert re.fullmatch(r"wgpu_pipeline_cache_vulkan_[0-9]+_[0-9]+", saved.name)
+            assert saved.stat().st_size > 16
+            saved.write_bytes(b"truncated")
+
         # Profiling submits each frame, but only the final screenshot
         # should cross the GPU device pipe. Compare with the untimed run.
         timed = tmp / "timed.png"
         result = subprocess.run(
             [PEN_GOOSE, "run", bundle, "--gpu", "--headless", "--frames", "3", "--size", "320x240",
              "--no-settle", "--screenshot", timed],
-            env=dict(os.environ, PEN_FRAME_TIMES="1", PEN_GPU_SURFACE_LOG="1"),
+            env=dict(os.environ, PEN_FRAME_TIMES="1", PEN_GPU_SURFACE_LOG="1", XDG_CACHE_HOME=str(cache)),
             text=True, capture_output=True, check=True,
         )
         assert "readbacks=1 " in result.stderr and result.stderr.count("frame ") >= 3, result.stderr
         assert timed.read_bytes() == (tmp / "boot.png").read_bytes()
+        if pipelines.exists():
+            assert list(pipelines.iterdir()) == [saved] and saved.stat().st_size > 16
+            print("[PASS] Vulkan pipeline cache, warm startup and recovery from truncated data")
         print("[PASS] profiled final screenshot reads back only the last picture")
         check_shader_backtrace()
         # Query the same adapter the player will use. An adapter with

@@ -10,7 +10,7 @@
 #   bash pen-goose/build.sh --guest-aot  # native guest test worker
 #   bash pen-goose/build.sh --desktop    # AOT player and native Goose SDL2 device
 #   bash pen-goose/build.sh --gpu        # Optional Linux WebGPU device (combine with --desktop)
-#   bash pen-goose/build.sh --ray-query  # WebGPU with native ray queries and HDR (also --hdr)
+#   bash pen-goose/build.sh --ray-query  # WebGPU with native ray queries, HDR and pipeline cache
 #   bash pen-goose/build.sh --windows --desktop  # Cross-compile the Windows x64 player
 #   bash pen-goose/build.sh --macos-arm64 --desktop  # Also --macos-x64
 #   bash pen-goose/build.sh --audio      # Offline Opus codec for loudness (included with --desktop)

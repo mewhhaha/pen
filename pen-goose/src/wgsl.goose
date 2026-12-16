@@ -154,6 +154,7 @@ fn load_wgsl(dir: const u8[:], key: const u8[:], out: u8[>..]&) -> bool {
 // Scan declarations rather than matching substrings in names or comments.
 // A stage annotation can be separated from fn by other WGSL attributes.
 struct VertexStages {
+    scene_binding: bool = false,
     margin: f32 = -1.0,
     vertex: bool = false,
     sprite: bool = false,
@@ -226,6 +227,13 @@ fn vertex_stages(code: const u8[:]) -> VertexStages {
         while i < code.len && shader_word(code[i]) { i += 1; }
         let word = code[start..i];
         if word == "const" && stages.margin < 0.0 { stages.margin = shader_margin(code,start); }
+        // A 2D sprite needs a separate clear texture only if its shader
+        // can read binding 4. Treat non-literal bindings conservatively.
+        if annotated && word == "binding" {
+            let args = trim_start(code[i..]);
+            if !starts_with(args,"(0)") && !starts_with(args,"(1)") &&
+               !starts_with(args,"(2)") && !starts_with(args,"(3)") { stages.scene_binding = true; }
+        }
         if annotated && word == "vertex" { vertex = true; }
         else if vertex && word == "fn" { declaration = true; }
         else if declaration {

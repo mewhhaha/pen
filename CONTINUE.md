@@ -2513,3 +2513,9 @@ same virtual range. With --guest-aot installed, the Gdev checkout ran
 1,464 guest and 17 native tests in 347 s via test-squid --jobs 4.
 Use PEN_WTIME_AOT=0 to force interpretation. Two speech bubble cases
 exceeded 600 s each in that mode.
+
+CLI 34416e91 and player a84e8bb2 supply the linear scene to ordinary
+sprites at binding 4. Check run-time scale changes in tests/mesh.py
+and preserve the separate previous-filter input. All seven Gdev visuals
+passed against fresh Rust Pen 11402b7 captures. Both implementations
+fail the stored Gdev goldens, which remain unchanged.

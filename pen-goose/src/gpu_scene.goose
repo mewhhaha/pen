@@ -263,6 +263,7 @@ fn drop_targets(g: GpuFrame&, s: GpuScene&, change_pipelines: bool, preserve: bo
     let exposure = s.post.exposure;
     let frame = s.post.effects.frame;
     let reset = s.post.meter.reset;
+    g_drop_sprite_scene(g,s.color);
     for id in g.resize_ids {
         if id == exposure || id == keep.colors[0] || id == keep.colors[1] ||
            id == keep.locks[0] || id == keep.locks[1] { continue; }
@@ -335,6 +336,12 @@ fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
     let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
     let rw,rh = ray_grid(w,h,g.storage_budget,tier);
     let resize_rays = tier > 0 && s.tracing.w != 0 && (rw != s.tracing.w || rh != s.tracing.h);
+    if g.flat_scene != 0 && (w != g.scene_w || h != g.scene_h) {
+        g_drop_sprite_scene(g,g.flat_scene);
+        g_words(g,[G_DROP,g.flat_scene]);
+        g.unused_ids.push(g.flat_scene);
+        g.flat_scene = 0;
+    }
     if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output || resize_rays) {
         drop_targets(g,s,change_pipelines,!change_depth && same_output && temporal_enabled(p));
     }
@@ -609,6 +616,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     g.atlas_group = 0;
     g.atlas_revision = -1;
     g.previous = 0;
+    g.flat_scene = 0;
     g.mip_layout = 0;
     g.mip_color = 0;
     g.mip_data = 0;
@@ -1717,7 +1725,7 @@ fn gpu_record_2d<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     }
     let _ = video_update<Flush>(g,dir,assets,p,lay);
     gpu_flat(g,p);
-    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
+    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay,0) { return false; }
     return gpu_overlay<Flush>(g,s,dir,assets,p,lay);
 }
 
@@ -1941,7 +1949,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         if sharp > 0.0 { effects_sharpen(g,s.post.effects,sharp,filters || !fx); }
     } else { gpu_flat(g,p); }
     g.sized = false;
-    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay) { return false; }
+    if !g_prepare_sprites<Flush>(g,dir,assets,p,lay,if passes.scene { s.color } else { 0 }) { return false; }
     g.sized = true;
     if filters { post_filtered(g,s.post,p); }
     if fx {

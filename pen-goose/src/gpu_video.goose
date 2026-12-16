@@ -105,12 +105,7 @@ fn video_forget(g: GpuFrame&, index: i64) {
 
 fn video_rebind(g: GpuFrame&, assets: const AssetStore&, key: i64) {
     for mat,i in assets.materials {
-        if mat.texture_id == key && g.sprite_groups[i] != 0 {
-            let id = g.sprite_groups[i];
-            g_words(g,[G_DROP,id]);
-            g.unused_ids.push(id);
-            g.sprite_groups[i] = 0;
-        }
+        if mat.texture_id == key { g_drop_sprite(g,i); }
     }
 }
 

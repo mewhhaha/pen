@@ -996,6 +996,45 @@ def scale_fixture(game):
     return picture
 
 
+def scene_sprite_fixture(game):
+    picture = scale_fixture(game)
+    assets = game / "assets"
+    material = assets / "filter.material.json"
+    material.write_text(json.dumps({**json.loads(material.read_text()), "scene_filter": False}))
+    (assets / "filter.wgsl").write_text(VERTEX + """
+    @group(0) @binding(4) var world: texture_2d<f32>;
+    @fragment fn fragment(c: Corner) -> @location(0) vec4f {
+        let size = textureDimensions(world);
+        let sample = textureLoad(world,vec2i(size/2u),0);
+        return vec4f(sample.rg, f32(size.x)/320.0,1.0);
+    }
+    """)
+
+    def layer(scale, mesh):
+        p = scene_packet(picture, 1)
+        p[52:55] = [.125, .75, .375]
+        p[8], p[69] = 1, scale
+        if not mesh:
+            p = p[:266]
+            p[3] = 0
+        return p + [0, 0, 320, 240, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]
+
+    make_frames(game, layer(1, True), layer(.5, True), layer(1, False), save_clock=True)
+
+
+def check_scene_sprites(tmp, run):
+    # Rust Pen 11402b7 samples the linear scene before post-processing.
+    # A reused target ID after a resize must still pick up the new view.
+    game = tmp / "scene-sprite"
+    scene_sprite_fixture(game)
+    run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
+    start = (120*320+160)*4
+    for shot, expected in zip("abc", [(128, 128, 255), (64, 64, 127), (32, 191, 255)]):
+        actual = shot_pixels(game / (shot+".png"))[start:start+3]
+        assert all(abs(a-b) <= 1 for a, b in zip(actual, expected)), (shot, list(actual))
+    print("[PASS] ordinary sprite samples full, reduced and clear-only linear scene targets")
+
+
 def check_render_scale(tmp, run):
     # RG encodes actual fragment coordinates, B the scene mip level bias.
     # Window size stays constant while attachments and sample counts change.

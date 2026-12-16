@@ -557,6 +557,12 @@ six adjacent layers. Reordering the packet leaves a returning light's
 layers intact. Moving the light or changing a caster refreshes the
 affected shadows. Resizing the atlas invalidates all its layers.
 
+An ordinary GPU sprite shader can sample the linear scene at
+`@group(0) @binding(4)`. Its dimensions track the internal render scale.
+All HUD sprites see the same image, including a clear-only scene. A
+sprite with `scene_filter` instead samples the display image left by the
+preceding filter. The game and developer console keep separate overlays.
+
 Translucent mesh materials with `scene_filter` run before other
 translucent geometry, in packet order. The first filter reads the opaque
 HDR image. Each following filter sees the previous result at binding 14

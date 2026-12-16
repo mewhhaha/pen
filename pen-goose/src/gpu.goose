@@ -25,6 +25,11 @@ struct GpuImage {
     data: u32 = 0,
 }
 
+struct SpriteBinding {
+    group: u32 = 0,
+    scene: u32 = 0,
+}
+
 struct GpuProgram {
     unavailable: bool = false,
     shader: u32 = 0,
@@ -180,7 +185,8 @@ root struct GpuFrame {
     screen: u32 = 0,
     sprites: u32 = 0,
     sprite_layout: u32 = 0,
-    sprite_groups: u32[>..] = [],
+    flat_scene: u32 = 0,
+    sprite_groups: SpriteBinding[>..] = [],
     programs: GpuProgram[>..] = [],
     images: GpuImage[>..] = [],
 }
@@ -480,7 +486,7 @@ fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
     g.height = height as u32;
     g.programs.resize(assets.dependencies.len,GpuProgram {});
     g.images.resize(assets.dependencies.len,GpuImage {});
-    g.sprite_groups.resize(assets.materials.len,0);
+    g.sprite_groups.resize(assets.materials.len,SpriteBinding {});
     g.capture = DisplayCopy {};
     g.drawing = if g.output_display.space == 0 { G_RGBA8 } else { G_RGBA16F };
     g.peak = if g.output_display.space == 0 { 1.0 }
@@ -502,14 +508,34 @@ fn g_init(g: GpuFrame&, width: i64, height: i64, assets: const AssetStore&) {
         4,G_FS,G_BIND_IMAGE,G_D2,0]);
 }
 
-fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, id: i64) -> bool {
+fn g_drop_sprite(g: GpuFrame&, id: i64) {
+    let group = g.sprite_groups[id].group;
+    if group == 0 { return; }
+    g_words(g,[G_DROP,group]);
+    g.unused_ids.push(group);
+    g.sprite_groups[id] = SpriteBinding {};
+}
+
+// The device can reuse a numeric ID immediately after a resize. Remove
+// bindings retaining the old view before returning that ID to the pool.
+fn g_drop_sprite_scene(g: GpuFrame&, scene: u32) {
+    for id in g.sprite_groups.len {
+        if g.sprite_groups[id].scene == scene { g_drop_sprite(g,id); }
+    }
+}
+
+fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&,
+                           id: i64, world: u32) -> bool {
     if id < 0 || id >= g.sprite_groups.len { return false; }
     if !assets.materials[id].loaded { return !g.trial; }
-    if g.sprite_groups[id] != 0 { return true; }
+    let old = g.sprite_groups[id];
     let mat = assets.materials[id];
-    let shader = g_program(g,dir,assets,mat.shader_id);
-    if shader == 0 { return false; }
+    if old.group == 0 {
+        let shader = g_program(g,dir,assets,mat.shader_id);
+        if shader == 0 { return false; }
+    }
     if g.programs[mat.shader_id].sprite == 0 {
+        let shader = g.programs[mat.shader_id].shader;
         let pipeline = g_id(g);
         g_words(g,[G_PIPELINE,pipeline,shader]);
         g_blob(g,"vertex");
@@ -519,21 +545,43 @@ fn g_prepare_sprite<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetSt
         g_words(g,[1,g.sprite_layout,0,4,G_CULL_NONE,1,1,0,1,g.drawing,G_ALPHA,15]);
         g.programs[mat.shader_id].sprite = pipeline;
     }
-    let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,g.white);
-    if mat.scene_filter && g.previous == 0 {
-        g.previous = g_texture(g,g.width,g.height,g.drawing,G_TEX_SAMPLE|G_TEX_UPLOAD);
+    // Filters consume the output of the preceding filter. Ordinary UI
+    // sprites all see the same linear world, before post and overlays.
+    var scene = world;
+    if mat.scene_filter {
+        if g.previous == 0 {
+            g.previous = g_texture(g,g.width,g.height,g.drawing,G_TEX_SAMPLE|G_TEX_UPLOAD);
+        }
+        scene = g.previous;
+    } else if !g.programs[mat.shader_id].stages.scene_binding {
+        scene = g.white;
+    } else if world == 0 {
+        if g.flat_scene == 0 {
+            g.flat_scene = g_texture(g,g.scene_w,g.scene_h,G_RGBA16F,G_TEX_DRAW|G_TEX_SAMPLE);
+        }
+        scene = g.flat_scene;
     }
-    let scene = if mat.scene_filter { g.previous } else { g.white };
-    let group = g_bind_group(g,g.sprite_layout,[g.screen,g.sprites,image,g.linear,scene]);
-    g.sprite_groups[id] = group;
+    if old.scene == scene { return true; }
+    let image = g_image<Flush>(g,dir,assets,mat.texture_id,false,g.white);
+    let group = if old.group == 0 { g_id(g) } else { old.group };
+    g_bind(g,group,g.sprite_layout,[g.screen,g.sprites,image,g.linear,scene]);
+    g.sprite_groups[id] = SpriteBinding {group,scene};
     return true;
 }
 
-fn g_prepare_sprites<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, packet: const f32[:], lay: const PacketLayout&) -> bool {
+fn g_prepare_sprites<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&,
+                            packet: const f32[:], lay: const PacketLayout&, world: u32) -> bool {
     if lay.sprites_count == 0 { return true; }
     for i in lay.sprites_count {
         let mid = packet[lay.sprites_start + i*SPRITE_FLOATS + LANE_SPRITE_MATERIAL] as! i64;
-        if !g_prepare_sprite<Flush>(g,dir,assets,mid) { write_stderr(str("cannot prepare sprite material ",mid,"\n")); return false; }
+        if !g_prepare_sprite<Flush>(g,dir,assets,mid,world) { write_stderr(str("cannot prepare sprite material ",mid,"\n")); return false; }
+    }
+    if world == 0 && g.flat_scene != 0 {
+        // The 2D fast path skips the world pass. Its linear scene is
+        // just the ungraded clear color at the internal resolution.
+        g_words(g,[G_BEGIN,1,g.flat_scene,0,2]);
+        g_floats(g,[packet[HDR_CLEAR],packet[HDR_CLEAR+1],packet[HDR_CLEAR+2],1.0]);
+        g_words(g,[0,G_END]);
     }
     // The material ID selects the pipeline. The storage buffer contains
     // rect, UVs, color and parameters only, in draw order.
@@ -552,7 +600,7 @@ fn g_prepare_sprites<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetS
             if !mat.scene_filter { continue; }
             g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,0,0,
                 G_BEGIN,1,g.target,0,1,0,0,0,0,0,G_SET_PIPELINE,g.programs[mat.shader_id].sprite,
-                G_SET_GROUP,0,g.sprite_groups[mid],0,G_DRAW,6,1,0,i as u32,G_END]);
+                G_SET_GROUP,0,g.sprite_groups[mid].group,0,G_DRAW,6,1,0,i as u32,G_END]);
         }
     }
     return true;
@@ -570,7 +618,7 @@ fn g_sprite_range(g: GpuFrame&, assets: const AssetStore&, packet: const f32[:],
         while first+count < end && packet[base+count*SPRITE_FLOATS] == packet[base] { count += 1; }
         if !assets.materials[mid].loaded || assets.materials[mid].scene_filter { first += count; continue; }
         let pipe = g.programs[assets.materials[mid].shader_id].sprite;
-        g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,g.sprite_groups[mid],0,
+        g_words(g,[G_SET_PIPELINE,pipe,G_SET_GROUP,0,g.sprite_groups[mid].group,0,
                    G_DRAW,6,count as u32,0,first as u32]);
         first += count;
     }
@@ -727,7 +775,7 @@ fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets
     let clean = g.target;
     g.target = g.console_target;
     g_words(g,[G_COPY,clean,g.target,g.width,g.height,0,0]);
-    let ready = g_prepare_sprites<Flush>(g,dir,assets,p,lay);
+    let ready = g_prepare_sprites<Flush>(g,dir,assets,p,lay,g.white);
     if ready {
         // Only the console sees the atlas. Restore the game's original
         // sprite binding before the next presentation.
@@ -735,12 +783,12 @@ fn g_console<Flush>(g: GpuFrame&,atlas: const ToolAtlas&,dir: const u8[:],assets
         let active = atlas.info.levels > 0 && id >= 0 && id < g.sprite_groups.len;
         var original: u32 = 0;
         if active {
-            original = g.sprite_groups[id];
+            original = g.sprite_groups[id].group;
             g_atlas(g,atlas);
-            g.sprite_groups[id] = g.atlas_group;
+            g.sprite_groups[id].group = g.atlas_group;
         }
         g_sprite_range(g,assets,p,lay,0,lay.sprites_count);
-        if active { g.sprite_groups[id] = original; }
+        if active { g.sprite_groups[id].group = original; }
         g_picture(g);
     }
     g.target = clean;

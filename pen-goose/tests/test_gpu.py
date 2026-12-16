@@ -21,7 +21,7 @@ import tempfile
 
 from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import recorded_events
-from mesh import check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
+from mesh import check_scene_sprites, check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
 from video import check_video
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
@@ -477,6 +477,7 @@ if __name__ == "__main__":
         check_oit(tmp, draw_scene)
         check_motion(tmp, draw_scene)
         check_visual_history(PEN_GOOSE, tmp)
+        check_scene_sprites(tmp, draw_scene)
         check_render_scale(tmp, draw_scene)
         check_shadow_motion(tmp, bool(features & 0x40000000))
         check_rays(tmp, draw_scene)

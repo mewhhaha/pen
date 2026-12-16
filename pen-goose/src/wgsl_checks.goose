@@ -1,6 +1,6 @@
 // Offline WGSL checks share the renderer's include expansion. Check
-// declarations, delimiters and direct result types without a device.
-// The optional device pass also runs the adapter's full WGSL validator.
+// syntax locally or ask wgpu-native to parse and validate without an
+// adapter. An explicit --gpu also checks device capabilities.
 import std;
 import os;
 import binary;
@@ -8,6 +8,7 @@ import wgsl;
 import wgsl_tokens;
 import gpu_wire;
 import window_wire;
+import recipe_wire;
 
 fn shader_scalar(type_name: const u8[:]) -> bool {
     return type_name == "bool" || type_name == "f32" || type_name == "u32" || type_name == "i32" || type_name == "f16";
@@ -124,6 +125,19 @@ fn shader_syntax(code: const u8[:]) -> bool {
         }
     }
     return true;
+}
+
+fn offline_shader_check(native_checks: bool, code: const u8[:], message: u8[>..]&) -> bool {
+    if !native_checks || code.len == 0 || code.len > G_CHUNK { return shader_syntax(code); }
+    send_word(WINDOW_GPU);
+    send_asset(G_CHECK_WGSL,code);
+    var ack: u8[>..] = [];
+    if !read_exact(ack,4) { return false; }
+    let n = binary::u32le(ack,0);
+    if n == G_NO_WGSL_VALIDATOR { return shader_syntax(code); }
+    if n == 0 { return true; }
+    if n as i64 <= G_WGSL_DIAGNOSTIC { let _ = read_exact(message,n as i64); }
+    return false;
 }
 
 fn device_shader_check(code: const u8[:]) -> bool {

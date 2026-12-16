@@ -1,6 +1,7 @@
 import native_library;
 import gpu_cache;
 import device_recipes;
+import device_wgsl;
 import texture;
 // A small native WebGPU command consumer. Only Goose's native FFI
 // touches handles. It receives data and WGSL, never game file paths.
@@ -1839,6 +1840,7 @@ fn gpu_adapter(d: GpuDevice&, output: u8[>..]&, hardware: bool) {
 fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if !read_exact(input,4) { return false; }
     let size = binary::u32le(input,0);
+    if size == G_CHECK_WGSL { return device_check_wgsl(input); }
     if size >= G_CHECK_GTEX && size <= G_CHECK_SOUND { return device_check_payload(size,input); }
     if d.device == 0 && !gpu_device_open(d,size == G_QUERY_STARTUP) {
         write_stderr("cannot open a Vulkan WebGPU adapter\n");

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Keep the public C ABI of wgpu-native v29.0.1.1 and build it with
-# Pen's wgpu-core 30 for display color spaces, acceleration structures
-# and a pipeline cache.
+# Pen's wgpu-core 30 for display color spaces, acceleration structures,
+# a pipeline cache and offline WGSL validation.
 set -euo pipefail
 cache=$1
 src=$2
 arch=$3
 here=$(cd "$(dirname "$0")" && pwd)
 rev=6aed50955d934ac36049ba8d002034841633ae02
-patches=("$here/wgpu-ray-query.patch" "$here/wgpu-display.patch" "$here/wgpu-cache.patch")
+patches=("$here/wgpu-ray-query.patch" "$here/wgpu-display.patch" "$here/wgpu-cache.patch" "$here/wgpu-validation.patch")
 target="$arch-unknown-linux-gnu"
 digest=$(cat "${patches[@]}" | sha256sum)
 tree="$cache/ray-$rev-${digest%% *}"

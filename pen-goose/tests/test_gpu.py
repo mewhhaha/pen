@@ -255,10 +255,54 @@ def check_shader_backtrace():
     print("[PASS] optional native GPU validation stack and shader recovery")
 
 
+def check_offline_wgsl(tmp, pen):
+    from ctypes import CDLL
+    library = CDLL(str(Path(pen).with_name("libwgpu_native.so")))
+    if not hasattr(library, "wgpuExtDeviceCreatePipelineCache"):
+        return  # The unmodified release has no adapter-independent validator.
+    project = tmp / "offline-check"
+    assets = project / "src/assets"
+    assets.mkdir(parents=True)
+    (project / "pen.json").write_text(json.dumps({
+        "game": {"name": "offline", "title": "Offline", "players": 1},
+        "assets": {"lints": {"allow": {"unused": ["**"]}}},
+    }))
+    (project / "src/main.sq").touch()
+    materials = ["a.material.json", "b.material.json"]
+    (assets / "catalog.json").write_text(json.dumps(dict(meshes=[], materials=materials, sounds=[])))
+    for name in materials:
+        (assets / name).write_text(json.dumps(dict(
+            shader="z.wgsl", color=[1, 1, 1, 1], lighting="lit")))
+    (assets / "z.wgsl").write_text('#include "part.wgsl"\n')
+    (assets / "part.wgsl").write_text("fn sample_value() -> f32 { return not_in_scope; }")
+    (assets / "a.wgsl").write_text("fn read(v: vec3f) -> f32 { return v.w; }")
+    (assets / "b.wgsl").write_text("fn pick(x: bool) -> f32 { if x { return 1.; } }")
+    (assets / "f16.wgsl").write_text("enable f16; fn test(x: f16) -> f16 { return x; }")
+
+    def lint():
+        return subprocess.run([pen, "check", "--project", project, "--assets-only"],
+                              capture_output=True, text=True, timeout=20,
+                              env=dict(os.environ, VK_DRIVER_FILES="/nonexistent"))
+
+    result = lint()
+    assert result.returncode == 1, result
+    assert re.findall(r"^assets: error: format: ([^:]+)", result.stderr, re.MULTILINE) == [
+        "a.wgsl", "b.wgsl", "z.wgsl"], result.stderr
+    for text in ("invalid field accessor", "not_in_scope", "wgsl:1:"):
+        assert text in result.stderr, result.stderr
+    (assets / "a.wgsl").write_text("fn read(v: vec3f) -> f32 { return v.z; }")
+    (assets / "b.wgsl").write_text("fn pick(x: bool) -> f32 { return select(0., 1., x); }")
+    (assets / "part.wgsl").write_text("fn sample_value() -> f32 { return 0.; }")
+    result = lint()
+    assert result.returncode == 0, result
+    print("[PASS] offline WGSL validation, expanded source, diagnostic order and recovery")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        check_offline_wgsl(tmp, PEN_GOOSE)
         check_hdr(tmp, PEN_GOOSE, bundle)
         # Observe both device setup and the accepted first picture over
         # the same command pipe as ordinary drawing.

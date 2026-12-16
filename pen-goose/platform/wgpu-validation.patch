@@ -1,0 +1,56 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -77,3 +77,3 @@
+ ## Enable accepting WGSL shaders as input.
+-wgsl = ["wgc/wgsl"]
++wgsl = ["naga/wgsl-in", "wgc/wgsl"]
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -34,2 +34,4 @@
+ mod pipeline_cache;
++#[cfg(feature = "wgsl")]
++mod validation;
+ pub mod conv;
+diff --git a/src/validation.rs b/src/validation.rs
+new file mode 100644
+--- /dev/null
++++ b/src/validation.rs
+@@ -0,0 +1,35 @@
++// Expose Naga's device-independent WGSL front end to native callers.
++// The input and diagnostic buffers both belong to the caller.
++use naga::valid::{Capabilities, ValidationFlags, Validator};
++
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtValidateWGSL(
++    source: *const u8,
++    length: usize,
++    diagnostic: *mut u8,
++    capacity: usize,
++) -> usize {
++    if source.is_null() || diagnostic.is_null() || capacity == 0 || length > isize::MAX as usize {
++        return usize::MAX;
++    }
++    let bytes = std::slice::from_raw_parts(source, length);
++    let message = match std::str::from_utf8(bytes) {
++        Ok(code) => match naga::front::wgsl::parse_str(code) {
++            Ok(module) => {
++                let mut validator = Validator::new(ValidationFlags::all(), Capabilities::all());
++                match validator.validate(&module) {
++                    Ok(_) => return 0,
++                    Err(error) => error.emit_to_string(code),
++                }
++            }
++            Err(error) => error.emit_to_string(code),
++        },
++        Err(error) => error.to_string(),
++    };
++    let n = message.floor_char_boundary(capacity.min(message.len()));
++    if n == 0 {
++        return usize::MAX;
++    }
++    std::ptr::copy_nonoverlapping(message.as_ptr(), diagnostic, n);
++    n
++}

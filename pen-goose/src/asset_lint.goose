@@ -21,6 +21,7 @@ struct AssetUse {
     included: bool = false,
     checked: bool = false,
     valid: bool = false,
+    diagnostic: StrSpan = StrSpan {0,0},
     sprite: bool = false,
     on_mesh: i64 = -1,
 }
@@ -65,13 +66,20 @@ fn lint_catalog(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, mat
     }
 }
 
-fn check_shader(dir: const u8[:], key: const u8[:], gpu: bool, usage: AssetUse&) {
+fn check_shader(c: AssetChecks&, dir: const u8[:], key: const u8[:], gpu: bool, usage: AssetUse&) {
     if usage.checked { return; }
     usage.checked = true;
     var code: u8[>..] = [];
     if !load_wgsl(dir,key,code) { return; }
     usage.sprite = vertex_stages(code).sprite;
-    usage.valid = if gpu { device_shader_check(code) } else { shader_syntax(code) };
+    var message: u8[>..] = [];
+    usage.valid = if gpu { device_shader_check(code) } else { offline_shader_check(c.native_checks,code,message) };
+    // Materials may inspect a shader before its turn in the file list.
+    // Keep diagnostics in file order and apply the same lint policy once.
+    if message.len != 0 {
+        usage.diagnostic = StrSpan {c.shader_errors.len,message.len};
+        c.shader_errors.append(message);
+    }
 }
 
 fn lint_material_links(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, i: i64,
@@ -93,7 +101,7 @@ fn lint_material_links(c: AssetChecks&, dir: const u8[:], paths: const AssetPath
     var sprite = false;
     if entry >= 0 {
         usage[entry].entry = true;
-        check_shader(dir,shader,gpu,usage[entry]);
+        check_shader(c,dir,shader,gpu,usage[entry]);
         sprite = usage[entry].sprite;
     }
     let maps: const u8[:][3] = ["texture","normalTexture","layerTexture"];
@@ -169,8 +177,13 @@ fn lint_file(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, i: i64
     for ch in key { lower.push(ascii_lower_byte(ch)); }
     if ends_with(lower,".wgsl") {
         if usage.included && !usage.entry { return; }
-        check_shader(dir,key,gpu,usage);
-        if !usage.valid { asset_finding(c,LINT_FORMAT,key,"invalid WGSL or shader include",true); }
+        check_shader(c,dir,key,gpu,usage);
+        if !usage.valid {
+            let span = usage.diagnostic;
+            let error = if span.len == 0 { "invalid WGSL or shader include" }
+                        else { c.shader_errors[span.start..span.start+span.len] };
+            asset_finding(c,LINT_FORMAT,key,error,true);
+        }
         return;
     }
     if ends_with(lower,".png") || ends_with(lower,".jpg") || ends_with(lower,".jpeg") ||

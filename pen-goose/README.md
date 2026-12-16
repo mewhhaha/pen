@@ -222,7 +222,7 @@ On Linux, `check` uses the native Goose decoders in `pen-gpu` when the helper an
 
 Configure `assets.lints` in `pen.json` with `maxTextureSize` (4096 pixels), `maxFileSize` (16000000 bytes), `deny` (lint names to make fatal) and `allow` (lint names mapped to lists of relative globs). The lint names are `format`, `missing`, `unused`, `oversized`, `mips` and `locale`. For example, `{"deny":["unused"],"allow":{"unused":["drafts/**"]}}` rejects unused assets outside the drafts folder.
 
-The default offline shader check handles includes, declaration structure and simple return types. To validate complete WGSL modules on a WebGPU adapter, build with `--gpu` and pass `--gpu` to `check`. The device runs without a window.
+On Linux, build with `--hdr` or `--ray-query` for full offline WGSL checks. The matching helper uses Naga in wgpu-native with all capabilities enabled. It needs no GPU. Pen expands includes, checks a shared shader once and prints diagnostics in file order. With the stock library, without a matching helper or for modules over 8 MiB, the CLI checks includes, declaration structure and simple return types. Pass `--gpu` to `check` to validate against the installed WebGPU adapter, which may have fewer capabilities.
 
 ## Live development on Linux
 
@@ -560,8 +560,8 @@ the software renderer and web players use the local decoders.
 For Vulkan pipeline caching, hardware ray queries and HDR on Linux, build with
 `just pen-goose --hdr --desktop` and run with `--gpu`. The `--ray-query`
 flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch),
-[display](platform/wgpu-display.patch) and [pipeline cache](platform/wgpu-cache.patch)
-extensions keep the public
+[display](platform/wgpu-display.patch), [pipeline cache](platform/wgpu-cache.patch)
+and [WGSL validation](platform/wgpu-validation.patch) extensions keep the public
 wgpu-native v29.0.1.1 headers and link wgpu-core 30.0.1. Building that
 platform library requires Cargo, libclang, Git and patch. Cross-compiling
 it for ARM64 also needs the Rust target and an ARM linker or cargo-zigbuild.

@@ -2443,3 +2443,8 @@ sound validation. Rebuild both with `bash pen-goose/build.sh --gpu`.
 The launcher compares their source stamps. `check --assets-only` needs
 no Vulkan adapter. Median lint time fell from 8680 to 1476 ms on Gdev
 and 598 to 231 ms on Wchair. See pen-goose/QUALIFICATION.md.
+
+With `--hdr` or `--ray-query`, offline WGSL validation now calls Naga
+in the existing platform library. CLI fda499ca and helper b073d1bb
+matched Rust Pen 11402b7 on 32 shaders and all 181 diagnostic lines.
+The macOS ARM64 baseline also bounds object size before linking.

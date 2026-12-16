@@ -13,6 +13,11 @@ const G_MORE: u32 = 0x40000000;
 // its color attachment to the console. Only set on the first chunk.
 const G_PREVIEW: u32 = 0x20000000;
 // CPU asset validation, before an optional graphics adapter is opened.
+// WGSL returns a byte count and a UTF-8 diagnostic, zero for success
+// or a sentinel when using the stock library without the offline API.
+const G_CHECK_WGSL: u32 = 0x3ffffff5;
+const G_NO_WGSL_VALIDATOR: u32 = 0xffffffff;
+const G_WGSL_DIAGNOSTIC: i64 = 65536;
 const G_CHECK_GTEX: u32 = 0x3ffffff6;
 const G_CHECK_MESH: u32 = 0x3ffffff7;
 const G_CHECK_SOUND: u32 = 0x3ffffff8;

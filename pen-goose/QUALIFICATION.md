@@ -150,6 +150,19 @@ WebM replay and a Matroska movie with a decoded Opus voice. Decoding the
 files with FFmpeg checked the video frames, padding and channel levels.
 A failed replacement kept the previous movie and removed staging files.
 
+The Intel macOS test on `0f3f2b2` timed out after 30 seconds on the first
+launch of a copy of the quick build in the report fixture. The Windows
+and native ARM64 macOS runs passed. With the same player Wasm
+`5ad8e5dca7a8b9fc6164ebfa9ce49cb63bc0e0d365c5568717842387a1e518f3`,
+the quick Intel executable was 169,712,668 bytes. The old optimized build
+took 569 s and produced 64,894,541 bytes. Isolating generated functions
+over 2 MB, including the entry point, took 216 s and produced 66,897,931
+bytes (`05ab2c1fae354ea274f83adb69b47c6226a51f9609fad18f36ba6ca13ee275ad`).
+These were one-off four-job cross-builds on a shared Linux host, with
+overlapping runs and a warm Zig cache. The smaller build passed the
+macOS package and patch tests on Linux. CI uses the optimized Intel
+player with the same launch deadlines.
+
 For a separate Windows startup comparison, the quick build at `be1706a`
 (`0045bccb9d2a637bee30a95e4bbe3b2be2d7170f66c95a16be7ab0e8a904babc`)
 was 195,074,560 bytes. The default optimized build at `d69f81d`

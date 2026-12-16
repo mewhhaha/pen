@@ -2357,3 +2357,12 @@ three outside paths. CLI 9a4450fa36972de5bbf02acb750722b562fcb4104f0f1ab123066b6
 passed 167 host/session checks and ARM64 passed all four QEMU checks.
 Linked and direct wtime source caches built identical compilers and
 remained identical to the archived source after bootstrapping.
+
+## Intel macOS player builds on PR #5
+
+The Rosetta job timed out launching a new copy of the 162 MiB quick
+player on `0f3f2b2`. CI now uses the optimized Intel player. Splitting
+large generated functions reduced the optimized cross-build from 569 s
+to 216 s on Wasm 5ad8e5dc. The 64 MiB player 05ab2c1f passed the Linux
+package checks. Keep the native Windows and Mac runs separate from
+cross-build evidence.

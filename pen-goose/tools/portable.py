@@ -20,15 +20,24 @@ CACHE = PEN / "toolchain" / "portable"
 TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0", "macos-x64": "x86_64-macos.11.0"}
 
 
+# LLVM spends minutes on the generated _start and the two session
+# specializations. This bound applies to each body and its wrappers.
+LARGE_FUNCTION = 2_000_000
+
+
 def units(source):
     """Split only at complete functions. Each outlined body stays with its wrappers."""
     yield source / "sh0.c"
     yield source / "rt_exports.c"
     code = (source / "sc0.c").read_bytes()
     boundary = re.compile(rb'(?m)^(?:#include "f\d+_st.h"\n)?static (?:NOINLINE )?uint8_t body\d+\(')
+    # Keep unusually large functions in their own translation units.
+    # This leaves neighbouring hot functions eligible for optimization
+    # regardless of the order in which the guest was linked.
+    points = [m.start() for m in boundary.finditer(code)] + [len(code)]
     start = 0
-    for end in [m.start() for m in boundary.finditer(code)] + [len(code)]:
-        if end - start < 1_800_000 and end < len(code):
+    for i, end in enumerate(points):
+        if start == end or (i + 1 < len(points) and points[i + 1] - start <= LARGE_FUNCTION):
             continue
         file = source / f"part{start}.c"
         file.write_bytes((b'#include "types.h"\n' if start else b"") + code[start:end])
@@ -48,9 +57,7 @@ def compile_objects(source, objects, cc, jobs, baseline):
         build.update(header.name.encode() + b"\0" + header.read_bytes())
 
     def compile_unit(file):
-        # Optimizing either specialization of the session loop can
-        # take over half an hour in LLVM. Keep these outliers separate.
-        flags = ["-O0" if baseline or file.stat().st_size > 4_000_000 else "-O1"]
+        flags = ["-O0" if baseline or file.stat().st_size > LARGE_FUNCTION else "-O1"]
         digest = build.copy()
         digest.update(repr(flags).encode() + file.read_bytes())
         obj = objects / (digest.hexdigest() + ".o")

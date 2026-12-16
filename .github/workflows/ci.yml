@@ -90,7 +90,11 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: |
           for target in windows macos-arm64 macos-x64; do
-            bash pen-goose/build.sh "--$target" --desktop --gpu --guest-aot --network --baseline
+            # The Intel player runs under Rosetta. Use the smaller shipping
+            # build to keep cold launches within the same test timeouts.
+            flags=(--desktop --gpu --guest-aot --network)
+            if [[ "$target" != macos-x64 ]]; then flags+=(--baseline); fi
+            bash pen-goose/build.sh "--$target" "${flags[@]}"
             python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --gpu --aot --network
             tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
           done
@@ -145,7 +149,7 @@ jobs:
             if [[ "$RUNNER_OS" == macOS ]] && system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
               flags+=(--gpu)
             fi
-            python3 pen-goose/tests/test_portable.py run "$target" "$target" "${flags[@]}"
+            python3 -u pen-goose/tests/test_portable.py run "$target" "$target" "${flags[@]}"
           done
 
   linux:

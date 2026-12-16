@@ -2599,3 +2599,11 @@ Player `af589a95` with Binaryen 133 is 17.37 MB against the 19 MB limit.
 Bounce and Gdev passed the same smoke and packet checks. The cold GPU
 start on Gdev exceeded 8 s under heavy CPU contention. Repeat with
 five runs on a quiet machine. Keep measured host loads with the times.
+
+Linux CLI `49c99e4f`, player `6019a0b4` and Windows player `519e3dd3`
+include the shared secondary ray loop. Linux and Windows fit the 19 MB
+and 15 MB release budgets. Use Binaryen 133 for both. WARP passed all
+three ray tests at `8d61e03` and failed the combined lighting case with
+FXC. Follow the DXC run on PR #5. Under Wine the DXC renderer passed
+274 unit tests with three ignored, and the Windows player's four-frame
+Direct3D 12 capture matched Linux Vulkan.

@@ -46,18 +46,25 @@ def units(source):
 
 
 def translate(args, source, cc, jobs):
-    subprocess.run([args.compiler, args.out / "player.wasm", "--backend", "c", "-o", source], check=True)
-    return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline)
+    # Let wtime emit scalar temporaries even for the largest functions.
+    # This keeps the Windows player small after Zig optimizes each unit.
+    compact = args.platform == "windows" and not args.baseline
+    options = ["--c-opt", "O2"] if compact else []
+    subprocess.run([args.compiler, args.out / "player.wasm", "--backend", "c", *options, "-o", source], check=True)
+    return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline, compact=compact)
 
 
-def compile_objects(source, objects, cc, jobs, baseline):
+def compile_objects(source, objects, cc, jobs, baseline, *, compact=False):
     objects.mkdir(exist_ok=True)
     build = sha256(subprocess.check_output(["zig", "version"]) + repr(cc).encode())
     for header in sorted(source.glob("*.h")):
         build.update(header.name.encode() + b"\0" + header.read_bytes())
 
     def compile_unit(file, fast=baseline):
-        flags = ["-O0" if fast or file.stat().st_size > LARGE_FUNCTION else "-O1"]
+        if compact:
+            flags = ["-Oz"]
+        else:
+            flags = ["-O0" if fast or file.stat().st_size > LARGE_FUNCTION else "-O1"]
         digest = build.copy()
         digest.update(repr(flags).encode() + file.read_bytes())
         obj = objects / (digest.hexdigest() + ".o")

@@ -83,17 +83,24 @@ fi
 # full CLI. The native hosts back only the pages that are touched.
 if [[ $entry == main || $entry == player ]]; then max_pages=4194304; fi
 
-# Keep one copy of the session loop in the player. A few local Binaryen
-# passes shrink its inlined Wasm before native code generation. Avoid -Oz
-# here because it slows the 437-frame Gdev recording by about half.
-compact_player=0
+# Linux benefits from Goose inlining. For Windows the C backend and
+# Zig can optimize a smaller module much more effectively. Avoid full
+# wasm-opt -Oz here (it slows Gdev's 437-frame run by about half).
+compact_player=()
 wasm_opt="${opt_flag:--O2}"
 if [[ -z "$opt_flag" && "$entry" == main ]]; then wasm_opt=-O1; fi
-if [[ $entry == player && -z $portable && -z $opt_flag ]]; then
-  if (( ${#aot_extra[@]} == 0 )) && command -v wasm-opt >/dev/null; then
-    compact_player=1
-  else
-    wasm_opt=-O1
+if [[ $entry == player && -z $opt_flag && ( -z $portable || $portable == windows ) ]]; then
+  if [[ -z $portable ]]; then wasm_opt=-O1; fi
+  if (( ${#aot_extra[@]} == 0 )); then
+    if [[ $portable == windows ]]; then wasm_opt=-O0; fi
+    if command -v wasm-opt >/dev/null; then
+      compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
+      if [[ $portable == windows ]]; then
+        compact_player+=(--precompute --simplify-locals)
+      else
+        wasm_opt=-O2
+      fi
+    fi
   fi
 fi
 opt_flag="${opt_flag:--O2}"
@@ -359,11 +366,9 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
 
-if ((compact_player)); then
+if ((${#compact_player[@]})); then
   echo "pen-goose: compacting the shipping player with wasm-opt"
-  wasm-opt --all-features "$bin/$output.wasm" --duplicate-function-elimination \
-    --remove-unused-module-elements --dce --optimize-instructions --vacuum \
-    -o "$bin/$output.compact.wasm"
+  wasm-opt --all-features "$bin/$output.wasm" "${compact_player[@]}" --vacuum -o "$bin/$output.compact.wasm"
   mv -f "$bin/$output.compact.wasm" "$bin/$output.wasm"
 fi
 

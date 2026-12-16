@@ -409,25 +409,40 @@ fn kernel(i: u32) {
 fn lobes_of_weight_zero_give_the_sky_light_of_the_base_lobe_to_the_bit() {
     let Some(gpu) = gpu() else { return };
     let cases = surfaces();
-    let input: Vec<f32> = cases.iter().flatten().copied().collect();
+    // Send all three materials through one compiled lighting path. DXC can
+    // reassociate two separately inlined copies of standard_surface differently.
+    // A nonzero coat checks that the shader actually evaluates the extra lobes.
+    // Keep comparison pairs adjacent. With triples, pairs can straddle
+    // SIMD groups and one group can take a different uniform branch.
+    let mut input = Vec::new();
+    for coat in [0.0, 1.0] {
+        for case in &cases {
+            input.extend_from_slice(case);
+            input.push(-1.0);
+            input.extend_from_slice(case);
+            input.push(coat);
+        }
+    }
     let kernel = "
 fn kernel(i: u32) {
   let world = arg3(i, 0u); let normal = arg3(i, 3u); let view = arg3(i, 6u); let albedo = arg3(i, 9u);
   let metallic = arg(i, 12u); let roughness = arg(i, 13u);
   let position = vec4f(100.0, 100.0, 0.5, 1.0);
-  var plain = surface_default(world, normal, view, albedo, metallic, roughness, position, -5.0);
-  var zeroed = plain;
-  zeroed.lobes = surface_coat | surface_sheen | surface_anisotropy | surface_transmission | surface_subsurface | surface_specular;
-  zeroed.sheen_color = vec3f(0.0);
-  zeroed.tangent = vec3f(1.0, 0.0, 0.0);
-  zeroed.bitangent = vec3f(0.0, 1.0, 0.0);
-  let a = standard_surface(plain);
-  let b = standard_surface(zeroed);
-  put3(i, 0u, a);
-  put3(i, 3u, b);
+  var s = surface_default(world, normal, view, albedo, metallic, roughness, position, -5.0);
+  let coat = arg(i, 14u);
+  if (coat >= 0.0) {
+    s.lobes = surface_coat | surface_sheen | surface_anisotropy | surface_transmission | surface_subsurface | surface_specular;
+    s.coat = coat;
+    s.sheen_color = vec3f(0.0);
+    s.tangent = vec3f(1.0, 0.0, 0.0);
+    s.bitangent = vec3f(0.0, 1.0, 0.0);
+  }
+  put3(i, 0u, standard_surface(s));
 }";
     for (name, world) in worlds(&gpu) {
-        let out = compute(&gpu, &library(), kernel, &input, 14, 6, Some(&world), None);
-        assert_same(&format!("standard_surface with every lobe at weight 0 under {name}"), &cases, 3, &out);
+        let out = compute(&gpu, &library(), kernel, &input, 15, 3, Some(&world), None);
+        let (zeroed, coated) = out.split_at(cases.len() * 6);
+        assert_same(&format!("standard_surface with every lobe at weight 0 under {name}"), &cases, 3, zeroed);
+        assert!(coated.chunks_exact(6).any(|row| row[..3] != row[3..]), "a coat should change the light under {name}");
     }
 }

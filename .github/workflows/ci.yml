@@ -91,14 +91,15 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         run: |
           for target in windows macos-arm64 macos-x64; do
-            # The Intel player runs under Rosetta. Use the smaller shipping
-            # build to keep cold launches within the same test timeouts.
+            # Exercise the shipping Windows player and the Intel player
+            # under Rosetta. Keep the quicker build on native Apple Silicon.
             flags=(--desktop --gpu --guest-aot --network)
-            if [[ "$target" != macos-x64 ]]; then flags+=(--baseline); fi
+            if [[ "$target" == macos-arm64 ]]; then flags+=(--baseline); fi
             bash pen-goose/build.sh "--$target" "${flags[@]}"
             python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --gpu --aot --network
             tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
           done
+          bash scripts/size-budget.sh pen-goose/out/player-bin 19 pen-goose/out/windows/player.exe 15
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         with:
@@ -147,7 +148,10 @@ jobs:
             mkdir "$target"
             tar -xzf "players/player-$target.tar.gz" -C "$target"
             flags=(--aot --network --movie)
-            if [[ "$RUNNER_OS" == macOS ]] && system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              export WGPU_BACKEND=dx12
+              flags+=(--gpu)
+            elif system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
               flags+=(--gpu)
             fi
             python3 -u pen-goose/tests/test_portable.py run "$target" "$target" "${flags[@]}"
@@ -344,9 +348,22 @@ jobs:
         run: |
           cp "$(find target/release/build -path '*/steamworks-sys-*/out/steam_api64.dll' | head -n 1)" target/release/
           target/release/pen.exe --version
-      - name: Runtime, protocol and renderer tests on WARP
+      - name: Install DXC for the WARP renderer tests
+        # FXC produced large lighting and traversal shaders that stalled
+        # this job for hours on the Windows software driver.
         run: |
-          cargo test --release -p pen-runtime -p pen-protocol -p pen-render -- --test-threads=1
+          cd "$RUNNER_TEMP"
+          archive=dxc_2026_11_26.zip
+          curl -fsSLO --retry 3 "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/$archive"
+          echo "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113  $archive" | sha256sum -c
+          python3 -m zipfile -e "$archive" dxc
+          test -f dxc/bin/x64/dxcompiler.dll
+          echo "$RUNNER_TEMP/dxc/bin/x64" >> "$GITHUB_PATH"
+      - name: Runtime, protocol and renderer tests on WARP
+        env:
+          WGPU_DX12_COMPILER: dxc
+        run: |
+          cargo test --release -p pen-runtime -p pen-protocol -p pen-render -- --test-threads=1 --nocapture
           cargo test --release -p pen --no-default-features --features steam -- app_bundle project::
 
   android:

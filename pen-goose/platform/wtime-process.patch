@@ -4,7 +4,7 @@
              if !env("WTIME_C_STAGE",dir) || dir.len==0 { fail_aot(1,"missing C staging directory"); }
          } else { dir.append(out_path); }
 -        ce=waot::compile_c99(m,dir,guards,spectre);
-+        ce=waot::compile_c99(m,dir,guards,spectre,!cdylib);
++        ce=waot::compile_c99(m,dir,guards,spectre,!cdylib,!cdylib && options.c_opt=='2');
          if !wtype::err_is_ok(ce) {
              if is_build {
 @@ -460,5 +460,5 @@
@@ -52,7 +52,7 @@
  fn c_error(msg: const u8[:]) -> wtype::Error { return wtype::err_new(wtype::ErrorKind.Link,msg); }
 
 -fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool) -> wtype::Error {
-+fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool, process: bool) -> wtype::Error {
++fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool, process: bool, scalar: bool) -> wtype::Error {
      if m.imports.len!=(m.imported_funcs as i64) { return c_error("unsupported non-function import"); }
      if m.memories.len>0 && (m.memories[0].shared || m.memories[0].page_size_log2!=16) {
 @@ -207,4 +215,5 @@
@@ -61,7 +61,7 @@
 +    if process { header.append("#define WT_PROCESS 1\n"); }
      if use_guard_pages { header.append("#define WT_GUARD_PAGES 1\n"); }
      format(header, "#define WT_MEM0_MIN_BYTES ", mem0_min_bytes, "ULL\n");
-@@ -222,7 +231,29 @@
+@@ -222,11 +231,37 @@
      types.append("#endif\n");
      code.append("#include \"types.h\"\n");
 -    if !c_metadata(m,roles,slots,rt,code) { return c_error("unsupported C import signature"); }
@@ -93,6 +93,15 @@
 +    } else { rt.append(C_EXPORTS); }
      if !make_dir(dir) { return c_error("failed to create C output directory"); }
      for i in m.bodies.len {
+         var frame: u8[>..]=[];
+-        let e=c_function(m,i,roles,spectre,code,chunks,frame);
++        // The large player functions use scalar locals to avoid emitting
++        // a stack update for every operand. Guest libraries keep wtime's
++        // normal size cutoff for splitting very large functions.
++        let e=if scalar { c_function_ssa(m,i,roles,spectre,code) }
++              else { c_function(m,i,roles,spectre,code,chunks,frame) };
+         if !wtype::err_is_ok(e) { return e; }
+         if frame.len>0 {
 --- a/src/aot/c_functions.goose
 +++ b/src/aot/c_functions.goose
 @@ -433,4 +433,13 @@

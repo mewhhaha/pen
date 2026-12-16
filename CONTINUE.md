@@ -2542,3 +2542,8 @@ seven of 380 meshes in ten frames and matched the eager replay pixels.
 Rust Pen with Wasmtime 50.0.4 matched the Goose worker on 120 Gdev
 packet pairs and the final snapshot. Rebuild Rust players and their
 precompiled games together after the dependency change.
+
+Squid 50d74c64 (compiler 38bc50f2) and plugin 2d2fbeb2 built and ran
+the starter from a binary or gzip. Rebuild the plugin with `just plugins`
+when switching to this generator. All 17 bundled Squid tests passed
+with Ink 226aef8.

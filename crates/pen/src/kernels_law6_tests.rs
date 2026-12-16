@@ -223,10 +223,10 @@ func step_world (own access) -> (seconds: F32) =>
       let solids = navigation.read access.g_storage access.g_stored[0]
       return colony_paths.toward_access access.colony_paths solids 1 (math.vec3 q1_ox 0.0 q1_oz) (math.vec3 q1_tx 0.0 q1_tz)
     access.colony_paths := cp2
-    if let $Some p0 = wp0:
+    if let $Just p0 = wp0:
       access.sim[1] := p0.x
       access.sim[2] := p0.z
-    if let $Some p1 = wp1:
+    if let $Just p1 = wp1:
       access.sim[3] := p1.x
       access.sim[4] := p1.z
   access.sim[0] := U32.to_f32 (n + 1)
@@ -243,7 +243,7 @@ func handle_event (own access) -> (ctx: app.EventContext) =>
         let (_, svc2) = services.ask svc1 protocol.service_clipboard protocol.clipboard_op_copy 2.0 0.0 0.0 0.0 #[33.0, 44.0]
         access.services := svc2
     _ => ()
-  if let $Some ans = services.answer access.services 8388608:
+  if let $Just ans = services.answer access.services 8388608:
     access.sim[6] := ans.value
     let vals = services.values access.services ans.values
     if vals.length > 0:
@@ -259,7 +259,7 @@ func present_world (own access) -> (presentation: app.Presentation) =>
   access.frame.draws := @storage.push self ($render.Draw {{
     mesh: 0, material: 0,
     matrix: math.Mat4.identity,
-    parameters: $Some (math.vec4 access.sim[0] access.sim[1] access.sim[3] access.sim[6]),
+    parameters: $Just (math.vec4 access.sim[0] access.sim[1] access.sim[3] access.sim[6]),
     extra: render.no_span,
   }})
   return access

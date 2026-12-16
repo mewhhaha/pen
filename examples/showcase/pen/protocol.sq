@@ -1531,7 +1531,7 @@ func decode_event values => func (start: U32) =>
       use lanes.require (y == 0.0)
       use lanes.require (delta == 0.0)
       return $RendererReady
-    _ => panic "invalid input event tag"
+    _ => @panic "invalid input event tag"
 
 // The input packet: the seconds since the last frame, the viewport's width and
 // height, the event and state counts, the events and the state. Anything else

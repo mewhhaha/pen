@@ -104,6 +104,7 @@ fn config(identity: &Identity, squid: &str) -> String {
     "plugin": "squid",
     "settings": {{
       "std": {std},
+      "runtimeIndexChecks": true,
       "imports": {{ "pen/": "pen/" }},
       "nativeAssets": {{ "roots": ["src"] }}
     }}

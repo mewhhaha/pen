@@ -134,12 +134,12 @@ pen-goose/out/pen run demo --headless --frames 15 --shot cube.png
 
 With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then looks for `squid-lang` beside the project or its ancestors. It prefers `compiler-goose/build/squidc-goose` and enables runtime index checks for that compiler. If only `generated/compiler/squidc.gz` is available it configures the packed compiler. For any language, the launcher can run a granted gzip-compressed compiler. Goose checks the gzip member and reuses the decompressed bytes in a private directory for that invocation.
 
-The plugin at Pen revision `11402b7` emits `panic` and `$Some`. Squid 0.15.0 rejects the generated `panic` call. The starter and all three guest tests passed with [Squid revision `97810de9`](https://github.com/mewhhaha/squid-lang/commit/97810de916f50d4fdfdf70d52e66f23d07908edd). Run these commands from Pen's repository root with a sibling Squid checkout. They build the compiler in a temporary directory, leaving that checkout unchanged. The tested Squid build used `goosew` v2026.4-8. Its build script fetches that release when no Goose compiler is configured or on the path.
+Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid revision `50d74c64`](https://github.com/mewhhaha/squid-lang/commit/50d74c644a8fb381934a3d79b01775632956ef02) and `goosew` v2026.6-2. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
 
 ```sh
 work=$(mktemp -d /var/tmp/pen-starter.XXXXXX)
 mkdir "$work/squid" "$work/plugins"
-git -C ../squid-lang archive 97810de916f50d4fdfdf70d52e66f23d07908edd | tar -xf - -C "$work/squid"
+git -C ../squid-lang archive 50d74c644a8fb381934a3d79b01775632956ef02 | tar -xf - -C "$work/squid"
 (cd "$work/squid" && sh compiler-goose/build.sh --release)
 CARGO_TARGET_DIR="$work/target" just plugins
 cp "$work/target/wasm32-wasip2/release/pen_plugin_squid.wasm" "$work/plugins/squid.wasm"
@@ -149,8 +149,6 @@ pen-goose/out/pen codegen --project "$work/demo" --check
 pen-goose/out/pen check --project "$work/demo"
 pen-goose/out/pen test-squid --project "$work/demo"
 ```
-
-Newer Squid compilers expect `@panic` and `$Just`. Select a compatible plugin through `PEN_PLUGINS` when using one. Pen leaves the language syntax to the plugin.
 
 Both `codegen [--check]` and `compile` look for `pen.json` in the current directory and then its parents. Use `--project DIR` to start the search elsewhere. Binding generation uses the schema embedded in the CLI unless you pass `--schema FILE`. `check` builds the configured game and optional `compiler.devtools` entries before linting. Use `--assets-only` for a check without compilation. `run`, `bench`, `packets`, `test`, `diverge`, `build` and `export` also discover the checkout when you omit the game path.
 

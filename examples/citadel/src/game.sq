@@ -16,7 +16,7 @@
 //   live HUD & Pause menu (`ink/ui/tree`), and deterministic quicksave/restore.
 import * as array from "std/array"
 import * as kernel from "std/kernel"
-import { Vec2, Vec3 } from "std/vector"
+import { Vec2, Vec3, Vec4 } from "std/vector"
 import * as acoustics from "ink/audio/acoustics"
 import * as animation from "ink/animation"
 import * as bt from "ink/ai/bt"
@@ -273,7 +273,7 @@ func bake_arena_nav () : U32 =>
   ]
   let idx: #[U32] = #[0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]
   let count: U32 = 0
-  if let $Some field = voxel.bake cfg verts idx:
+  if let $Just field = voxel.bake cfg verts idx:
     for i in 0 .. field.walkable.length:
       if field.walkable[i]:
         count := self + 1
@@ -520,7 +520,7 @@ func eval_hero_world_bones (world: World) : #[transform.Affine3] =>
     let hand = math.vec3 0.46 1.15 (-0.62)
     let target = math.vec3 (0.46 - sin sweep * 0.65) (1.30 + cos sweep * 0.18) ((-0.68) * cos (sweep * 0.5))
     let pole = math.vec3 0.9 1.2 0.2
-    if let $Some chain = ik.two_bone shoulder elbow hand target pole 0.1 0.85:
+    if let $Just chain = ik.two_bone shoulder elbow hand target pole 0.1 0.85:
       arm_rot := math.Quat.normalized (math.Quat.mul (math.Quat.yaw sweep) chain.root_delta)
     else:
       arm_rot := math.Quat.mul (math.Quat.yaw sweep) (math.axis_angle math.right (-1.0))
@@ -561,9 +561,9 @@ func eval_hero_world_bones (world: World) : #[transform.Affine3] =>
 
 func compute_hero_skin_palette (world_bones: #[transform.Affine3]) : #[math.Mat4] =>
   let rest = hero_rest_poses ()
-  if let $Some inv_bind = animation.bind_inverses rest hero_parents hero_joints:
-    if let $Some mats = animation.skin_matrices world_bones hero_joints inv_bind:
-      return @storage.copy mats
+  if let $Just inv_bind = animation.bind_inverses rest hero_parents hero_joints:
+    if let $Just mats = animation.skin_matrices world_bones hero_joints inv_bind:
+      return @copy mats
   return @array.fill 6 math.Mat4.identity
 
 func hero_blade_world_affine (world: World) -> (world_bones: #[transform.Affine3]) : transform.Affine3 =>
@@ -850,7 +850,7 @@ func step (world: own World) -> (phys: scene.Queries) -> (dt: F32) -> (width: F3
 
 // --- HUD Sprite & Bitmap Text Helpers ---
 
-func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: w, height: h,
     u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
@@ -860,7 +860,7 @@ func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4)
   })
   return frame
 
-func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   if code < 32 or code >= 96:
     return frame
   let idx = code - 32
@@ -878,7 +878,7 @@ func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: mat
   })
   return frame
 
-func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   let cx = x
   for i in 0 .. codes.length:
     let c = codes[i]
@@ -887,7 +887,7 @@ func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: 
     cx := self + 6.5 * scale
   return frame
 
-func push_u32_4 (val: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_u32_4 (val: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   let d3 = (val / 1000) % 10
   let d2 = (val / 100) % 10
   let d1 = (val / 10) % 10
@@ -1701,7 +1701,7 @@ func measure_current_frame (access: Access) : U32 =>
 const acknowledge = func access -> published => ()
 
 func apply_crowd_answer (kt: kernel_transport.Access) -> (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (hash: kernel.Hash64) -> (sep: own #[Vec3]) : #[Vec3] =>
-  if let $Some ans = kernel_kits.find_answer_for kt crowd_kernel hash:
+  if let $Just ans = kernel_kits.find_answer_for kt crowd_kernel hash:
     let vals = kernel_transport.batch_values kt ans
     let limit = min ans.item_count sep.length
     for i in 0 .. limit:
@@ -1728,7 +1728,7 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       let (input, next_pe, next_ev) = host.decode_frame packet access.packet_events access.events
       access.packet_events := next_pe
       access.events := next_ev
-      let ev_copy: #[events.Event] = copy access.events
+      let ev_copy: #[events.Event] = @copy access.events
       access.kernels := kernel_transport.receive_events self (&ev_copy[0..ev_copy.length])
       for ev in ev_copy:
         access.preferences := preferences.receive self ev
@@ -1814,7 +1814,7 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       access.bt_mem := copy_bt_into self (&restored.bt_mem[0..restored.bt_mem.length])
       access.crowd_sep := copy_vec3_into self (&restored.crowd_sep[0..restored.crowd_sep.length])
       outgoing := program.append (save restored) self
-    _ => panic "scenes are not supported"
+    _ => @panic "scenes are not supported"
   return (access, outgoing)
 
 func run (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> host =>

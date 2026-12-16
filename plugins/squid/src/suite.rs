@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn discovers_first_class_checks_and_traps_as_one_module() {
         let source = r#"test "a plain check" => true
-test expect_trap "an expected trap" => panic "expected"
+test expect_trap "an expected trap" => @panic "expected"
 test "a \"quoted\" name" => true
 "#;
         let mut files = checkout(&[("tests/a.sq", source), ("tests/traps/b.sq", source)]);

@@ -403,7 +403,7 @@ fn stage0_wgsl_and_csv_generators_cache_adapt_and_report_provenance() {
     std::fs::write(
         root.join("tools/path_gen.sq"),
         r#"import * as text from "std/text"
-private io const make_meta = func (input: { path: Text, text: Text }): Text =>
+io make_meta (input: { path: Text, text: Text }): Text =>
   let out = text.builder ()
   out := text.append "const path_len: U32 = " self
   out := text.append_u32 input.path.length self
@@ -456,7 +456,7 @@ io summary (): U32 =>
     )
     .unwrap();
 
-    let config = serde_json::json!({
+    let mut config = serde_json::json!({
         "plugins": {
             "squid": {
                 "wasm": component,
@@ -479,9 +479,9 @@ io summary (): U32 =>
     });
     std::fs::write(root.join("pen.json"), config.to_string()).unwrap();
     let root = root.canonicalize().unwrap();
-    let (plugins, _) = plugins(&root);
+    let (strict, _) = plugins(&root);
     let entry = root.join("main.sq");
-    let mut session = plugins.compiler(&entry).unwrap();
+    let mut session = strict.compiler(&entry).unwrap();
 
     // Build 1: 1 Stage-1 session + 4 Stage-0 compilations = 5 squidc spawns.
     let BuildResult::Built(wasm1) = session.build(&[]).unwrap() else { panic!("build 1 must succeed") };
@@ -545,6 +545,15 @@ io summary (): U32 =>
         "io generate (raw: #[U32]): Text =>\n  let _ = raw[999]\n  return \"\"\n",
     )
     .unwrap();
+    // The default compiler rejects an unproved index. Opt into dynamic
+    // checks to verify the trap and its span in the same generator.
+    let BuildResult::Rejected(diags) = session.build(&[]).unwrap() else { panic!("unproved index accepted") };
+    assert_eq!(diags[0].code, "index_proof_required", "{diags:?}");
+    drop(session);
+    config["compiler"]["settings"]["runtimeIndexChecks"] = true.into();
+    std::fs::write(root.join("pen.json"), config.to_string()).unwrap();
+    let (checked, _) = plugins(&root);
+    let mut session = checked.compiler(&entry).unwrap();
     let BuildResult::Rejected(diags) = session.build(&[]).unwrap() else { panic!("OOB generator must reject") };
     assert_eq!(diags[0].code, "asset_import");
     assert!(diags[0].message.contains("index out of bounds"), "{diags:?}");

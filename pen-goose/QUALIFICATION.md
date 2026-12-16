@@ -12,6 +12,19 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Squid plugin and starter
+
+The current Squid component (`2d2fbeb2`) used compiler `38bc50f2` built
+from Squid `50d74c64` with `goosew` v2026.6-2. The Goose CLI
+(`2e651d26`) created fresh projects with both the executable compiler
+and its gzip archive. Each passed all three starter tests, code generation
+freshness and project checks. After 15 frames on Vulkan their PNGs and
+the PNG from the Rust-created project had the same digest (`0f21257a`).
+
+With Ink `226aef8`, Bounce passed seven guest tests, Citadel four and
+Showcase six. The Rust host's generator tests cover both compile-time
+bounds diagnostics and the source locations of run-time traps.
+
 ### Browser embedding and inspection
 
 The full Gdev export optimized the 7,313,654-byte game module to
@@ -429,7 +442,7 @@ The recording and trace stayed identical.
 39c25b844fbaf7cb5b2f4fb1f21976c5e3d62607d8822f8770e318c8f99ba127  wtime-aot
 cd80f0d25dcab779badaebbc1d332cd11493aa629a047edb3f53d544ad2cdec2  wtime-aot.elf
 17da7469c25545c6fc6adba1cb13d05c7a0ac2788d4c9b55bad0a91307b119e8  pen
-a39260d39959064a71975f4b59a1ef0b803f48713bb3f29b85dbb32970ea9543  pen-bin
+2e651d264a17e1d61bc0129731b2c41083492a20c087d87bc5f1bbeb0c456115  pen-bin
 48341ecb13c4b2ce9a1a6d889e0dbdec8bc3ce3d80fbd91694eedfe5131c7670  session-bin
 52f9b665a45351f6d88427f48660a27e49d32f354c2174c785e7704f0ce38ae4  session.wasm
 b5db73cee6154593357cc31b1835ad9c9549f51254a9697ba9e7fc4244d46cb4  pen-socket
@@ -437,7 +450,7 @@ b5db73cee6154593357cc31b1835ad9c9549f51254a9697ba9e7fc4244d46cb4  pen-socket
 8d17d8f38ac5cb00c00f2835c5efc16c1bbae4c18bdba1ecb2c86a2185031048  access.sh
 e7b7c79321d6517f922aa775ad2021cddc9c80b9bdffa754f62b91cfd8f28f0c  aot.sh
 ee0fe667190fc1bba5979ad395954fb14bca941159964d0dbb7dc28a65c779bf  pen-audio
-c8b064754882f0b1979fe898fba45fde14280b1c3818fcedeb769ddd97ffd8a4  player-bin
+2186ee67d59a737175701f60e2b5a7102728d2b3b4766fed6b4317bd300848bf  player-bin
 bec91dc2f2a6df1265e05409bedf1d1fc011d71ab68f498de701a8f95bb051d9  browser/player.wasm
 9f8e30fc058ad69322be0f2a3d025115bc881138635c972cf37fc6b6b719d7ec  browser/player_compact.wasm
 a769e438fa36436847e190cd30157a5b9a6a4ff74272c8cb1ec941028c387116  browser/player_2d.wasm
@@ -458,7 +471,7 @@ f6529d70c868cf49c9f5108da606368327f06ac9b51bd4a0ce515f51016fc395  browser/sound.
 a2cbe22c645268508f42ea51b40437f537275a97d9b11ca34da714999f640794  browser/accessibility.js
 7eec2f6e7a79612bf9b84479e21e7d9046b2b90857feda0239d5df8929d6473b  browser/index.html
 79675dbed8ded24ee8458251b3c86ac2b9dba038a36a296301003d152b561c91  pen-window
-8d6e1b8c45e2c06a70ecb50457b95d857bca682d96d403d2ed9b5590b4fa0985  pen-gpu
+9e5125113828af950f38dc29f35d23769070990351b167c1e6887ba6da4a0062  pen-gpu
 40844a5832ed08e69b9ab208017c3afcf2b3129ed0eb56a3410c002ade7a1ecb  pen-window-gpu
 53732de67a8a6411ecc6118671c198e40b6c927b3721e1be6bd251c63ca073e1  libpen-gpu-callbacks.so
 2a7ecf10f64d95bc4be62f3da9efdb872b3a68db4fb255ba9d9c7f8d2b8ec7e7  libwgpu_native.so

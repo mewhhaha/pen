@@ -1075,10 +1075,18 @@ where
                     let annotation = if result { ": Result [#[U32], #[U32]]" } else { "" };
                     let unpack = if record {
                         format!(
-                            "  let path_size = packet[0]\n\
-                             \x20 let offset = @u32.add path_size 1\n\
-                             \x20 let path = @array.generate path_size (func i => return packet[(@u32.add i 1)])\n\
-                             \x20 let input_values = @array.generate (@u32.sub packet.length offset) (func i => return packet[(@u32.add i offset)])\n\
+                            "  if packet.length == 0:\n\
+                             \x20   return @panic \"missing generator path length\"\n\
+                             \x20 let path_size = packet[0]\n\
+                             \x20 if path_size >= packet.length:\n\
+                             \x20   return @panic \"invalid generator path length\"\n\
+                             \x20 let path: #[U32] = #[]\n\
+                             \x20 let input_values: #[U32] = #[]\n\
+                             \x20 for i in 1 .. packet.length:\n\
+                             \x20   if i <= path_size:\n\
+                             \x20     path := @storage.push self packet[i]\n\
+                             \x20   else:\n\
+                             \x20     input_values := @storage.push self packet[i]\n\
                              \x20 let generated{annotation} = {export_name} {{ path: path, {field}: input_values }}\n"
                         )
                     } else {

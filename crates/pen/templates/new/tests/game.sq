@@ -8,8 +8,8 @@ import { game } from "./game"
 const empty_state: #[F32] = #[]
 
 // Half a second of a 640 x 480 frame, with `events`.
-const input = func (events: #[protocol.Event]) =>
-  return $protocol.Input { elapsed: 0.5, width: 640.0, height: 480.0, events: &events[0..events.length], state: &empty_state[0..0] }
+const input = func (events: own #[protocol.Event]) =>
+  return $protocol.Input { elapsed: 0.5, width: 640.0, height: 480.0, events: events, state: &empty_state[0..0] }
 
 io const test_the_cube_turns_at_its_speed = func () =>
   let world = game.step (game.create ()) (input #[])

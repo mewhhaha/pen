@@ -121,7 +121,7 @@ io const test_authoring_hotkeys_hud_and_scene_codec = func () =>
   // Scene codec round-trip preserves exact node count and IDs.
   let scene_lanes = editor.encode_scene (&w6.nodes[0..w6.nodes.length])
   let dec_len = case editor.decode_scene (&scene_lanes[0..scene_lanes.length]) of
-    $Some loaded => loaded.length
+    $Just loaded => loaded.length
     $Nothing => 0
   return check.report #[
     check.equal #[10.0, 11.0, 12.0, 15.0, 12.0, 15.0, 4.0, 12.0, 15.0] #[

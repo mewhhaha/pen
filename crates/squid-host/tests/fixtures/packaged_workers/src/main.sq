@@ -11,11 +11,11 @@
 
 func build_frame_response (out: own #[F32]): #[F32] =>
   out := @storage.truncate self 0
-  // Response operation echo (2.0 = Frame) followed by 151-float render header.
+  // Response operation echo (2.0 = Frame) followed by 266-float render header.
   out := @storage.push self 2.0
   out := @storage.push self 4670534.0
   out := @storage.push self 1.0
-  for _ in 0..149:
+  for _ in 0..264:
     out := @storage.push self 0.0
   return out
 
@@ -31,7 +31,7 @@ io main (host: #[F32] -> #[F32] ! {Foreign}): Unit ! {Foreign} =>
       break
     if op == 2.0:
       out := build_frame_response self
-      use next <- host (@storage.copy out)
+      use next <- host (@copy out)
       req := next
     else:
       use next <- host #[op, 0.0]

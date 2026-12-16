@@ -62,7 +62,7 @@ fn encode(field: &Value, path: &str, local: &str) -> (Vec<String>, Vec<String>) 
             (
                 vec![
                     format!("let ({local}_count, {local}) = case {path} of"),
-                    "  $Some value => (4.0, value)".to_owned(),
+                    "  $Just value => (4.0, value)".to_owned(),
                     "  $Nothing => (0.0, types.zero4)".to_owned(),
                 ],
                 lanes,
@@ -250,7 +250,7 @@ fn input(model: &Model) -> Vec<String> {
             out.push(format!("      return ${name}"));
         }
     }
-    out.push(format!("    _ => panic {}", quote(&input["messages"]["tag"])));
+    out.push(format!("    _ => @panic {}", quote(&input["messages"]["tag"])));
     out.push(String::new());
     out.extend(comment(Some("The input packet: the seconds since the last frame, the viewport's width and height, the event and state counts, the events and the state. Anything else traps.")));
     out.extend("func decode_input_into values -> (events: own #[Event]) =>\n  use lanes.require (values.length >= frame_header_floats)\n  use lanes.finite values\n  let elapsed = (values.at (0))\n  use lanes.require (elapsed >= 0.0)\n  let width = (values.at (1))\n  let height = (values.at (2))\n  use lanes.require (width > 0.0)\n  use lanes.require (height > 0.0)".lines().map(str::to_owned));
@@ -702,7 +702,7 @@ const max_integer = 16777215
 func require (condition: Bool) =>
   if condition:
     return ()
-  return panic "invalid Pen numeric packet"
+  return @panic "invalid Pen numeric packet"
 
 func finite values => require (array.all is_finite values)
 

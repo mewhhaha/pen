@@ -183,6 +183,9 @@ pub(super) struct RtHistory {
 #[derive(Default)]
 pub(super) struct RtHistory;
 
+#[cfg(feature = "render-oit")]
+type OitPipelineKey = (usize, u64, u32, bool, crate::camera_precision::DepthMode);
+
 #[derive(Default)]
 pub(super) struct WiredPasses {
     #[cfg(feature = "render-atmosphere")]
@@ -198,13 +201,9 @@ pub(super) struct WiredPasses {
     #[cfg(feature = "render-oit")]
     pub oit_pass: Option<OitPass>,
     #[cfg(feature = "render-oit")]
-    pub oit_pipelines:
-        HashMap<(usize, u64, u32, bool, crate::camera_precision::DepthMode), Option<wgpu::RenderPipeline>>,
+    pub oit_pipelines: HashMap<OitPipelineKey, Option<wgpu::RenderPipeline>>,
     #[cfg(feature = "render-oit")]
-    pub oit_pending: HashMap<
-        (usize, u64, u32, bool, crate::camera_precision::DepthMode),
-        (wgpu::RenderPipeline, crate::shader::Check),
-    >,
+    pub oit_pending: HashMap<OitPipelineKey, (wgpu::RenderPipeline, crate::shader::Check)>,
     #[cfg(feature = "render-rt")]
     pub blas_pool: Option<GpuBlasPool>,
     #[cfg(feature = "render-rt")]

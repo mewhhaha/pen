@@ -198,7 +198,7 @@ impl Audio {
             master.gain().set_value(gain);
         }
         for slot in 0..total_buses {
-            let bus_id = (slot + 1) as u32;
+            let bus_id = u32::try_from(slot + 1).expect("bounded bus count");
             if let Some(node) = self.bus_node(bus_id) {
                 let gain = frame.buses.get(slot + 1).map_or(1.0, |b| b.gain.max(0.0));
                 node.gain().set_value(gain);

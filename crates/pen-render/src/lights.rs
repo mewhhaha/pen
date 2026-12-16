@@ -1208,7 +1208,7 @@ mod tests {
         let projection = perspective(0.1, 200.0);
         let mut scratch = AssignScratch::default();
         let hidden = point(0.0, 0.0, 8.0, 1.0);
-        let mut lights = vec![hidden.clone(); 64];
+        let mut lights = vec![hidden; 64];
         lights[0] = point(0.0, 0.0, -6.0, 3.0);
         lights[63] = point(1.0, 0.0, -6.0, 2.0);
         for x in [0.0, 2.0, -12.0, 0.0] {
@@ -1216,7 +1216,7 @@ mod tests {
             assign_into(&lights, &IDENTITY, &projection, &mut scratch);
             // An extra light behind the eye forces independent lists.
             let mut reference = lights.clone();
-            reference.push(hidden.clone());
+            reference.push(hidden);
             let full = assign(&reference, &IDENTITY, &projection);
             assert!(scratch.indices.len() < full.indices.len());
             for (&[a, n], &[b, m]) in scratch.ranges.iter().zip(&full.ranges) {

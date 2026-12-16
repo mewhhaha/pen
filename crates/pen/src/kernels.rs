@@ -10,20 +10,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compiler"))]
 use pen_protocol::boundary::{EVENT_FLOATS, FRAME_HEADER_FLOATS};
 use pen_protocol::{ServiceRequest, service_status};
-#[cfg(test)]
+#[cfg(all(test, feature = "compiler"))]
 use pen_protocol::{kernel_op, service};
 use pen_runtime::kernels::{
     BatchJob, ERR_EXECUTION_FAILED, ERR_OUTPUT_TOO_LARGE, ERR_TIMEOUT, ERR_UNAVAILABLE, KernelCore, KernelReply,
     encode_outputs,
 };
-#[cfg(test)]
-pub use pen_runtime::kernels::{CAP_EVENTS, ERR_NONE, ERR_STALE_EPOCH, REPLY_KIND_BATCH_OK, REPLY_KIND_CTL};
-#[cfg(test)]
-use pen_runtime::kernels::{fnv1a64_words, pack_u32, pack_u64, unpack_u32, unpack_u64};
+#[cfg(all(test, feature = "compiler"))]
+pub use pen_runtime::kernels::{
+    CAP_EVENTS, ERR_NONE, ERR_STALE_EPOCH, REPLY_KIND_BATCH_OK, REPLY_KIND_CTL, fnv1a64_words,
+};
 pub use pen_runtime::kernels::{has_kernel_requests, strip_trailing_events};
+#[cfg(test)]
+use pen_runtime::kernels::{pack_u32, pack_u64, unpack_u32, unpack_u64};
 use squid_host::GuestModule;
 use squid_host::kernels::{KernelConfig, KernelError, KernelPool};
 

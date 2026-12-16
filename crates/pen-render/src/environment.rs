@@ -754,7 +754,7 @@ mod gpu {
                     texture.size(),
                 );
             }
-            environment.publish_cascade(&mut encoder, &volume, i as u32);
+            environment.publish_cascade(&mut encoder, &volume, u32::try_from(i).unwrap());
         }
         queue.write_buffer(&environment.probe_data, 0, bytemuck::cast_slice(&header));
         let pixels = render_probe(

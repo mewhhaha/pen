@@ -48,10 +48,11 @@ fn format_trap(meta: &TrapMetadata) -> String {
 /// module's symbols.
 fn failure(value: JsValue, symbols: &Symbols, traps: &[TrapMetadata]) -> anyhow::Error {
     let stack = Reflect::get(&value, &"stack".into()).ok().and_then(|stack| stack.as_string());
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "checked positive u32 trap index")]
     let trap_id = Reflect::get(&value, &"trapId".into())
         .ok()
         .and_then(|id| id.as_f64())
-        .filter(|id| id.is_finite() && *id >= 1.0 && *id <= f64::from(u32::MAX))
+        .filter(|id| id.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(id))
         .map(|id| id as u32);
     let frames = stack.as_deref().map(js_frames).unwrap_or_default();
     let mut error = match value.dyn_ref::<js_sys::Error>() {

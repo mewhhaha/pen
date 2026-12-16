@@ -718,7 +718,7 @@ impl DdgiVolume {
                 self.scroll_offset[2],
                 i32::try_from(light_count).unwrap_or(0),
             ],
-            scroll_delta: [scroll_delta[0], scroll_delta[1], scroll_delta[2], work.len as i32],
+            scroll_delta: [scroll_delta[0], scroll_delta[1], scroll_delta[2], work.len.cast_signed()],
             work: work.ids,
         };
         let u_bytes = bytemuck::bytes_of(&u);

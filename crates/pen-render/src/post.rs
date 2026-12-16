@@ -635,6 +635,8 @@ struct FilteredPresent {
     group: wgpu::BindGroup,
 }
 
+type GradeTables = (([u64; 2], u32), (wgpu::BindGroup, wgpu::BindGroup));
+
 pub(crate) struct Post {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -666,7 +668,7 @@ pub(crate) struct Post {
     /// The scene's metering and the exposure it leaves on the GPU.
     exposure: Exposure,
     /// Late bind groups (group 1) for `Tonemap` and `Present`: the grade's two LUTs.
-    tables: Option<(([u64; 2], u32), (wgpu::BindGroup, wgpu::BindGroup))>,
+    tables: Option<GradeTables>,
     /// Active display tonemapper and encoded display peak (1.0 for SDR).
     tonemap: crate::tonemap::TonemapOperator,
     display_peak: f32,

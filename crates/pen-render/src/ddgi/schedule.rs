@@ -95,7 +95,8 @@ impl Schedule {
         let mut hot = 0;
         let mut entered = 0;
         let mut required = 0;
-        let wrap = |k: usize, v: u32| (v as i32).wrapping_add(scroll[k]).rem_euclid(grid.dims[k] as i32) as u32;
+        let wrap =
+            |k: usize, v: u32| v.cast_signed().wrapping_add(scroll[k]).rem_euclid(grid.dims[k].cast_signed()) as u32;
         for (i, key) in ranked[..n].iter_mut().enumerate() {
             let id = i as u32;
             let [x, y, z] = [id % nx, id / (nx * nz), (id / nx) % nz];
@@ -104,7 +105,7 @@ impl Schedule {
             let fresh = [x, y, z]
                 .iter()
                 .enumerate()
-                .any(|(k, &v)| !(0..grid.dims[k] as i32).contains(&((v as i32).saturating_add(delta[k]))));
+                .any(|(k, &v)| !(0..grid.dims[k].cast_signed()).contains(&v.cast_signed().saturating_add(delta[k])));
             let center = [0, 1, 2].map(|k| grid.origin[k] + [x, y, z][k] as f32 * grid.spacing[k]);
             let visible = input.view.sees(&Sphere { center, radius });
             if fresh {

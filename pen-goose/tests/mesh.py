@@ -1306,7 +1306,10 @@ def grid_fixture(game):
     return a, b, c
 
 
-def check_indirect(tmp, run):
+def check_indirect(tmp, run, pen):
+    import os
+    import re
+
     game = tmp / "probes"
     red, blue, off = grid_fixture(game)
     run(game, "--script", "shot=a shot=b shot=c", "--shots", game)
@@ -1334,6 +1337,28 @@ def check_indirect(tmp, run):
     assert sample("wide", 40) in ((127, 191, 0), (128, 191, 0)), sample("wide", 40)
     assert sample("wide", 120)[0] > 180, sample("wide", 120)
     print("[PASS] diffuse probe lighting, exposure cuts, disable and automatic near/far grids")
+
+    # The moved quad ends at x=.04+.04+.67=.75, exactly a grid plane
+    # when evaluated like the Rust corner transform. Adding the translation
+    # first pushes it past the plane and dirties four adjacent probes.
+    start = red.copy()
+    start[117:125] = [1, 8, 4, 4, .25, 0, 0, 0]
+    start[268] = start[273] = .04
+    start[280:283] = [.08, .125, .125]
+    moved = start.copy()
+    moved[272], moved[280] = .04, .67
+    make_frames(game, start, moved, moved, startup=start, save_clock=True)
+    result = subprocess.run(
+        [pen, "run", str(game), "--gpu", "--headless", "--frames", "8",
+         "--size", "320x240", "--screenshot", game / "boundary.png"],
+        env=dict(os.environ, PEN_GPU_TIMES="1"), text=True, capture_output=True, check=True,
+    )
+    work = re.findall(r"^gpu at (\d+): .*? probes (\d+) rays (\d+)", result.stderr, re.MULTILINE)
+    settled = [(int(n), int(rays)) for frame, n, rays in work if int(frame) >= 3]
+    assert len(settled) >= 3, result.stderr
+    # 32 probes per refresh plus a quarter of the 16 dirty cells.
+    assert set(settled) == {(36, 36*96)}, work
+    print("[PASS] transformed geometry ending on a probe boundary matches Rust's refresh budget")
 
 
 def ray_fixture(game, samples=1, reservoirs=False):

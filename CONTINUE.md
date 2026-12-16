@@ -2419,3 +2419,10 @@ with Rust Pen. With the driver's disk cache disabled, warm startup to
 settled dropped from 5.76 to 1.36 seconds on Wchair and 2.88 to 1.29
 on Gdev. Both 184-frame runs kept the previous PNG, matching Rust
 recordings, traces and upload counts. See pen-goose/QUALIFICATION.md.
+
+## Probe boundaries on PR #5
+
+CLI e05a6cd4 adds translation after the linear part of each transformed
+bound. The new boundary case matches Rust at 36 probes. For Wchair,
+all 184 instrumented frames matched with identical warmup and resource
+arrival. Normal loads still vary. See pen-goose/QUALIFICATION.md.

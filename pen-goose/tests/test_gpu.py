@@ -374,7 +374,7 @@ if __name__ == "__main__":
         check_render_scale(tmp, draw_scene)
         check_shadow_motion(tmp, bool(features & 0x40000000))
         check_rays(tmp, draw_scene)
-        check_indirect(tmp, draw_scene)
+        check_indirect(tmp, draw_scene, PEN_GOOSE)
         check_particles(tmp, draw_scene)
         check_solids(tmp, draw_scene)
         check_reflections(tmp, draw_scene)

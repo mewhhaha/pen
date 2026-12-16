@@ -501,15 +501,17 @@ fn ray_instance(mesh: const RayMesh&, model: const f32[:], row: f32[:], slot: i6
     row[39] = binary::f32_of_bits(0xffffffff);
     var item = RayItem {index: slot};
     for i in 3 {
-        var low = model[12+i];
+        // Match the corner transform's f32 operation order. A translation
+        // rounded before the dot product can cross a probe boundary.
+        var low: f32 = 0.0;
         var high = low;
         for k in 3 {
             let v = model[4*k+i];
             low += min(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
             high += max(v*mesh.bounds.lo[k],v*mesh.bounds.hi[k]);
         }
-        item.bounds.lo[i] = low;
-        item.bounds.hi[i] = high;
+        item.bounds.lo[i] = low+model[12+i];
+        item.bounds.hi[i] = high+model[12+i];
     }
     return item;
 }

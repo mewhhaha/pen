@@ -2426,3 +2426,12 @@ CLI e05a6cd4 adds translation after the linear part of each transformed
 bound. The new boundary case matches Rust at 36 probes. For Wchair,
 all 184 instrumented frames matched with identical warmup and resource
 arrival. Normal loads still vary. See pen-goose/QUALIFICATION.md.
+
+## Goose wtime SIMD on PR #5
+
+CLI 11e7b10b uses rewrite/goose 7dd38f4322fe64b52f873637844812b2386b3d9a.
+Keep platform/wtime-simd.patch until the branch preserves coalesced vector
+locals across branches and the parallel path handles vector drop and select.
+Both compilers reproduced themselves byte for byte. The composed Squid
+plugin reproduced Gdev and Wchair's game and tools, including checks
+against the same 184-frame Rust recordings. See pen-goose/QUALIFICATION.md.

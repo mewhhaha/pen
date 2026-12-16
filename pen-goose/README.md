@@ -18,9 +18,14 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime’s `rewrite/goose` branch at 4b1487f](https://github.com/mewhhaha/wtime/tree/4b1487f3d79502886589f92d6cb28fdad72bc3af). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime’s `rewrite/goose` branch at 7dd38f4](https://github.com/mewhhaha/wtime/tree/7dd38f4322fe64b52f873637844812b2386b3d9a). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
 Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
+
+[The x64 compiler patch](platform/wtime-simd.patch) preserves vector
+locals across branches after local coalescing. It also keeps the
+16-byte operand width for SIMD `drop` and `select` when validating
+functions in parallel.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 

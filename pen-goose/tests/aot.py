@@ -40,7 +40,20 @@ def check_plain_abi(pen, tmp):
     trap = '(func (export "wtime:allocate") (param i32) (result i32) unreachable)'
     reset = '(func (export "squid:reset") (param i32) (result i32) i32.const 0)'
     both = base[:-1] + trap.replace("wtime:allocate", "squid:allocate") + ")"
-    for idx, wat in enumerate([alias[:-1] + trap + reset + ")", both]):
+    # Local coalescing can turn a temporary copy into a self-assignment.
+    # Check the value after a branch and calls that clobber SIMD registers.
+    def simd_copy(op):
+        return counter_module(f"""
+          (func $idle)
+          (func $check (local $v v128)
+            v128.const i32x4 77 19 42 13 local.set $v
+            local.get $v local.{op} $v {"drop" if op == "tee" else ""}
+            block i32.const 1 br_if 0 unreachable end
+            call $idle call $idle call $idle
+            local.get $v i32x4.extract_lane 0 i32.const 77 i32.ne if unreachable end)
+        """, "call $check")
+
+    for idx, wat in enumerate([alias[:-1] + trap + reset + ")", both, simd_copy("set"), simd_copy("tee")]):
         compile_wat(wat)
         original = game.read_bytes()
         for mode in modes:
@@ -79,7 +92,32 @@ def check_plain_abi(pen, tmp):
                 mod.replace('"squid:reset") (param i32)', '"squid:reset")')]:
         compile_wat(wat, root / "mod.wasm")
         assert "cannot load mod" in invoke(*run_mod, ok=False).stderr
-    print("[PASS] plain guest exchange aliases, hook signatures and mod reset")
+    print("[PASS] guest exchange aliases, hook signatures, SIMD local copies and mod reset")
+
+
+def check_simd_widths(compiler, root, padding):
+    """The x64 compiler validates large standalone modules one function at a time."""
+    if platform.machine() not in ("x86_64", "amd64"):
+        return
+    module = root / "widths.wasm"
+    binary = root / "widths"
+    for expression, expected in (("drop i32x4.extract_lane 1", 567),
+                                 ("i32.const 0 select i32x4.extract_lane 3", 888)):
+        # Same computation on both compiler paths. The parallel path requires
+        # at least 16 functions and 128 KiB of input.
+        wat = f"""(module {"(func)" * 15}
+          (func (export "_start") (result i32)
+            v128.const i32x4 123 567 890 345
+            v128.const i32x4 222 444 666 888
+            {expression} i32.const {expected} i32.ne))"""
+        subprocess.run(["wat2wasm", "-", "-o", module], input=wat, text=True, check=True)
+        raw = module.read_bytes()
+        for suffix in (b"", padding):
+            module.write_bytes(raw + suffix)
+            subprocess.run([compiler, module, "--backend", "x64", "-o", binary], check=True, timeout=30)
+            binary.chmod(0o700)
+            subprocess.run([binary], check=True, timeout=5)
+    print("[PASS] standalone SIMD drop and select in small and parallel x64 builds")
 
 
 def check_game_aot(pen, bundle, tmp):
@@ -123,6 +161,8 @@ def check_game_aot(pen, bundle, tmp):
     # in this fixture to exercise the same path as the two large Squid games.
     large = shutil.copytree(bundle, root / "large")
     padding = b"\0\x80\x80\x08" + bytes(128 * 1024)
+    tool = env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler").resolve())
+    check_simd_widths(tool, root, padding)
     (large / "game.wasm").write_bytes(original + padding)
     invoke(pen, "run", large, "--aot", "--frames", "2")
     entries = set(store.iterdir())
@@ -133,7 +173,7 @@ def check_game_aot(pen, bundle, tmp):
     # The Goose launcher stays the same when only the compiler ELF changes.
     payload = compiler.with_suffix(".elf")
     payload.write_bytes(b"first build")
-    env.update(COMPILER=env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler").resolve()),
+    env.update(COMPILER=tool,
                CALLS=str(calls), WTIME_AOT_BIN=str(compiler))
 
     def playback(builds, *flags):

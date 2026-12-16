@@ -113,8 +113,11 @@ fn volume_uniform(g: GpuFrame&, v: GpuVolume&, data: f32[:], a: const f32[:], p:
     }
     let limit = 0.1*(distance as f64);
     let history = v.remembered && distance == v.distance && moved <= limit*limit && p[HDR_EXPOSURE_CUT] == 0.0;
-    if history { copy_lanes(data,16,v.previous); }
-    else { copy_lanes(data,16,data[68..84]); }
+    var history_mode: f32 = 0.0;
+    if history {
+        history_mode = if same_lanes(v.previous,data[68..84]) { 2.0 } else { 1.0 };
+        copy_lanes(data,16,v.previous);
+    } else { copy_lanes(data,16,data[68..84]); }
     copy_lanes(v.previous,0,data[68..84]);
     v.remembered = true;
     v.distance = distance;
@@ -122,7 +125,7 @@ fn volume_uniform(g: GpuFrame&, v: GpuVolume&, data: f32[:], a: const f32[:], p:
     copy_lanes(data,32,[p[proj],p[proj+5],p[proj+8],p[proj+9]]);
     copy_lanes(data,36,[v.width as f32,v.height as f32,v.slices as f32,distance]);
     // The knee is distance / 64, so log(1 + distance / knee) is constant.
-    copy_lanes(data,40,[distance/64.0,4.17438727,if history { 1.0 } else { 0.0 },0.9]);
+    copy_lanes(data,40,[distance/64.0,4.17438727,history_mode,0.9]);
     let tick = v.frame%16+1;
     copy_lanes(data,44,[halton_value(tick,2),halton_value(tick,3),halton_value(tick,5),(v.frame%4096) as f32]);
     data[58] = (1+v.level) as f32;

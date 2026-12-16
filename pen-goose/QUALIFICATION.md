@@ -104,6 +104,15 @@ They also reported the same error in the local fog test. After 40
 frames with a still camera, an emissive ellipsoid differed by 0.879%
 in its core, over the 0.3% limit. The same test under Wine gave 0.07%.
 
+Both renderers now read the exact history cell when the grid and
+projection stay fixed. A separate diagnostic offset the filtered
+depth by 1/256 of a cell. On NVIDIA, the worst error in the 22 core
+cells reached 1.53% with the old shader. The exact fetch kept it at
+0.07%. With no offset both shaders gave 0.07%. All 13 enabled Rust
+volumetrics tests passed on NVIDIA, Mesa and Direct3D 12 under Wine,
+including changes in lighting, movement and cuts. One test was ignored.
+The WARP result needs a separate run.
+
 ### Squid plugin and starter
 
 The current Squid component (`2d2fbeb2`) used compiler `38bc50f2` built

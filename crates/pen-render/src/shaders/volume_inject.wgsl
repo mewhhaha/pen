@@ -235,6 +235,14 @@ fn froxel_spin(cell: vec2u, frame: f32) -> vec2f {
   return vec2f(cos(angle), sin(angle));
 }
 
+fn volume_history_blend(current: vec4f, kept: vec4f) -> vec4f {
+  // A medium that thickened or thinned since is not what the history
+  // saw: it counts for less the more it differs.
+  let change = abs(current.a - kept.a) / max(max(current.a, kept.a), 0.00001);
+  let share = volume.slicing.w * (1.0 - smoothstep(0.25, 0.75, change));
+  return mix(current, kept, share);
+}
+
 @compute @workgroup_size(4, 4, 4)
 fn inject(@builtin(global_invocation_id) id: vec3u) {
   let size = vec3u(volume.grid.xyz);
@@ -267,7 +275,11 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
   }
   // The last frame's froxel at the same place in the world.
   var result = current;
-  if (volume.slicing.z > 0.5) {
+  if (volume.slicing.z > 1.5) {
+    // When the grid is unchanged the history texel is exact. Filtering after
+    // a projection and a logarithm can bleed adjacent slices into still fog.
+    result = volume_history_blend(current, textureLoad(history, vec3i(id), 0));
+  } else if (volume.slicing.z > 0.5) {
     let before = volume.previous * vec4f(centre, 1.0);
     if (before.w > 0.0) {
       let ndc = before.xy / before.w;
@@ -275,11 +287,7 @@ fn inject(@builtin(global_invocation_id) id: vec3u) {
       let boundary = volume_boundary(before.w);
       if (min(uv.x, uv.y) >= 0.0 && max(uv.x, uv.y) <= 1.0 && boundary >= 0.0 && boundary <= volume.grid.z) {
         let kept = textureSampleLevel(history, history_sampler, vec3f(uv, boundary / volume.grid.z), 0.0);
-        // A medium that thickened or thinned since is not what the history
-        // saw: it counts for less the more it differs.
-        let change = abs(current.a - kept.a) / max(max(current.a, kept.a), 0.00001);
-        let share = volume.slicing.w * (1.0 - smoothstep(0.25, 0.75, change));
-        result = mix(current, kept, share);
+        result = volume_history_blend(current, kept);
       }
     }
   }

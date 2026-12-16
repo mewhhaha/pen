@@ -2602,8 +2602,10 @@ five runs on a quiet machine. Keep measured host loads with the times.
 
 Native Windows WARP at `9b588bd` passed the 274 renderer unit tests
 and all eight exposure tests with DXC. It failed the local fog test
-at 0.879% after 40 still frames. The limit is 0.3%. Recheck with the
-native DX12 runner. NVIDIA under Wine gave 0.07% with shader model 6.8.
+at 0.879% after 40 still frames. The limit is 0.3%. The exact history
+fetch in both renderers passed the 13 enabled volume tests on
+NVIDIA, Mesa and Direct3D 12 under Wine. Verify on WARP. Investigate
+the depth order of transparent surfaces on Direct3D 12 separately.
 
 Linux CLI `79ba495d` and player `1ceaeee7` report the mapped guest
 trap site and callers. Rebuild the guest workers, sessions and browser

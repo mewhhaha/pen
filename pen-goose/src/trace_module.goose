@@ -60,7 +60,8 @@ fn trace_code(src: const u8[:], function: i64, first: i64, out: u8[>..]&) -> boo
     return false;
 }
 
-fn trace_module(src: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
+fn trace_module(src: const u8[:], m: const WasmModule&, out: u8[>..]&, extra: i64 = 0) -> bool {
+    let first = m.globals.len+extra;
     let hook = mod_find_export(m,"squid:allocation",0);
     if src.len < 8 || hook < m.num_import_funcs || m.globals.len == 0 || !hook_signature(m,hook,true,true) { return false; }
     for e in m.exports {
@@ -83,16 +84,16 @@ fn trace_module(src: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
             format_uleb(section,(count as! i64)+2);
             section.append(src[r.pos..end]);
             if id == 6 {
-                if count != m.globals.len as u64 { return false; }
+                if count != first as u64 { return false; }
                 for _ in 2 { section.append([0x7e,1,0x42,0,0x0b]); }
                 seen |= 1;
             } else {
-                trace_export(section,TRACE_BYTES,m.globals.len);
-                trace_export(section,TRACE_ALLOCATIONS,m.globals.len+1);
+                trace_export(section,TRACE_BYTES,first);
+                trace_export(section,TRACE_ALLOCATIONS,first+1);
                 seen |= 2;
             }
         } else if id == 10 {
-            if !trace_code(src[r.pos..end],hook-m.num_import_funcs,m.globals.len,section) { return false; }
+            if !trace_code(src[r.pos..end],hook-m.num_import_funcs,first,section) { return false; }
             seen |= 4;
         } else {
             // Rewritten instructions no longer have the original offsets.

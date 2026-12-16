@@ -772,9 +772,25 @@ async function exercise() {
   if (mode === 'trap') {
     if (noJspi) assert.ok(workers.has('/call_worker.js'));
     else assert.equal(await page.evaluate(() => window.games.length), 1);
-    assert.match(errors.join('\n'), /panic: "Bench seat"/);
-    assert.match(await page.locator('output').textContent(), /panic: "Bench seat"/);
-    console.log('[PASS] compiled guest trap location on the page and in the console');
+    const consoleText = errors.join('\n');
+    const pageText = await page.locator('output').textContent();
+    for (const log of [consoleText, pageText]) {
+      if (expected === '-') {
+        assert.match(log, /panic: "Bench seat"/);
+      } else {
+        const frames = JSON.parse(expected);
+        assert.ok(log.includes('guest backtrace:'), log);
+        for (const frame of frames) assert.ok(log.includes(frame), log);
+        // A failed launch can be logged by both the guest and the page.
+        const traces = log.split('guest backtrace:').slice(1);
+        for (const trace of traces) {
+          assert.equal(trace.split('at src/').length - 1, 2, log);
+          assert.doesNotMatch(trace, /\n\s*3:\s+0x/);
+        }
+      }
+    }
+    console.log(expected === '-' ? '[PASS] compiled guest trap location on the page and in the console' :
+                                  '[PASS] compiled guest source map and stack on the page and in the console');
     return;
   }
   if (mode === 'access') {

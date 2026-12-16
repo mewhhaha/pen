@@ -32,15 +32,11 @@ fn invoke(handle: u64, name: const u8[:], bits: u64, sites: bool = false, metere
     let status = wtime_aot_call_export(handle,name[0],name.len,bits,value,trap);
     if status != 0 {
         if metered { let _ = trace_counters(handle,AOT_YIELDED,false); }
-        if sites && status == 1 {
-            let site = aot_site(handle,false);
-            if site != 0 {
-                var message: u8[>..] = [];
-                binary::write_u32le(message,AOT_TRAP_SITE);
-                binary::write_u32le(message,site);
-                write_stdout(message);
-                flush_stdout();
-            }
+        if status == 1 {
+            let site: u32 = if sites { aot_site(handle,false) } else { 0 };
+            var message: u8[>..] = [];
+            debug_report(handle,site,message);
+            if message.len != 0 { write_stdout(message); flush_stdout(); }
         }
         write_stderr(str("guest ",name," failed, wtime status ",status,", trap ",trap,"\n"));
         return false;

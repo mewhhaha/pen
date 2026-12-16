@@ -122,7 +122,7 @@ To ship online play, add `--network` to the target build and to `pen build`. The
 
 ## Embedding the session runtime
 
-`bash pen-goose/build.sh --session` builds an independent Goose session as both a native executable and a Wasm64 module. The native worker reads length-prefixed messages from standard input with no filesystem or environment grants. The first message contains the game Wasm. Subsequent messages carry Session Protocol 2 requests. Replies include the guest memory usage. The JavaScript adapter in `web/guest.mjs` exposes the same interface in a memory64 browser or Node.js. See `tests/test_sessions.mjs` for a complete exchange including shutdown.
+`bash pen-goose/build.sh --session` builds an independent Goose session as both a native executable and a Wasm64 module. The native worker reads length-prefixed messages from standard input with no filesystem or environment grants. The first message contains the game Wasm. Subsequent messages carry Session Protocol 2 requests. Replies include the guest memory usage. For a memory64 browser or Node.js, copy `out/guest.mjs`, `out/session.wasm` and the adjacent `out/session-host/` directory together. The adapter uses the math and memory helpers from the same Goose compiler release to read debug information. See `tests/test_sessions.mjs` for a complete exchange including shutdown.
 
 ## Language plugins
 
@@ -330,6 +330,36 @@ pen-goose/out/pen test-guest --aot --project "$GAME"
 ```
 
 The same Goose CLI discovers and validates tests, then stages the modules in a private directory under `/var/tmp` and closes the compiler. This mode gives the CLI a 4 GiB cumulative output budget for staging. The launcher invokes `wtime-aot --cdylib` once per module. Each test runs in a fresh process with a timeout. The worker uses Goose native FFI via `goosew --target c` and the system C compiler to call the library. It copies array reports before invocation cleanup. No Rust Pen runtime or language-specific test tool is required. The interpreter remains available without the native worker.
+
+### Guest backtraces
+
+A compiler plugin can provide standard Wasm names and an embedded
+[version 3 source map](../docs/source-maps.md). The interpreter and
+the browser report the innermost function first, followed by its
+callers. Each position uses the original Wasm instruction offset,
+a function name or index, and the source file with one-based line
+and column numbers. An export name fills in for a missing function
+name. A segment with only a generated offset ends a source range.
+
+The compiled worker records locations for modules with valid embedded
+maps. It can report the fault and up to 64 callers. Pen adds private
+globals to the worker's compilation input. The original Wasm, linear
+memory and packet layout stay unchanged. Pen reads those globals when
+a call fails. It never reruns a failed tick to get a backtrace.
+An existing export beginning with `pen:debug:` disables this pass.
+For modules without a map, the interpreter still reports a stack
+with function names or indices. To record the same locations in a
+compiled worker, set `SQUID_INLINING=0` when running the game or
+tests with `--aot`, or when building an AOT package. This adds
+instructions to the compiled guest. The setting has no effect on a
+package that is already compiled. Squid trap site messages work
+independently.
+
+The browser uses the offsets in the JavaScript engine's exception
+stack. The number of frames available depends on the engine. A
+shipping optimizer can inline a caller, so use `build --no-optimize`
+when checking a specific stack. Pen reads embedded maps locally and
+never retrieves external map URLs.
 
 ### Visual comparisons
 

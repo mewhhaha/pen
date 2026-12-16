@@ -11,6 +11,8 @@ import session_state;
 import asset_cache;
 import sha256;
 import wasm_dec;
+import aot_symbols;
+import wasm_symbols;
 import wasm_vm;
 import window_wire;
 
@@ -31,20 +33,26 @@ fn aot_module(wasm: const u8[:], m: const WasmModule&, out: u8[>..]&) -> bool {
         let end = r.pos+(size as! i64);
         if section == 7 {
             let count = r_uleb(wasm,r);
-            if r.bad || r.pos > end || count != m.exports.len as! u64 { return false; }
-            // The engine alias is private. A guest may already use that
-            // name for an unrelated export. Leave all indices unchanged.
+            if r.bad || r.pos > end || count > (end-r.pos) as u64 { return false; }
+            // Preserve any exports added by the private debug pass. Only
+            // replace the allocator alias, even if a game already used it.
             var entries: u8[>..] = [];
             var total: i64 = 1;
-            for e in m.exports {
-                let key = mod_str(m,e.name_span);
+            r.end = end;
+            for _ in count as! i64 {
+                let at = r.pos;
+                let n = r_uleb(wasm,r);
+                if r.bad || n > (end-r.pos) as u64 { return false; }
+                let key = wasm[r.pos..r.pos+(n as! i64)];
+                r.pos += n as! i64;
+                let _ = r_u8(wasm,r);
+                let _ = r_uleb(wasm,r);
+                if r.bad { return false; }
                 if key == name { continue; }
-                format_uleb(entries,key.len);
-                entries.append(key);
-                entries.push(e.kind);
-                format_uleb(entries,e.index);
+                entries.append(wasm[at..r.pos]);
                 total += 1;
             }
+            if r.pos != end { return false; }
             format_uleb(entries,name.len);
             entries.append(name);
             entries.push(0);
@@ -139,12 +147,14 @@ fn aot_stage(c: PenSession&, wasm: const u8[:], m: const WasmModule&, err: u8[>.
         return true;
     }
     var module_bytes: u8[>..] = [];
-    if !aot_module(wasm,m,module_bytes) {
+    var mapped: u8[>..] = [];
+    let debug = debug_module(wasm,m,mapped);
+    if !aot_module(if debug { mapped[..] } else { wasm },m,module_bytes) {
         err.append("invalid_abi: cannot bind guest allocator"); return false;
     }
     var traced: u8[>..] = [];
     if trace_metered(c) {
-        if !trace_module(module_bytes,m,traced) {
+        if !trace_module(module_bytes,m,traced,if debug { AOT_DEBUG_GLOBALS } else { 0 }) {
             err.append("system tracing needs a guest with squid:allocation and unused trace counter names");
             return false;
         }
@@ -191,6 +201,26 @@ fn aot_reply(c: PenSession&, m: const WasmModule&, vm: WasmVm&, response: f32[>.
     if size == AOT_DEADLINE {
         c.timed_out = true;
         err.append("execution deadline exceeded");
+        return false;
+    }
+    if size == AOT_BACKTRACE {
+        if !read_exact(c.aot_bytes,8) { err.append("truncated guest backtrace"); return false; }
+        let site = binary::u32le(c.aot_bytes,0);
+        let count = binary::u32le(c.aot_bytes,4) as i64;
+        if count > AOT_FRAME_COUNT+1 || !read_exact(c.aot_bytes,count*8+4) ||
+           binary::u32le(c.aot_bytes,count*8) != AOT_FAILED {
+            err.append("invalid guest backtrace"); return false;
+        }
+        err.append("guest worker failed");
+        describe_trap(err,m,site);
+        if !debug_eligible(m) { return false; }
+        var frames: GuestSite[>..] = [];
+        for i in count {
+            let function = binary::u32le(c.aot_bytes,i*8) as i64;
+            let offset = binary::u32le(c.aot_bytes,i*8+4) as i64;
+            if function < m.funcs.len { frames.push(GuestSite {function,offset}); }
+        }
+        guest_backtrace(err,m,frames);
         return false;
     }
     if size == AOT_TRAP_SITE {

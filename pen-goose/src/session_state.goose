@@ -5,6 +5,7 @@ root struct PenSession {
     turn_seconds: i64 = 0,
     timed_out: bool = false,
     web_slot: i64 = 0,
+    web_shift: i64 = 0,
     web_compiled: bool = false,
     aot_slot: i64 = 0,
     aot_pipe: u8[>..] = [],

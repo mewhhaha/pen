@@ -49,13 +49,16 @@ export function gameEngine(memory) {
     }),
     pen_invoke(i, p, n, arg) {
       try { return BigInt(instances.get(i).exports[name(p, n)](arg) >>> 0); }
-      catch { return -1n; }
+      catch (error) { instances.get(i).stack = error.stack; return -1n; }
     },
     pen_main: new WebAssembly.Suspending((i, p, n) => {
       const s = instances.get(i);
       const entry = WebAssembly.promising(s.exports[name(p, n)]);
       return run(s, () => {
-        entry(s.capability).then(() => s.yield(0n), () => s.yield(-1n));
+        entry(s.capability).then(() => s.yield(0n), error => {
+          s.stack = error.stack;
+          s.yield(-1n);
+        });
       });
     }),
     pen_resume: new WebAssembly.Suspending((i, address) => {
@@ -64,6 +67,12 @@ export function gameEngine(memory) {
       s.resume = null;
       return run(s, () => resume(address));
     }),
+    pen_error_stack(i, p, n) {
+      const instance = instances.get(i);
+      const text = instance.stack ?? '';
+      instance.stack = null;
+      return BigInt(new TextEncoder().encodeInto(text, host(p, n)).written);
+    },
     pen_capacity: i => BigInt(instances.get(i).memory.buffer.byteLength),
     pen_load: (i, address, p, n) => host(p, n).set(guest(i, address, n)),
     pen_store: (i, address, p, n) => guest(i, address, n).set(host(p, n)),

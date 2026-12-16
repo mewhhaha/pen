@@ -17,6 +17,7 @@ struct GeneratorCode {
     source: StrSpan,
     functions: StrSpan,
     code: StrSpan,
+    sites: StrSpan,
 }
 
 root struct GeneratorCache {
@@ -25,6 +26,7 @@ root struct GeneratorCache {
     source: u8[>..] = [],
     functions: WasmFunc[>..] = [],
     code: u32[>..] = [],
+    sites: WasmSite[>..] = [],
 }
 
 var generator_cache = GeneratorCache {};
@@ -39,6 +41,8 @@ fn generator_decode(src: const u8[:], m: WasmModule&, cache: GeneratorCache&) ->
             let c = entry.code;
             cache.active = -1;
             if !decode_with_code(src,m,cache.functions[f.start..f.start+f.len],cache.code[c.start..c.start+c.len]) { return false; }
+            let sites = entry.sites;
+            m.sites.append(cache.sites[sites.start..sites.start+sites.len]);
             cache.active = i;
             return true;
         }
@@ -50,23 +54,26 @@ fn generator_decode(src: const u8[:], m: WasmModule&, cache: GeneratorCache&) ->
     let budget: i64 = 64*1024*1024;
     // Estimate retained storage using ten 64-bit slots per function.
     let per_function: i64 = 80;
-    let size = src.len+m.code.len*4+m.funcs.len*per_function;
+    let size = src.len+m.code.len*4+m.sites.len*8+m.funcs.len*per_function;
     if size > budget { return true; }
-    if cache.entries.len >= 64 || cache.source.len+cache.code.len*4+cache.functions.len*per_function+size > budget {
+    if cache.entries.len >= 64 || cache.source.len+cache.code.len*4+cache.sites.len*8+cache.functions.len*per_function+size > budget {
         cache.entries.clear();
         cache.source.clear();
         cache.functions.clear();
         cache.code.clear();
+        cache.sites.clear();
     }
     cache.active = cache.entries.len;
     cache.entries.push(GeneratorCode {
         source: StrSpan {cache.source.len,src.len},
         functions: StrSpan {cache.functions.len,m.funcs.len},
         code: StrSpan {cache.code.len,m.code.len},
+        sites: StrSpan {cache.sites.len,m.sites.len},
     });
     cache.source.append(src);
     cache.functions.append(m.funcs);
     cache.code.append(m.code);
+    cache.sites.append(m.sites);
     return true;
 }
 

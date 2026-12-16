@@ -4,8 +4,7 @@
 import std;
 import json;
 import text_util;
-
-const VLQ_DIGITS: const u8[:] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+import source_map;
 
 fn shift_mapping(text: const u8[:], delta: i64, out: u8[>..]&) -> bool {
     if contains(text,';') { return false; }
@@ -17,21 +16,12 @@ fn shift_mapping(text: const u8[:], delta: i64, out: u8[>..]&) -> bool {
         var line: i64 = 0;
         while cursor < text.len && text[cursor] != ',' {
             let at = cursor;
-            var shift: i64 = 0;
-            var value: i64 = 0;
-            loop {
-                if cursor == text.len || shift >= 60 { return false; }
-                let digit = find(VLQ_DIGITS,text[cursor..cursor+1]);
-                if digit < 0 { return false; }
-                cursor += 1;
-                value |= (digit&31)<<shift;
-                if digit < 32 { break; }
-                shift += 5;
-            }
+            let value,ok = source_vlq(text,cursor);
+            if !ok { return false; }
             if fields == 2 {
                 start = at;
                 end = cursor;
-                line = (if (value&1) == 0 { value>>1 } else { -(value>>1) })+delta;
+                line = value+delta;
             }
             fields += 1;
         }

@@ -8,6 +8,7 @@ import math;
 import binary;
 import math_ext;
 import wasm_dec;
+import wasm_symbols;
 import vm_profile;
 
 const VM_OK: i64 = 0;
@@ -92,16 +93,15 @@ fn vm_trap(vm: WasmVm&, m: const WasmModule&, msg: const u8[:]) -> i64 {
     if guest_trap_sites(m) && vm.mem.len >= TRAP_SITE_OFFSET+4 && msg != "execution deadline exceeded" {
         describe_trap(vm.trap_msg,m,mem_r32(vm.mem,TRAP_SITE_OFFSET));
     }
-    if vm.frames.len > 0 {
-        let top = vm.frames[vm.frames.len - 1];
-        if top.func_idx >= 0 && top.func_idx < m.funcs.len {
-            let nsp = m.funcs[top.func_idx].name_span;
-            if nsp.len > 0 {
-                vm.trap_msg.append(" in ");
-                vm.trap_msg.append(mod_str(m, nsp));
-            }
-        }
+    var frames: GuestSite[>..] = [];
+    for i in vm.frames.len {
+        let frame = vm.frames[vm.frames.len-1-i];
+        // The deadline can interrupt a run of non-trapping scalar ops.
+        let offset = if i == 0 && msg == "execution deadline exceeded" { -1 }
+                     else { site_offset(m,frame.func_idx,frame.pc) };
+        frames.push(GuestSite {frame.func_idx,offset});
     }
+    guest_backtrace(vm.trap_msg,m,frames);
     return VM_TRAP;
 }
 
@@ -194,14 +194,16 @@ fn vm_move_bytes(bytes: u8[:], d: i64, s: i64, n: i64) {
     }
 }
 
+// Bulk-copy a zero page. A dynamic array resize with a fill value
+// emits a scalar store loop, which is costly on large guest heaps.
+const WASM_ZERO_PAGE: u8[65536] = [0; 65536];
+
 fn mem_grow(vm: WasmVm&, delta: i64) -> i64 {
     let old = vm.mem_pages;
-    if delta < 0 || old + delta > vm.mem_max || old + delta > MAX_MEM_PAGES {
+    if delta < 0 || delta > MAX_MEM_PAGES - old || old + delta > vm.mem_max {
         return -1;
     }
-    let add_bytes = delta * 65536;
-    let new_len = vm.mem.len + add_bytes;
-    vm.mem.resize(new_len, 0);
+    for _ in delta { vm.mem.append(WASM_ZERO_PAGE); }
     vm.mem_pages = old + delta;
     return old;
 }
@@ -540,13 +542,19 @@ fn vector_madd(vm: WasmVm&, sub: u32) {
     vector_push(vm,out);
 }
 // Executes one SIMD128 opcode (0x200 + sub). Returns true on success, false on trap.
+fn simd_fault(vm: WasmVm&, m: const WasmModule&, pc: i64, message: const u8[:]) -> bool {
+    vm.frames[vm.frames.len-1].pc = pc;
+    let _ = vm_trap(vm,m,message);
+    return false;
+}
+
 fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool {
     let code = m.code;
     if sub == 0 {
         // v128.load
         let off = code[pc_ref] as i64; pc_ref += 1;
         let addr = u32v(vm_pop(vm)) as i64 + off;
-        if addr < 0 || addr + 16 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load out of bounds"); return false; }
+        if addr < 0 || addr + 16 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load out of bounds"); }
         vm_push(vm, mem_r64(vm.mem, addr));
         vm_push(vm, mem_r64(vm.mem, addr + 8));
         return true;
@@ -556,29 +564,29 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let off = code[pc_ref] as i64; pc_ref += 1;
         let addr = u32v(vm_pop(vm)) as i64 + off;
         if sub == 7 {
-            if addr < 0 || addr + 1 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load8_splat OOB"); return false; }
+            if addr < 0 || addr + 1 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load8_splat OOB"); }
             let b = vm.mem[addr] as u64;
             let r = b * 0x0101_0101_0101_0101;
             vm_push(vm, r); vm_push(vm, r); return true;
         }
         if sub == 8 {
-            if addr < 0 || addr + 2 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load16_splat OOB"); return false; }
+            if addr < 0 || addr + 2 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load16_splat OOB"); }
             let v = mem_r16(vm.mem, addr) as u64;
             let r = v | (v << 16) | (v << 32) | (v << 48);
             vm_push(vm, r); vm_push(vm, r); return true;
         }
         if sub == 9 {
-            if addr < 0 || addr + 4 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load32_splat OOB"); return false; }
+            if addr < 0 || addr + 4 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load32_splat OOB"); }
             let v = mem_r32(vm.mem, addr) as u64;
             let r = v | (v << 32);
             vm_push(vm, r); vm_push(vm, r); return true;
         }
         if sub == 10 {
-            if addr < 0 || addr + 8 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load64_splat OOB"); return false; }
+            if addr < 0 || addr + 8 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load64_splat OOB"); }
             let v = mem_r64(vm.mem, addr);
             vm_push(vm, v); vm_push(vm, v); return true;
         }
-        if addr < 0 || addr + 8 > vm.mem.len { let _ = vm_trap(vm, m, "v128.load_ext OOB"); return false; }
+        if addr < 0 || addr + 8 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load_ext OOB"); }
         var lo: u64 = 0; var hi: u64 = 0;
         if sub == 1 || sub == 2 {
             for i in 8 {
@@ -609,7 +617,7 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let off = code[pc_ref] as i64; pc_ref += 1;
         let addr = u32v(vm_pop(vm)) as i64 + off;
         let sz = if sub == 92 { 4 } else { 8 };
-        if addr < 0 || addr + sz > vm.mem.len { let _ = vm_trap(vm, m, "v128.load_zero OOB"); return false; }
+        if addr < 0 || addr + sz > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.load_zero OOB"); }
         let lo = if sub == 92 { mem_r32(vm.mem, addr) as u64 } else { mem_r64(vm.mem, addr) };
         vm_push(vm, lo); vm_push(vm, 0); return true;
     }
@@ -619,7 +627,7 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let hi = vm_pop(vm);
         let lo = vm_pop(vm);
         let addr = u32v(vm_pop(vm)) as i64 + off;
-        if addr < 0 || addr + 16 > vm.mem.len { let _ = vm_trap(vm, m, "v128.store out of bounds"); return false; }
+        if addr < 0 || addr + 16 > vm.mem.len { return simd_fault(vm,m,pc_ref,"v128.store out of bounds"); }
         mem_w64(vm.mem, addr, lo);
         mem_w64(vm.mem, addr + 8, hi);
         return true;
@@ -734,40 +742,40 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let hi = vm_pop(vm); let lo = vm_pop(vm);
         let addr = u32v(vm_pop(vm)) as i64 + off;
         if sub == 84 {
-            if addr < 0 || addr + 1 > vm.mem.len { let _ = vm_trap(vm, m, "load8_lane OOB"); return false; }
+            if addr < 0 || addr + 1 > vm.mem.len { return simd_fault(vm,m,pc_ref,"load8_lane OOB"); }
             let nlo, nhi = v128_set_u8(lo, hi, lane, vm.mem[addr]);
             vm_push(vm, nlo); vm_push(vm, nhi); return true;
         }
         if sub == 85 {
-            if addr < 0 || addr + 2 > vm.mem.len { let _ = vm_trap(vm, m, "load16_lane OOB"); return false; }
+            if addr < 0 || addr + 2 > vm.mem.len { return simd_fault(vm,m,pc_ref,"load16_lane OOB"); }
             let nlo, nhi = v128_set_u16(lo, hi, lane, mem_r16(vm.mem, addr));
             vm_push(vm, nlo); vm_push(vm, nhi); return true;
         }
         if sub == 86 {
-            if addr < 0 || addr + 4 > vm.mem.len { let _ = vm_trap(vm, m, "load32_lane OOB"); return false; }
+            if addr < 0 || addr + 4 > vm.mem.len { return simd_fault(vm,m,pc_ref,"load32_lane OOB"); }
             let nlo, nhi = v128_set_u32(lo, hi, lane, mem_r32(vm.mem, addr));
             vm_push(vm, nlo); vm_push(vm, nhi); return true;
         }
         if sub == 87 {
-            if addr < 0 || addr + 8 > vm.mem.len { let _ = vm_trap(vm, m, "load64_lane OOB"); return false; }
+            if addr < 0 || addr + 8 > vm.mem.len { return simd_fault(vm,m,pc_ref,"load64_lane OOB"); }
             let v = mem_r64(vm.mem, addr);
             if lane == 0 { vm_push(vm, v); vm_push(vm, hi); } else { vm_push(vm, lo); vm_push(vm, v); }
             return true;
         }
         if sub == 88 {
-            if addr < 0 || addr + 1 > vm.mem.len { let _ = vm_trap(vm, m, "store8_lane OOB"); return false; }
+            if addr < 0 || addr + 1 > vm.mem.len { return simd_fault(vm,m,pc_ref,"store8_lane OOB"); }
             vm.mem[addr] = v128_get_u8(lo, hi, lane); return true;
         }
         if sub == 89 {
-            if addr < 0 || addr + 2 > vm.mem.len { let _ = vm_trap(vm, m, "store16_lane OOB"); return false; }
+            if addr < 0 || addr + 2 > vm.mem.len { return simd_fault(vm,m,pc_ref,"store16_lane OOB"); }
             mem_w16(vm.mem, addr, v128_get_u16(lo, hi, lane)); return true;
         }
         if sub == 90 {
-            if addr < 0 || addr + 4 > vm.mem.len { let _ = vm_trap(vm, m, "store32_lane OOB"); return false; }
+            if addr < 0 || addr + 4 > vm.mem.len { return simd_fault(vm,m,pc_ref,"store32_lane OOB"); }
             mem_w32(vm.mem, addr, v128_get_u32(lo, hi, lane)); return true;
         }
         if sub == 91 {
-            if addr < 0 || addr + 8 > vm.mem.len { let _ = vm_trap(vm, m, "store64_lane OOB"); return false; }
+            if addr < 0 || addr + 8 > vm.mem.len { return simd_fault(vm,m,pc_ref,"store64_lane OOB"); }
             mem_w64(vm.mem, addr, if lane == 0 { lo } else { hi }); return true;
         }
     }
@@ -1174,8 +1182,7 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         vector_small(vm,sub); return true;
     }
     if sub >= 261 && sub <= 264 { vector_madd(vm,sub); return true; }
-    let _ = vm_trap(vm, m, "unsupported SIMD128 opcode");
-    return false;
+    return simd_fault(vm,m,pc_ref,"unsupported SIMD128 opcode");
 }
 
 // Instantiates a decoded WasmModule into WasmVm and runs its start function if present.
@@ -1210,13 +1217,9 @@ fn vm_instantiate(vm: WasmVm&, m: const WasmModule&, initial_slots: i64 = 65536)
     vm_ensure_stack(vm, initial_slots);
 
     // Initialize linear memory
-    if m.has_mem {
-        if m.mem_min > MAX_MEM_PAGES {
-            let _ = vm_trap(vm, m, "initial memory pages exceed limit");
-            return false;
-        }
-        vm.mem.resize(m.mem_min * 65536, 0);
-        vm.mem_pages = m.mem_min;
+    if m.has_mem && mem_grow(vm, m.mem_min) < 0 {
+        let _ = vm_trap(vm, m, "initial memory pages exceed limit");
+        return false;
     }
 
     // Initialize globals
@@ -2078,10 +2081,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 }
             } else if op >= 0x200 && op < 0x400 {
                 let sub = op - 0x200;
-                if !exec_simd(vm, m, sub, pc) {
-                    vm.frames[f_top].pc = pc;
-                    return VM_TRAP;
-                }
+                if !exec_simd(vm, m, sub, pc) { return VM_TRAP; }
             } else {
                 vm.frames[f_top].pc = pc;
                 return vm_trap(vm, m, "unknown bytecode opcode");

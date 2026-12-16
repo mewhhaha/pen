@@ -188,6 +188,13 @@ struct WasmProcessEntry {
     reply: WasmWireSchema,
 }
 
+// The interpreter stores word indices. A trap needs the byte address of
+// the original instruction, including the module header and earlier sections.
+struct WasmSite {
+    word: u32,
+    offset: u32,
+}
+
 root struct WasmModule {
     provider_start: i64 = 0,
     provider_count: i64 = 0,
@@ -216,6 +223,8 @@ root struct WasmModule {
     elem_vals: u64[>..] = [],
     elem_segs: WasmElemSeg[>..] = [],
     code: u32[>..] = [],
+    sites: WasmSite[>..] = [],
+    source_url: StrSpan = StrSpan {0,0},
     // Pen / Squid ABI metadata
     abi_kind: i64 = ABI_NONE,
     abi_version: i64 = 0,
@@ -262,6 +271,8 @@ fn clear_module(m: WasmModule&) {
     m.elem_vals.clear();
     m.elem_segs.clear();
     m.code.clear();
+    m.sites.clear();
+    m.source_url = StrSpan {0,0};
     m.abi_kind = ABI_NONE;
     m.abi_version = 0;
     m.has_invocation_finish = false;
@@ -577,7 +588,7 @@ fn read_workers(src: const u8[:], r: Rdr&, m: WasmModule&, kernels: bool) -> boo
     return !r.bad && r.pos == r.end;
 }
 
-fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmModule&) {
+fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmModule&, names: Rdr[>..]&) {
     var r = Rdr { pos: sec_start, end: sec_end, bad: false };
     let name_sp = r_str(src, r, m);
     if r.bad { return; }
@@ -662,25 +673,35 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
         if !read_workers(src,r,m,name == "squid:kernels") { mod_fail(m,"invalid_abi: invalid worker manifest"); }
         return;
     }
-    if str_eq(name, "name") {
-        // Parse function names subsection (id == 1) for rich trap backtraces.
-        while r.pos < r.end && !r.bad {
-            let sub_id = r_u8(src, r);
-            let sub_sz = r_uleb(src, r) as! i64;
-            if r.bad || r.pos + sub_sz > r.end { return; }
-            let sub_end = r.pos + sub_sz;
-            if sub_id == 1 {
-                let cnt = r_uleb(src, r) as! i64;
-                for _ in cnt {
-                    let fidx = r_uleb(src, r) as! i64;
-                    let fsp = r_str(src, r, m);
-                    if r.bad { return; }
-                    if fidx >= 0 && fidx < m.funcs.len {
-                        m.funcs[fidx].name_span = fsp;
-                    }
-                }
+    if name == "sourceMappingURL" {
+        let span = r_str(src,r,m);
+        if !r.bad && r.pos == r.end { m.source_url = span; }
+    } else if name == "name" {
+        // A custom section can precede the function section.
+        names.push(r);
+    }
+}
+
+// Debug metadata is optional. A damaged subsection must never consume the
+// next subsection or prevent a well-formed program from running.
+fn read_function_names(src: const u8[:], section: Rdr, m: WasmModule&) {
+    var r = section;
+    while r.pos < r.end {
+        let id = r_u8(src,r);
+        let size = r_uleb(src,r) as! i64;
+        if r.bad || size < 0 || size > r.end-r.pos { return; }
+        var part = Rdr {pos:r.pos,end:r.pos+size,bad:false};
+        r.pos += size;
+        if id != 1 { continue; }
+        let count = r_uleb(src,part) as! i64;
+        if part.bad || count < 0 || count > (part.end-part.pos)/2 { continue; }
+        for _ in count {
+            let index = r_uleb(src,part) as! i64;
+            let name = r_str(src,part,m);
+            if part.bad { break; }
+            if index >= 0 && index < m.funcs.len && valid_utf8_bytes(mod_str(m,name)) {
+                m.funcs[index].name_span = name;
             }
-            r.pos = sub_end;
         }
     }
 }
@@ -818,6 +839,12 @@ fn cs_set_unreachable(cs: CompilerScratch&) {
     }
 }
 
+// Keep only calls and instructions that can trap. In particular there is
+// no debug table for local accesses or constants, nor for validation alone.
+fn wasm_site(m: WasmModule&, offset: i64) {
+    if !m.metadata_only { m.sites.push(WasmSite {m.code.len as! u32,offset as! u32}); }
+}
+
 fn compile_func_body(
     src: const u8[:],
     body_start: i64,
@@ -885,6 +912,7 @@ fn compile_func_body(
     });
 
     while r.pos < r.end && cs.ctrls.len > 0 && !r.bad {
+        let at = r.pos;
         let op = src[r.pos];
         r.pos += 1;
         if op >= 0x20 && op <= 0x22 {
@@ -916,6 +944,7 @@ fn compile_func_body(
                 m.code.push(off as! u32);
             }
         } else if op >= 0x28 && op <= 0x3e {
+            wasm_site(m,at);
             // Scalar loads and stores have the same two immediate operands.
             let _align = r_uleb(src, r);
             let offset = r_uleb(src, r) as! u32;
@@ -940,6 +969,8 @@ fn compile_func_body(
             cs_push_val(cs, 1);
         } else if op >= 0x45 && op <= 0xc4 {
             if checking { continue; }
+            if (op >= 0x6d && op <= 0x70) || (op >= 0x7f && op <= 0x82) ||
+               (op >= 0xa8 && op <= 0xab) || (op >= 0xae && op <= 0xb1) { wasm_site(m,at); }
             // Core numeric unary/binary ops (all 1-slot in, 1-slot out)
             let is_unary = op == 0x45 || op == 0x50 ||
                 (op >= 0x67 && op <= 0x69) ||
@@ -952,6 +983,7 @@ fn compile_func_body(
             let _ = cs_emit(m, op as u32);
             cs_push_val(cs, 1);
         } else if op == 0x00 {
+            wasm_site(m,at);
             // unreachable
             let _ = cs_emit(m, 0x00);
             cs_set_unreachable(cs);
@@ -1092,6 +1124,7 @@ fn compile_func_body(
             let _ = cs_emit(m, ty.res_slots as! u32);
             cs_set_unreachable(cs);
         } else if op == 0x10 || op == 0x12 {
+            wasm_site(m,at);
             // call (0x10), return_call (0x12)
             let fidx = r_uleb(src, r) as! i64;
             if fidx < 0 || fidx >= m.funcs.len { mod_fail(m, "call index OOB"); return false; }
@@ -1109,6 +1142,7 @@ fn compile_func_body(
                 }
             }
         } else if op == 0x11 || op == 0x13 {
+            wasm_site(m,at);
             // call_indirect (0x11), return_call_indirect (0x13)
             let tidx = r_uleb(src, r) as! i64;
             let tbl = r_uleb(src, r) as! i64;
@@ -1162,6 +1196,7 @@ fn compile_func_body(
                 let _ = cs_emit(m, gidx as! u32);
             }
         } else if op == 0x25 || op == 0x26 {
+            wasm_site(m,at);
             // table.get / table.set
             let tbl = r_uleb(src, r) as! u32;
             if op == 0x25 {
@@ -1203,6 +1238,7 @@ fn compile_func_body(
             let _ = cs_emit(m, fidx);
             cs_push_val(cs, 1);
         } else if op == 0xfc {
+            wasm_site(m,at);
             let sub = r_uleb(src, r) as! u32;
             if sub <= 7 {
                 // saturating truncations: 1 -> 1
@@ -1277,6 +1313,7 @@ fn compile_func_body(
                 return false;
             }
         } else if op == 0xfd {
+            wasm_site(m,at);
             // Use the strict operation when it is a permitted result of
             // relaxed SIMD. Normalize before computing operand widths.
             let raw = r_uleb(src,r);
@@ -1566,6 +1603,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         return false;
     }
 
+    var names: Rdr[>..] = [];
     var cs = CompilerScratch { checking: mode == WasmCode.Check };
     var pos: i64 = 8;
     var func_code_idx: i64 = 0;
@@ -1584,7 +1622,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
 
         var r = Rdr { pos: s_start, end: s_end, bad: false };
         if sid == 0 {
-            parse_custom_section(src, s_start, s_end, m);
+            parse_custom_section(src, s_start, s_end, m, names);
             if m.err.len > 0 { return false; }
         } else if sid == 1 {
             // Type section
@@ -1880,6 +1918,8 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         mod_fail(m, "missing function body");
         return false;
     }
+
+    for section in names { read_function_names(src,section,m); }
 
     // Auto-detect pen:guest/1 or mod when no squid:abi custom section was present.
     if m.abi_kind == ABI_NONE {

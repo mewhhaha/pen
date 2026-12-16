@@ -3,6 +3,7 @@
 import std;
 import binary;
 import wasm_dec;
+import wasm_symbols;
 import wasm_vm;
 import session_state;
 import aot_client;
@@ -14,6 +15,7 @@ extern fn web_new(slot: i64, module_name: const u8[:], name: const u8[:], cap: b
 extern fn web_invoke(slot: i64, name: const u8[:], value: u32) -> i64 = "pen_invoke";
 extern fn web_main(slot: i64, name: const u8[:]) -> i64 = "pen_main";
 extern fn web_resume(slot: i64, ptr: u32) -> i64 = "pen_resume";
+extern fn web_error_stack(slot: i64, data: u8[:]) -> i64 = "pen_error_stack";
 extern fn web_capacity(slot: i64) -> i64 = "pen_capacity";
 extern fn web_load_bytes(slot: i64, addr: i64, data: u8[:]) = "pen_load";
 extern fn web_store_bytes(slot: i64, addr: i64, data: const u8[:]) = "pen_store";
@@ -21,6 +23,7 @@ extern fn web_store_bytes(slot: i64, addr: i64, data: const u8[:]) = "pen_store"
 // Limit growth just as the interpreter does. Rewrite only the private
 // module's unshared memory32 limit, keeping the packaged game intact.
 fn web_compile_game(s: PenSession&, wasm: const u8[:], m: const WasmModule&) -> bool {
+    s.web_shift = 0;
     if !game_exchange_import(m) || !m.has_mem || m.mem_min > MAX_MEM_PAGES { return false; }
     var exported = false;
     for e in m.exports { if e.kind == 2 && e.index == 0 { exported = true; } }
@@ -48,6 +51,9 @@ fn web_compile_game(s: PenSession&, wasm: const u8[:], m: const WasmModule&) -> 
             data.append(wasm[..start+1]);
             format_uleb(data,limits.len);
             data.append(limits);
+            // The engine reports offsets in this private copy. Source
+            // maps use the original module, before rewriting the limit.
+            s.web_shift = data.len-end;
             data.append(wasm[end..]);
             return web_module(s.web_slot,data);
         }
@@ -56,12 +62,55 @@ fn web_compile_game(s: PenSession&, wasm: const u8[:], m: const WasmModule&) -> 
     return false;
 }
 
+// V8 and Firefox both include wasm-function[N]:0xOFFSET in the
+// exception stack. Keep the function even if the offset is absent.
+fn web_stack_line(text: u8[:], shift: i64, functions: i64, frames: GuestSite[>..]&) -> bool {
+    let marker = "wasm-function[";
+    let at = find(text,marker);
+    if at < 0 { return false; }
+    let rest = text[at+marker.len..];
+    let end = find(rest,"]");
+    if end <= 0 { return false; }
+    let index,valid = parse_int(rest[..end]);
+    if !valid || index < 0 || index >= functions { return false; }
+    var site = GuestSite {function:index};
+    if starts_with(rest[end+1..],":0x") {
+        let value = rest[end+4..];
+        var digits: i64 = 0;
+        while digits < value.len {
+            let c = value[digits];
+            if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') && !(c >= 'A' && c <= 'F') { break; }
+            digits += 1;
+        }
+        let offset,ok = parse_int(value[..digits],16);
+        if ok && offset >= shift && offset <= 4294967295 { site.offset = offset-shift; }
+    }
+    frames.push(site);
+    return true;
+}
+
 fn web_trap(s: PenSession&,m: const WasmModule&) {
     if guest_trap_sites(m) && web_capacity(s.web_slot) >= TRAP_SITE_OFFSET+4 {
         var word: u8[4] = [0;4];
         web_load_bytes(s.web_slot,TRAP_SITE_OFFSET,word);
         describe_trap(s.err,m,binary::u32le(word,0));
     }
+    var stack: u8[>..] = [];
+    stack.resize(65536,0);
+    let count = web_error_stack(s.web_slot,stack);
+    if count <= 0 || count > stack.len { return; }
+    var frames: GuestSite[>..] = [];
+    var start: i64 = 0;
+    for i in count+1 {
+        if i == count || stack[i] == 10 {
+            // On a synchronous trap JSPI also reports the JS trampoline
+            // and the enclosing player. Only the guest owns map offsets.
+            let guest = web_stack_line(stack[start..i],s.web_shift,m.funcs.len,frames);
+            if !guest && frames.len != 0 { break; }
+            start = i+1;
+        }
+    }
+    guest_backtrace(s.err,m,frames);
 }
 
 fn web_response(s: PenSession&, m: const WasmModule&, ptr: i64) -> bool {
@@ -104,9 +153,9 @@ fn web_start_game(s: PenSession&, m: const WasmModule&) -> bool {
     }
     if cap && m.abi_version == 3 {
         s.leave_func = mod_find_export(m,"squid:ownership_leave",0);
-        if web_invoke(slot,"squid:ownership_enter",0) < 0 { s.err.append("guest ownership enter failed"); return false; }
+        if web_invoke(slot,"squid:ownership_enter",0) < 0 { s.err.append("guest ownership enter failed"); web_trap(s,m); return false; }
     }
-    if !web_hook(slot,m,s.reset_func,0) { s.err.append("guest arena reset failed"); return false; }
+    if !web_hook(slot,m,s.reset_func,0) { s.err.append("guest arena reset failed"); web_trap(s,m); return false; }
     if guest_trap_sites(m) && web_capacity(slot) >= TRAP_SITE_OFFSET+4 {
         let zero: u8[4] = [0;4];
         web_store_bytes(slot,TRAP_SITE_OFFSET,zero);
@@ -121,7 +170,9 @@ fn web_exchange_game(s: PenSession&, m: const WasmModule&, stop: bool) -> bool {
     let alloc = if mod_find_export(m,"pen:allocate",0) == s.alloc_func { "pen:allocate" } else { "squid:allocate" };
     let ptr = web_invoke(slot,alloc,size as u32);
     if ptr < 4 || ptr%4 != 0 || ptr+size > web_capacity(slot) {
-        s.err.append("invalid guest allocation"); return false;
+        s.err.append("invalid guest allocation");
+        if ptr == -1 { web_trap(s,m); }
+        return false;
     }
     s.aot_bytes.clear();
     binary::write_u32le(s.aot_bytes,s.req_buf.len as u32);
@@ -133,7 +184,7 @@ fn web_exchange_game(s: PenSession&, m: const WasmModule&, stop: bool) -> bool {
     if result != 0 || !web_hook(slot,m,s.leave_func,0) || !web_hook(slot,m,s.finish_func,0) ||
        !web_hook(slot,m,s.reset_func,0) || (s.leave_func >= 0 &&
        (!web_hook(slot,m,s.leave_func,2) || !web_hook(slot,m,s.reset_func,0))) {
-        s.err.append("guest cleanup failed"); return false;
+        s.err.append("guest cleanup failed"); web_trap(s,m); return false;
     }
     return true;
 }

@@ -1,7 +1,7 @@
 // Browser Wasm calls for a player running off the page, without JSPI.
 // During a callback the guest remains suspended on its own stack. Only
 // copied bytes pass between the two instances, through a bounded window.
-export const MAIN = 1, RESUME = 2, CALL = 3, READ = 4, WRITE = 5;
+export const MAIN = 1, RESUME = 2, CALL = 3, READ = 4, WRITE = 5, STACK = 6;
 const WINDOW = 65536;
 export const IDLE = 0, BUSY = 1;
 export function channel(buffer) {
@@ -61,6 +61,11 @@ function spawn(slot, module, namespace, key, withCap) {
   if (wait() !== 1n) { close(); return null; }
   return {
     call, copy, close, capacity: () => reply[1],
+    stack(dest) {
+      const length = call(STACK, 0, Math.min(dest.length, WINDOW));
+      if (length > 0) dest.set(bytes.subarray(0, Number(length)));
+      return length;
+    },
     invoke: (op, name, arg) => call(op, functions.indexOf(name), arg),
   };
 }
@@ -88,6 +93,7 @@ export function workerEngine(memory) {
     pen_invoke: (i, p, n, arg) => instances.get(i).invoke(CALL, name(p, n), arg),
     pen_main: (i, p, n) => instances.get(i).invoke(MAIN, name(p, n), 0),
     pen_resume: (i, address) => instances.get(i).call(RESUME, address, 0),
+    pen_error_stack: (i, p, n) => instances.get(i).stack(host(p, n)),
     pen_capacity: i => instances.get(i).capacity(),
     pen_load: (i, address, p, n) => instances.get(i).copy(READ, address, host(p, n)),
     pen_store: (i, address, p, n) => instances.get(i).copy(WRITE, address, host(p, n)),

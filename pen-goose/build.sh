@@ -290,9 +290,12 @@ if [[ "$gpu" == 1 && "$entry" == main ]]; then
   (source "$here/gpu-build.sh")
 fi
 
-if [[ "$entry" == browser ]]; then
+if [[ "$entry" == browser || "$entry" == session ]]; then
   root="$(cd "$(dirname "$(readlink -f "$GOOSEW")")/.." && pwd)"
   if [[ ! -d "$root/stdlib-web" ]]; then root="$(dirname "$root")"; fi
+fi
+
+if [[ "$entry" == browser ]]; then
   if [[ ! -f "$root/host/web/index.js" || ! -d "$root/stdlib-web" ]]; then
     echo "pen-goose: --web needs a goosew release with stdlib-web and host/web" >&2
     exit 1
@@ -399,6 +402,11 @@ chmod +x "$bin/${output}-bin"
 if [[ "$entry" == player ]]; then exit 0; fi
 
 if [[ "$entry" == session ]]; then
+  # Decoding JSON source maps pulls in Goose's floating point helpers.
+  # Keep the independent session free of browser UI and filesystem APIs.
+  mkdir -p "$bin/session-host"
+  cp "$root"/host/web/{float,math,memory}.js "$root/LICENSE" "$bin/session-host/"
+  printf '%s\n' '{"type":"module"}' > "$bin/session-host/package.json"
   cp "$here/web/guest.mjs" "$bin/guest.mjs"
   echo "pen-goose: built $bin/session.wasm and $bin/session-bin"
   exit 0

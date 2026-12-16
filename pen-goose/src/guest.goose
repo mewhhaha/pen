@@ -8,6 +8,7 @@ import binary;
 import session_state;
 import system_trace;
 import aot_client;
+import aot_symbols;
 import protocol;
 import text_util;
 import packets;
@@ -145,7 +146,11 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:], prefe
 fn copy_game_module(dst: PenSession&, src: const PenSession&) -> bool {
     const if WEB_GUEST {
         dst.web_compiled = src.web_compiled;
-        if src.web_compiled { web_copy_game(dst.web_slot,src.web_slot); return true; }
+        if src.web_compiled {
+            dst.web_shift = src.web_shift;
+            web_copy_game(dst.web_slot,src.web_slot);
+            return true;
+        }
     }
     return aot_copy_module(dst);
 }
@@ -649,13 +654,14 @@ var test_plan_native: bool = false;
 var staged_modules: i64 = 0;
 
 fn stage_test(plan: u8[>..]&, m: const WasmModule&, name: const u8[:], kind: i64,
-              result: u8, timeout: i64) -> bool {
+              result: u8, timeout: i64, debug: bool) -> bool {
     if name.len == 0 || name.len > 65535 || contains(name,0) { return false; }
     var flags: i64 = 0;
     if m.abi_version == 3 { flags += 1; }
     if mod_find_export(m,"squid:reset",0) >= 0 { flags += 2; }
     if m.has_invocation_finish { flags += 4; }
     if guest_trap_sites(m) { flags += 8; }
+    if debug { flags += 16; }
     plan.append(name); plan.push(0);
     format(plan,kind," ",result as i64," ",flags," ",timeout,"\n");
     return true;
@@ -721,6 +727,8 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
             }
         }
     }
+    var mapped: u8[>..] = [];
+    let debug = test_plan_dir.len > 0 && entries.len > 0 && debug_module(wasm_bytes,m,mapped);
     for test in entries {
         let name = mod_str(m,test.export_span);
         let display = if test.display_span.len == 0 { name } else { mod_str(m,test.display_span) };
@@ -739,7 +747,7 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
         if !found { detail.append("missing Unit signature"); }
         let valid = found && valid_test(m,name,result,detail);
         if valid && test_plan_dir.len > 0 {
-            if !stage_test(plan,m,name,test.kind,result,timeout) { return 0,0,false; }
+            if !stage_test(plan,m,name,test.kind,result,timeout,debug) { return 0,0,false; }
         } else if valid && guest_test(vm,m,name,test.kind,result,timeout,detail) {
             write_stderr(str("PASS ",display,"\n"));
             passed += 1;
@@ -748,6 +756,8 @@ fn run_module_tests(wasm_bytes: const u8[:], prefix: const u8[:], filter: const 
             failed += 1;
         }
     }
-    if plan.len > 0 && !save_test_module(wasm_bytes,plan,".plan") { return 0,0,false; }
+    if plan.len > 0 {
+        if !save_test_module(if debug { mapped[..] } else { wasm_bytes },plan,".plan") { return 0,0,false; }
+    }
     return passed,failed,true;
 }

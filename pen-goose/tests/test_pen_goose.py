@@ -41,6 +41,7 @@ from pipeline import check_pipeline
 from patches import check_patches
 from aot import check_game_aot, check_plain_abi
 from traps import check_traps
+from guest_symbols import check_guest_symbols
 from dev import check_deadline, check_dev, check_recovery
 from retained import check_retained
 from packets import check_packet_errors, check_packets_and_bench
@@ -778,6 +779,7 @@ def main():
         print("[PASS] codegen & freshness check")
 
         check_traps(PEN_GOOSE, tmp)
+        mapped = check_guest_symbols(PEN_GOOSE, tmp)
 
         # 11. Guest unit test runner (squid:tests)
         twasm = os.path.join(tmp, "tests.wasm")
@@ -851,7 +853,7 @@ def main():
         if "--sessions" in sys.argv:
             check_simd(PEN_GOOSE, tmp)
             subprocess.run(
-                ["node", Path(__file__).with_name("test_sessions.mjs"), game_wasm, gp_dir], check=True
+                ["node", Path(__file__).with_name("test_sessions.mjs"), game_wasm, gp_dir, "", mapped], check=True
             )
 
         rust_pen = find_rust_pen()

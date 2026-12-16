@@ -2600,13 +2600,16 @@ Bounce and Gdev passed the same smoke and packet checks. The cold GPU
 start on Gdev exceeded 8 s under heavy CPU contention. Repeat with
 five runs on a quiet machine. Keep measured host loads with the times.
 
-Linux CLI `49c99e4f`, player `6019a0b4` and Windows player `519e3dd3`
-include the shared secondary ray loop. Linux and Windows fit the 19 MB
-and 15 MB release budgets. Use Binaryen 133 for both. WARP passed all
-274 renderer unit tests at `484f5c2` with DXC and three ignored. Use
-Windows file names for shader labels. DXC failed four exposure tests
-reading the colon in the bloom label. All four passed with the revised
-label under Wine. Both native Vulkan drivers passed all eight cases.
-Check native WARP on PR #5. Two grading cases fail under vkd3d-proton
-on NVIDIA with either label. The Windows Goose player's four-frame
-Direct3D 12 capture matched Linux Vulkan.
+Native Windows WARP at `9b588bd` passed the 274 renderer unit tests
+and all eight exposure tests with DXC. It failed the local fog test
+at 0.879% after 40 still frames. The limit is 0.3%. Recheck with the
+native DX12 runner. NVIDIA under Wine gave 0.07% with shader model 6.8.
+
+Linux CLI `79ba495d` and player `1ceaeee7` report the mapped guest
+trap site and callers. Rebuild the guest workers, sessions and browser
+assets together. The compiled worker instruments guests with embedded
+source maps. Set SQUID_INLINING=0 for Wasm offsets in unmapped builds.
+The three reference stacks matched Rust with the interpreter and
+worker. Node and native session diagnostics matched. The browser
+covered JSPI and worker fallback. Tests and identities are in
+pen-goose/QUALIFICATION.md.

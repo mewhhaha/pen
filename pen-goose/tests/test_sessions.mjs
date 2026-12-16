@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { openSession } from '../web/guest.mjs';
+import { openSession } from '../out/guest.mjs';
 
-const [game, packets, scene] = process.argv.slice(2);
+const [game, packets, scene, mapped] = process.argv.slice(2);
 const worker = fileURLToPath(new URL('../out/session-bin', import.meta.url));
 const module = await WebAssembly.compile(readFileSync(new URL('../out/session.wasm', import.meta.url)));
 const wasm = readFileSync(game);
@@ -72,3 +72,13 @@ const other = await openSession(module, wasm);
 await assert.rejects(other.next(lanes(invalid)), /invalid session/);
 await other.close();
 console.log('[PASS] AOT and browser transport, packet and snapshot equality, invalid request shutdown');
+
+if (mapped) {
+  const trapped = readFileSync(mapped);
+  const failure = run([trapped]);
+  assert.equal(failure.status, 1);
+  const text = failure.stderr.toString();
+  assert.match(text, /at src\/demo\.sq:42:5[\s\S]*at src\/world\.sq:40:6/);
+  await assert.rejects(openSession(module, trapped), { message: text });
+  console.log('[PASS] independent native and Wasm sessions report the same source locations');
+}

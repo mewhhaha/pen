@@ -7,6 +7,7 @@ import wasm_dec;
 import sha256;
 import launcher;
 import shipping_map;
+import source_map;
 
 const SHIP_STAMP: const u8[:] = "pen:optimization";
 const SHIP_MAP: const u8[:] = "sourceMappingURL";
@@ -133,12 +134,18 @@ fn ship_exports(a: const WasmModule&, b: const WasmModule&) -> bool {
 fn ship_map_in(data: const u8[:], file: const u8[:]) -> bool {
     var r = Rdr {0,data.len,false};
     let size = ship_size(data,r);
-    if r.bad || size != (data.len-r.pos) as u64 || !starts_with(data[r.pos..],SHIP_URL) {
+    if r.bad || size != (data.len-r.pos) as u64 { return false; }
+    if !starts_with(data[r.pos..],"data:") {
         write_stderr("build: use --no-optimize for an external source map\n"); return false;
     }
     var map: u8[>..] = [];
     var shifted: u8[>..] = [];
-    return base64::decode(map,data[r.pos+SHIP_URL.len..]) && shift_map(map,1,shifted) && write_file(file,shifted);
+    var locations = SourceMap {};
+    if !source_map_bytes(data[r.pos..],map) || !read_source_map(map,locations) {
+        write_stderr("build: invalid embedded source map\n");
+        return false;
+    }
+    return shift_map(map,1,shifted) && write_file(file,shifted);
 }
 
 fn ship_map_out(file: const u8[:], module_bytes: u8[>..]&) -> bool {

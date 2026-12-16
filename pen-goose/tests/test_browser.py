@@ -29,6 +29,7 @@ from cameras import camera_frames
 from mesh import material_views_fixture, cluster_fixture, detail_fixture, swarm_fixture, radiance_fixture, world_fixture, shape_fixture, outline_fixture, line_fixture, diffusion_fixture, ray_fixture, moving_shadow, grid_fixture, particle_fixture, solid_fixture, reflection_fixture, animation_fixture, motion_fixture, decal_fixture, oit_fixture, frame, make_frames, large_mesh_textures, prepare_mesh
 from accessibility import controls
 from traps import trap_game
+from guest_symbols import mapped_guest
 from services import frame_header, ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
 from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
@@ -450,6 +451,11 @@ def check_browser_trap(tmp):
     site = tmp / "trap"
     subprocess.run([PEN_GOOSE, "build", "--web", "--game", game, "--out", site], check=True)
     exercise_site(site, "-", "trap")
+    mapped = tmp / "mapped-trap"
+    _, frames = mapped_guest(mapped)
+    site = tmp / "mapped-trap-site"
+    subprocess.run([PEN_GOOSE, "build", "--web", "--no-optimize", "--game", mapped, "--out", site], check=True)
+    exercise_site(site, json.dumps(frames), "trap")
     # First publish a valid frame, then invalidate one header lane.
     make_guest(game, [], second_frame="(f32.store (i32.const 280) (f32.const nan))")
     site = tmp / "rejection"

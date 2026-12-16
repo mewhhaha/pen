@@ -1,5 +1,8 @@
 // The same Goose module as the native AOT session worker. Each guest gets
 // independent memory. Copies leave the Wasm instance before the next request.
+import { createMathImports } from './session-host/math.js';
+import { createMemoryAccess } from './session-host/memory.js';
+
 let compiled;
 export async function openGuest(bytes) {
   compiled ??= fetch(new URL('./session.wasm', import.meta.url))
@@ -19,6 +22,10 @@ export async function openSession(module, bytes) {
   const trace = (p, n) => { diagnostics += decoder.decode(view(p, n)); };
   const error = message => { throw new Error(diagnostics || message); };
   const debug = value => { diagnostics += String(value); };
+  const access = createMemoryAccess({
+    memory64: true,
+    get memory() { return instance.exports.memory; },
+  });
   instance = await WebAssembly.instantiate(module, {
     goose: {
       write: trace, newline: () => debug('\n'), print_bool: debug,
@@ -32,6 +39,7 @@ export async function openSession(module, bytes) {
       abort(p, n, line) { trace(p, n); error(`Goose aborted on line ${line}`); },
     },
     env: {
+      ...createMathImports(access),
       gs_os_clock_ns: () => BigInt(Math.floor(performance.now() * 1e6)),
       // The shared guest module includes optional developer tracing.
       // This transport grants no filesystem access.

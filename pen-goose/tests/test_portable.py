@@ -162,8 +162,11 @@ def prepare(root, platform, gpu, aot, network):
     if aot:
         # These fixtures reuse the player binary. Keep only the changed
         # library and module identity for each guest in the test artifact.
+        from guest_symbols import mapped_guest
+        mapped = root / "mapped-trap"
+        mapped_guest(mapped)
         kernel, _, _ = kernel_context(root)
-        for fixture in (root / "voice", kernel):
+        for fixture in (root / "voice", kernel, mapped):
             (fixture / "game.json").write_text(json.dumps({"name": NAME}))
             with tempfile.TemporaryDirectory(dir=root) as temp:
                 dist = Path(temp)
@@ -290,9 +293,16 @@ def run(root, platform, gpu, aot, network, movie):
         assert name.startswith(b"windows" if windows else b"macos"), name
     if aot:
         from netplay import digest
-        for file in (root / "kernel-context").iterdir():
-            if file.name == "module.sha256" or file.name in ("guest.dll", "libguest.dylib"):
-                shutil.copyfile(file, exe.parent / file.name)
+
+        def install_guest(name):
+            for file in ("module.sha256", "guest.dll" if windows else "libguest.dylib"):
+                shutil.copyfile(root / name / file, exe.parent / file)
+
+        install_guest("mapped-trap")
+        play("--headless", "--game", "../mapped-trap", "--frames", "1",
+             refuse=b"at src/world.sq:40:6")
+        print(f"[PASS] {platform} compiled trap retained its caller's original source position")
+        install_guest("kernel-context")
         kernel_args = ("--game", "../kernel-context", "--size", "80x64", "--data", "worker-data", "--mute")
         # Each isolated interpreter adds nine to the first value of its own slice.
         # Wine can take more than a second to start the child processes.

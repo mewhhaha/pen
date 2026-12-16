@@ -36,3 +36,13 @@ struct AotExchange {
     busy: u32 = 0,
     stopped: u32 = 0,
 }
+
+// A mapped trap sends the Squid trap site and innermost-first
+// (function, offset) pairs before the normal worker failure word.
+const AOT_BACKTRACE: u32 = 0xfffffff7;
+const AOT_FRAME_COUNT: i64 = 64;
+const AOT_DIRECT_LEVELS: i64 = 4;
+const AOT_DEBUG_GLOBALS: i64 = AOT_FRAME_COUNT + AOT_DIRECT_LEVELS + 2;
+const AOT_DEBUG_PREFIX: const u8[:] = "pen:debug:";
+const AOT_DEBUG_DEPTH: const u8[:] = "pen:debug:depth";
+const AOT_DEBUG_SITE: const u8[:] = "pen:debug:site";

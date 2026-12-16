@@ -6,6 +6,8 @@ import os;
 import guest;
 import wasm_vm;
 import aot_sites;
+import aot_meter;
+import wasm_symbols;
 import wasm_dec;
 
 extern "./guest.so" {
@@ -52,12 +54,20 @@ fn run_case(handle: u64, name: const u8[:], kind: i64, tag: u8, flags: i64, deta
         // errors and missing exports separately. Trap 1 is unreachable.
         if status == 1 && (kind == 1 || (kind == 2 && trap == 1)) { return true; }
         format(detail,"wtime status ",status,", trap ",trap);
-        if status == 1 && (flags&8) != 0 {
-            let site = aot_site(handle,false);
+        if status == 1 {
+            let site: u32 = if (flags&8) != 0 { aot_site(handle,false) } else { 0 };
+            var stack: u64[>..] = [];
+            if (flags&16) != 0 { debug_stack(handle,stack); }
             var wasm: u8[>..] = [];
             var code = WasmModule {};
-            if site != 0 && read_file("guest.wasm",wasm) && decode_with_code(wasm,code,[],[],WasmCode.Skip) {
+            if (site != 0 || stack.len != 0) && read_file("guest.wasm",wasm) &&
+               decode_with_code(wasm,code,[],[],WasmCode.Skip) {
                 describe_trap(detail,code,site);
+                var frames: GuestSite[>..] = [];
+                for frame in stack {
+                    frames.push(GuestSite {(frame>>32) as! i64,(frame&0xffffffff) as! i64});
+                }
+                guest_backtrace(detail,code,frames);
             }
         }
         return false;

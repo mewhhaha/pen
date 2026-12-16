@@ -178,6 +178,8 @@ struct GpuSample {
 }
 
 root struct GpuDevice {
+    queued: bool = false,
+    queue_ok: bool = false,
     loader: AssetLoader = AssetLoader {},
     cache: NativeCache = NativeCache {},
     callbacks: u64 = 0,
@@ -235,6 +237,7 @@ root struct GpuDevice {
     blas_builds: i64 = 0,
     tlas_builds: i64 = 0,
     readback_count: i64 = 0,
+    queued_count: i64 = 0,
     presented_count: i64 = 0,
 }
 
@@ -849,7 +852,7 @@ fn gpu_device_close(d: GpuDevice&) {
         let on: i64 = if d.surface != 0 { 1 } else { 0 };
         write_stderr(str("surface=",on," format=",d.surface_format," present_mode=",d.surface_present,
                          " readbacks=",d.readback_count," presented=",d.presented_count,
-                         " blas=",d.blas_builds," tlas=",d.tlas_builds,"\n"));
+                         " queued=",d.queued_count," blas=",d.blas_builds," tlas=",d.tlas_builds,"\n"));
     }
     if d.pass != 0 { wgpuRenderPassEncoderRelease(d.pass); }
     if d.encoder != 0 { wgpuCommandEncoderRelease(d.encoder); }
@@ -1861,6 +1864,23 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if size == G_QUEUE_FRAME {
+        if d.queued || !read_exact(input,4) { return false; }
+        let first = binary::u32le(input,0);
+        // Keep even a failed submission here. Sending an unsolicited word
+        // could corrupt a concurrent guest reply on the same input pipe.
+        d.queued = true;
+        d.queued_count += 1;
+        d.queue_ok = gpu_receive(d,input,output,first) && output.len == 0;
+        return true;
+    }
+    if size == G_COLLECT_FRAME {
+        let ok = d.queued && d.queue_ok;
+        d.queued = false;
+        send_word(if ok { 1 } else { 0 });
+        if ok { gpu_write_metrics(d); flush_stdout(); }
+        return true;
+    }
     if size == G_BAKE_MESH { return device_clusters(input); }
     if size == G_DECODE_MESH { return device_mesh(d.loader,input); }
     if size == G_PREPARE_MESH || size == G_PREPARE_IMAGE {
@@ -1888,7 +1908,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     }
     if size == G_QUERY_FEATURES {
         let hdr = d.screen.space != 0;
-        send_word(d.features | G_FEATURE_RECIPES | G_FEATURE_PREPARE | (if hdr { G_FEATURE_HDR } else { 0 }));
+        send_word(d.features | G_FEATURE_RECIPES | G_FEATURE_PREPARE | G_FEATURE_OVERLAP | (if hdr { G_FEATURE_HDR } else { 0 }));
         send_word(d.storage_budget);
         if hdr {
             send_word(d.screen.space);

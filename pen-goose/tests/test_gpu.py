@@ -239,6 +239,60 @@ def check_device_assets():
     print("[PASS] instance expansion, rejected trial drain, image staging, GPU bytes and frame isolation")
 
 
+def check_offscreen_overlap(tmp, pen, bundle, features, budget):
+    def words(*values):
+        return struct.pack(f"<{len(values)}I", *values)
+
+    # The guest and device share a reply pipe. Interpose a query before
+    # collecting each frame. Even failure must wait for collection.
+    submit = words(6, 0x3ffffff0, 4)
+    query = words(6, 0x3fffffff)
+    collect = words(6, 0x3fffffef)
+    commands = b"".join(submit + words(op) + query + collect for op in (28, 999))
+    reply = subprocess.check_output([pen.with_name("pen-gpu")], input=commands + words(0), timeout=30)
+    assert reply == words(features, budget, 1, features, budget, 0, 0), reply
+
+    # The first draw negotiates features. Fail the second after the next
+    # guest call. The player must attribute the error to the queued frame.
+    result = subprocess.run(
+        [pen.with_name("pen-bin"), "--allow-env", "PEN_GPU_PIPE", "--allow-files", tmp, "--",
+         "run", bundle, "--gpu", "--headless", "--no-settle", "--overlap", "--frames", "5",
+         "--size", "160x120", "--data", tmp / "failure-data"],
+        env=dict(os.environ, PEN_GPU_PIPE="1"), input=words(0x04000000, budget, 1, 0),
+        capture_output=True, timeout=30,
+    )
+    assert result.returncode == 1 and b"submission failed for frame 2" in result.stderr, result.stderr
+    assert result.stdout.endswith(collect) and result.stdout.count(collect) == 1
+
+    for mode in ("serial", "overlap", "replay"):
+        dest = tmp / mode
+        dest.mkdir()
+        cmd = [pen, "run", bundle, "--gpu", "--headless", "--no-settle", "--size", "160x120",
+               "--data", dest / "data", "--shots", dest, "--shot", dest / "last.png",
+               "--record-input", dest / "session.penrec", "--trace", dest / "session.trace"]
+        if mode != "serial":
+            cmd.append("--overlap")
+        if mode == "replay":
+            cmd.extend(["--replay", tmp / "overlap/session.penrec"])
+        else:
+            cmd.extend(["--script", "down=ArrowRight wait=20 shot=before wait=20 rewind=20 "
+                        f"shot=rewound resume save={dest}/quick wait=10 load={dest}/quick wait=3 quit"])
+        result = subprocess.run(cmd, check=True, text=True, capture_output=True, timeout=60,
+                                env=dict(os.environ, PEN_GPU_SURFACE_LOG="1", PEN_FRAME_TIMES="1",
+                                         PEN_GPU_TIMES="1"))
+        count = re.search(r"queued=(\d+)", result.stderr)
+        assert count and (int(count[1]) > 0) == (mode == "overlap"), result.stderr
+        times = [int(n) for n in re.findall(r"^gpu at (\d+):", result.stderr, re.M)]
+        frames = int(re.search(r"frames=(\d+)", result.stdout)[1])
+        assert len(times) >= frames > 0 and times == list(range(1, len(times) + 1)), times
+    for name in ("before.png", "rewound.png", "quick", "last.png", "session.trace", "session.penrec"):
+        reference = (tmp / "serial" / name).read_bytes()
+        assert reference == (tmp / "overlap" / name).read_bytes(), name
+        if name in ("last.png", "session.penrec"):
+            assert reference == (tmp / "replay" / name).read_bytes(), name
+    print("[PASS] deferred GPU success and failure, timed headless overlap, saves, rewind and replay")
+
+
 def check_shader_backtrace():
     def shader(text):
         return struct.pack("<III", 6, 0x3ffffffe, len(text)) + text
@@ -357,9 +411,10 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         features, budget, closed = struct.unpack("<III", answer)
         assert 64 <= budget <= 128 * 1024 * 1024
-        assert not closed and not (features & ~0xD8000007)
-        assert features & 0x18000000 == 0x18000000
+        assert not closed and not (features & ~0xDC000007)
+        assert features & 0x1C000000 == 0x1C000000
         check_device_assets()
+        check_offscreen_overlap(tmp, Path(PEN_GOOSE), bundle, features, budget)
         check_replaced_assets(PEN_GOOSE)
         check_late_assets(PEN_GOOSE, tmp)
         families = features & 7

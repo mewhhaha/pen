@@ -56,7 +56,7 @@ fn main() {
         var flag: u8[>..] = [];
         arg(i,flag);
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
-        if flag[..] == "--overlap" && !opts.headless { opts.overlap = true; i += 1; continue; }
+        if flag[..] == "--overlap" { opts.overlap = true; i += 1; continue; }
         if flag[..] == "--no-wasm-cache" { opts.no_wasm_cache = true; i += 1; continue; }
         if flag[..] == "--aot" { opts.aot = true; i += 1; continue; }
         if flag[..] == "--gpu" || flag[..] == "--software" {
@@ -86,7 +86,7 @@ fn main() {
             print("  --devtools-listen ADDRESS     Answer dev tools requests over TCP");
             print("  --broadcast ADDRESS           Stream game input and snapshots to WebSocket viewers");
             print("  --spectate ADDRESS  Watch a live WebSocket stream with the socket device.");
-            if !opts.headless { print("  --overlap  Poll input one frame early to overlap simulation with presentation."); }
+            print("  --overlap  Compute the next frame while the GPU draws.");
             print("  --aot  Run the compiled guest in a separate worker.");
             print("  --gpu  Use WebGPU in a window or with --headless in GPU builds.");
             print("  --software  Use WebGPU with a software adapter.");

@@ -2477,3 +2477,11 @@ Wchair's first complete frame with an empty geometry cache fell from
 4.43 s to 2.58 s. Frame 271 took 25 ms on repeat runs and 150 ms with
 `PEN_ASSET_PREFETCH=0`. Use `PEN_FRAME_TIMES=1` for prefetch counters.
 The loose asset and driver comparisons are in pen-goose/QUALIFICATION.md.
+
+## Headless overlap on PR #5
+
+CLI 4c881a7e and GPU 466bc68e overlap one offscreen submission with
+the next guest call using `--headless --gpu --overlap`. Both games
+matched Rust over 724 frames. Wchair's median went from 7.31–7.65 ms
+to 5.40–5.70 ms. Rust measured 3.28 ms. See pen-goose/QUALIFICATION.md
+for the timing order, Gdev tail latency and failure checks.

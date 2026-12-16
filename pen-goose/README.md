@@ -714,7 +714,18 @@ Desktop sessions use real elapsed time. `--fps 30` fixes the simulation step and
 
 `PEN_PRESENT_MODE` selects display synchronization. On a WebGPU window with a native X11 or Wayland swapchain surface, `auto-vsync`, `auto-no-vsync`, `fifo`, `fifo-relaxed`, `immediate` and `mailbox` map directly to the adapter's supported `WGPUPresentMode` values. Software windows and SDL2 fallbacks map those six values to SDL2's two synchronization choices (`auto-vsync`, `fifo` and `fifo-relaxed` request vsync; `auto-no-vsync`, `immediate` and `mailbox` do not) and retry without sync if renderer creation fails. The device requests 48 kHz stereo samples based on its queue depth and observed frame intervals. Movie audio uses its own mixer and clock.
 
-Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play. The player polls one tick early so the next simulation can run while the device draws. This can add one frame of input latency. Replay, scripts, debugging, recording a movie and network sessions use the ordinary schedule. Software rendering can overlap SDL presentation only.
+Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play. The player polls one tick early so the next simulation can run while the device draws. This can add one frame of input latency. Software rendering can overlap SDL presentation only.
+
+With `--headless --gpu --overlap`, the native player draws each tick,
+including during scripted play. The device holds one submission result
+while the host computes the next frame. The host checks that result
+before accepting the new packet. Screenshots, saves, timeline changes
+and kernel requests synchronize the two sides. Replay, debugging, movies
+and network sessions use the ordinary schedule. With
+`PEN_GPU_SURFACE_LOG=1`, `queued` counts deferred submissions and
+`readbacks` counts copies of pixels to the CPU. Frame timings include
+the wait for a previous submission in rendering time. Each submission
+line carries the frame number it describes.
 
 On a Linux GPU window, `pen-window-gpu` attaches a `WGPUSurface` directly to the SDL2 X11 or Wayland window and blits finished textures directly to the swapchain without CPU readback, preserving the logical aspect ratio and letterboxing. Live play, windowed replays, development sessions, and scripted frames between captures all present directly from GPU memory. Captures, recordings, color filters and GPU timing still read back only the frames that need CPU pixels. When the Vulkan driver cannot present to the window surface (for example, software lavapipe without DRI3, or with `PEN_GPU_SURFACE=0`), the device falls back automatically to headless WebGPU readback and SDL2 upload.
 

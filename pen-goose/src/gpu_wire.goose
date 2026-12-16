@@ -27,6 +27,11 @@ const G_CHECK_SOUND: u32 = 0x3ffffff8;
 const G_EXPAND_INSTANCES: u32 = 0x3ffffff9;
 const G_DECODE_TEXTURE: u32 = 0x3ffffffa;
 const G_FEATURE_RECIPES: u32 = 0x10000000;
+// Offscreen playback can hold one completion at the device while
+// the guest runs. Only the matching collection request has a reply.
+const G_FEATURE_OVERLAP: u32 = 0x04000000;
+const G_QUEUE_FRAME: u32 = 0x3ffffff0;
+const G_COLLECT_FRAME: u32 = 0x3fffffef;
 // Late-load hints and mesh decoding are only exchanged between frames.
 const G_FEATURE_PREPARE: u32 = 0x08000000;
 const G_PRELOAD_MIN: i64 = 32768;

@@ -164,7 +164,7 @@ fn print_usage() {
     print("  --shots DIR                   Directory for shot=NAME PNG captures");
     print("  --screenshot FILE.png         Capture the final clean frame (also --shot)");
     print("  --record FILE                 Record MP4, MKV or WebM with ffmpeg");
-    print("  --overlap                     Desktop only, poll one frame early to overlap drawing and simulation");
+    print("  --overlap                     Compute the next frame while the GPU draws");
     print("  --mute                        Disable desktop sound and omit the recorded audio track");
     print("  --audio-buffer N              Request a desktop audio buffer in samples");
     print("  --history                     Retain 30 seconds of game time for rewind and reports");
@@ -631,8 +631,8 @@ fn cli_main() -> i64 {
             if !env("PEN_WINDOW_PIPE",marker) || marker[..] != "1" {
                 write_stderr("--window needs the pen launcher and a --desktop build\n"); return 2;
             }
-        } else if opts.overlap || opts.clipboard {
-            write_stderr("--overlap and --clipboard require windowed play\n"); return 2;
+        } else if opts.clipboard {
+            write_stderr("--clipboard requires windowed play\n"); return 2;
         }
         compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
             opts.script_file.len > 0 || tool_script(opts.script_text) || tool_environment();

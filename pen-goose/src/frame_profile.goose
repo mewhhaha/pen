@@ -153,7 +153,7 @@ fn submission_log(number: i64, stats: const DrawStats&) {
 }
 
 fn sample_frame(p: FrameProfile&, number: i64, phases: const f32[:], bytes: i64, overlap: bool,
-                stats: const DrawStats&, layout: const PacketLayout&) -> bool {
+                stats: const DrawStats&, layout: const PacketLayout&, queued: bool) -> bool {
     let now = clock_ns();
     if p.log {
         var line = str("frame ",number,":");
@@ -165,7 +165,7 @@ fn sample_frame(p: FrameProfile&, number: i64, phases: const f32[:], bytes: i64,
         format(line," ms uploads ",stats.instance_bytes," ",stats.instance_writes,
                " fields ",stats.field_bytes," ",stats.field_writes," ",texels,"\n");
         write_stderr(line);
-        if stats.boundaries[0] != 0 { submission_log(number,stats); }
+        if !queued && stats.boundaries[0] != 0 { submission_log(number,stats); }
     }
     if p.wanted < 0 { return false; }
     if number > p.warmup {

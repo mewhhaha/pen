@@ -30,6 +30,7 @@ import gpu_detail;
 import gpu_clusters;
 import mesh_runtime;
 import preload;
+import frame_profile;
 import gpu_lines;
 import gpu_outline;
 import gpu_shapes;
@@ -1509,6 +1510,7 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, cat: const Catalog&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
+    if !gpu_collect(g,s) { return false; }
     let width = if g.preview { g.width as i64 } else { viewport_w };
     let height = if g.preview { g.height as i64 } else { viewport_h };
     if g.target == 0 {
@@ -1521,9 +1523,10 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
         g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
         g.native_images = (features&G_FEATURE_RECIPES) != 0;
+        g.native_overlap = (features&G_FEATURE_OVERLAP) != 0;
         assets.native_recipes = g.native_images;
         assets.native_meshes = (features & G_FEATURE_PREPARE) != 0;
-        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE);
+        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE|G_FEATURE_OVERLAP);
         g.output_display = GpuDisplay {};
         if (features&G_FEATURE_HDR) != 0 {
             if !read_exact(answer,12) { return false; }
@@ -1560,6 +1563,25 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     if g.stats.boundaries[0] != 0 { g.stats.boundaries[5] = clock_ns(); }
     if !g_finish(g,width,height,pixels) { return false; }
     if live_loads && !g.loads.initialized { start_preload(g.loads,cat,assets); }
+    return g.pending_frame != 0 || gpu_metrics(g,s);
+}
+
+fn gpu_collect(g: GpuFrame&, s: const GpuScene&) -> bool {
+    if g.pending_frame == 0 { return true; }
+    let frame = g.pending_frame;
+    g.pending_frame = 0;
+    send_word(WINDOW_GPU);
+    send_word(G_COLLECT_FRAME);
+    var result: u8[>..] = [];
+    if !read_exact(result,4) || binary::u32le(result,0) != 1 || !gpu_metrics(g,s) {
+        write_stderr(str("error: WebGPU submission failed for frame ",frame,"\n"));
+        return false;
+    }
+    if g.stats.boundaries[0] != 0 { submission_log(frame,g.stats); }
+    return true;
+}
+
+fn gpu_metrics(g: GpuFrame&, s: const GpuScene&) -> bool {
     if g.timing.active {
         var times: u8[>..] = [];
         if !read_exact(times,(G_TIME_COUNT+1)*4) { return false; }

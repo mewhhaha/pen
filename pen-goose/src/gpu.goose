@@ -146,6 +146,9 @@ root struct GpuFrame {
     next_id: u32 = 1,
     texture_families: u32 = 0,
     native_images: bool = false,
+    native_overlap: bool = false,
+    queue_frame: i64 = 0,
+    pending_frame: i64 = 0,
     loads: Preload = Preload {},
     discard_before: u32 = 0,
     trial: bool = false,
@@ -584,7 +587,10 @@ fn g_adapter(name: u8[>..]&) -> bool {
 }
 
 fn g_chunk(g: GpuFrame&, more: bool) {
-    if !g.streaming { send_word(if g.local_picture { WINDOW_GPU_LOCAL } else { WINDOW_GPU }); }
+    if !g.streaming {
+        send_word(if g.local_picture { WINDOW_GPU_LOCAL } else { WINDOW_GPU });
+        if g.queue_frame != 0 { send_word(G_QUEUE_FRAME); }
+    }
     let trial = if g.trial { G_TRIAL } else if g.preview && !g.streaming { G_PREVIEW } else { 0 };
     send_word((g.bytes.len as u32) | trial | (if more { G_MORE } else { 0 }));
     if g.bytes.len != 0 { write_stdout(g.bytes); }
@@ -661,6 +667,11 @@ fn g_read_target(g: GpuFrame&, pixels: u8[>..]&) -> bool {
 fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     g_chunk(g,false);
     flush_stdout();
+    if g.queue_frame != 0 {
+        g.pending_frame = g.queue_frame;
+        g.queue_frame = 0;
+        return true;
+    }
     if g.local_picture { return true; }
     var header: u8[>..] = [];
     if !read_exact(header,4) { return false; }

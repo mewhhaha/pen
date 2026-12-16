@@ -322,8 +322,23 @@ fn render_picture<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pa
     return true;
 }
 
-fn read_picture(graphics: GpuFrame&, fb: Framebuffer&, svcs: const HostServices&) -> bool {
-    if !g_read_target(graphics,fb.rgba) {
+// A frame that can replace the timeline or has outstanding kernel
+// requests needs a complete render before another guest call can start.
+fn overlap_safe(packet: const f32[:], lay: const PacketLayout&) -> bool {
+    if !lay.valid || lay.checkpoint_requested || lay.undo_requested || lay.redo_requested ||
+       lay.save_requested || lay.load_requested || lay.scene_save_requested || lay.scene_load_requested ||
+       lay.exit_requested { return false; }
+    var cursor = lay.services_start;
+    for _ in lay.services_count {
+        let request = service_request(packet,cursor);
+        if request.service == SERVICE_KERNEL { return false; }
+        cursor = request.vals_start+request.vals_len;
+    }
+    return true;
+}
+
+fn read_picture(graphics: GpuFrame&, gpu_scene: const GpuScene&, fb: Framebuffer&, svcs: const HostServices&) -> bool {
+    if !gpu_collect(graphics,gpu_scene) || !g_read_target(graphics,fb.rgba) {
         write_stderr("error: could not read WebGPU picture\n");
         return false;
     }
@@ -533,6 +548,8 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
     }
     let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics,
         view.frame,view.scene,view.assets,view.source,view.catalog);
+    // Also drain on an early guest or host error, before device shutdown.
+    const if !WEB_GUEST { if !gpu_collect(view.frame,view.scene) { return 1; } }
     if metrics.started > 0 { report_frame(metrics,clock_ns()-metrics.started); }
     const if !WEB_GUEST {
         if status == 0 { save_preload(view.frame.loads); }
@@ -786,7 +803,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
     }
     graphics.report_visibility = debugging;
-    var need_render = (first_picture && opts.gpu) || profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
+    let overlap_pictures = opts.overlap && opts.headless && opts.gpu && !opts.browser;
+    let offscreen_overlap = overlap_pictures && local && !debugging && !driven && !developing && !making_movie;
+    var need_render = overlap_pictures || (first_picture && opts.gpu) || profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
     for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
 
     if opts.gpu {
@@ -1486,6 +1505,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 tools_command(tools,sc.overlay_line);
             }
         }
+        // Travel and paused script commands can replace the current picture
+        // without executing the next guest call.
+        const if !WEB_GUEST {
+            if graphics.pending_frame != 0 && (sc.paused || sc.rewind_frames > 0 || sc.has_load ||
+               sc.has_save || sc.has_report || sc.quit_hit) && !gpu_collect(graphics,gpu_scene) { return 1; }
+        }
         // Both scripted and interactive stepping consume recorded input
         // while it exists. Only resuming live play abandons the suffix.
         if debug.cursor >= 0 && debug.seek < 0 && sc.rewind_frames == 0 {
@@ -1803,6 +1828,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 // A later query must not return timings from a previous tick.
                 for i in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_TOTAL+1 { debug.numbers[i] = -1.0; }
             }
+            const if !WEB_GUEST {
+                // Keep the new packet private until the previous picture has
+                // succeeded. A submission failure belongs to its own frame.
+                if graphics.pending_frame != 0 {
+                    if !gpu_collect(graphics,gpu_scene) { return 1; }
+                    if timing.checked != 0 { timing.gpu_wait = clock_ns()-timing.checked; }
+                }
+            }
             if lay.valid {
                 session_accept(active.sess);
                 if dev.rejected {
@@ -1827,7 +1860,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     let pos = debug.base+remote_cursor(debug,history)+1;
                     if pos%MOMENT_INTERVAL == 0 { thumbnail = pos; }
                 }
-                picture_due = profile.active || making_movie || graphics.timing.enabled || (debugging && opts.gpu && !opts.browser) || thumbnail >= 0;
+                picture_due = overlap_pictures || profile.active || making_movie || graphics.timing.enabled || (debugging && opts.gpu && !opts.browser) || thumbnail >= 0;
                 let covered = render_pkt[HDR_LOADING] != 0.0;
                 startup_loading = startup_loading || (covered && !loading);
                 loading = covered;
@@ -2057,29 +2090,34 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // Consume exactly one poll per tick. The copied events let the
             // next tick start while SDL presents or the GPU completes. A
             // close still lets this tick finish before leaving the loop.
-            if opts.overlap && live_window && presenting && turn+1 < max_frames && !exit_requested &&
-               !replacement.changed && !last_lay.checkpoint_requested && !last_lay.undo_requested &&
-               !last_lay.redo_requested && !last_lay.save_requested && !last_lay.load_requested &&
-               !last_lay.scene_save_requested && !last_lay.scene_load_requested && kh.ready.len == 0 {
+            let overlap = opts.overlap && turn+1 < max_frames && !exit_requested && !sc.quit_hit &&
+                !(has_script && opts.frames < 0 && script_done(sc)) &&
+                !sc.has_save && !sc.has_load && !sc.paused && !sc.advancing && !past && !replacement.changed &&
+                kh.ready.len == 0 && kh.pending.len == 0 && overlap_safe(last_pkt,last_lay);
+            if overlap && live_window && presenting {
                 prefetched = true;
                 events.clear();
                 closed = !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                                   graphics,gpu_scene,asset_store,active.scene);
             }
             graphics.timing.skip_pixels = retain_target && opts.headless && picture_due &&
-                (graphics.timing.enabled || profile.active) && !making_movie &&
+                (overlap_pictures || graphics.timing.enabled || profile.active) && !making_movie &&
                 !sc.has_shot && !tool_shot && !audit_due && thumbnail < 0;
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
             graphics.timing.submission = !opts.browser && profile.log && timing.checked != 0;
+            if overlap && offscreen_overlap && graphics.native_overlap &&
+               graphics.timing.skip_pixels && !pictured && !inspect {
+                graphics.queue_frame = frames_run;
+            }
             // Captures, history and audits consume the clean frame. Only
             // render both targets when both are needed. Neither pass calls
             // the guest again, including while inspecting a paused frame.
             if graphics.local_picture { fb.rgba.clear(); }
             // A paused script may request pixels of an earlier submission.
             if retain_target && pictured && fb.rgba.len == 0 && !graphics.local_picture &&
-               !graphics.timing.skip_pixels && !read_picture(graphics,fb,svcs) { return 1; }
+               !graphics.timing.skip_pixels && !read_picture(graphics,gpu_scene,fb,svcs) { return 1; }
             let clean = !inspect || opts.headless || making_movie || thumbnail >= 0 || audit_due ||
                         (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
             let need_clean = !pictured || (!graphics.local_picture && fb.rgba.len == 0);
@@ -2203,7 +2241,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             remote_completed(debug,timing,graphics.timing.poll_ns);
             const if !WEB_GUEST {
                 if profile.active && sample_frame(profile,frames_run,debug.numbers,last_pkt.len*4,
-                                                  opts.overlap && live_window,graphics.stats,last_lay) {
+                                                  (opts.overlap && live_window) || (offscreen_overlap && graphics.native_overlap),
+                                                  graphics.stats,last_lay,graphics.pending_frame != 0) {
                     exit_requested = true;
                 }
             }
@@ -2221,6 +2260,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
     }
 
+    const if !WEB_GUEST { if !gpu_collect(graphics,gpu_scene) { return 1; } }
     if !trace_flush(trace,opts.trace_file) { return 1; }
     const if WEB_GUEST {
         if !web_watching && active.sess.published {
@@ -2264,7 +2304,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                                                       graphics,gpu_scene,replacement,events,active.cat) { return 1; }
             if first_picture { startup_mark(opts.startup,"first complete frame"); }
         } else if retain_target && fb.rgba.len == 0 {
-            if !read_picture(graphics,fb,svcs) { return 1; }
+            if !read_picture(graphics,gpu_scene,fb,svcs) { return 1; }
         }
         if opts.shot_file.len > 0 {
             if !save_fb_png(fb,opts.shot_file) { write_stderr(str("cannot write ",opts.shot_file,"\n")); return 1; }

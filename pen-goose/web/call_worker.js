@@ -1,6 +1,6 @@
 // The exchange import leaves main suspended while the player copies
 // bytes or calls other exports. The guest never sees the control buffer.
-import {channel, signal, MAIN, RESUME, CALL, READ, WRITE, IDLE} from './calls.js';
+import {channel, signal, waitForChange, MAIN, RESUME, CALL, READ, WRITE, IDLE} from './calls.js';
 
 self.onmessage = ({data: {module, namespace, key, withCap, functions, buffer}}) => {
   const {control, reply, bytes} = channel(buffer);
@@ -22,7 +22,7 @@ self.onmessage = ({data: {module, namespace, key, withCap, functions, buffer}}) 
   }
   function serveCalls(suspended) {
     while (true) {
-      Atomics.wait(control, 0, IDLE);
+      waitForChange(control, IDLE);
       const op = control[1], index = control[2] >>> 0, arg = control[3];
       if (op === RESUME && suspended) return index;
       try {

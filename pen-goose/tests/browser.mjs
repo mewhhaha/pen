@@ -281,6 +281,22 @@ async function spectate(page, url, errors) {
 }
 
 async function pageSaves(page, url, errors) {
+  if (noJspi) await page.addInitScript(() => {
+    // A notify from a previous reply can arrive after the next request.
+    // Wake a blocked player without publishing another frame result.
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.control instanceof Int32Array) {
+        let polls = 0;
+        this.addEventListener('message', ({data: request}) => {
+          if (request?.name === 'gs_gfx_frame' && ++polls >= 6 && !window.extraWake) {
+            window.extraWake = Atomics.notify(data.control, 0);
+          }
+        });
+      }
+      return post.call(this, data, ...rest);
+    };
+  });
   await page.addInitScript(() => {
     const db = new Promise((resolve, reject) => {
       const open = indexedDB.open('pen', 1);
@@ -348,11 +364,12 @@ async function pageSaves(page, url, errors) {
     await page.waitForFunction(() => document.querySelector('canvas').dataset.paused === 'true');
   } catch (error) {
     const state = await page.evaluate(() => ({
-      key: window.pauseKey, frame: document.querySelector('canvas').dataset.frame,
+      woken: window.extraWake, key: window.pauseKey, frame: document.querySelector('canvas').dataset.frame,
       status: document.querySelector('#status').textContent, visibility: document.visibilityState,
     }));
     throw new Error('Pause after autosave failed ' + JSON.stringify({state, errors}), {cause: error});
   }
+  if (noJspi) assert.equal(await page.evaluate(() => window.extraWake), 1);
   const [, start, last] = await page.evaluate(() => snapshot('/:pen.autosave'));
   assert.ok(start >= 102);
   assert.equal(last, 23);

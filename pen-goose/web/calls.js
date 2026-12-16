@@ -16,6 +16,20 @@ export function signal(control, state) {
   Atomics.notify(control, 0);
 }
 
+// A peer can publish a result before we start waiting. Its notify may
+// then wake the *next* request. Only the state grants the waiting side
+// access to the shared arguments, reply and copy window.
+export function waitForChange(control, state, timeout) {
+  const end = timeout === undefined ? Infinity : performance.now() + timeout;
+  let next;
+  while ((next = Atomics.load(control, 0)) === state) {
+    const remaining = end === Infinity ? Infinity : end - performance.now();
+    if (remaining <= 0) throw Error(`Guest worker did not respond within ${timeout / 1000} seconds`);
+    Atomics.wait(control, 0, state, remaining);
+  }
+  return next;
+}
+
 function spawn(slot, module, namespace, key, withCap) {
   const functions = WebAssembly.Module.exports(module).filter(e => e.kind === 'function').map(e => e.name);
   const buffer = new SharedArrayBuffer(32 + WINDOW);
@@ -24,9 +38,7 @@ function spawn(slot, module, namespace, key, withCap) {
   // the page start a peer before this worker waits for the handshake.
   const close = () => postMessage({release: slot});
   function wait() {
-    if (Atomics.wait(control, 0, BUSY, 60000) === 'timed-out') {
-      throw Error('Guest worker did not respond within 60 seconds');
-    }
+    waitForChange(control, BUSY, 60000);
     return reply[0];
   }
   function call(operation, index, value) {

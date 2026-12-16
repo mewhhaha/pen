@@ -1,6 +1,6 @@
 // This worker is the sole writer while Goose runs. At a device call it
 // hands the player memory to the page and sleeps until the result is ready.
-import {workerEngine} from './calls.js';
+import {workerEngine, waitForChange} from './calls.js';
 import {loadGoose} from './index.js';
 
 self.onmessage = async ({data: {module, control, args, env}}) => {
@@ -9,8 +9,7 @@ self.onmessage = async ({data: {module, control, args, env}}) => {
   function wait(message) {
     Atomics.store(control, 0, 0);
     postMessage(message);
-    Atomics.wait(control, 0, 0);
-    return Atomics.load(control, 0);
+    return waitForChange(control, 0);
   }
   function call(name, args) {
     if (wait({name, args}) === 2) {

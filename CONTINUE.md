@@ -2377,3 +2377,12 @@ light captures matched Rust. GPU profiling now breaks out all 13
 passes and their total. Wchair's median GPU time was 3.17 vs 3.14 ms.
 Host time and DDGI probe scheduling during asset arrival still differ.
 See pen-goose/QUALIFICATION.md for the workload, results and hashes.
+
+## Worker synchronization on PR #5
+
+In the no-JSPI player, a notification from a previous exchange could
+wake the next wait and end play before the pause shortcut. Waking a
+waiting player at the sixth frame reproduced the CI save failure.
+The page device, guest and player now check the shared state on every
+wake. Chromium kept the 6 MiB snapshot, paused and reloaded after the
+forced wakeup.

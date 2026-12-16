@@ -78,24 +78,28 @@ def make_frames(game, first, second, third=None, *, startup=None, save_clock=Fal
     # The validation frame defaults to empty. The next two calls each send a
     # different packet. The host can skip rendering the first real frame.
     startup = frame_header() if startup is None else startup
-    clock = """
+    # Large lighting packets must not overwrite neighbouring replies or input.
+    largest = max(map(len, (first, second, startup, third or ())))
+    stride = max(8192, 4 * (largest + 2) + 64)
+    base = stride * 4
+    clock = f"""
           (if (f32.eq (local.get $op) (f32.const 3)) (then
             (i32.store (i32.const 32) (i32.const 2))
             (f32.store (i32.const 40) (f32.convert_i32_u (local.get $frames)))))
           (if (f32.eq (local.get $op) (f32.const 4)) (then
-            (local.set $frames (i32.trunc_f32_u (f32.load (i32.const 32780))))))
+            (local.set $frames (i32.trunc_f32_u (f32.load (i32.const {base + 12}))))))
     """ if save_clock else ""
     third_data = ""
     if third is not None:
-        third_data = f'(data (i32.const 24576) "{packet([2, *third])}")'
+        third_data = f'(data (i32.const {3 * stride}) "{packet([2, *third])}")'
     src = f"""(module
       (import "pen:guest/1" "exchange" (func $exchange (param i32) (result i32)))
-      (memory (export "memory") 2)
-      (func (export "pen:allocate") (param i32) (result i32) i32.const 32768)
+      (memory (export "memory") {1 + (base + 65535) // 65536})
+      (func (export "pen:allocate") (param i32) (result i32) i32.const {base})
       (data (i32.const 4) "{packet([4670544, 2, 1, 0])}")
       (data (i32.const 64) "{packet([2, *first])}")
-      (data (i32.const 8192) "{packet([2, *second])}")
-      (data (i32.const 16384) "{packet([2, *startup])}")
+      (data (i32.const {stride}) "{packet([2, *second])}")
+      (data (i32.const {2 * stride}) "{packet([2, *startup])}")
       {third_data}
       (func (export "pen:main")
         (local $reply i32) (local $op f32) (local $frames i32)
@@ -108,11 +112,11 @@ def make_frames(game, first, second, third=None, *, startup=None, save_clock=Fal
           (local.set $reply (i32.const 32))
           {clock}
           (if (f32.eq (local.get $op) (f32.const 2)) (then
-            (local.set $reply (select (i32.const 8192) (i32.const 64)
+            (local.set $reply (select (i32.const {stride}) (i32.const 64)
               (i32.gt_u (local.get $frames) (i32.const 1))))
-            (if (i32.eqz (local.get $frames)) (then (local.set $reply (i32.const 16384))))
+            (if (i32.eqz (local.get $frames)) (then (local.set $reply (i32.const {2 * stride}))))
             (if (i32.gt_u (local.get $frames) (i32.const 2))
-                (then (local.set $reply (i32.const {24576 if third is not None else 8192}))))
+                (then (local.set $reply (i32.const {3 * stride if third is not None else stride}))))
             (local.set $frames (i32.add (local.get $frames) (i32.const 1)))))
           br $next)))"""
     wat = game / "mesh.wat"

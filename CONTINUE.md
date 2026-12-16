@@ -2366,3 +2366,14 @@ large generated functions reduced the optimized cross-build from 569 s
 to 216 s on Wasm 5ad8e5dc. The 64 MiB player 05ab2c1f passed the Linux
 package checks. Keep the native Windows and Mac runs separate from
 cross-build evidence.
+
+## Local lights, ray buffers and pass timings on PR #5
+
+CLI befc92b8 and device f573d531 kept exact traces and recordings over
+184 frames of Gdev and Wchair against Rust 11402b7. The 182 shared
+frames per game also agreed on culling, light grid and ray instance
+bytes, uploads, transformed instances and resident slots. All 12 local
+light captures matched Rust. GPU profiling now breaks out all 13
+passes and their total. Wchair's median GPU time was 3.17 vs 3.14 ms.
+Host time and DDGI probe scheduling during asset arrival still differ.
+See pen-goose/QUALIFICATION.md for the workload, results and hashes.

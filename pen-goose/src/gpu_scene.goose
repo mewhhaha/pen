@@ -41,6 +41,7 @@ import gpu_insets;
 import gpu_depth;
 import gpu_instances;
 import gpu_culling;
+import gpu_light_grid;
 import gpu_pyramid;
 import gpu_opaque;
 import gpu_outdoors;
@@ -103,6 +104,7 @@ root struct GpuScene {
     scene_group: u32 = 0,
     indirect: IndirectLight = IndirectLight {},
     rays: RayPool = RayPool {},
+    tree_rows: u8[>..] = [], instance_rows: u8[>..] = [],
     objects: RayObject[>..] = [],
     world_groups: u32[>..] = [],
     world: WorldPass = WorldPass {},
@@ -127,6 +129,8 @@ root struct GpuScene {
     empty_lights: u32 = 0,
     sun: DepthMaps = DepthMaps {},
     local: DepthMaps = DepthMaps {},
+    held: ShadowSlot[MAX_LOCAL_FACES] = [ShadowSlot {};MAX_LOCAL_FACES],
+    uniform_serial: u64 = 0,
     local_matrices: u32 = 0,
     contact: DepthMaps = DepthMaps {},
     sun_count: i64 = 0,
@@ -142,6 +146,12 @@ root struct GpuScene {
     weighted: bool = false,
     light_ranges: u32 = 0,
     light_indices: u32 = 0,
+    light_capacity: i64 = 16,
+    light_boxes: LightBox[>..] = [],
+    light_ids: u32[>..] = [],
+    light_lists: dictionary<u64,LightSpan> = dictionary<u64,LightSpan> {},
+    light_index_cache: u8[>..] = [],
+    light_range_cache: u8[>..] = [],
     repeat: u32 = 0,
     filtering: u32 = 0,
     comparison: u32 = 0,
@@ -375,8 +385,14 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.lights = g_buffer(g,MAX_LIGHTS*64,G_BUF_STORAGE);
     s.area.data = g_buffer(g,AREA_BYTES,G_BUF_STORAGE);
     s.local_matrices = g_buffer(g,MAX_LOCAL_FACES*64,G_BUF_STORAGE);
-    s.light_ranges = g_buffer(g,8,G_BUF_STORAGE);
-    s.light_indices = g_buffer(g,MAX_LIGHTS*4,G_BUF_STORAGE);
+    s.light_ranges = g_buffer(g,LIGHT_CELLS*8,G_BUF_STORAGE);
+    s.light_capacity = 16;
+    s.light_indices = g_buffer(g,s.light_capacity,G_BUF_STORAGE);
+    s.light_boxes.clear();
+    s.light_ids.clear();
+    s.light_lists.clear();
+    s.light_index_cache.clear();
+    s.light_range_cache.clear();
 
     // Every declared binding has a compatible resource even when the
     // scene has no probes, shadow maps or fog.
@@ -412,40 +428,92 @@ fn mesh_camera(g: GpuFrame&, s: const GpuScene&, scene: u32, sky: u32) -> u32 {
         s.clear,s.clear,s.empty_volume,s.empty_uniform]);
 }
 
-// One cluster covering the view keeps the same ordered lights and exact
-// per-fragment range/cone tests. Subdivision only affects work per pixel.
+// Only position, radius and cone affect the light's depth camera. Changes
+// to intensity, color or packet order can leave the same depth map in place.
+fn shadow_key(s: const GpuScene&, light: const f32[:], frustum: const Frustum&, report: bool) -> u64,bool,i64 {
+    var key: u64 = 0xcbf29ce484222325;
+    const prime: u64 = 0x100000001b3;
+    for i in [0,1,2,LANE_LIGHT_RADIUS,LANE_LIGHT_DIRECTION,LANE_LIGHT_DIRECTION+1,LANE_LIGHT_DIRECTION+2,LANE_LIGHT_OUTER] {
+        key = (key ^ (binary::bits_of_f32(light[i]) as u64))*prime;
+    }
+    var culled: i64 = 0;
+    for draw in s.draws[..s.main_count] {
+        if draw.depth_pipeline == 0 || !draw.casts { continue; }
+        // GPU batches choose visibility and LOD on device. Retain the whole
+        // batch in the key even when some of it is outside this face.
+        if (!draw.gpu_batch || report) && draw.radius >= 0.0 && !intersects(frustum,draw.center,draw.radius) {
+            culled += 1;
+            if !draw.gpu_batch { continue; }
+        }
+        // Joints, deformed vertices and live field images can change without
+        // changing their draw rows. Always refresh the faces they reach.
+        if draw.skin_group != 0 || draw.vertex != s.meshes[draw.mesh].vertex || s.materials[draw.material].field != 0 {
+            return 0,false,0;
+        }
+        let row = (draw.offset as i64)/(4*DRAW_STRIDE);
+        key = (key ^ s.uniform_keys[row].serial)*prime;
+        key = (key ^ (draw.mesh as u64))*prime;
+        key = (key ^ (draw.first as u64))*prime;
+        key = (key ^ (draw.count as u64))*prime;
+        key = (key ^ (draw.depth_pipeline as u64))*prime;
+        if draw.solid { key = (key ^ (s.solid_revision as! u64))*prime; }
+    }
+    return key,true,culled;
+}
+
 fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&,
-                 records: const LocalShadow[:], faces: const LightFace[:]) {
+                 records: LocalShadow[:], faces: const LightFace[:]) {
     let n = lay.lights_count;
-    g_words(g,[G_UPLOAD,s.grid,0,48,1,1,1,n as u32,0,0,0,0,0]);
-    g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
+    var rebind = light_grid(g,p,lay,s.grid,s.light_ranges,s.light_indices,s.light_capacity,
+                            s.light_boxes,s.light_ids,s.light_lists,s.light_index_cache,s.light_range_cache);
+    if faces.len == 0 { s.held = [ShadowSlot {};MAX_LOCAL_FACES]; }
     if n == 0 { return; }
     if faces.len > 0 {
         let size = p[HDR_SHADOW_LOCAL_TEXELS] as! u32;
-        if depth_maps(g,s.local,size,size,faces.len) {
-            g_bind(g,s.lights_group,s.lights_layout,[
-                s.grid,s.lights,s.light_ranges,s.light_indices,
-                s.local.array,s.comparison,s.local_matrices,s.area.data]);
+        if depth_maps(g,s.local,size,size,MAX_LOCAL_FACES) {
+            rebind = true;
+            s.held = [ShadowSlot {};MAX_LOCAL_FACES];
         }
+        assign_layers(p,lay.lights_start,faces,records,s.held);
         g.stats.shadow_faces = faces.len;
+        var used: bool[MAX_LOCAL_FACES] = [false;MAX_LOCAL_FACES];
+        g_stamp(g,G_SCENE_MS);
         for face,i in faces {
-            var layer = s.local.layers[i];
+            let at = lay.lights_start+face.light*LIGHT_FLOATS;
+            let id = p[at+LANE_LIGHT_ID];
+            let record = records[face.light];
+            let index = record.first+face.side;
+            used[index] = true;
+            let frustum = clipping_planes(face.vp);
+            let key,valid,culled = shadow_key(s,p[at..at+LIGHT_FLOATS],frustum,g.report_visibility);
+            let old = s.held[index];
+            if valid && old.valid && old.id == id && old.cube == record.cube && old.side == face.side && old.key == key {
+                g.stats.shadow_kept += 1;
+                g.stats.shadow_culled += culled;
+                continue;
+            }
+            s.held[index] = ShadowSlot {id:id,cube:record.cube,side:face.side,valid:valid,key:key};
+            var layer = s.local.layers[index];
             if layer.camera == 0 {
                 layer.camera = mesh_camera(g,s,layer.uniform,s.sky_data);
-                s.local.layers[i] = layer;
+                s.local.layers[index] = layer;
             }
             var buf: f32[48] = [0.0;48];
             write_matrix(buf,0,face.view);
             write_matrix(buf,16,face.projection);
             write_matrix(buf,32,face.vp);
             depth_uniform(g,layer,p,buf[0..16],buf[16..32]);
-            g_upload(g,s.local_matrices,(i*64) as u32,bytes_of(buf[32..48]));
-            depth_pass(g,s,layer,1+s.cull.cascades+i,clipping_planes(face.vp));
+            g_upload(g,s.local_matrices,(index*64) as u32,bytes_of(buf[32..48]));
+            depth_pass(g,s,layer,1+s.cull.cascades+i,frustum);
         }
+        g_stamp(g,G_SHADOW_MS);
+        for i in MAX_LOCAL_FACES { if !used[i] { s.held[i] = ShadowSlot {}; } }
     }
-    g_words(g,[G_UPLOAD,s.light_ranges,0,8,0,n as u32]);
-    g_words(g,[G_UPLOAD,s.light_indices,0,(n*4) as u32]);
-    for i in n { binary::write_u32le(g.bytes,i as u32); }
+    if rebind {
+        let atlas = if s.local.array != 0 { s.local.array } else { s.blank_array };
+        g_bind(g,s.lights_group,s.lights_layout,[s.grid,s.lights,s.light_ranges,s.light_indices,
+                                             atlas,s.comparison,s.local_matrices,s.area.data]);
+    }
     g_words(g,[G_UPLOAD,s.lights,0,(n*64) as u32]);
     for i in n {
         let at = lay.lights_start+i*LIGHT_FLOATS;
@@ -579,6 +647,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.indirect = IndirectLight {};
     s.rays = RayPool {};
     s.objects.clear();
+    s.tree_rows.clear();
+    s.instance_rows.clear();
     s.particles = ParticlePass {};
     s.clusters = ClusterPass {};
     s.swarm = Swarm {};
@@ -590,6 +660,8 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.pbr_decals = DecalLayer {};
     s.sun = DepthMaps {};
     s.local = DepthMaps {};
+    s.held = [ShadowSlot {};MAX_LOCAL_FACES];
+    s.uniform_serial = 0;
     s.contact = DepthMaps {};
     s.environment = GpuEnvironment {};
     s.reflections = ReflectionMaps {};
@@ -823,7 +895,8 @@ fn mesh_row(g: GpuFrame&, s: GpuScene&, mat: i64, m: const MaterialRec&, model: 
         for j in extra.len..old { s.uniforms[at+44+j] = 0.0; }
     }
     mesh_uniform(s.uniforms[at..at+DRAW_LANES],m,s.materials[mat].images,model,params,extra);
-    s.uniform_keys[i] = UniformKey {material:mat,revision:revision,model:model.m,extra:extra.len};
+    s.uniform_serial += 1;
+    s.uniform_keys[i] = UniformKey {serial:s.uniform_serial,material:mat,revision:revision,model:model.m,extra:extra.len};
 }
 
 fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&,
@@ -1318,9 +1391,15 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
                           s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color,s.samples);
             }
-            if s.subsurface { opaque_diffuse(g,s.opaque,s.color,s.depth,p); }
-            if s.translucent || opaque_enabled(p) {
+            let resolve_opaque = s.translucent || opaque_enabled(p);
+            if s.subsurface || resolve_opaque { g_stamp(g,G_SCENE_MS); }
+            if s.subsurface {
+                opaque_diffuse(g,s.opaque,s.color,s.depth,p);
+                g_stamp(g,G_SUBSURFACE_MS);
+            }
+            if resolve_opaque {
                 opaque_resolve(g,s.opaque,s.color,color,resolve,s.translucent,p,s.tracing.active,s.subsurface);
+                g_stamp(g,G_OPAQUE_MS);
             }
             if !s.translucent { return; }
             if s.filters > 0 { mesh_filters(g,s,color,resolve); }
@@ -1456,20 +1535,29 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     if !g_finish(g,width,height,pixels) { return false; }
     if g.timing.active {
         var times: u8[>..] = [];
-        if !read_exact(times,24) { return false; }
-        for i in 6 { g.timing.ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
+        if !read_exact(times,(G_TIME_COUNT+1)*4) { return false; }
+        g.timing.fresh = binary::u32le(times,G_TIME_COUNT*4) != 0;
+        for i in G_TIME_COUNT { g.timing.ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
         g.timing.frames += 1;
         if g.timing.log {
             let t = g.timing.ms;
             let d = g.stats;
             write_stderr(str("gpu at ",g.timing.frames,": draws ",d.calls," instanced ",d.instanced,
-                             " instances ",d.instances," triangles ",d.triangles," shadow_faces ",d.shadow_faces,
+                             " instances ",d.instances," triangles ",d.triangles," shadow_faces ",d.shadow_faces," kept ",d.shadow_kept,
+                             " resident ",d.resident," cluster_input ",d.cluster_input," cluster_upload ",d.cluster_upload,
+                             " tlas_input ",d.tlas_input," tlas_upload ",d.tlas_upload,
+                             " transformed ",d.transformed," probes ",d.probes," rays ",d.rays," scroll_in ",d.scroll_in,
                              " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",s.cull.entries,
                              " cull_input ",s.cull.bytes," cull_upload ",s.cull.uploaded,
                              " instance_upload ",s.cull.transforms," render_scale ",g.timing.scale,
                              " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw," ray_query ",g.ray_query,
-                             " recent_ms shadow ",t[0]," culling ",t[1]," scene ",t[2],
-                             " post ",t[3]," overlay ",t[4]," total ",t[5],"\n"));
+                             " recent_ms shadow ",t[G_SHADOW_MS]," culling ",t[G_CULL_MS],
+                             " volume ",t[G_VOLUME_MS]," scene ",t[G_SCENE_MS],
+                             " probe_trace ",t[G_PROBE_TRACE_MS]," probe_blend ",t[G_PROBE_BLEND_MS],
+                             " probe_borders ",t[G_PROBE_BORDERS_MS]," probe_relocate ",t[G_PROBE_RELOCATE_MS],
+                             " probe_pack ",t[G_PROBE_PACK_MS]," subsurface ",t[G_SUBSURFACE_MS],
+                             " opaque ",t[G_OPAQUE_MS]," post ",t[G_POST_MS],
+                             " overlay ",t[G_OVERLAY_MS]," total ",t[G_TOTAL_MS],"\n"));
         }
     }
     if g.stats.boundaries[0] != 0 {
@@ -1623,15 +1711,6 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         s.need_depth = p[HDR_SHADOW_TEXELS] > 0.0 || p[HDR_SHADOW_LOCAL] > 0.0 || p[HDR_QUALITY_SSR] > 0.0;
         if measure { g.stats.boundaries[1] = clock_ns(); }
         if !g.loading_assets && !mesh_prepare<Flush>(g,s,dir,assets,p,lay,retained) { return false; }
-        var live_probes = false;
-        var edits: RayBox[>..] = [];
-        s.tracing.active = false;
-        if (p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0) && !g.loading_assets {
-            let ready = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],s.uniforms);
-            live_probes = ready && p[HDR_QUALITY_DDGI] > 0.0;
-            s.tracing.active = ready && p[HDR_QUALITY_RAY_TRACING] > 0.0;
-        }
-        if !s.tracing.active { s.tracing.remembered = false; }
         var trails: TrailDraw[>..] = [];
         particle_prepare<Flush>(g,s.particles,trails,dir,assets,original,p,lay,s.samples);
         var targets: u32[>..] = [];
@@ -1676,13 +1755,17 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
                 s.draws[i].batch_depth = depth;
             }
         }
-        instance_partitions(s.draws[..s.main_count],lay.retained_after,retained.order.len,s.materials.len);
+        instance_partitions(g.stats,s.draws[..s.main_count],lay.retained_after,retained.order.len,s.materials.len);
         cluster_prepare<Prepare,Flush>(g,s.clusters,s.pyramid,assets,p,lay,retained,masked,s.draws[..s.main_count],s.meshes,s.uniforms);
         var records: LocalShadow[>..] = [];
         records.resize(lay.lights_count,LocalShadow {});
         var faces: LightFace[>..] = [];
         if lay.lights_count > 0 { local_lights(p,lay,MAX_LOCAL_FACES,records,faces); }
-        cull_dispatch(g,s.cull,s.pyramid,assets,p,lay,faces,s.draws[..s.main_count],s.meshes,s.uniforms,
+        var capture: i64 = -1;
+        if s.reflections.planned > 0 && !g.loading_assets {
+            capture = s.reflections.memory.slots[s.reflections.memory.current].packet;
+        }
+        cull_dispatch(g,s.cull,s.pyramid,assets,original,lay,faces,capture,s.draws[..s.main_count],s.meshes,s.uniforms,
                       s.cull_params,s.cull_batches,s.cull_commands,s.cull_input);
         g_stamp(g,G_CULL_MS);
         if measure { g.stats.boundaries[3] = clock_ns(); }
@@ -1690,8 +1773,18 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
             s.translucent = true;
             s.oit.fallback = true;
         }
+        var live_probes = false;
+        var edits: RayBox[>..] = [];
+        s.tracing.active = false;
+        if (p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0) && !g.loading_assets {
+            let ready = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],
+                                           s.uniforms,lay.retained_after,retained.order.len,s.tree_rows,s.instance_rows);
+            live_probes = ready && p[HDR_QUALITY_DDGI] > 0.0;
+            s.tracing.active = ready && p[HDR_QUALITY_RAY_TRACING] > 0.0;
+        }
+        if !s.tracing.active { s.tracing.remembered = false; }
         area_upload<Flush>(g,s.area,dir,assets,p,lay);
-        mesh_lighting(g,s,p,lay,records,faces);
+        mesh_lighting(g,s,original,lay,records,faces);
         var scene: f32[SCENE_LANES] = [0.0;SCENE_LANES];
         scene_uniform(scene,p,lay,true,s.elapsed);
         if p[HDR_QUALITY_UPSCALE] > 0.0 && g.scene_w < g.width {
@@ -1711,12 +1804,16 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
         if measure { g.stats.boundaries[4] = clock_ns(); }
         shadow_passes(g,s,p,lay);
         g_stamp(g,G_SHADOW_MS);
-        mesh_reflections(g,s,p,scene,sky);
+        mesh_reflections(g,s,p,lay,scene,sky);
         if !s.tracing.active || p[HDR_QUALITY_RAY_TRACING] < 2.0 {
             screen_light(g,sky,s.temporal,p,s.post.effects.frame);
         }
         g_upload(g,s.sky_data,0,bytes_of(sky[..]));
-        if fog_level(p) > 0 { volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group); }
+        if fog_level(p) > 0 {
+            g_stamp(g,G_SCENE_MS);
+            volume_dispatch(g,s.opaque.volume,s.scene_group,s.lights_group);
+            g_stamp(g,G_VOLUME_MS);
+        }
         g.sized = true;
         // Opaque point and spot contributions are added by ReSTIR DI.
         // Transmission, captures and fog retain the full light list.
@@ -1803,7 +1900,7 @@ fn gpu_record<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], asset
 
 // Render with the normal opaque mesh pipelines, but give each cube face a
 // separate camera and no screen-space or local reflection feedback.
-fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:],
+fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&,
                     scene: f32[:], sky: const f32[:]) {
     if s.reflections.cubes == 0 { return; }
     let count = s.reflections.planned;
@@ -1814,6 +1911,11 @@ fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:],
         let position = p[at+LANE_REFLECTION_PROBE_POSITION..at+LANE_REFLECTION_PROBE_POSITION+3];
         let far = p[at+LANE_REFLECTION_PROBE_FAR];
         probe_targets(g,s.reflections,s.samples);
+        capture_lights(g,s.reflections.lights,p,lay,position,far);
+        let lighting = s.reflections.lights;
+        let atlas = if s.local.array != 0 { s.local.array } else { s.blank_array };
+        g_bind(g,lighting.group,s.lights_layout,[lighting.uniform,s.lights,lighting.ranges,lighting.indices,
+                                                 atlas,s.comparison,s.local_matrices,s.area.data]);
         g_upload(g,s.reflections.sky,0,bytes_of(sky));
         let color = if s.samples == 1 { s.reflections.resolved } else { s.reflections.multi };
         let resolve: u32 = if s.samples == 1 { 0 } else { s.reflections.resolved };
@@ -1842,17 +1944,21 @@ fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:],
             var pipeline: u32 = 0;
             var marks: u32 = 0;
             for draw in s.draws[..s.main_count] {
-                if draw.translucent { continue; }
+                if draw.translucent || draw.visible != 0 || (draw.gpu_batch && draw.gpu_count == 0) { continue; }
                 if marks != draw.marks {
                     marks = draw.marks;
                     g_words(g,[G_STENCIL_REFERENCE,marks]);
                 }
-                if pipeline != draw.pipeline {
-                    pipeline = draw.pipeline;
-                    g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,camera,0,G_SET_GROUP,2,s.lights_group,0]);
+                let target = if draw.gpu_batch { draw.batch } else { draw.pipeline };
+                if pipeline != target {
+                    pipeline = target;
+                    g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,camera,0,G_SET_GROUP,2,lighting.group,0]);
                 }
                 g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
-                mesh_indexed(g,s.meshes[draw.mesh],draw);
+                if draw.gpu_batch {
+                    let capture_view: i64 = if draw.casts { s.cull.capture } else { 1 };
+                    cull_draw(g,s.cull,s.meshes[draw.mesh],draw,capture_view);
+                } else { mesh_indexed(g,s.meshes[draw.mesh],draw); }
             }
             g_words(g,[G_END]);
             probe_finish(g,s.reflections,face,position);

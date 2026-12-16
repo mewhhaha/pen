@@ -3,11 +3,55 @@
 // even when the main image uses MSAA.
 import std;
 import packets;
+import scene_lights;
 import scene_data;
 import gpu;
 import gpu_wire;
 
 const MAX_LOCAL_FACES: i64 = 18;
+
+// Slots in the atlas are independent of this frame's culling view order.
+// A cube always occupies a contiguous run of six layers.
+struct ShadowSlot {
+    id: f32 = -1.0,
+    cube: bool = false,
+    side: i64 = -1,
+    valid: bool = false,
+    key: u64 = 0,
+}
+
+fn assign_layers(p: const f32[:], lights: i64, faces: const LightFace[:],
+                 records: LocalShadow[:], held: const ShadowSlot[:]) {
+    var taken: bool[MAX_LOCAL_FACES] = [false;MAX_LOCAL_FACES];
+    for face in faces {
+        if face.side == 0 { records[face.light].first = -1; }
+    }
+    // Reserve every returning light before giving new arrivals free slots.
+    for pass in 2 {
+        for face in faces {
+            if face.side != 0 || records[face.light].first >= 0 { continue; }
+            let cube = records[face.light].cube;
+            let size: i64 = if cube { 6 } else { 1 };
+            let id = p[lights+face.light*LIGHT_FLOATS+LANE_LIGHT_ID];
+            for start in MAX_LOCAL_FACES-size+1 {
+                if pass == 0 && (held[start].side != 0 || held[start].cube != cube || held[start].id != id) { continue; }
+                var free = true;
+                for layer in start..start+size { if taken[layer] { free = false; break; } }
+                if !free { continue; }
+                records[face.light].first = start;
+                for layer in start..start+size { taken[layer] = true; }
+                break;
+            }
+            if pass == 1 && records[face.light].first < 0 {
+                // A scattered atlas may have six free layers with no free run.
+                for part,i in faces {
+                    if part.side == 0 { records[part.light].first = i; }
+                }
+                return;
+            }
+        }
+    }
+}
 
 struct DepthLayer {
     view: u32 = 0,

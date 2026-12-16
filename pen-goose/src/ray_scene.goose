@@ -2,6 +2,8 @@
 // builds acceleration structures from positions and affine transforms.
 // Portable traversal uses two levels of adjacent-child trees.
 import std;
+import dictionary;
+import gpu_culling;
 import math;
 import binary;
 import packets;
@@ -325,7 +327,7 @@ fn ray_shade(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, pa
     let pbr = ray_pbr(name);
     let builtin = pbr || name == "scene.wgsl" || name == "flat.wgsl";
     let emissive = mat.surface[19] > 1.0 || (!mat.lit && builtin);
-    if !mat.raytrace || (!mat.shadow && !emissive) { return false; }
+    if !mat.raytrace || ((!mat.shadow || !mat.lit) && !emissive) { return false; }
     let rgb = [mat.r as! f32,mat.g as! f32,mat.b as! f32];
     for k in 3 {
         let channel = if mat.bounce[0] >= 0.0 { mat.bounce[k] } else { rgb[k] };
@@ -346,16 +348,64 @@ fn ray_shade(out: f32[:], assets: const AssetStore&, mat: const MaterialRec&, pa
     return true;
 }
 
+struct RayGroup {
+    visible: bool,
+    first: i64,
+    material: i64,
+}
+
+struct RayDraw {
+    index: i64, bucket: i64, group: i64, offset: u32,
+}
+
+// Mirror the opaque pass. Non-instanced draws need camera visibility.
+// A visible batch contributes every placement, including the ones the
+// GPU may later cull. Retained batches are assigned before immediate
+// ones, while members of each batch stay in packet order.
+fn ray_order(draws: const MeshDraw[:], retained: i64, count: i64, materials: i64, order: RayDraw[>..]&) {
+    var groups = dictionary<u64,RayGroup> {};
+    for d in draws {
+        if d.batch == 0 { continue; }
+        let first = if d.source >= retained && d.source < retained+count { d.source } else { d.source+count };
+        let key = instance_key(d.mesh,d.batch_material);
+        groups.update(key,RayGroup {false,first,d.material}) { group =>
+            if d.gpu_batch || !d.hidden { group.visible = true; }
+            if first < group.first { group.first = first; group.material = d.material; }
+        };
+    }
+    for d,i in draws {
+        if d.translucent || d.visible != 0 { continue; }
+        var batch: i64 = -1;
+        var material = d.material;
+        if d.batch != 0 {
+            let group = groups.get(instance_key(d.mesh,d.batch_material));
+            guard group else { continue; }
+            if !group.visible { continue; }
+            batch = group.first;
+            material = group.material;
+        } else if d.hidden { continue; }
+        order.push(RayDraw {i,(d.marks as i64)*materials+material,batch,d.offset});
+    }
+    sort(order) { a,b =>
+        if a.bucket != b.bucket { a.bucket < b.bucket }
+        else if a.group != b.group { a.group < b.group }
+        else { a.offset < b.offset }
+    };
+}
+
 fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, edits: RayBox[>..]&,
                       assets: const AssetStore&, draws: const MeshDraw[:],
-                      uniforms: const f32[:]) -> bool {
+                      uniforms: const f32[:], retained: i64, retained_count: i64,
+                      tree_rows: u8[>..]&, instance_rows: u8[>..]&) -> bool {
     let revision = pool.solid_revision;
     if !ray_geometry<Flush>(g,pool,assets,draws) { pool.count = 0; return false; }
     var items: RayItem[>..] = [];
     var moved = false;
     var count: i64 = 0;
-    for draw in draws {
-        if draw.translucent { continue; }
+    var order: RayDraw[>..] = [];
+    ray_order(draws,retained,retained_count,assets.materials.len,order);
+    for pick in order {
+        let draw = draws[pick.index];
         let mesh = pool.meshes[draw.mesh];
         if mesh.vertices == 0 { continue; }
         let at = (draw.offset as i64)/4;
@@ -367,15 +417,23 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
         if slot < objects.len {
             let old = objects[slot];
             if old.mesh == draw.mesh && (draw.mesh < assets.solid_base || revision == pool.solid_revision) &&
-               old.transform[..] == model && old.row[28..36] == row[28..36] &&
-               old.row[36] == binary::f32_of_bits(mesh.nodes as u32) &&
-               old.row[38] == binary::f32_of_bits(mesh.triangles as u32) {
+               bytes_of(old.transform[..]) == bytes_of(model) &&
+               binary::bits_of_f32(old.row[36]) == (mesh.nodes as u32) &&
+               binary::bits_of_f32(old.row[37]) == (mesh.count as u32) &&
+               binary::bits_of_f32(old.row[38]) == (mesh.triangles as u32) {
+                // A material edit changes the shader record and nearby
+                // lighting, but not the inverse transform or bounds.
+                if bytes_of(old.row[28..36]) != bytes_of(row[28..36]) {
+                    copy_lanes(objects[slot].row,28,row[28..36]);
+                    edits.push(old.bounds);
+                }
                 if !g.ray_query { items.push(RayItem {index: slot, bounds: old.bounds}); }
                 continue;
             }
-            moved = moved || old.mesh != draw.mesh || old.transform[..] != model;
+            moved = true;
             edits.push(old.bounds);
         }
+        g.stats.transformed += 1;
         let item = ray_instance(mesh,model,row,slot);
         var record = RayObject {mesh: draw.mesh, bounds: item.bounds, transform: [0.0;16], row: row};
         copy_lanes(record.transform,0,model);
@@ -402,8 +460,11 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
             ray_extend(pool.world,obj.bounds);
             rows.append(obj.row[..]);
         }
-        g_grow_buffer(g,pool.instances,pool.instance_bytes,rows.len*4,G_BUF_STORAGE);
-        ray_upload<Flush>(g,pool.instances,rows);
+        let size = rows.len*4;
+        let grow = size > pool.instance_bytes;
+        g_grow_buffer(g,pool.instances,pool.instance_bytes,size,G_BUF_STORAGE);
+        g.stats.tlas_input = size;
+        g.stats.tlas_upload = g_records<Flush>(g,pool.instances,instance_rows,bytes_of(rows[..]),160,grow);
         if rebuild {
             g_words(g,[G_TLAS,pool.tree,pool.count as u32]);
             for obj in objects {
@@ -414,7 +475,7 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
         }
         return true;
     }
-    return ray_tree<Flush>(g,pool,objects,items);
+    return ray_tree<Flush>(g,pool,objects,items,tree_rows,instance_rows);
 }
 
 fn ray_instance(mesh: const RayMesh&, model: const f32[:], row: f32[:], slot: i64) -> RayItem {
@@ -441,7 +502,8 @@ fn ray_instance(mesh: const RayMesh&, model: const f32[:], row: f32[:], slot: i6
     return item;
 }
 
-fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], items: RayItem[:]) -> bool {
+fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], items: RayItem[:],
+                   tree_rows: u8[>..]&, instance_rows: u8[>..]&) -> bool {
     for &item in items {
         for k in 3 { item.center[k] = (item.bounds.lo[k]+item.bounds.hi[k])*0.5; }
     }
@@ -452,9 +514,12 @@ fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], it
     pool.node_count = nodes.len/8;
     var ordered: f32[>..] = [];
     for item in items { ordered.append(objects[item.index].row[..]); }
+    let more_instances = ordered.len*4 > pool.instance_bytes;
+    let more_nodes = nodes.len*4 > pool.tree_bytes;
     g_grow_buffer(g,pool.instances,pool.instance_bytes,ordered.len*4,G_BUF_STORAGE);
     g_grow_buffer(g,pool.tree,pool.tree_bytes,nodes.len*4,G_BUF_STORAGE);
-    ray_upload<Flush>(g,pool.instances,ordered);
-    ray_upload<Flush>(g,pool.tree,nodes);
+    g.stats.tlas_input = (nodes.len+ordered.len)*4;
+    g.stats.tlas_upload = g_records<Flush>(g,pool.instances,instance_rows,bytes_of(ordered[..]),160,more_instances);
+    g.stats.tlas_upload += g_records<Flush>(g,pool.tree,tree_rows,bytes_of(nodes[..]),32,more_nodes);
     return true;
 }

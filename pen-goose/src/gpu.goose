@@ -48,13 +48,16 @@ struct GpuTiming {
     smoothed: f32 = -1.0,
     held: i64 = 0,
     frames: i64 = 0,
-    ms: f32[6] = [-1.0;6],
+    // Keep the latest timings visible, but feed a sample into dynamic
+    // resolution only once if the GPU is still busy on the next picture.
+    fresh: bool = false,
+    ms: f32[G_TIME_COUNT] = [-1.0;G_TIME_COUNT],
 }
 
 fn gpu_resolution(t: GpuTiming&) {
     if t.budget <= 0.0 { return; }
-    let time = t.ms[5];
-    if time >= 0.0 {
+    let time = t.ms[G_TOTAL_MS];
+    if t.fresh && time >= 0.0 {
         if t.smoothed < 0.0 { t.smoothed = time; }
         else { t.smoothed += (time-t.smoothed)*0.25; }
     }
@@ -93,7 +96,16 @@ struct DrawStats {
     triangles: i64 = 0,
     culled: i64 = 0,
     shadow_culled: i64 = 0,
-    shadow_faces: i64 = 0,
+    shadow_faces: i64 = 0, shadow_kept: i64 = 0,
+    resident: i64 = 0,
+    cluster_input: i64 = 0,
+    cluster_upload: i64 = 0,
+    tlas_input: i64 = 0,
+    tlas_upload: i64 = 0,
+    transformed: i64 = 0,
+    probes: i64 = 0,
+    rays: i64 = 0,
+    scroll_in: i64 = 0,
 }
 
 struct DisplayCopy {
@@ -207,6 +219,61 @@ fn g_grow_buffer(g: GpuFrame&, id: u32, capacity: i64&, needed: i64, usage: u32)
 fn g_upload(g: GpuFrame&, buffer: u32, offset: u32, data: const u8[:]) {
     g_words(g,[G_UPLOAD,buffer,offset]);
     g_blob(g,data);
+}
+
+// Upload complete changed records, merging gaps of up to four records.
+// Keep a byte copy so NaNs, signed zero, and integer bitfields all compare
+// exactly. A replaced buffer needs a full write even when its rows match.
+fn g_records<Flush>(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:],
+                    stride: i64, replaced: bool) -> i64 {
+    if replaced { previous.clear(); }
+    let common = min(previous.len,data.len);
+    var starts: i64[32] = [0;32];
+    var ends: i64[32] = [0;32];
+    var runs: i64 = 0;
+    var changed: i64 = 0;
+    var at: i64 = 0;
+    while at < data.len {
+        let end = if at < common { at+stride } else { data.len };
+        if end > common || data[at..end] != previous[at..end] {
+            if runs > 0 && at-ends[runs-1] <= 4*stride {
+                changed += end-ends[runs-1];
+                ends[runs-1] = end;
+            } else {
+                if runs == starts.len { runs += 1; break; }
+                starts[runs] = at;
+                ends[runs] = end;
+                runs += 1;
+                changed += end-at;
+            }
+        }
+        at = end;
+    }
+    if runs > starts.len || (runs > 1 && changed > data.len*3/4) {
+        runs = 1;
+        starts[0] = 0;
+        ends[0] = data.len;
+        changed = data.len;
+    }
+    if runs == 1 && changed == data.len {
+        previous.clear();
+        previous.append(data);
+    } else {
+        previous.resize(data.len,0);
+        for i in runs {
+            for j in starts[i]..ends[i] { previous[j] = data[j]; }
+        }
+    }
+    for i in runs {
+        var offset = starts[i];
+        while offset < ends[i] {
+            let end = min(offset+G_CHUNK,ends[i]);
+            if g.bytes.len+end-offset > G_CHUNK { Flush(g); }
+            g_upload(g,id,offset as u32,data[offset..end]);
+            offset = end;
+        }
+    }
+    return changed;
 }
 
 fn g_texture(g: GpuFrame&, w: u32, h: u32, format: u32, usage: u32) -> u32 {

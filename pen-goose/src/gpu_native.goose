@@ -160,12 +160,16 @@ struct DeviceResource {
     view: u64 = 0,
 }
 
+// A frame can include five compute stages per probe grid and two grids,
+// plus culling, shadow, scene, volume, diffusion and composition passes.
+const G_MARKS: i64 = 32;
+
 // Own the callback word and section order until device polling has
 // delivered the map. A busy GPU can skip a sample without blocking play.
 struct GpuSample {
     buffer: u64 = 0, status: u64 = 0,
     serial: u64 = 0, marks: i64 = 0,
-    sections: u32[8] = [0;8],
+    sections: u32[G_MARKS] = [0;G_MARKS],
 }
 
 root struct GpuDevice {
@@ -175,8 +179,9 @@ root struct GpuDevice {
     queries: u64 = 0,
     resolved: u64 = 0,
     marks: i64 = 0,
-    sections: u32[8] = [0;8],
-    times: f32[6] = [-1.0;6],
+    sections: u32[G_MARKS] = [0;G_MARKS],
+    fresh: bool = false,
+    times: f32[G_TIME_COUNT] = [-1.0;G_TIME_COUNT],
     samples: GpuSample[4] = [GpuSample {};4],
     serial: u64 = 0, latest: u64 = 0,
     encoding: i64 = 0,
@@ -1452,7 +1457,7 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
 }
 
 fn gpu_stamp(d: GpuDevice&, section: u32) -> bool {
-    if d.pass != 0 || d.marks >= d.sections.len || section > G_TOTAL_MS ||
+    if d.pass != 0 || d.marks >= d.sections.len || section >= G_TIME_COUNT ||
        (d.marks == 0) != (section == G_TOTAL_MS) { return false; }
     if d.period > 0.0 {
         if d.queries == 0 {
@@ -1473,21 +1478,23 @@ fn gpu_stamp(d: GpuDevice&, section: u32) -> bool {
 }
 
 fn gpu_times(d: GpuDevice&, address: u64, elapsed: i64, sections: const u32[:]) {
+    d.fresh = true;
     for i in d.times.len { d.times[i] = -1.0; }
-    d.times[5] = (elapsed/1000000.0) as f32;
+    d.times[G_TOTAL_MS] = (elapsed/1000000.0) as f32;
     if d.period <= 0.0 || sections.len < 2 { return; }
-    var ticks: u8[64] = [0;64];
+    var ticks: u8[G_MARKS*8] = [0;G_MARKS*8];
     let _ = copy_pixels(ticks[0],address,(sections.len*8) as u64);
-    var values: f32[6] = [0.0;6];
-    var last = binary::u64le(ticks,0);
+    var values: f32[G_TIME_COUNT] = [0.0;G_TIME_COUNT];
+    let start = binary::u64le(ticks,0);
+    var last = start;
+    let scale = (d.period as f64)/1000000.0;
     for i in 1..sections.len {
         let tick = binary::u64le(ticks,i*8);
-        if tick < last { return; }
-        let ms = ((tick-last) as f32)*d.period*0.000001;
-        values[sections[i]] += ms;
-        values[5] += ms;
+        if tick <= last { continue; }
+        values[sections[i]] += (((tick-last) as f64)*scale) as f32;
         last = tick;
     }
+    values[G_TOTAL_MS] = (((last-start) as f64)*scale) as f32;
     d.times = values;
 }
 
@@ -1638,6 +1645,7 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
     if d.encoder == 0 {
         d.encoding = 0;
         d.marks = 0;
+        d.fresh = false;
         d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);
         if d.encoder == 0 { return false; }
     } else if d.encoding != 0 {
@@ -1845,6 +1853,9 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
 // The same payload follows an offscreen reply or a window submission.
 // An untimed device-local frame has no reply.
 fn gpu_write_metrics(d: const GpuDevice&) {
-    if d.marks > 0 { write_stdout(bytes_of(d.times[..])); }
+    if d.marks > 0 {
+        write_stdout(bytes_of(d.times[..]));
+        send_word(if d.fresh { 1 } else { 0 });
+    }
     if d.encoding != 0 { write_stdout(bytes_of(d.submission[..])); }
 }

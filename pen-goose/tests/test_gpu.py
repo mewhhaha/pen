@@ -2,6 +2,7 @@
 from pathlib import Path
 from packed import check_instances
 from instances import check_frame_batches
+from local_lights import check_light_grid, check_local_lights
 from occlusion import check_occlusion, check_reversed_depth
 from mesh_filters import check_mesh_filters
 from material_panel import check_materials
@@ -289,6 +290,8 @@ if __name__ == "__main__":
         check_filtering(tmp, draw_scene)
         check_instances(tmp, draw_scene)
         check_frame_batches(tmp, PEN_GOOSE)
+        check_local_lights(tmp, PEN_GOOSE)
+        check_light_grid(tmp, PEN_GOOSE)
         check_occlusion(tmp, PEN_GOOSE)
         check_reversed_depth(tmp, PEN_GOOSE)
         check_mesh_filters(tmp, draw_scene)

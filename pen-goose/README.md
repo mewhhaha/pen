@@ -502,6 +502,14 @@ instance streams and custom uniform data stay separate. Each directional
 cascade and local shadow face uses its own visibility test. A mesh outside
 the main camera can still cast a shadow.
 
+The camera divides the view into 16×9 tiles and 24 depth slices for
+local lighting. A cell holds the first 256 overlapping lights in packet
+order. Reflection probes share one list across the six faces of a capture.
+A shadow-casting spotlight uses one depth layer and a point light uses
+six adjacent layers. Reordering the packet leaves a returning light's
+layers intact. Moving the light or changing a caster refreshes the
+affected shadows. Resizing the atlas invalidates all its layers.
+
 Translucent mesh materials with `scene_filter` run before other
 translucent geometry, in packet order. The first filter reads the opaque
 HDR image. Each following filter sees the previous result at binding 14
@@ -571,6 +579,13 @@ For profiled headless WebGPU runs, `--screenshot FILE` reads the last accepted p
 Set `PEN_GPU_BACKTRACE=1` to append the Linux device's native call stack to a WebGPU validation error. The stack covers the device process. A shader rejected during a live edit still leaves the last working shader active.
 
 Set `PEN_GPU_TIMES=1` for render scale and pass times in milliseconds.
+The log separates shadow, culling, volume, scene, probe tracing,
+blending, borders, relocation, packing, subsurface, opaque, post
+and overlay work. The last field is their total. `cluster_input` and
+`tlas_input` count the full light grid and ray instance data in bytes.
+The corresponding `_upload` fields measure host writes, including gaps
+between nearby changes that share a single write. `kept` counts reused
+local shadow faces. `probes`, `rays` and `scroll_in` track DDGI updates.
 With timestamp queries the native device reports the latest completed
 sample. Up to four samples can be in flight. If all slots are busy, the
 renderer skips sampling that frame and keeps drawing. Until the first

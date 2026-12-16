@@ -41,7 +41,7 @@ fn grid_mark(dirty: bool[:], grid: const ProbeGrid&, bounds: const RayBox&) {
     var hi: i64[3] = [0;3];
     for k in 3 {
         lo[k] = min(grid.dims[k],max(0,floor((bounds.lo[k]-grid.origin[k])/grid.step[k]) as! i64));
-        hi[k] = min(grid.dims[k],max(0,ceil((bounds.hi[k]-grid.origin[k])/grid.step[k])+1.0) as! i64);
+        hi[k] = min(grid.dims[k],max(0,ceil((bounds.hi[k]-grid.origin[k])/grid.step[k]) as! i64)+1);
     }
     for y in lo[1]..hi[1] {
         for z in lo[2]..hi[2] {
@@ -56,7 +56,7 @@ fn grid_light_bounds(light: const f32[:]) -> RayBox {
     return bounds;
 }
 
-fn grid_plan(s: ProbeSchedule&, grid: const ProbeGrid&, p: const f32[:], lights: const f32[:],
+fn grid_plan(stats: DrawStats&, s: ProbeSchedule&, grid: const ProbeGrid&, p: const f32[:], lights: const f32[:],
              edits: const RayBox[:], data: f32[:]) -> i64 {
     let n = grid.dims[0]*grid.dims[1]*grid.dims[2];
     let full = grid.frame < 12;
@@ -101,6 +101,8 @@ fn grid_plan(s: ProbeSchedule&, grid: const ProbeGrid&, p: const f32[:], lights:
         }
         let slot = (wrapped[1]*grid.dims[2]+wrapped[2])*grid.dims[0]+wrapped[0];
         let visible = intersects(frustum,v3(pos[0],pos[1],pos[2]),radius);
+        if fresh { stats.scroll_in += 1; }
+        if fresh { s.cells[slot] = ProbeAge {}; }
         if full { s.cells[slot] = ProbeAge {visible: visible}; continue; }
         var cell = s.cells[slot];
         if new_sky || dirty[id] || fresh || (visible && !cell.visible) { cell.settling = 6; }
@@ -405,9 +407,11 @@ fn grid_update(g: GpuFrame&, d: const IndirectLight&, grid: ProbeGrid&, pool: co
     data[42] = binary::f32_of_bits(pool.tri_count as u32);
     data[43] = binary::f32_of_bits(0xffffffff);
     data[47] = binary::f32_of_bits((lights.len/12) as u32);
-    let work = grid_plan(schedule,grid,p,lights,edits,data);
+    let work = grid_plan(g.stats,schedule,grid,p,lights,edits,data);
     let x = if work == 0 { columns } else { work as u32 };
     let h: u32 = if work == 0 { rows } else { 1 };
+    g.stats.probes += (x*h) as i64;
+    g.stats.rays += ((x*h) as i64)*grid.rays;
     g_upload(g,grid.uniform,0,bytes_of(data[..]));
     let visibility = cursor+(probes as i64)*100;
     let trace = p[HDR_QUALITY_RAY_TRACING] > 0.0;
@@ -416,15 +420,21 @@ fn grid_update(g: GpuFrame&, d: const IndirectLight&, grid: ProbeGrid&, pool: co
     g_bind(g,grid.trace,d.trace_layout,[grid.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
                                         grid.light,grid.distance,g.linear,grid.hits,d.lights,grid.offsets]);
     let y = 32+(index as u32)*112;
-    g_words(g,[G_DISPATCH,d.trace,1,grid.trace,(x*h*(grid.rays as u32)+63)/64,1,1,
-               G_DISPATCH,d.blend_light,1,grid.blend,x,h,1,
-               G_DISPATCH,d.blend_distance,1,grid.blend,x*2,h*2,1,
-               G_DISPATCH,d.border_light,1,grid.border_light,(columns*10+7)/8,(rows*10+7)/8,1,
-               G_DISPATCH,d.border_distance,1,grid.border_distance,(columns*18+7)/8,(rows*18+7)/8,1,
-               G_DISPATCH,d.relocate,1,grid.relocate,x,h,1,
-               G_DISPATCH,d.publish,1,grid.publish,(entries+63)/64,1,1,
+    g_stamp(g,G_SCENE_MS);
+    g_words(g,[G_DISPATCH,d.trace,1,grid.trace,(x*h*(grid.rays as u32)+63)/64,1,1]);
+    g_stamp(g,G_PROBE_TRACE_MS);
+    g_words(g,[G_DISPATCH,d.blend_light,1,grid.blend,x,h,1,
+               G_DISPATCH,d.blend_distance,1,grid.blend,x*2,h*2,1]);
+    g_stamp(g,G_PROBE_BLEND_MS);
+    g_words(g,[G_DISPATCH,d.border_light,1,grid.border_light,(columns*10+7)/8,(rows*10+7)/8,1,
+               G_DISPATCH,d.border_distance,1,grid.border_distance,(columns*18+7)/8,(rows*18+7)/8,1]);
+    g_stamp(g,G_PROBE_BORDERS_MS);
+    g_words(g,[G_DISPATCH,d.relocate,1,grid.relocate,x,h,1]);
+    g_stamp(g,G_PROBE_RELOCATE_MS);
+    g_words(g,[G_DISPATCH,d.publish,1,grid.publish,(entries+63)/64,1,1,
                G_COPY,grid.light,table,columns*10,rows*10,0,y,
                G_COPY,grid.distance,table,columns*18,rows*18,0,y+40]);
+    g_stamp(g,G_PROBE_PACK_MS);
     grid.frame += 1;
     return visibility+(probes as i64)*163;
 }

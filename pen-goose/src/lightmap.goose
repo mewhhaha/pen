@@ -23,7 +23,9 @@ fn bake_geometry(g: GpuFrame&, s: BakeScene&, pool: RayPool&) -> bool {
     pool.tri_count = s.triangles.len/24;
     ray_upload(g,pool.geometry,s.nodes) { frame => g_chunk(frame,true); };
     ray_upload(g,pool.triangles,s.triangles) { frame => g_chunk(frame,true); };
-    return ray_tree(g,pool,s.objects,s.items) { frame => g_chunk(frame,true); };
+    var nodes: u8[>..] = [];
+    var instances: u8[>..] = [];
+    return ray_tree(g,pool,s.objects,s.items,nodes,instances) { frame => g_chunk(frame,true); };
 }
 
 fn bake_gbuffer(g: GpuFrame&, s: const BakeScene&, images: const u32[:]) {

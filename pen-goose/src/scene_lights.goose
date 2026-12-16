@@ -15,19 +15,24 @@ struct Frustum {
 }
 
 fn clipping_planes(vp: const Mat4&) -> Frustum {
+    // The camera, cascade and cube matrices cross the renderer
+    // boundary as f32. Extract planes from that same rounded product.
+    var matrix: f32[16] = [0.0;16];
+    for x,i in vp.m { matrix[i] = x as! f32; }
     var frustum = Frustum {};
     for i in 6 {
         let row = i/2;
         let sign: f64 = if i%2 == 0 { 1.0 } else { -1.0 };
         var plane: f64[4] = [0.0;4];
         for j in 4 {
-            let w: f64 = if i == 4 { 0.0 } else { vp.m[j*4+3] };
-            plane[j] = w+sign*vp.m[j*4+row];
+            let w: f64 = if i == 4 { 0.0 } else { matrix[j*4+3] };
+            plane[j] = w+sign*matrix[j*4+row];
         }
         let n = v3(plane[0],plane[1],plane[2]);
         let length = v3_len(n);
         if length > 1.0e-12 && is_finite_f64(length) {
-            frustum.planes[i] = ClipPlane { normal: v3_scale(n,1.0/length), offset: plane[3]/length };
+            let normal = v3((n.x/length) as! f32,(n.y/length) as! f32,(n.z/length) as! f32);
+            frustum.planes[i] = ClipPlane {normal: normal, offset: (plane[3]/length) as! f32};
         }
     }
     return frustum;
@@ -48,6 +53,8 @@ struct LocalCandidate {
 }
 
 struct LightFace {
+    light: i64 = 0,
+    side: i64 = 0,
     view: Mat4,
     projection: Mat4,
     vp: Mat4,
@@ -102,7 +109,7 @@ fn local_lights(p: const f32[:], lay: const PacketLayout&, limit: i64,
         if p[at+LANE_LIGHT_SHADOW] == 0.0 { continue; }
         let center = v3(p[at],p[at+1],p[at+2]);
         let r: f64 = p[at+LANE_LIGHT_RADIUS];
-        if !intersects(frustum,center,r) { continue; }
+        if r <= 0.0 || !intersects(frustum,center,r) { continue; }
         let distance = v3_len(v3_sub(center,eye));
         let rank = r/max_f64(1.0e-6,max_f64(distance,r*0.05));
         asking.push(LocalCandidate { index: i, id: p[at+LANE_LIGHT_ID], size: rank });
@@ -131,7 +138,10 @@ fn local_lights(p: const f32[:], lay: const PacketLayout&, limit: i64,
         for face in count {
             let forward = if spot { v3_norm(direction) } else { cube_direction(face) };
             let up = if abs_f64(forward.y) > 0.99 { z } else { y };
-            faces.push(light_face(center,forward,up,half,near,far));
+            var lens = light_face(center,forward,up,half,near,far);
+            lens.light = pick.index;
+            lens.side = face;
+            faces.push(lens);
         }
         used += 1;
     }

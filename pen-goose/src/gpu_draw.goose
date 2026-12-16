@@ -21,6 +21,8 @@ struct MeshBuffers {
 // Keys follow uniform offsets in submission order, before material sorting.
 // Keep the full-precision model because it determines the normal matrix.
 struct UniformKey {
+    // A changed GPU row gets a fresh identity, including parameter-only edits.
+    serial: u64 = 0,
     material: i64 = -1,
     revision: i64 = 0,
     model: f64[16] = [0.0;16],

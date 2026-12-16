@@ -855,12 +855,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if opts.gpu {
                 let timed = graphics.timing.enabled;
                 graphics.timing.enabled = false;
-                // Rust's native visual tests keep drawing during the
-                // 0.6 s loading veil. Simulate that interval at 60 Hz
-                // for temporal passes, independent of GPU or loader speed.
-                let temporal = needs_history(output) || output[HDR_QUALITY_DDGI] > 0.0 ||
-                               output[HDR_QUALITY_RAY_TRACING] > 0.0 || output[HDR_QUALITY_VOLUMETRICS] > 0.0;
-                let warm = opts.visual && temporal;
+                // Rust keeps drawing under the 0.6 s loading veil. Settle
+                // indirect light probes in regular play too. A fixed 60 Hz
+                // interval makes this independent of disk and GPU speed.
+                let temporal = needs_history(output) || output[HDR_QUALITY_RAY_TRACING] > 0.0 ||
+                               output[HDR_QUALITY_VOLUMETRICS] > 0.0;
+                let warm = output[HDR_QUALITY_DDGI] > 0.0 || (opts.visual && temporal);
                 let drawn: i64 = if meter_first { 1 } else { 0 };
                 let draws: i64 = if warm { 36-drawn } else { 1 };
                 for i in draws {

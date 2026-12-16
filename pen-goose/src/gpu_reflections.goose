@@ -1,6 +1,7 @@
 // Local reflection probes share one scratch cube. A slot keeps its previous
 // filtered cube visible until all six faces of the replacement are ready.
 import std;
+import gpu_light_grid;
 import math;
 import packets;
 import gpu;
@@ -18,6 +19,7 @@ struct ProbeMemory {
 }
 struct ProbeChoice { id: i64, priority: i64, distance: f32, index: i64 }
 struct ReflectionMaps {
+    lights: CaptureLights = CaptureLights {},
     memory: ProbeMemory = ProbeMemory {}, planned: i64 = 0,
     table: u32 = 0, cubes: u32 = 0, scratch: u32 = 0,
     passes: u32 = 0, sky: u32 = 0, finish: u32 = 0, down: u32 = 0, filter: u32 = 0,

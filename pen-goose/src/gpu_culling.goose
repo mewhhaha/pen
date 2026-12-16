@@ -25,7 +25,7 @@ struct CullPass {
     batch_capacity: i64 = 0, input_capacity: i64 = 0,
     output_capacity: i64 = 0, command_capacity: i64 = 0,
     depth_view: u32 = 0,
-    cascades: i64 = 0,
+    cascades: i64 = 0, capture: i64 = 0,
     entries: i64 = 0,
     bytes: i64 = 0, uploaded: i64 = 0, transforms: i64 = 0,
 }
@@ -80,7 +80,7 @@ fn instance_key(mesh: i64, mat: i64) -> u64 {
 // A retained batch with fixed GPU slots cannot grow. A smaller batch
 // accepts immediate draws of the same (mesh, catalog material), without
 // folding in a different material by parameter equivalence alone.
-fn instance_partitions(draws: MeshDraw[:], start: i64, count: i64, materials: i64) {
+fn instance_partitions(stats: DrawStats&, draws: MeshDraw[:], start: i64, count: i64, materials: i64) {
     if count == 0 { return; }
     var sizes = dictionary<u64,i64> {};
     var members = dictionary<u64,bool> {};
@@ -88,7 +88,11 @@ fn instance_partitions(draws: MeshDraw[:], start: i64, count: i64, materials: i6
         if d.batch == 0 || d.source < start || d.source >= start+count { continue; }
         members.insert(instance_key(d.mesh,d.material),true);
         if d.radius >= 0.0 {
-            sizes.update(instance_key(d.mesh,d.batch_material),0) { n => n += 1; };
+            sizes.update(instance_key(d.mesh,d.batch_material),0) { n =>
+                n += 1;
+                if n == INSTANCE_THRESHOLD { stats.resident += INSTANCE_THRESHOLD; }
+                else if n > INSTANCE_THRESHOLD { stats.resident += 1; }
+            };
         }
     }
     for &d in draws {
@@ -101,7 +105,7 @@ fn instance_partitions(draws: MeshDraw[:], start: i64, count: i64, materials: i6
 }
 
 fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
-                 lay: const PacketLayout&, local: const LightFace[:], draws: MeshDraw[:],
+                 lay: const PacketLayout&, local: const LightFace[:], capture: i64, draws: MeshDraw[:],
                  meshes: const MeshBuffers[:], uniforms: const f32[:],
                  view_cache: u8[>..]&, batch_cache: u8[>..]&, command_cache: u8[>..]&, input_cache: u8[>..]&) {
     pass.cascades = if p[HDR_SHADOW_TEXELS] > 0.0 { p[HDR_CASCADE_COUNT] as! i64 } else { 0 };
@@ -118,7 +122,11 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         else if a.mesh != b.mesh { a.mesh < b.mesh }
         else { a.offset < b.offset }
     };
-    let views = 1+pass.cascades+local.len;
+    // A single enclosing box selects instances for all six faces.
+    pass.capture = 1+pass.cascades+local.len;
+    let views = pass.capture+(if capture >= 0 { 1 } else { 0 });
+    let all = ((1 as u32) << (views as u32))-1;
+    let noncaster: u32 = if capture >= 0 { 1 | ((1 as u32) << (pass.capture as u32)) } else { 1 };
     var batches: f32[>..] = [];
     var instances: f32[>..] = [];
     var commands: u32[>..] = [];
@@ -139,7 +147,8 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         let margin = g.programs[assets.materials[d.material].shader_id].stages.margin;
         let mesh = assets.meshes[d.mesh];
         let levels: i64 = if margin > 0.0 { 1 } else { mesh.levels };
-        let active: i64 = if d.casts { views } else { 1 };
+        let visible = if d.casts { all } else { noncaster };
+        let active = popcount(visible) as i64;
         let needed = capacity+count*active*levels;
         // A WebGPU storage binding is guaranteed up to 128 MiB. Keep
         // batches that do not fit on the ordinary CPU visibility path.
@@ -158,7 +167,7 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         batches.append([b[0],b[1],b[2],b[3]+margin]);
         batches.append(mesh.lod_errors);
         let begin = binary::f32_of_bits(pass.entries as u32);
-        batches.append([begin,binary::f32_of_bits(count as u32),binary::f32_of_bits(((1 as u32)<<(active as u32))-1),
+        batches.append([begin,binary::f32_of_bits(count as u32),binary::f32_of_bits(visible),
                         binary::f32_of_bits(levels as u32),binary::f32_of_bits(capacity as u32),
                         binary::f32_of_bits((commands.len/5) as u32),begin,0.0]);
         for _ in active {
@@ -218,6 +227,18 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         cull_view(values,1+i,matrix);
     }
     for face,i in local { cull_view(values,1+pass.cascades+i,face.vp); }
+    if capture >= 0 {
+        let at = capture+LANE_REFLECTION_PROBE_POSITION;
+        let scale: f32 = 1.0/p[capture+LANE_REFLECTION_PROBE_FAR];
+        var box = mat4_identity();
+        box.m[0] = scale;
+        box.m[5] = scale;
+        box.m[10] = 0.5*scale;
+        box.m[12] = -p[at]*scale;
+        box.m[13] = -p[at+1]*scale;
+        box.m[14] = 0.5-0.5*p[at+2]*scale;
+        cull_view(values,pass.capture,box);
+    }
     pass.bytes = 4*(values.len+batches.len+commands.len);
     pass.uploaded = resident_upload(g,pass.params,view_cache,bytes_of(values[..32+24*views]),fresh);
     pass.uploaded += resident_upload(g,pass.batches,batch_cache,bytes_of(batches[..]),grow_batches);

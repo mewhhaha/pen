@@ -92,6 +92,17 @@ const G_SCENE_MS: u32 = 2;
 const G_POST_MS: u32 = 3;
 const G_OVERLAY_MS: u32 = 4;
 const G_TOTAL_MS: u32 = 5;
+// The first six entries also serve the fixed DevtoolsFrame lanes.
+// Extra pass timings travel only between the player and its GPU device.
+const G_VOLUME_MS: u32 = 6;
+const G_PROBE_TRACE_MS: u32 = 7;
+const G_PROBE_BLEND_MS: u32 = 8;
+const G_PROBE_BORDERS_MS: u32 = 9;
+const G_PROBE_RELOCATE_MS: u32 = 10;
+const G_PROBE_PACK_MS: u32 = 11;
+const G_SUBSURFACE_MS: u32 = 12;
+const G_OPAQUE_MS: u32 = 13;
+const G_TIME_COUNT: i64 = 14;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;

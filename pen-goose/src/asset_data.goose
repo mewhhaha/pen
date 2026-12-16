@@ -79,6 +79,7 @@ struct MaterialRec {
 }
 
 root struct AssetStore {
+    native_recipes: bool = false,
     solid_base: i64 = 0, solid_revision: i64 = 0,
     solid_materials: i64[>..] = [], solid_source: f32[>..] = [],
     positions: f32[>..] = [],

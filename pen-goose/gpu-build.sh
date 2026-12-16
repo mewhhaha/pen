@@ -34,6 +34,7 @@ PY
 # Use a private import directory for the generated records. The regular
 # CLI, browser and software player never import the native FFI declarations.
 cp "$here"/src/*.goose "$src/"
+cp "$here/platform/native/engine.goose" "$src/"
 cp "$here/../crates/pen-render/src/shaders/decode.wgsl" "$src/"
 ln -sfn "$(realpath "$GOOSEW")" "$src/goosew"
 python3 "$here/tools/webgpu_abi.py" "$src/wgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
@@ -60,7 +61,7 @@ for name in "${devices[@]}"; do
   "$GOOSEW" "$src/$name.goose" --target c "$opt_flag" -o "$src/$name.c"
   # Bind standard entry points at startup. Dynamic lookup per draw
   # would repeat dlopen and dlsym thousands of times on large scenes.
-  "${device_cc[@]}" "$opt_flag" "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' \
+  "${device_cc[@]}" "$opt_flag" -ffp-contract=off "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' \
     -L"$out" -lwgpu_native -lpen-gpu-callbacks -o "$out/$target.new"
   if [[ $backend == aarch64 && $target == pen-window-gpu ]]; then
     # Bind this player to the exact platform library used at link time.

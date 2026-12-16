@@ -1,6 +1,6 @@
 """Use actual WGSL and GPU readback, including on a headless Vulkan adapter."""
 from pathlib import Path
-from packed import check_instances
+from packed import check_instances, instance_recipe
 from instances import check_frame_batches
 from local_lights import check_light_grid, check_local_lights
 from occlusion import check_occlusion, check_reversed_depth
@@ -201,6 +201,40 @@ def check_failed_materials(tmp):
     print("[PASS] failed material dependencies, white atlas fallback and skipped particles and ribbons")
 
 
+def check_device_assets():
+    def words(*values):
+        return struct.pack(f"<{len(values)}I", *values)
+
+    def mesh(recipe):
+        raw = json.dumps(recipe).encode()
+        return words(6, 0x3ffffff9, len(raw)) + raw
+
+    def stage(raw):
+        return words(0x3ffffffa, len(raw)) + raw
+
+    spec = instance_recipe({})["instances"]["recipe"]
+    commands = mesh({**spec, "random_draws": 0}) + mesh(spec)
+    # A bad first chunk leaves the device draining the trial. It still
+    # owes a reply to each image query before it can read the last chunk.
+    rgba = bytes([29, 45, 93, 140, 55, 24, 10, 11])
+    data = zlib.compress(rgba)
+    image = b"GTEX" + bytes([2, 4, 0, 1]) + words(2, 1, len(data)) + data
+    commands += words(6, 0xc0000004, 999) + stage(image) + stage(image[:-1]) + words(4, 28)
+    # Stage pixels for a fresh preview and read the actual GPU texture.
+    texture = words(2, 1, 2, 1, 1, 1, 1, 22, 3, 2)
+    copy = words(39, 1, 25, 1, 2, 1)
+    commands += words(6, 0x60000000 | len(texture)) + texture + stage(image) + words(len(copy)) + copy
+    # The next trial has its own registrations and no staged image.
+    commands += words(6, 0x80000000 | (len(texture)+len(copy))) + texture + copy + words(0)
+    reply = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=commands, timeout=30)
+    assert reply[:8] == words(0, 160), reply[:8]
+    records = struct.unpack_from("<40f", reply, 8)
+    assert records[:2] == (-0.5, 0.25) and records[20:22] == (0.5, 0.75)
+    meta = words(2, 1, 4, 0, 1, 1, 0)
+    assert reply[168:] == meta + bytes(28) + words(0) + meta + words(len(rgba)) + rgba + words(0, 0), reply[168:]
+    print("[PASS] instance expansion, rejected trial drain, image staging, GPU bytes and frame isolation")
+
+
 def check_shader_backtrace():
     def shader(text):
         return struct.pack("<III", 6, 0x3ffffffe, len(text)) + text
@@ -260,7 +294,9 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         features, budget, closed = struct.unpack("<III", answer)
         assert 64 <= budget <= 128 * 1024 * 1024
-        assert not closed and not (features & ~0xC0000007)
+        assert not closed and not (features & ~0xD0000007)
+        assert features & 0x10000000
+        check_device_assets()
         families = features & 7
         multi_draw = bool(features & 0x80000000)
         query = struct.pack("<III", 6, 0x3ffffffd, 0)

@@ -11,6 +11,7 @@ import packets;
 import assets;
 import protocol;
 import texture;
+import recipe_wire;
 import video;
 import texture_formats;
 import gpu_wire;
@@ -143,6 +144,7 @@ root struct GpuFrame {
     bytes: u8[>..] = [],
     next_id: u32 = 1,
     texture_families: u32 = 0,
+    native_images: bool = false,
     discard_before: u32 = 0,
     trial: bool = false,
     preview: bool = false,
@@ -397,7 +399,16 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     let span = assets.dependencies[key];
     if ends_with(assets.dependency_names[span.start..span.start+span.len],".y4m") { return fallback; }
     if !dependency_bytes(dir,assets,key,g.texture_families,raw) { g.images[key].failed = true; return fallback; }
-    let tex = load_texture(raw,pixels,g.texture_families);
+    var staged = false;
+    const if !WEB_GUEST {
+        if g.native_images && raw.len > 0 && raw.len <= G_CHUNK {
+            // Complete the previous upload before reusing the device's
+            // staging buffer. Only an open stream accepts this request.
+            if g.bytes.len != 0 { Flush(g); }
+            staged = g.streaming;
+        }
+    }
+    let tex = if staged { request_texture(raw) } else { load_texture(raw,pixels,g.texture_families) };
     if tex.levels == 0 { g.images[key].failed = true; return fallback; }
     var fmt = if tex.srgb && !linear { G_SRGBA8 } else { G_RGBA8 };
     if tex.channels == 1 { fmt = G_R8; }
@@ -416,21 +427,20 @@ fn g_image<Flush>(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key
     var usage = G_TEX_UPLOAD|G_TEX_SAMPLE;
     if levels > tex.levels { usage |= G_TEX_DRAW; }
     g_words(g,[G_TEXTURE,id,tex.width as u32,tex.height as u32,1,levels as u32,1,fmt,usage,G_D2]);
-    for level in tex.levels {
-        // Compressed rows contain 16-byte 4x4 blocks. Copies use the
-        // physical extent even for levels smaller than one block.
-        let side: i64 = if tex.compression == 0 { 1 } else { 4 };
-        let w = (mip_size(tex.width,level)+side-1)/side*side;
-        let h = (mip_size(tex.height,level)+side-1)/side;
-        let stride = w*tex.channels;
-        let start = tex.offsets[level];
-        var row: i64 = 0;
-        while row < h {
-            let count = if (h-row)*stride > G_CHUNK { G_CHUNK/stride } else { h-row };
-            g_words(g,[G_TEXELS,id,level as u32,0,0,(row*side) as u32,w as u32,(count*side) as u32,stride as u32]);
-            g_blob(g,pixels[start+row*stride..start+(row+count)*stride]);
-            row += count;
-            if g.bytes.len >= G_CHUNK { Flush(g); }
+    if staged {
+        g_words(g,[G_DECODED_TEXELS,id]);
+    } else {
+        for level in tex.levels {
+            let side,w,h,stride = texel_layout(tex,level);
+            let start = tex.offsets[level];
+            var row: i64 = 0;
+            while row < h {
+                let count = if (h-row)*stride > G_CHUNK { G_CHUNK/stride } else { h-row };
+                g_words(g,[G_TEXELS,id,level as u32,0,0,(row*side) as u32,w as u32,(count*side) as u32,stride as u32]);
+                g_blob(g,pixels[start+row*stride..start+(row+count)*stride]);
+                row += count;
+                if g.bytes.len >= G_CHUNK { Flush(g); }
+            }
         }
     }
     if levels > tex.levels { g_image_mips(g,id,fmt,levels); }

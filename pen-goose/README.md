@@ -544,6 +544,12 @@ written and the number of writes after `uploads` for each frame.
 
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
+The host reads the files. A native GPU device can run the same Goose
+image and instance decoders on inputs up to 8 MiB. It keeps decoded
+texels until the upload and returns only the format and dimensions.
+The host receives copied instance records for culling. Larger inputs,
+the software renderer and web players use the local decoders.
+
 For hardware ray queries and HDR output on Linux, build with
 `just pen-goose --hdr --desktop` and run with `--gpu`. The `--ray-query`
 flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch)

@@ -157,3 +157,12 @@ fn load_texture(raw: const u8[:], pixels: u8[>..]&, families: u32) -> TextureInf
     }
     return tex;
 }
+
+// Compressed rows contain 16-byte 4x4 blocks. Copies use the physical
+// extent even for levels smaller than one block.
+fn texel_layout(tex: const TextureInfo&, level: i64) -> i64, i64, i64, i64 {
+    let side: i64 = if tex.compression == 0 { 1 } else { 4 };
+    let w = (mip_size(tex.width,level)+side-1)/side*side;
+    let h = (mip_size(tex.height,level)+side-1)/side;
+    return side,w,h,w*tex.channels;
+}

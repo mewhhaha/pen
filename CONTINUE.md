@@ -2404,3 +2404,10 @@ from 400 bytes to zero. The sparse test moves retained and immediate
 instances and changes a tint, then repeats the packet without a write.
 DDGI counts differed on 12 of 182 shared Wchair samples. Host frame
 times still differ. See pen-goose/QUALIFICATION.md for the comparisons.
+
+## Native asset decoding on PR #5
+
+CLI 227ca266 and device 1b2927f9 reduced the first complete Gdev frame
+from 6.66 to 1.30 seconds. Wchair took 4.75 seconds with repeated
+Vulkan pipeline compilation. Both 184-frame scripts kept the same
+PNG, with traces, recordings and upload counts matching Rust 11402b7.

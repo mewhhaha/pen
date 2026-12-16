@@ -12,6 +12,12 @@ const G_MORE: u32 = 0x40000000;
 // A console preview uses isolated resources like a trial, but returns
 // its color attachment to the console. Only set on the first chunk.
 const G_PREVIEW: u32 = 0x20000000;
+// Only devices advertising G_FEATURE_RECIPES accept the asset requests.
+// Instance expansion is a separate exchange between frames. Texture
+// metadata is requested between chunks and consumed by G_DECODED_TEXELS.
+const G_EXPAND_INSTANCES: u32 = 0x3ffffff9;
+const G_DECODE_TEXTURE: u32 = 0x3ffffffa;
+const G_FEATURE_RECIPES: u32 = 0x10000000;
 // Reserved control exchange before preparing the first GPU frame.
 const G_QUERY_STARTUP: u32 = 0x3ffffffb;
 const G_QUERY_HARDWARE: u32 = 0x3ffffffc;
@@ -86,6 +92,7 @@ const G_BLAS: u32 = 36;
 const G_TLAS: u32 = 37;
 // One pipeline, followed by (bind group 0, workgroups x) pairs, y = z = 1.
 const G_DISPATCH_BATCH: u32 = 38;
+const G_DECODED_TEXELS: u32 = 39;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;

@@ -1,4 +1,6 @@
 import native_library;
+import device_recipes;
+import texture;
 // A small native WebGPU command consumer. Only Goose's native FFI
 // touches handles. It receives data and WGSL, never game file paths.
 import std;
@@ -1262,6 +1264,23 @@ fn gpu_write_texels(d: const GpuDevice&, r: GpuReader&) {
     if data.len > 0 { wgpuQueueWriteTexture(d.queue,dest,data[0],data.len as u64,layout,size); }
 }
 
+fn gpu_staged_texture(d: const GpuDevice&, stage: StagedTexture&, id: u32) -> bool {
+    let tex = stage.tex;
+    stage.tex.levels = 0;
+    if tex.levels == 0 { return false; }
+    var dest = WGPUTexelCopyTextureInfo { texture: gpu_handle(d,id,G_TEXTURE), aspect: WGPUTextureAspect_All };
+    for level in tex.levels {
+        let side,w,h,stride = texel_layout(tex,level);
+        let start = tex.offsets[level];
+        if start+stride*h > stage.pixels.len { return false; }
+        dest.mipLevel = level as u32;
+        let size = WGPUExtent3D { width: w as u32, height: (h*side) as u32, depthOrArrayLayers: 1 };
+        let layout = WGPUTexelCopyBufferLayout { bytesPerRow: stride as u32, rowsPerImage: size.height };
+        wgpuQueueWriteTexture(d.queue,dest,stage.pixels[start],(stride*h) as u64,layout,size);
+    }
+    return true;
+}
+
 fn gpu_begin_pass(d: GpuDevice&, r: GpuReader&) -> bool {
     if d.pass != 0 { return false; }
     let count = next_count(r,8);
@@ -1640,7 +1659,7 @@ fn gpu_read_picture<Read>(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     return consumed;
 }
 
-fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
+fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: StagedTexture&) -> bool {
     var r = GpuReader { bytes: input };
     if d.encoder == 0 {
         d.encoding = 0;
@@ -1665,6 +1684,8 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
             let offset = next_word(r);
             let data = next_blob(r);
             if data.len > 0 { wgpuQueueWriteBuffer(d.queue,buffer,offset as u64,data[0],data.len as u64); }
+        } else if op == G_DECODED_TEXELS {
+            if !gpu_staged_texture(d,stage,next_word(r)) { return false; }
         } else if op == G_TEXELS {
             gpu_write_texels(d,r);
         } else if op == G_DISPATCH || op == G_DISPATCH_BATCH {
@@ -1706,13 +1727,21 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool) -> bool {
 // A rejected trial still consumes the rest of the message. This keeps
 // the following input poll aligned even if an early shader failed.
 fn gpu_receive_rows<Read>(d: GpuDevice&, input: u8[>..]&, first: u32) -> bool {
+    var stage = StagedTexture {};
     var header = first;
     var ok = true;
     while true {
+        // Reply even when draining a rejected trial. The host needs
+        // the image dimensions before it can finish sending the frame.
+        if header == G_DECODE_TEXTURE {
+            if !stage_texture(input,d.features,stage) || !read_exact(input,4) { return false; }
+            header = binary::u32le(input,0);
+            continue;
+        }
         let n = header & 0x3fffffff;
         let more = (header&G_MORE) != 0;
         if n == 0 || !read_exact(input,n as i64) { return false; }
-        if ok { ok = gpu_execute<Read>(d,input,!more); }
+        if ok { ok = gpu_execute<Read>(d,input,!more,stage); }
         if !more { return ok; }
         if !read_exact(input,4) { return false; }
         header = binary::u32le(input,0);
@@ -1798,6 +1827,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         send_word(0);
         return false;
     }
+    if size == G_EXPAND_INSTANCES { return device_instances(input); }
     if size == G_CHECK_SHADER {
         if !read_exact(input,4) { return false; }
         let length = binary::u32le(input,0) as i64;
@@ -1817,7 +1847,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     }
     if size == G_QUERY_FEATURES {
         let hdr = d.screen.space != 0;
-        send_word(d.features | (if hdr { G_FEATURE_HDR } else { 0 }));
+        send_word(d.features | G_FEATURE_RECIPES | (if hdr { G_FEATURE_HDR } else { 0 }));
         send_word(d.storage_budget);
         if hdr {
             send_word(d.screen.space);

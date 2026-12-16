@@ -7,6 +7,8 @@ import protocol;
 import math_ext;
 import rig_json;
 import instance_recipe;
+import recipe_wire;
+import gpu_wire;
 import asset_data;
 
 // The same scanner works for the optional, nested level/target records.
@@ -96,7 +98,7 @@ fn mesh_morph(raw: const u8[:], r: json::Reader&, rec: MeshRec&, data: f32[>..]&
     return true;
 }
 
-fn mesh_instances(raw: const u8[:], rec: MeshRec&, data: f32[>..]&) -> bool {
+fn mesh_instances(raw: const u8[:], rec: MeshRec&, data: f32[>..]&, native: bool) -> bool {
     let names: const u8[:][5] = ["data","min","max","scale","recipe"];
     var fields = [StrSpan {0,0};5];
     var r = json::reader(raw);
@@ -116,7 +118,10 @@ fn mesh_instances(raw: const u8[:], rec: MeshRec&, data: f32[>..]&) -> bool {
     if fields[4].len > 0 {
         if data.len != start || scale != 1.0 { return false; }
         rec.recipe = true;
-        if !generate_instances(mesh_field(raw,fields[4]),data) { return false; }
+        let recipe = mesh_field(raw,fields[4]);
+        if native && recipe.len <= G_CHUNK {
+            if !request_instances(recipe,data) { return false; }
+        } else if !generate_instances(recipe,data) { return false; }
     }
     if start == data.len || (data.len-start)%20 != 0 { return false; }
     if scale != 1.0 { for i in start..data.len { data[i] *= scale; } }
@@ -169,7 +174,7 @@ fn read_mesh_json(raw: const u8[:], store: AssetStore&, mesh_idx: i64) {
         }
         rec.rig_bytes = store.rigs.len-rec.rig;
     }
-    if fields[15].len > 0 && !mesh_instances(mesh_field(raw,fields[15]),rec,store.attributes) { return; }
+    if fields[15].len > 0 && !mesh_instances(mesh_field(raw,fields[15]),rec,store.attributes,store.native_recipes) { return; }
     if fields[16].len > 0 {
         var prec = json::reader(mesh_field(raw,fields[16]));
         rec.precision = json::read_int(prec);

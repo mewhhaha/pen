@@ -152,7 +152,10 @@ fn fnv1a_init() -> u64 {
 }
 
 fn fnv1a_lane(h_in: u64, lane: f32) -> u64 {
-    let bits = binary::bits_of_f32(lane);
+    return fnv1a_word(h_in,binary::bits_of_f32(lane));
+}
+
+fn fnv1a_word(h_in: u64, bits: u32) -> u64 {
     var h = h_in;
     h = (h ^ (bits & 0xff) as u64) * 0x0100000001b3;
     h = (h ^ ((bits >> 8) & 0xff) as u64) * 0x0100000001b3;

@@ -800,6 +800,31 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 
 Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
 
+### Embedding a browser player
+
+A full export provides `pen_web.js`, `pen_web_bg.wasm`, `game.wasm` and the optional `scene.bin`. The page and the test API share the same game and scene. The compact profiles omit the test module. The supplied page loads only the player during normal play.
+
+To use a different page, put it beside the export and start from a user gesture. Give the canvas a CSS size. Its initial backing resolution follows the device pixel ratio.
+
+```html
+<canvas tabindex="0" style="width: 480px; height: 320px"></canvas>
+<button id="play">Play</button>
+<output id="status"></output>
+<script type="module">
+  import {start} from './pen_web.js';
+  document.querySelector('#play').onclick = async event => {
+    event.target.disabled = true;
+    await start(document.querySelector('canvas'));
+  };
+</script>
+```
+
+For separate game files, pass `game`, `manifest`, `catalog`, `assets`, `scene` or `devtools` paths as the second argument to `start`. Paths are relative to the page. Set `onDemandAssets: true` to let the Goose renderer request meshes, material files and their dependencies as needed. Audio assets are copied into the mixer at startup. The `qualify` option enables canvas inspection, including the same numeric developer requests as the guest console.
+
+To compare a game with `pen packets`, initialize the checks with the default export from `pen_web.js` and call `await qualify(game, scene, inputs)`. The first two arguments are byte arrays. Use an empty array of bytes for a game without a scene. The inputs are `Float32Array` packets. The result contains copied output packets followed by the final `GDEVSAVE` bytes. `qualify_frame` returns the frame diagnostic, `qualify_services` checks the simulation digest and `qualify_platform` exercises the browser devices. Node can initialize the synchronous checks with `initSync({module})` and the contents of `pen_web_bg.wasm`.
+
+### Browser execution and storage
+
 With WebAssembly JS Promise Integration (JSPI), the page can run compiled guest modules directly. Without JSPI, one worker runs the same Goose player and the browser runs each compiled guest in its own worker. Each guest keeps private memory. A 64 KiB buffer carries copied bytes in chunks between a guest and the player. Goose decides which functions to invoke, validates each response and handles snapshots. The player shares its own memory with the page for input, graphics, files and audio. A blocked guest call fails after 60 seconds on this worker path. The Goose interpreter remains available for modules the browser cannot compile.
 
 WebKit and the worker path need cross-origin isolation. On WebKit, growing an unshared memory64 can copy several GiB during startup. The WebKit player uses shared memory even with JSPI. It uses the worker bridge if the browser cannot decode shared text views. Serve the page and its workers with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The development server supplies these headers. For a static export on HTTPS or localhost, Pen's service worker can add them on a single automatic reload. An embedding page must also allow cross-origin isolation.
@@ -810,13 +835,13 @@ The Goose exporter writes deterministic gzip and Brotli copies for files of at l
 
 Add `--zip dist/game.zip` to package the site for upload. Keep the ZIP outside the site directory. The exporter streams large game bundles in 1 MiB chunks and warns about itch.io upload limits. The archive uses ZIP32.
 
-The web build produces three precompiled players. Each site ships only its selected player under the name `player.wasm`. The table gives measured sizes for the Linux build at `84f0c14`. Gzip sizes use level 6.
+The web build produces three precompiled players. Each site ships its selected player under the name `player.wasm`. The table gives measured sizes for the players listed in [QUALIFICATION.md](QUALIFICATION.md). Gzip sizes use level 6.
 
 | Player | Example build options | Wasm bytes | Gzip bytes |
 | --- | --- | ---: | ---: |
-| Software | `--web --web-compact` | 4,593,629 | 1,118,170 |
-| 2D WebGPU | `--web --web-features web-2d` | 4,981,884 | 1,207,633 |
-| Full WebGPU | `--web --gpu` or `--web --web-features web-3d` | 6,900,185 | 1,678,938 |
+| Software | `--web --web-compact` | 5,255,844 | 1,253,439 |
+| 2D WebGPU | `--web --web-features web-2d` | 5,910,516 | 1,412,169 |
+| Full WebGPU | `--web --gpu` or `--web --web-features web-3d` | 8,531,049 | 2,077,318 |
 
 `PEN_WEB_HOST=DIR` selects a built Goose browser host for `pen web` and ordinary web exports. Use `PEN_WEB_COMPACT_HOST=DIR` for compact exports and feature lists that select a smaller player. Supply a copy of `out/browser` or install just the selected player as `player.wasm` with its matching `index.html` and JavaScript files. The development server needs the full player. A missing entry page or module stops the export before replacing the previous site.
 

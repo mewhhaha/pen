@@ -109,7 +109,7 @@ fn web_route(req: const LocalRequest&, root: const u8[:], host: const u8[:], wor
         http_file(host,"index.html","text/html; charset=utf-8");
     } else if path == "development.js" {
         http_reply("200 OK",web_mime(path),embed_file("../web/development.js"));
-    } else if path == "player.wasm" || (!contains(path,'/') && ends_with(path,".js")) {
+    } else if path == "player.wasm" || path == "pen_web_bg.wasm" || (!contains(path,'/') && ends_with(path,".js")) {
         http_file(host,path,web_mime(path));
     } else if path == "game.wasm" {
         http_file(root,".pen/runtime/game.wasm",web_mime(path));

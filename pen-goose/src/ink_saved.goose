@@ -35,6 +35,7 @@ struct PersistType {
 }
 
 root struct StateAdapter {
+    reason: u8[>..] = [],
     ink: bool = false,
     valid: bool = true,
     names: u8[>..] = [],
@@ -220,6 +221,7 @@ fn read_adapter(a: StateAdapter&, assets: const u8[:], checking: bool) -> bool {
     a.names.clear(); a.fields.clear(); a.types.clear(); a.defaults.clear(); a.layouts.clear();
     a.ink = false;
     a.valid = true;
+    a.reason.clear();
     let path = str(assets,"/saved.json");
     if !file_exists(path) && !is_dir(path) { return true; }
     var raw: u8[>..] = [];
@@ -228,7 +230,10 @@ fn read_adapter(a: StateAdapter&, assets: const u8[:], checking: bool) -> bool {
         err.append("could not read state adapter");
         a.valid = false;
     } else { a.valid = adapter_config(a,raw,err); }
-    if !a.valid { write_stderr(str(path,": ",err,"\n")); }
+    if !a.valid {
+        a.reason.append(err);
+        write_stderr(str(path,": ",err,"\n"));
+    }
     else if checking { write_stderr(str(path,": state adapter checked\n")); }
     return a.valid;
 }

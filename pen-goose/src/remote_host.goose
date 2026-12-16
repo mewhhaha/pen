@@ -20,6 +20,7 @@ import system_trace;
 import debug_profile;
 import semantic_history;
 import semantic_query;
+import semantic_pages;
 import developer_assets;
 import tool_atlas;
 import audio_monitor;
@@ -358,6 +359,9 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
     let earliest = if tl.moments.len > 0 { tl.moments[0].frame_idx } else { history.frames.len };
     if service != SERVICE_DEVTOOLS || op >= DEVTOOLS_OP_COUNT {
         reply[1] = SERVICE_STATUS_UNKNOWN as f32;
+    } else if !game.adapter.valid && (op == DEVTOOLS_OP_STATE || op == DEVTOOLS_OP_STATE_DIFF ||
+              op == DEVTOOLS_OP_TUNED || op == DEVTOOLS_OP_WATCH || op == DEVTOOLS_OP_BAKE) {
+        sem_error(reply,str("state_adapter: ",game.adapter.reason),true);
     } else if op == DEVTOOLS_OP_PICTURES || op == DEVTOOLS_OP_PREVIEW {
         if !atlas_request(h.atlas,request,reply) { reply[1] = SERVICE_STATUS_FAILED as f32; }
     } else if op == DEVTOOLS_OP_ASSETS || op == DEVTOOLS_OP_SWAP ||

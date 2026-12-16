@@ -435,6 +435,11 @@ fn desktop_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const Recor
     return report;
 }
 
+fn session_note(text: const u8[:]) {
+    const if WEB_GUEST { page_note(text); }
+    else { write_stderr(str(text,"\n")); }
+}
+
 fn autosave_page(slot: PageSlot&, name: const u8[:], game: LiveGame&) {
     // A snapshot must never consume the pending rejection bit.
     if !game.sess.published || !page_save_due(slot,name) { return; }
@@ -766,7 +771,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if asked && !developing { return 1; }
         running = false;
     }
-    let debugging = listening || running || (developing && local && (opts.browser || file_exists(str(opts.dev_dir,"/tools"))));
+    var hooks = PageHooks {};
+    const if WEB_GUEST { hooks.enabled = page_qualify(); }
+    let debugging = listening || running || (hooks.enabled && local) ||
+        (developing && local && (opts.browser || file_exists(str(opts.dev_dir,"/tools"))));
     var profile = FrameProfile {};
     const if !WEB_GUEST {
         if !driven && !configure_profile(profile) { return 1; }
@@ -873,6 +881,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             return 1;
         }
         session_accept(active.sess);
+        const if WEB_GUEST {
+            if resumed { page_note("resuming the saved state"); }
+        }
         if first_picture { startup_mark(opts.startup,"game's first frame"); }
         if cold && opts.gpu { mesh_updates(gpu_scene,output,first,0.0); }
         // A newly opened game starts with catalog geometry pending. The
@@ -1058,8 +1069,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         debug.cursor = 0;
         debug.replaying = true;
     }
-    var hooks = PageHooks {};
-    const if WEB_GUEST { hooks.enabled = page_qualify(); }
     var saves = PageSaves {};
     const if WEB_GUEST { saves.previous = clock_ns(); }
     var pending_save = false;
@@ -1194,7 +1203,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     }
                     const if WEB_GUEST { page_rejection(""); }
                     reloaded = true;
-                    write_stderr(str("game reloaded at frame ",frames_run,", state preserved\n"));
+                    session_note(str("game reloaded at frame ",frames_run,", state preserved"));
                 }
             }
             if art && !reloaded {
@@ -1202,7 +1211,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 var why: u8[>..] = [];
                 if replace_assets<Display>(active,spare.cat,assets_dir,replacement.width,replacement.height,last_pkt,last_lay,opts.gpu,why) {
                     refreshed = true;
-                    write_stderr(str("assets reloaded at frame ",frames_run,"\n"));
+                    session_note(str("assets reloaded at frame ",frames_run));
                 } else { write_stderr(str("asset reload rejected: ",why,"\n")); }
             }
             if reloaded || refreshed {
@@ -1461,6 +1470,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if asked && !developing { return 1; }
                 running = false;
             }
+            const if WEB_GUEST {
+                if debugging && hooks.enabled && page_command(hooks) {
+                    if !remote_answer(debug,packet_trace,audit,0,sc,active,history,tl,hooks.request,hooks.reply) {
+                        hooks.reply.clear();
+                        hooks.reply.append([1.0,SERVICE_STATUS_FAILED as f32,0.0,0.0]);
+                    }
+                    page_reply(hooks.reply);
+                }
+            }
             if listening && !remote_poll(debug,packet_trace,audit,fragments,sc,active,history,tl) { return 1; }
             if editor.rebound || editor.changed {
                 pictured = false;
@@ -1717,14 +1735,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         write_stderr("error: could not apply load during rewind\n");
                         return 1;
                     }
-                    if rlay.valid {
-                        let _ = sem_record(observations,debug.base+idx+1,last_pkt,rlay,rf.restored || replacement.changed,false);
-                    }
                     if replacement.changed {
                         last_pkt.clear();
                         last_pkt.append(replacement.packet);
                         last_lay = replacement.layout;
                         if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+                    }
+                    if rlay.valid {
+                        let _ = sem_record(observations,debug.base+idx+1,last_pkt,last_lay,rf.restored || replacement.changed,false);
                     }
                 }
                 // Rewind resumes the simulation clock at the restored
@@ -2066,16 +2084,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     let _ = load_player_file<Display>(active,spare,edits,replacement,history,sc.load_path,false);
                 }
             }
-            if observations.tag > 0 && lay.valid {
-                let frame = if past || watching { fidx } else { history.frames.len-1 };
-                let restored = replacement.changed || history.frames[frame].restored;
-                if sem_record(observations,debug.base+frame+1,last_pkt,lay,restored,true) {
-                    set_paused(sc,true);
-                    debug.replaying = false;
-                    debug.step = 0;
-                    remote_log(debug,str("semantic watch: paused at position ",observations.paused_at),false);
-                }
-            }
             reset_time = replacement.changed;
             if replacement.changed {
                 services_forget(svcs);
@@ -2086,6 +2094,18 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 last_lay = replacement.layout;
                 pictured = false;
                 if opts.gpu { mesh_updates(gpu_scene,last_pkt,last_lay,0.0); }
+            }
+            // Save and scene replacements publish a validation picture.
+            // Observe that final state without firing transition watches.
+            if observations.tag > 0 && lay.valid {
+                let frame = if past || watching { fidx } else { history.frames.len-1 };
+                let restored = replacement.changed || history.frames[frame].restored;
+                if sem_record(observations,debug.base+frame+1,last_pkt,last_lay,restored,true) {
+                    set_paused(sc,true);
+                    debug.replaying = false;
+                    debug.step = 0;
+                    remote_log(debug,str("semantic watch: paused at position ",observations.paused_at),false);
+                }
             }
             if networking {
                 if lay.valid && net.next%NET_INTERVAL == 0 && !net_checkpoint(active,tl,history,edits) { return 1; }
@@ -2437,7 +2457,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
           " sprites=", last_lay.sprites_count, " draws=", last_lay.draws_count,
           " shots=", shots_written, " rejected=", rejected_frames, " ms=", elapsed_ms);
     if opts.headless && (opts.gpu || opts.audio_pipe) && !finish_device() { return 1; }
-    if opts.headless { print(summary); } else { write_stderr(str(summary,"\n")); }
+    if opts.headless { print(summary); } else { session_note(summary); }
     return 0;
 }
 

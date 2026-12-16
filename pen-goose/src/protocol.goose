@@ -195,16 +195,20 @@ fn catalog_read_array(cat: Catalog&, arr_node: const json::Node&, list: StrSpan[
 }
 
 fn read_catalog_file(path: const u8[:], cat: Catalog&, err_out: u8[>..]&) -> bool {
-    cat.text.clear();
-    cat.meshes.clear();
-    cat.materials.clear();
-    cat.sounds.clear();
     var raw: u8[>..] = [];
     if !read_file(path, raw) {
         err_out.append("cannot read catalog: ");
         err_out.append(path);
         return false;
     }
+    return decode_catalog(raw,cat,err_out);
+}
+
+fn decode_catalog(raw: u8[:], cat: Catalog&, err_out: u8[>..]&) -> bool {
+    cat.text.clear();
+    cat.meshes.clear();
+    cat.materials.clear();
+    cat.sounds.clear();
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
     let root, perr = json::parse(raw, doc, dec);

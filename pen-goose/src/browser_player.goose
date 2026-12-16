@@ -3,6 +3,7 @@
 import std;
 import os;
 import commands;
+import frame_profile;
 import worker_package;
 import gfx;
 import browser_sound;
@@ -198,6 +199,10 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.data_dir.append("data");
     opts.headless = false;
     opts.browser = true;
+    if !frame_count_env("PEN_WEB_WIDTH",opts.width) || !frame_count_env("PEN_WEB_HEIGHT",opts.height) ||
+       opts.width < 1 || opts.height < 1 || opts.width > 8192 || opts.height > 8192 {
+        abort("invalid canvas size");
+    }
     if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = use_gpu;
     // Keep the frame clock in both modes. Only the software player

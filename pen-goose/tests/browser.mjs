@@ -827,6 +827,8 @@ async function exercise() {
     await page.waitForFunction(() => !document.pointerLockElement);
     await page.waitForFunction(async () => {
       const resources = ['index.html', 'index.js', 'engine.js', 'storage.js', 'sound.js', 'speaker.js', 'accessibility.js', 'files.json', 'game.tar', 'player.wasm'];
+      const index = await (await fetch('files.json')).json();
+      for (const [, path] of index) if (typeof path === 'string') resources.push(path);
       return navigator.serviceWorker.controller &&
         (await Promise.all(resources.map(name => caches.match(name)))).every(Boolean);
     });

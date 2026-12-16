@@ -131,10 +131,22 @@ fn package_member(out: Package&, key: const u8[:], data: const u8[:], mode: i64)
         out.written += data.len;
         return true;
     }
+    if out.web && out.index.len > 1 { out.index.push(','); }
+    // A full host can run the shipped guest through the browser test API.
+    // The player and the API read the same files, with no second Wasm copy.
+    if out.web && out.browser.checks && (name == "game/game.wasm" || name == "game/main.scene") {
+        let file = if name == "game/game.wasm" { "game.wasm" } else { "scene.bin" };
+        if !write_file_atomic(str(path_dir(out.temp),"/",file),data) { return package_error(str("cannot write ",file)); }
+        out.index.push('[');
+        json::format_string(out.index,name);
+        out.index.push(',');
+        json::format_string(out.index,file);
+        format(out.index,",",data.len,"]");
+        return true;
+    }
     let offset = out.written+out.bytes.len;
     if !tar_member(out.bytes,name,data,mode,0) { return package_error(str("ustar path too long: ",name)); }
     if out.web {
-        if offset != 0 { out.index.push(','); }
         out.index.push('[');
         json::format_string(out.index,name);
         format(out.index,",",offset+512,",",data.len,"]");
@@ -242,7 +254,19 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
     let root = if file_exists(dir) { path_dir(dir) } else { dir };
     var stage = Staging {};
     if !staging_open(stage,root,output) { return false; }
+    var host: u8[>..] = [];
+    var player: u8[>..] = [];
     if web {
+        // Compact exports select their player after scanning the scene.
+        // Custom hosts may omit the qualification module altogether.
+        if out.browser.checks || out.browser.tools || (!out.browser.compact && !out.browser.flat) {
+            if !browser_host(false,"player.wasm",host,player) { return staging_finish(stage,false); }
+            out.browser.checks = file_exists(str(host,"/pen_web.js"));
+            if out.browser.checks != file_exists(str(host,"/pen_web_bg.wasm")) {
+                let _ = staging_finish(stage,false);
+                return package_error("the web host needs both pen_web.js and pen_web_bg.wasm");
+            }
+        }
         path_join(stage.work,"game.tar",out.temp);
         if !write_file(out.temp,"") { return staging_finish(stage,false); }
         out.index.push('[');
@@ -264,9 +288,7 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
     var built = package_files(out,dir,checkout);
     if built && web {
         out.index.push(']');
-        var host: u8[>..] = [];
-        var player: u8[>..] = [];
-        if !browser_host(out.browser.compact && !out.browser.tools && !out.browser.full,web_player(out.browser),host,player) {
+        if host.len == 0 && !browser_host(out.browser.compact && !out.browser.full,web_player(out.browser),host,player) {
             return staging_finish(stage,false);
         }
         if within_root(host,stage.target) {
@@ -274,7 +296,7 @@ fn package_game(out: Package&, dir: const u8[:], output: const u8[:],
             return package_error("browser host and export must be separate");
         }
         if !zip_open(zip,root,stage.target,archive) { return staging_finish(stage,false); }
-        built = export_site(host,stage.work,out.index,player) &&
+        built = export_site(host,stage.work,out.index,player,out.browser.checks) &&
                 prepare_site(stage.work,out.written,zip);
         if !built { write_stderr("build: could not finish web export\n"); }
     }
@@ -614,7 +636,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
 }
 
 // Mount the same game files in the browser's standard MemoryFS in one fetch.
-fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player: const u8[:]) -> bool {
+fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player: const u8[:], checks: bool) -> bool {
     write_stderr(str("build: browser host ",player,"\n"));
     var files: u8[>..] = [];
     if !list_dir(host,files) { return package_error(str("cannot list browser host ",host)); }
@@ -624,7 +646,9 @@ fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player:
         if i < files.len && files[i] != '\n' { continue; }
         let name = files[start..i];
         start = i+1;
-        if name.len == 0 || !(name == "index.html" || name == "LICENSE" || name == player || ends_with(name,".js")) { continue; }
+        if name == "pen_web.js" || name == "pen_web_bg.wasm" {
+            if !checks { continue; }
+        } else if name != "index.html" && name != "LICENSE" && name != player && !ends_with(name,".js") { continue; }
         var bytes: u8[>..] = [];
         let target = if name == player { "player.wasm" } else { name };
         if !read_file(str(host,"/",name),bytes) { return package_error(str("cannot read ",name)); }

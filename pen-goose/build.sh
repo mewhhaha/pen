@@ -271,6 +271,7 @@ if [[ "$entry" == browser ]]; then
   if [[ "$check_only" == 1 ]]; then
     "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
     "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_2d.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_check.goose"
     exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_compact.goose"
   fi
   dest="$here/out/browser"
@@ -279,7 +280,9 @@ if [[ "$entry" == browser ]]; then
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
   done
-  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
+  "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
+    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/pen_web_bg.wasm"
+  cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
 fi

@@ -40,7 +40,11 @@ fn sem_page_end(p: SemPage&, meta: u8[>..]&, reply: f32[>..]&) {
 fn sem_error(reply: f32[>..]&, reason: const u8[:], invalid: bool) {
     reply[1] = if invalid { SERVICE_STATUS_FAILED as f32 } else { SERVICE_STATUS_UNAVAILABLE as f32 };
     let status = if invalid { "failed" } else { "unavailable" };
-    utf8_to_codepoints(str("{\"status\":\"",status,"\",\"reason\":\"",reason,"\"}"),reply);
+    var message: u8[>..] = [];
+    format(message,"{\"status\":\"",status,"\",\"reason\":");
+    json::format_string(message,reason);
+    message.push('}');
+    utf8_to_codepoints(message,reply);
 }
 
 fn sem_observed(h: const Observations&, pos: u64, reply: f32[>..]&) -> i64 {

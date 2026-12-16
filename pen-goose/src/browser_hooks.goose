@@ -15,6 +15,8 @@ const EVENT_HISTORY: i64 = 512;
 root struct PageHooks {
     enabled: bool = false,
     events: f32[>..] = [],
+    request: f32[>..] = [],
+    reply: f32[>..] = [],
     cursor: i64 = 0,
 }
 
@@ -50,4 +52,18 @@ fn page_quality(p: const f32[:]) -> u8[>..] {
     let msaa = if p[HDR_QUALITY_MSAA] == 4.0 { 4 } else { 1 };
     let scale = p[HDR_QUALITY_SCALE];
     return str("msaa=",msaa," scale=",scale);
+}
+
+// DOM qualification commands enter the same numeric service path as
+// the console guest. Only the optional browser harness supplies them.
+extern fn page_request(lanes: f32[:]) -> i32 = "pen_devtools_request";
+extern fn page_reply(lanes: const f32[:]) = "pen_devtools_reply";
+
+fn page_command(h: PageHooks&) -> bool {
+    let n = page_request(h.request[..0]) as i64;
+    if n < 6 || n > MAX_SERVICE_DATA+6 { return false; }
+    h.request.resize(n+2,0.0);
+    h.request[0] = 1.0;
+    h.request[1] = SERVICE_DEVTOOLS as f32;
+    return page_request(h.request[2..]) as i64 == n;
 }

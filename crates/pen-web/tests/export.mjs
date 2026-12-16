@@ -7,11 +7,14 @@
 // make the page cross-origin isolated, for the game to run in workers.
 // PEN_WEB_SITE is the export (default dist/web), PEN_WEB_SHOTS where the
 // shots and evidence go; see launch.mjs for the browser.
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { browserName, hide, launch, without } from './launch.mjs';
 import { serve } from './serve.mjs';
 
 const site = process.env.PEN_WEB_SITE || 'dist/web';
+// Goose ships its headless checks separately. Verify compression of
+// the runtime the page actually loads, not the optional test API.
+const player = (await readdir(site)).includes('player.wasm') ? 'player.wasm' : 'pen_web_bg.wasm';
 const shots = process.env.PEN_WEB_SHOTS || 'target/browser-shots';
 await mkdir(shots, { recursive: true });
 const evidence = [];
@@ -21,7 +24,7 @@ const evidence = [];
 async function settled(page) {
   for (let attempt = 0; ; attempt++) {
     try {
-      await page.waitForFunction(() => document.querySelector('$status')?.textContent === ''
+      await page.waitForFunction(() => document.querySelector('#status')?.textContent === ''
         && document.querySelector('canvas')?.getAttribute('aria-busy') === 'false', null, { timeout: 120000 });
       break;
     } catch (error) {
@@ -57,7 +60,7 @@ for (const encoded of [true, false]) {
     // Where the host decodes Brotli copies, the worker fetches those of the
     // host's wasm and the game's; otherwise it asks for one, then the files.
     const brotli = firstRequests.filter(path => path.endsWith('.br'));
-    if (encoded && !['/pen_web_bg.wasm.br', '/game.wasm.br'].every(path => firstRequests.includes(path))) throw new Error(`${host}: Brotli copies were not fetched: ${firstRequests.join(' ')}`);
+    if (encoded && ![`/${player}.br`, '/game.wasm.br'].every(path => firstRequests.includes(path))) throw new Error(`${host}: Brotli copies were not fetched: ${firstRequests.join(' ')}`);
     if (encoded && firstRequests.includes('/game.wasm')) throw new Error(`${host}: game.wasm was fetched as it is beside its Brotli copy`);
     if (!encoded && (brotli.length !== 1 || !firstRequests.includes('/game.wasm'))) throw new Error(`${host}: expected one Brotli probe, then the files: ${brotli.join(' ')}`);
     await page.reload({ waitUntil: 'commit' });

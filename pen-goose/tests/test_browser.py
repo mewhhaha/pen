@@ -201,6 +201,40 @@ def check_linked_replay(tmp, game):
     exercise_site(site, expected, "replay", packet)
 
 
+def web_test_environment(without, **paths):
+    env = dict(os.environ, PEN_WEB_WITHOUT=without, **paths)
+    env.setdefault("PEN_WEB_GPU", "software")
+    return env
+
+
+def check_embedding(tmp, game):
+    assets = game / "assets"
+    (assets / "parts").mkdir()
+    (assets / "mesh.wgsl").rename(assets / "parts/body.wgsl")
+    (assets / "mesh.wgsl").write_text('#include "parts/body.wgsl"\n')
+    catalog = json.loads((assets / "catalog.json").read_text())
+    catalog["meshes"].append("unseen.mesh.json")
+    (assets / "catalog.json").write_text(json.dumps(catalog))
+    (assets / "unseen.mesh.json").write_bytes((assets / "quad.mesh.json").read_bytes())
+    for without in ("", "jspi"):
+        subprocess.run(["node", Path(__file__).with_name("embed.mjs"), tmp / "webgpu", game, tmp / "webgpu.png"],
+                       check=True, env=web_test_environment(without))
+
+
+def check_conformance(tmp, game, site):
+    packets = tmp / "conformance"
+    tests = Path(__file__).resolve().parents[2] / "crates/pen-web/tests"
+    subprocess.run([PEN_GOOSE, "packets", packets, "--game", game,
+                    "--script", "wait=3 down=ArrowRight wait=12 up=ArrowRight wait=6"], check=True)
+    subprocess.run(["node", tests / "services.mjs", site], check=True)
+    with tarfile.open(site / "game.tar") as archive:
+        assert "game/game.wasm" not in archive.getnames()
+    for without in ("", "jspi"):
+        subprocess.run(["node", Path(__file__).with_name("conformance.mjs"), site],
+                       env=web_test_environment(without, PEN_PACKETS=str(packets)), check=True)
+    print("[PASS] exported API matched native packets, snapshot and service digest with and without JSPI")
+
+
 def check_export(site, archive):
     names = sorted(f.name for f in site.iterdir())
     template = Path(__file__).parents[2] / "crates/pen-web/service-worker.js"
@@ -461,7 +495,10 @@ def compare(tmp, game, mode, script, *, settle=True):
                                  "--game", game, "--out", site], capture_output=True)
         assert result.returncode and b"web-3d" in result.stderr, result.stderr
         assert (site / "player.wasm").read_bytes() == original
-    assert sorted(f.name for f in site.glob("*.wasm")) == ["player.wasm"]
+    expected_modules = ["player.wasm"]
+    if not compact and mode not in ("shapes", "world", "video"):
+        expected_modules = ["game.wasm", "pen_web_bg.wasm", "player.wasm"]
+    assert sorted(f.name for f in site.glob("*.wasm")) == expected_modules
     if mode in ("shapes", "world"):
         host = Path(PEN_GOOSE).parent / "browser"
         assert (site / "player.wasm").read_bytes() == (host / "player_2d.wasm").read_bytes()
@@ -496,6 +533,13 @@ if __name__ == "__main__":
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
         example, _ = ensure_rust_guest_bundle(tmp)
         check_linked_replay(tmp, example)
+        check_conformance(tmp, example, tmp / "replay-site")
+        if "--gpu" in sys.argv:
+            tests = Path(__file__).resolve().parents[2] / "crates/pen-web/tests"
+            host = Path(PEN_GOOSE).parent / "browser"
+            for without in ("", "jspi"):
+                subprocess.run(["node", tests / "render_expansion.mjs"], check=True,
+                               env=web_test_environment(without, PEN_WEB_HOST=str(host)))
         check_browser_spectate(tmp, example)
         check_page_saves(tmp, PEN_GOOSE)
         compare(tmp, example, "keyboard", "wait=1 down=ArrowRight wait=3")
@@ -584,6 +628,7 @@ if __name__ == "__main__":
             catalog_path.write_text(json.dumps(catalog))
             make_frames(mesh, a, b, startup=startup)
             compare(tmp, mesh, "webgpu", "wait=2")
+            check_embedding(tmp, mesh)
             camera_frames(tmp / "multi-camera")
             compare(tmp, tmp / "multi-camera", "cameras", "wait=3")
             material_views_fixture(tmp / "shared-images")

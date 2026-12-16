@@ -13,13 +13,14 @@ struct WebPlan {
     flat: bool = false,
     full: bool = false,
     tools: bool = false,
+    checks: bool = false,
 }
 
 fn request_web_feature(plan: WebPlan&, value: const u8[:]) -> bool {
     let feature = trim(value);
     if feature.len == 0 { return true; }
     // Shared runtime services are available in every tier.
-    if feature == "devtools" { plan.full = true; return true; }
+    if feature == "devtools" { plan.full = true; plan.checks = true; return true; }
     if feature == "gamepad" || feature == "locales" || feature == "kernels" ||
        feature == "netplay" || feature == "replay" || feature == "file-saves" ||
        feature == "saved-adapter" || feature == "sound-recipes" || feature == "audio-advanced" ||

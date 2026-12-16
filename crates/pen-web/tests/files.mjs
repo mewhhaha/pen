@@ -37,7 +37,7 @@ async function open(url, viewport) {
   page.on('pageerror', error => messages.push({ type: 'pageerror', text: String(error) }));
   // The page's module runs until the game has started: wait for that below.
   await page.goto(url, { waitUntil: 'commit' });
-  await page.waitForFunction(() => document.querySelector('$status')?.textContent === ''
+  await page.waitForFunction(() => document.querySelector('#status')?.textContent === ''
     && document.querySelector('canvas')?.getAttribute('aria-busy') === 'false', null, { timeout: 120000 });
   return page;
 }
@@ -46,7 +46,9 @@ async function open(url, viewport) {
 async function command(page, line) {
   await page.keyboard.press('Backquote');
   await wait(300);
-  await page.keyboard.type(line);
+  // Finish the command name. With an argument-taking suggestion still
+  // selected, Enter completes its name and waits for the optional path.
+  await page.keyboard.type(line + ' ');
   await page.keyboard.press('Enter');
   await wait(300);
   await page.keyboard.press('Backquote');

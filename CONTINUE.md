@@ -2615,3 +2615,10 @@ The three reference stacks matched Rust with the interpreter and
 worker. Node and native session diagnostics matched. The browser
 covered JSPI and worker fallback. Tests and identities are in
 pen-goose/QUALIFICATION.md.
+
+Linux CLI `282d4577` matched all 2,676 Rust packet pairs and four
+snapshots with the interpreter. Its matching player is `11a82c91`. Build with
+`--guest-aot` for full checkouts and large individual test modules.
+Gdev `a23e70c4` passed all three tests in `tests/interface_speech.sq`
+in 89 seconds. Interpreter-only runs still exceed the default deadline
+in two cases. See pen-goose/QUALIFICATION.md for timings and identities.

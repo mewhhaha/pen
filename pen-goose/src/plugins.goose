@@ -1312,6 +1312,17 @@ fn test_group<Build>(plan: const TestPlan&, first: i64, end: i64, passed: i64&, 
         var wasm: u8[>..] = [];
         var diagnostics: u8[>..] = [];
         if !Build(index,&wasm,&diagnostics) { return false; }
+        // A targeted file can run an entire game simulation. Choose the
+        // checkout backend after the first build so a small standalone test
+        // can still run inline. Explicit --aot always wins.
+        if index == 0 && !tests_request.session {
+            var available: u8[>..] = [];
+            if (plan.modules.len > 1 || wasm.len >= 128*1024) && tests_request.directory.len != 0 &&
+               env("PEN_TEST_AOT",available) && available[..] == "1" {
+                tests_request.aot = true;
+            }
+            plan_test_modules(plan.modules.len);
+        }
         let p,f,valid = evaluate_test(plan,index,wasm,diagnostics);
         if !valid { return false; }
         passed += p;
@@ -1343,17 +1354,6 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: 
             if !ok { return false; }
         } else if !start_reactor(vm,finder,compiler.timeout) || !discover_tests(vm,finder,settings,plan) { return false; }
     } else if !start_reactor(vm,m,compiler.timeout) || !discover_tests(vm,m,settings,plan) { return false; }
-    if !tests_request.session {
-        // A checkout suite can spend minutes in one interpreted frame.
-        // The launcher offers a compiler only when both workers are present.
-        // Individual files and standalone Wasm keep their explicit choice.
-        var available: u8[>..] = [];
-        if plan.modules.len > 1 && tests_request.paths.len == 0 &&
-           env("PEN_TEST_AOT",available) && available[..] == "1" {
-            tests_request.aot = true;
-        }
-        plan_test_modules(plan.modules.len);
-    }
     if plan.modules.len == 0 {
         if tests_request.filter.len == 0 { return plugin_error("no test modules"); }
         write_stderr("no matching tests\n");

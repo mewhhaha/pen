@@ -677,11 +677,6 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
         let r = v | (v << 16) | (v << 32) | (v << 48);
         vm_push(vm, r); vm_push(vm, r); return true;
     }
-    if sub == 17 || sub == 19 {
-        let v = vm_pop(vm) & 0xffff_ffff;
-        let r = v | (v << 32);
-        vm_push(vm, r); vm_push(vm, r); return true;
-    }
     if sub == 18 || sub == 20 {
         let v = vm_pop(vm);
         vm_push(vm, v); vm_push(vm, v); return true;
@@ -711,16 +706,6 @@ fn exec_simd(vm: WasmVm&, m: const WasmModule&, sub: u32, pc_ref: i64&) -> bool 
             let val = (vm_pop(vm) & 0xffff) as! u32;
             let hi = vm_pop(vm); let lo = vm_pop(vm);
             let nlo, nhi = v128_set_u16(lo, hi, lane, val);
-            vm_push(vm, nlo); vm_push(vm, nhi); return true;
-        }
-        if sub == 27 || sub == 31 {
-            let hi = vm_pop(vm); let lo = vm_pop(vm);
-            vm_push(vm, v128_get_u32(lo, hi, lane) as u64); return true;
-        }
-        if sub == 28 || sub == 32 {
-            let val = (vm_pop(vm) & 0xffff_ffff) as! u32;
-            let hi = vm_pop(vm); let lo = vm_pop(vm);
-            let nlo, nhi = v128_set_u32(lo, hi, lane, val);
             vm_push(vm, nlo); vm_push(vm, nhi); return true;
         }
         if sub == 29 || sub == 33 {
@@ -1309,18 +1294,23 @@ fn vm_run(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
     return result;
 }
 
-// Keep a local stack cursor across the most common instructions. Yield
-// before the next poll, stack growth, a word access that would trap,
-// or any instruction handled by vm_execute. No call may resize the stack
-// while this slice is live. Each completed instruction advances ticks once.
-fn vm_scalars(vm: WasmVm&, code: const u32[:], fp: i64, pos: i64) -> i64 {
+// Keep a local stack cursor across common instructions and direct calls.
+// Return on a poll, stack growth, a memory fault, a call back to the host,
+// a slower instruction or completion of the requested invocation. A call
+// can grow the frame array but never the borrowed operand stack. Account
+// for every instruction exactly once, including the final return.
+fn vm_scalars(vm: WasmVm&, code: const u32[:], funcs: const WasmFunc[:],
+              pos: i64, depth: i64) -> i64 {
+    var fp = vm.frames[vm.frames.len-1].fp;
     var pc = pos;
     var sp = vm.sp;
     var stack = vm.stack[..];
     var ticks = vm.steps;
     // A zero next_poll disables polling. Unsigned subtraction wraps to u64::MAX.
     let limit = vm.next_poll-1;
-    while ticks != limit && sp < stack.len {
+    // Reserve room for the widest push, a two-slot v128.
+    let top = stack.len-1;
+    while ticks != limit && sp < top {
         let op = code[pc];
         if op == 0x20 {
             stack[sp] = stack[fp+(code[pc+1] as i64)];
@@ -1337,9 +1327,11 @@ fn vm_scalars(vm: WasmVm&, code: const u32[:], fp: i64, pos: i64) -> i64 {
         } else if op == 0x22 {
             stack[fp+(code[pc+1] as i64)] = stack[sp-1];
             pc += 2;
-        } else if op == 0x6a {
+        } else if op >= 0x6a && op <= 0x6c {
             sp -= 1;
-            stack[sp-1] = (stack[sp-1] + stack[sp]) & 0xffff_ffff;
+            let a = stack[sp-1]; let b = stack[sp];
+            let value = if op == 0x6a { a+b } else if op == 0x6b { a-b } else { a*b };
+            stack[sp-1] = value & 0xffff_ffff;
             pc += 1;
         } else if op == 0x28 || op == 0x2a {
             let addr = (u32v(stack[sp-1]) as i64) + (code[pc+1] as i64);
@@ -1367,9 +1359,15 @@ fn vm_scalars(vm: WasmVm&, code: const u32[:], fp: i64, pos: i64) -> i64 {
             else if op == 0x73 { stack[sp-1] = a ^ b; }
             else { stack[sp-1] = (a << (b & 31)) & 0xffff_ffff; }
             pc += 1;
-        } else if op == OP_SYN_BR_IF {
+        } else if op == 0x76 {
             sp -= 1;
-            if u32v(stack[sp]) != 0 {
+            stack[sp-1] = u32v(stack[sp-1]) >> (stack[sp]&31);
+            pc += 1;
+        } else if op == OP_SYN_JMP {
+            pc = code[pc+1] as i64;
+        } else if op == OP_SYN_BR_IF || op == OP_SYN_BR {
+            if op == OP_SYN_BR_IF { sp -= 1; }
+            if op == OP_SYN_BR || u32v(stack[sp]) != 0 {
                 let arity = code[pc+2] as i64;
                 let dst = fp + (code[pc+3] as i64);
                 if dst != sp-arity {
@@ -1408,6 +1406,102 @@ fn vm_scalars(vm: WasmVm&, code: const u32[:], fp: i64, pos: i64) -> i64 {
             else if op == 0x93 { stack[sp-1] = u64_from_f32(a-b); }
             else { stack[sp-1] = u64_from_f32(a*b); }
             pc += 1;
+        } else if op == 0x23 {
+            stack[sp] = vm.globals_lo[code[pc+1] as i64];
+            sp += 1;
+            pc += 2;
+        } else if op == 0x24 {
+            sp -= 1;
+            vm.globals_lo[code[pc+1] as i64] = stack[sp];
+            pc += 2;
+        } else if op == 0xbc || op == 0xbe {
+            stack[sp-1] &= 0xffff_ffff;
+            pc += 1;
+        } else if op >= 0x5b && op <= 0x60 {
+            sp -= 1;
+            let af = f32_from_u64(stack[sp-1]);
+            let bf = f32_from_u64(stack[sp]);
+            var r = false;
+            if op == 0x5b { r = af == bf; }
+            else if op == 0x5c { r = af != bf; }
+            else if op == 0x5d { r = af < bf; }
+            else if op == 0x5e { r = af > bf; }
+            else if op == 0x5f { r = af <= bf; }
+            else { r = af >= bf; }
+            stack[sp-1] = if r { 1 } else { 0 };
+            pc += 1;
+        } else if op == 0x29 || op == 0x2b {
+            let addr = (u32v(stack[sp-1]) as i64) + (code[pc+1] as i64);
+            if addr+8 > vm.mem.len { break; }
+            stack[sp-1] = mem_r64(vm.mem,addr);
+            pc += 2;
+        } else if op >= 0x83 && op <= 0x85 {
+            sp -= 1;
+            let a = stack[sp-1]; let b = stack[sp];
+            stack[sp-1] = if op == 0x83 { a & b } else if op == 0x84 { a | b } else { a ^ b };
+            pc += 1;
+        } else if op == 0x50 {
+            stack[sp-1] = if stack[sp-1] == 0 { 1 } else { 0 };
+            pc += 1;
+        } else if op == OP_SYN_LGET2 {
+            let src = fp+(code[pc+1] as i64);
+            stack[sp] = stack[src];
+            stack[sp+1] = stack[src+1];
+            sp += 2;
+            pc += 2;
+        } else if op == OP_SYN_LSET2 || op == OP_SYN_LTEE2 {
+            let dst = fp+(code[pc+1] as i64);
+            stack[dst] = stack[sp-2];
+            stack[dst+1] = stack[sp-1];
+            if op == OP_SYN_LSET2 { sp -= 2; }
+            pc += 2;
+        } else if op == 0x220 || op == 0x21c {
+            // i32x4 and f32x4 replace, extract and splat share lane bits.
+            sp -= 1;
+            let lane = code[pc+1] as i64;
+            let at = sp-2+(lane >> 1);
+            let shift = ((lane & 1)*32) as u64;
+            let mask = (0xffff_ffff as u64)<<shift;
+            stack[at] = (stack[at] & ~mask) | (u32v(stack[sp])<<shift);
+            pc += 2;
+        } else if op == 0x21f || op == 0x21b {
+            sp -= 1;
+            let lane = code[pc+1] as i64;
+            stack[sp-1] = u32v(stack[sp-1+(lane >> 1)] >> ((lane & 1)*32));
+            pc += 2;
+        } else if op == 0x213 || op == 0x211 {
+            let bits = u32v(stack[sp-1]);
+            let pair = bits | (bits << 32);
+            stack[sp-1] = pair;
+            stack[sp] = pair;
+            sp += 1;
+            pc += 1;
+        } else if op == OP_SYN_RET {
+            let n = code[pc+1] as i64;
+            if fp != sp-n {
+                for i in n { stack[fp+i] = stack[sp-n+i]; }
+            }
+            sp = fp+n;
+            vm.frames.pop();
+            if vm.frames.len == depth {
+                ticks += 1;
+                break;
+            }
+            fp = vm.frames[vm.frames.len-1].fp;
+            pc = vm.frames[vm.frames.len-1].pc;
+        } else if op == 0x10 {
+            let idx = code[pc+1] as i64;
+            if idx == vm.trace_allocator || funcs[idx].is_import || vm.frames.len >= MAX_CALL_FRAMES { break; }
+            let params = funcs[idx].param_slots;
+            let slots = funcs[idx].local_slots;
+            let start = sp-params;
+            if start+slots > stack.len { break; }
+            vm.frames[vm.frames.len-1].pc = pc+2;
+            pc = funcs[idx].code_start;
+            for k in params..slots { stack[start+k] = 0; }
+            fp = start;
+            sp = start+slots;
+            vm.frames.push(VmFrame {func_idx:idx,pc:pc,fp:fp});
         } else { break; }
         ticks += 1;
     }
@@ -1421,18 +1515,20 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
     vm.status = VM_OK;
 
     while vm.frames.len > stop_depth {
-        let f_top = vm.frames.len - 1;
-        var pc = vm.frames[f_top].pc;
-        let fp = vm.frames[f_top].fp;
+        let frame = vm.frames[vm.frames.len-1];
+        var pc = frame.pc;
         // Count nonzero requests at the guest's declared allocator entry.
         // This covers direct, indirect, tail and host calls without rewriting Wasm.
-        if vm.trace_allocator == vm.frames[f_top].func_idx && pc == m.funcs[vm.trace_allocator].code_start {
-            let bytes = (vm.stack[fp]&0xffffffff) as i64;
+        if vm.trace_allocator == frame.func_idx && pc == m.funcs[vm.trace_allocator].code_start {
+            let bytes = (vm.stack[frame.fp]&0xffffffff) as i64;
             if bytes > 0 { vm.trace_bytes += bytes; vm.trace_allocations += 1; }
         }
 
         loop {
-            pc = vm_scalars(vm,code,fp,pc);
+            pc = vm_scalars(vm,code,m.funcs,pc,stop_depth);
+            if vm.frames.len == stop_depth { break; }
+            let f_top = vm.frames.len-1;
+            let fp = vm.frames[f_top].fp;
             if vm.steps+1 == vm.next_poll {
                 let now = clock_ns();
                 if vm.deadline_ns > 0 && now >= vm.deadline_ns {
@@ -1448,7 +1544,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 } else { vm.next_poll += 16384; }
                 continue;
             }
-            if vm.sp >= vm.stack.len {
+            if vm.sp+1 >= vm.stack.len {
                 vm_ensure_stack(vm,vm.sp+64);
                 continue;
             }
@@ -1456,38 +1552,19 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
             let op = code[pc];
             pc += 1;
             vm.steps += 1;
-            if op == 0x6b {
-                // i32.sub
-                let b = vm_pop(vm); let a = vm_pop(vm);
-                vm_push(vm, (a - b) & 0xffff_ffff);
-            } else if op == 0x6c {
-                // i32.mul
-                let b = vm_pop(vm); let a = vm_pop(vm);
-                vm_push(vm, (a * b) & 0xffff_ffff);
-            } else if op == 0x28 || op == 0x2a {
+            if op == 0x28 || op == 0x2a {
                 // In-range word loads have already run in vm_scalars.
                 vm.frames[f_top].pc = pc+1;
                 vm.sp -= 1;
                 return vm_trap(vm,m,if op == 0x28 { "i32.load out of bounds" } else { "f32.load out of bounds" });
+            } else if op == 0x29 || op == 0x2b {
+                vm.frames[f_top].pc = pc+1;
+                vm.sp -= 1;
+                return vm_trap(vm,m,"memory load out of bounds");
             } else if op == 0x36 || op == 0x38 {
                 vm.frames[f_top].pc = pc+1;
                 vm.sp -= 2;
                 return vm_trap(vm,m,if op == 0x36 { "i32.store out of bounds" } else { "f32.store out of bounds" });
-            } else if op == OP_SYN_JMP {
-                pc = code[pc] as i64;
-            } else if op == OP_SYN_BR {
-                let target = code[pc] as i64;
-                let arity = code[pc + 1] as i64;
-                let height = code[pc + 2] as i64;
-                let dst = fp + height;
-                let src_base = vm.sp - arity;
-                if dst != src_base {
-                    for i in arity {
-                        vm.stack[dst + i] = vm.stack[src_base + i];
-                    }
-                }
-                vm.sp = dst + arity;
-                pc = target;
             } else if op == OP_SYN_BR_TABLE {
                 let cnt = code[pc] as i64;
                 let idx_u = vm_pop(vm) & 0xffff_ffff;
@@ -1505,20 +1582,33 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 }
                 vm.sp = dst + arity;
                 pc = target;
-            } else if op == OP_SYN_RET {
-                let rslots = code[pc] as i64;
-                let src_base = vm.sp - rslots;
-                if fp != src_base {
-                    for i in rslots {
-                        vm.stack[fp + i] = vm.stack[src_base + i];
+            } else if op == 0x10 || op == OP_SYN_CALL_RET || op == 0x11 || op == OP_SYN_CALL_IND_RET {
+                // Imports, indirect calls, tail calls and direct calls that
+                // need stack growth or allocator tracing share this path.
+                let tail = op == OP_SYN_CALL_RET || op == OP_SYN_CALL_IND_RET;
+                var fidx = code[pc] as i64;
+                pc += 1;
+                if op == 0x11 || op == OP_SYN_CALL_IND_RET {
+                    let tidx = fidx;
+                    let tbl = code[pc] as i64;
+                    pc += 1;
+                    vm.frames[f_top].pc = pc;
+                    let elem_u = vm_pop(vm) & 0xffff_ffff;
+                    if tbl < 0 || tbl >= vm.table_len.len || elem_u >= (vm.table_len[tbl] as u64) {
+                        return vm_trap(vm, m, "call_indirect table index out of bounds");
                     }
-                }
-                vm.sp = fp + rslots;
-                vm.frames.pop();
-                break;
-            } else if op == 0x10 || op == OP_SYN_CALL_RET {
-                let fidx = code[pc] as i64; pc += 1;
-                vm.frames[f_top].pc = pc;
+                    let entry = vm.table_data[vm.table_off[tbl] + (elem_u as i64)];
+                    if entry == 0 {
+                        return vm_trap(vm, m, "call_indirect uninitialized table element");
+                    }
+                    fidx = (entry - 1) as i64;
+                    if fidx < 0 || fidx >= m.funcs.len {
+                        return vm_trap(vm, m, "call_indirect invalid function reference");
+                    }
+                    if !vm_types_equal(m, tidx, m.funcs[fidx].type_idx) {
+                        return vm_trap(vm, m, "call_indirect signature mismatch");
+                    }
+                } else { vm.frames[f_top].pc = pc; }
                 let f = m.funcs[fidx];
                 if f.is_import {
                     vm.yield_func_idx = fidx;
@@ -1529,73 +1619,13 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         vm.yield_args.push(vm.stack[base + i]);
                     }
                     vm.sp = base;
-                    if op == OP_SYN_CALL_RET {
+                    if tail {
                         vm.frames.pop();
                     }
                     vm.status = VM_YIELD_HOST;
                     return VM_YIELD_HOST;
                 }
-                if op == OP_SYN_CALL_RET {
-                    let src_base = vm.sp - f.param_slots;
-                    vm_ensure_stack(vm, fp + f.local_slots + 64);
-                    if fp != src_base {
-                        for i in f.param_slots {
-                            vm.stack[fp + i] = vm.stack[src_base + i];
-                        }
-                    }
-                    for i in f.param_slots..f.local_slots {
-                        vm.stack[fp + i] = 0;
-                    }
-                    vm.sp = fp + f.local_slots;
-                    vm.frames[f_top] = VmFrame { func_idx: fidx, pc: f.code_start, fp: fp };
-                    break;
-                }
-                if vm.frames.len >= MAX_CALL_FRAMES {
-                    return vm_trap(vm, m, "call stack exhausted");
-                }
-                let new_fp = vm.sp - f.param_slots;
-                vm_ensure_stack(vm, new_fp + f.local_slots + 64);
-                for i in f.param_slots..f.local_slots {
-                    vm.stack[new_fp + i] = 0;
-                }
-                vm.sp = new_fp + f.local_slots;
-                vm.frames.push(VmFrame { func_idx: fidx, pc: f.code_start, fp: new_fp });
-                break;
-            } else if op == 0x11 || op == OP_SYN_CALL_IND_RET {
-                let tidx = code[pc] as i64;
-                let tbl = code[pc + 1] as i64;
-                pc += 2;
-                vm.frames[f_top].pc = pc;
-                let elem_u = vm_pop(vm) & 0xffff_ffff;
-                if tbl < 0 || tbl >= vm.table_len.len || elem_u >= (vm.table_len[tbl] as u64) {
-                    return vm_trap(vm, m, "call_indirect table index out of bounds");
-                }
-                let entry = vm.table_data[vm.table_off[tbl] + (elem_u as i64)];
-                if entry == 0 {
-                    return vm_trap(vm, m, "call_indirect uninitialized table element");
-                }
-                let fidx = (entry - 1) as i64;
-                if fidx < 0 || fidx >= m.funcs.len {
-                    return vm_trap(vm, m, "call_indirect invalid function reference");
-                }
-                let f = m.funcs[fidx];
-                if !vm_types_equal(m, tidx, f.type_idx) {
-                    return vm_trap(vm, m, "call_indirect signature mismatch");
-                }
-                if f.is_import {
-                    vm.yield_func_idx = fidx;
-                    vm.yield_arg_count = f.param_slots;
-                    vm.yield_args.clear();
-                    let base = vm.sp - f.param_slots;
-                    for i in f.param_slots {
-                        vm.yield_args.push(vm.stack[base + i]);
-                    }
-                    vm.sp = base;
-                    if op == OP_SYN_CALL_IND_RET { vm.frames.pop(); }
-                    vm.status = VM_YIELD_HOST;
-                    return VM_YIELD_HOST;
-                }
-                if op == OP_SYN_CALL_IND_RET {
+                if tail {
                     let src_base = vm.sp - f.param_slots;
                     vm_ensure_stack(vm, fp + f.local_slots + 64);
                     if fp != src_base {
@@ -1634,24 +1664,6 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 let a_hi = vm_pop(vm); let a_lo = vm_pop(vm);
                 if c != 0 { vm_push(vm, a_lo); vm_push(vm, a_hi); }
                 else { vm_push(vm, b_lo); vm_push(vm, b_hi); }
-            } else if op == OP_SYN_LGET2 {
-                let slot = code[pc] as i64; pc += 1;
-                vm_push(vm, vm.stack[fp + slot]);
-                vm_push(vm, vm.stack[fp + slot + 1]);
-            } else if op == OP_SYN_LSET2 {
-                let slot = code[pc] as i64; pc += 1;
-                vm.stack[fp + slot + 1] = vm_pop(vm);
-                vm.stack[fp + slot] = vm_pop(vm);
-            } else if op == OP_SYN_LTEE2 {
-                let slot = code[pc] as i64; pc += 1;
-                vm.stack[fp + slot] = vm.stack[vm.sp - 2];
-                vm.stack[fp + slot + 1] = vm.stack[vm.sp - 1];
-            } else if op == 0x23 {
-                let gidx = code[pc] as i64; pc += 1;
-                vm_push(vm, vm.globals_lo[gidx]);
-            } else if op == 0x24 {
-                let gidx = code[pc] as i64; pc += 1;
-                vm.globals_lo[gidx] = vm_pop(vm);
             } else if op == OP_SYN_GGET2 {
                 let gidx = code[pc] as i64; pc += 1;
                 vm_push(vm, vm.globals_lo[gidx]);
@@ -1690,20 +1702,18 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 let hi = code[pc + 1] as u64;
                 pc += 2;
                 vm_push(vm, lo | (hi << 32));
-            } else if op >= 0x28 && op <= 0x35 {
+            } else if op >= 0x2c && op <= 0x35 {
                 // Other loads
                 let off = code[pc] as i64; pc += 1;
                 let addr = u32v(vm_pop(vm)) as i64 + off;
-                let sz: i64 = if op == 0x29 || op == 0x2b { 8 }
-                              else if op == 0x2c || op == 0x2d || op == 0x30 || op == 0x31 { 1 }
+                let sz: i64 = if op == 0x2c || op == 0x2d || op == 0x30 || op == 0x31 { 1 }
                               else if op == 0x2e || op == 0x2f || op == 0x32 || op == 0x33 { 2 }
                               else { 4 };
                 if addr < 0 || addr + sz > vm.mem.len {
                     vm.frames[f_top].pc = pc;
                     return vm_trap(vm, m, "memory load out of bounds");
                 }
-                if op == 0x29 || op == 0x2b { vm_push(vm, mem_r64(vm.mem, addr)); }
-                else if op == 0x2c { vm_push(vm, ((vm.mem[addr] as! i8) as i32 as! u32) as u64); }
+                if op == 0x2c { vm_push(vm, ((vm.mem[addr] as! i8) as i32 as! u32) as u64); }
                 else if op == 0x2d { vm_push(vm, vm.mem[addr] as u64); }
                 else if op == 0x2e { vm_push(vm, ((mem_r16(vm.mem, addr) as! i16) as i32 as! u32) as u64); }
                 else if op == 0x2f { vm_push(vm, mem_r16(vm.mem, addr) as u64); }
@@ -1736,36 +1746,21 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 let delta = u32v(vm_pop(vm)) as i64;
                 let old = mem_grow(vm, delta);
                 vm_push(vm, (old as! u32) as u64);
-            } else if op >= 0x50 && op <= 0x5a {
+            } else if op >= 0x51 && op <= 0x5a {
                 // i64 comparisons
-                if op == 0x50 {
-                    let a = vm_pop(vm);
-                    vm_push(vm, if a == 0 { 1 } else { 0 });
-                } else {
-                    let b = vm_pop(vm); let a = vm_pop(vm);
-                    let as_ = a as! i64; let bs_ = b as! i64;
-                    var r = false;
-                    if op == 0x51 { r = a == b; }
-                    else if op == 0x52 { r = a != b; }
-                    else if op == 0x53 { r = as_ < bs_; }
-                    else if op == 0x54 { r = a < b; }
-                    else if op == 0x55 { r = as_ > bs_; }
-                    else if op == 0x56 { r = a > b; }
-                    else if op == 0x57 { r = as_ <= bs_; }
-                    else if op == 0x58 { r = a <= b; }
-                    else if op == 0x59 { r = as_ >= bs_; }
-                    else { r = a >= b; }
-                    vm_push(vm, if r { 1 } else { 0 });
-                }
-            } else if op >= 0x5b && op <= 0x60 {
-                let bf = f32_from_u64(vm_pop(vm)); let af = f32_from_u64(vm_pop(vm));
+                let b = vm_pop(vm); let a = vm_pop(vm);
+                let as_ = a as! i64; let bs_ = b as! i64;
                 var r = false;
-                if op == 0x5b { r = af == bf; }
-                else if op == 0x5c { r = af != bf; }
-                else if op == 0x5d { r = af < bf; }
-                else if op == 0x5e { r = af > bf; }
-                else if op == 0x5f { r = af <= bf; }
-                else { r = af >= bf; }
+                if op == 0x51 { r = a == b; }
+                else if op == 0x52 { r = a != b; }
+                else if op == 0x53 { r = as_ < bs_; }
+                else if op == 0x54 { r = a < b; }
+                else if op == 0x55 { r = as_ > bs_; }
+                else if op == 0x56 { r = a > b; }
+                else if op == 0x57 { r = as_ <= bs_; }
+                else if op == 0x58 { r = a <= b; }
+                else if op == 0x59 { r = as_ >= bs_; }
+                else { r = a >= b; }
                 vm_push(vm, if r { 1 } else { 0 });
             } else if op >= 0x61 && op <= 0x66 {
                 let bf = f64_from_u64(vm_pop(vm)); let af = f64_from_u64(vm_pop(vm));
@@ -1807,7 +1802,6 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                         if bu == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "integer divide by zero"); }
                         vm_push(vm, au % bu);
                     } else if op == 0x75 { vm_push(vm, (((as_ as! i32) >> ((bu & 31) as! i32)) as! u32) as u64); }
-                    else if op == 0x76 { vm_push(vm, au >> (bu & 31)); }
                     else if op == 0x77 {
                         let s = bu & 31;
                         vm_push(vm, ((au << s) | (au >> ((32 - s) & 31))) & 0xffff_ffff);
@@ -1840,10 +1834,7 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                     } else if op == 0x82 {
                         if b == 0 { vm.frames[f_top].pc = pc; return vm_trap(vm, m, "i64 divide by zero"); }
                         vm_push(vm, a % b);
-                    } else if op == 0x83 { vm_push(vm, a & b); }
-                    else if op == 0x84 { vm_push(vm, a | b); }
-                    else if op == 0x85 { vm_push(vm, a ^ b); }
-                    else if op == 0x86 { vm_push(vm, a << (b & 63)); }
+                    } else if op == 0x86 { vm_push(vm, a << (b & 63)); }
                     else if op == 0x87 { vm_push(vm, (as_ >> ((b & 63) as! i64)) as! u64); }
                     else if op == 0x88 { vm_push(vm, a >> (b & 63)); }
                     else if op == 0x89 { let s = b & 63; vm_push(vm, (a << s) | (a >> ((64 - s) & 63))); }
@@ -1940,7 +1931,6 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 else if op == 0xb9 { vm_push(vm, u64_from_f64((x as! i64) as f64)); }
                 else if op == 0xba { vm_push(vm, u64_from_f64(x as f64)); }
                 else if op == 0xbb { vm_push(vm, u64_from_f64(f32_from_u64(x) as f64)); }
-                else if op == 0xbc || op == 0xbe { vm_push(vm, x & 0xffff_ffff); }
                 else if op == 0xbd || op == 0xbf { vm_push(vm, x); }
                 else if op == 0xc0 { vm_push(vm, (((x as! u8) as! i8) as i32 as! u32) as u64); }
                 else if op == 0xc1 { vm_push(vm, (((x as! u16) as! i16) as i32 as! u32) as u64); }

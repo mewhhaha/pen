@@ -319,17 +319,31 @@ An explicit file is resolved first from the current directory and then from the 
 
 In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.
 
-On Linux a full checkout suite with multiple modules uses the installed
-Goose wtime worker automatically. Set `PEN_WTIME_AOT=0` for the interpreter.
-Individual test files, standalone Wasm and session scenarios still use
-their selected backend. To require the compiled worker, use `--aot`.
+On Linux, `test-guest` and `test-squid` use the installed Goose wtime
+worker for a checkout with multiple test modules or a single module of
+at least 128 KiB. This includes a single file selected on the command
+line. A small module runs in the interpreter by default. Standalone
+Wasm files and session scenarios keep their selected backend.
+Use `--aot` to require the worker or set `PEN_WTIME_AOT=0` to turn
+off automatic compilation. Only run compiled guests you trust.
 
 ```sh
 just pen-goose --guest-aot
 pen-goose/out/pen test-guest --aot --project "$GAME"
 ```
 
-The same Goose CLI discovers and validates tests, then stages the modules in a private directory under `/var/tmp` and closes the compiler. This mode gives the CLI a 4 GiB cumulative output budget for staging. The launcher invokes `wtime-aot --cdylib` once per module. Each test runs in a fresh process with a timeout. The worker uses Goose native FFI via `goosew --target c` and the system C compiler to call the library. It copies array reports before invocation cleanup. No Rust Pen runtime or language-specific test tool is required. The interpreter remains available without the native worker.
+The CLI discovers and validates tests, stages the modules in a private
+directory under `/var/tmp` and closes the compiler plugin. Staging has a
+4 GiB cumulative output budget. Each compiled test runs in a fresh
+process with its own deadline. The worker uses Goose native FFI to call
+the library and copies array reports before invocation cleanup.
+
+For a single large module, wtime can reuse the compiled library under
+`$XDG_CACHE_HOME/pen/wasm/test-v1` or `~/.cache/pen/wasm/test-v1`.
+Reuse depends on the exact Wasm, compiler and machine features.
+Multi-module runs and machines without a suitable private cache build
+temporary libraries. `pen clean` removes this cache along with Pen's
+other caches.
 
 ### Guest backtraces
 

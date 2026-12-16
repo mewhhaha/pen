@@ -13,7 +13,22 @@ if [[ -f ../$index.vm ]]; then
   } <"../$index.vm"
   "$dir/pen-bin" --allow-files "$PWD" -- --test-module "$prefix" "$filter" "$traps" "$seconds"
 else
-  "$compiler" guest.wasm --backend "$backend" --cdylib -o guest.so
+  # Cache a single large test module between edits and filter changes.
+  # A full suite can stage hundreds of distinct modules. Keep those local.
+  cache=
+  if [[ $index == 1 && ! -f ../2.plan && $(stat -c %s guest.wasm) -ge 131072 ]]; then
+    # shellcheck source=./aot.sh
+    source "$dir/aot.sh"
+    cache=$(guest_compiler="$compiler" guest_backend="$backend" aot_cache_path test-v1 2>/dev/null) || cache=
+  fi
+  if [[ -n $cache ]] && { [[ ! -e $cache ]] || [[ -d $cache && -w $cache && -O $cache && ! -L $cache ]]; }; then
+    # wtime verifies the module key and library digest before reuse.
+    # Pin a private copy for all tests in this plan.
+    library=$("$compiler" build guest.wasm --backend "$backend" --cdylib --cache "$cache")
+    cp --reflink=auto -- "$library" guest.so
+  else
+    "$compiler" guest.wasm --backend "$backend" --cdylib -o guest.so
+  fi
   passed=0 failed=0
   while IFS= read -r -d '' name; do
     read -r kind tag flags seconds

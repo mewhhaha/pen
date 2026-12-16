@@ -54,7 +54,29 @@ def check_plain_abi(pen, tmp):
             local.get $v i32x4.extract_lane 0 i32.const 77 i32.ne if unreachable end)
         """, "call $check")
 
-    for idx, wat in enumerate([alias[:-1] + trap + reset + ")", both, simd_copy("set"), simd_copy("tee")]):
+    # Each recursive call keeps a 64-slot frame. The final local.get
+    # fills the interpreter stack exactly, forcing growth before the next
+    # instruction. Check the returned lanes and the live locals on unwind.
+    vector_stack = counter_module(f"""
+      (func $leaf (result v128) (local $v v128) (local {"v128 " * 28} i32)
+        local.get $v v128.any_true if unreachable end
+        i32.const 23 i32x4.splat)
+      (func $walk (param $n i32) (result v128)
+        (local $v v128) (local i32 {"v128 " * 30})
+        local.get $n i32x4.splat local.set $v
+        local.get $n if (result v128)
+          local.get $n i32.const 1 i32.sub call $walk
+        else
+          call $leaf
+        end
+        local.get $v i32x4.add)
+    """, f"""
+      i32.const 1022 call $walk i32x4.extract_lane 3
+      i32.const {23 + sum(range(1023))} i32.ne if unreachable end
+    """)
+
+    cases = [alias[:-1] + trap + reset + ")", both, simd_copy("set"), simd_copy("tee"), vector_stack]
+    for idx, wat in enumerate(cases):
         compile_wat(wat)
         original = game.read_bytes()
         for mode in modes:

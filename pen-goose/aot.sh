@@ -5,26 +5,29 @@
 # A compiled guest has the current user's permissions. Only enable reuse
 # inside an owned cache, and include the actual compiler and the native
 # CPU features in the identity handed to the Goose host.
-aot_identity() (
-  local cache="${XDG_CACHE_HOME:-}" part bits features digest
+aot_cache_path() (
+  local cache="${XDG_CACHE_HOME:-}" part bits features digest leaf=$1
   [[ $cache == /* ]] || cache="${HOME:?}/.cache"
   [[ $cache == /* ]] || return 1
   umask 077
-  mkdir -p -- "$cache/pen/wasm/guest-v1" || return 1
-  for part in "$cache" "$cache/pen" "$cache/pen/wasm" "$cache/pen/wasm/guest-v1"; do
+  mkdir -p -- "$cache/pen/wasm/$leaf" || return 1
+  for part in "$cache" "$cache/pen" "$cache/pen/wasm" "$cache/pen/wasm/$leaf"; do
     [[ -O $part && ! -L $part ]] || return 1
     bits=$(stat -c %a -- "$part") || return 1
     (( (8#$bits & 022) == 0 )) || return 1
   done
   features=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo) || return 1
-  # A Goose compiler consists of a launcher and the adjacent ELF. Either
-  # can change independently and must invalidate previously compiled games.
+  # The Goose launcher prefers a host-specific compiler ELF when
+  # installed. A change to either the launcher or its ELF invalidates reuse.
   digest=$(sha256sum <"$guest_compiler") || return 1
-  if [[ -f $guest_compiler.elf ]]; then
+  if [[ -x $guest_compiler.host.elf ]]; then
+    digest+=$(sha256sum <"$guest_compiler.host.elf") || return 1
+  elif [[ -f $guest_compiler.elf ]]; then
     digest+=$(sha256sum <"$guest_compiler.elf") || return 1
   fi
   digest=$(printf '%s\n' "$guest_backend" "$features" "$digest" | sha256sum) || return 1
-  printf '%s' "${digest:0:64}"
+  [[ -w $cache/pen/wasm/$leaf ]] || return 1
+  printf '%s/%.64s' "$cache/pen/wasm/$leaf" "$digest"
 )
 
 # Only offer worker pipes from a development build. The host chooses
@@ -75,7 +78,7 @@ aot_prepare() {
 }
 
 aot_serve() {
-  local mode flags cpu sum backend
+  local mode flags cpu sum backend path
   local -a target
   cd "$PEN_GUEST_AOT/$1"
   while read -r mode flags cpu; do
@@ -90,7 +93,11 @@ aot_serve() {
       continue
     fi
     if [[ $mode == identity ]]; then
-      aot_identity 2>/dev/null || printf '%64s' ''
+      if path=$(aot_cache_path guest-v1 2>/dev/null); then
+        printf '%s' "${path##*/}"
+      else
+        printf '%64s' ''
+      fi
       continue
     fi
     if [[ $mode == hash && ( $flags == game.wasm || $flags == guest.so ) ]]; then

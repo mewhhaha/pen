@@ -1568,6 +1568,8 @@ def check_compiler(pen, tmp, game):
 
     magic = 0x42545354
     trial(5, [magic, 1, 1, 0], "1 passed, 0 failed")
+    if len(modes) > 1:
+        check_checkout_cache(pen, project, source)
     check_reference_suite(pen, project, manifest, config, source, modes)
     trial(5, [magic, 1, 1, 0], "0 passed, 0 failed", extra=("--filter", "other"))
     trial(5, [magic, 1, 0, 1, 3, 98, 97, 100, 0, 0, 0, 0], "bad", fails=True)
@@ -1651,6 +1653,51 @@ fn main() {
     manifest.write_text(json.dumps(config))
     assert "inside the checkout" in tool("echo").stderr
     print("[PASS] library tool from nested cwd, arguments, stdin, Pen callback, status and manifest boundary")
+
+
+
+def check_checkout_cache(pen, project, source):
+    # The sample compiler returns the selected file. Rebuild the same path
+    # with a different result, then exercise a damaged compiler artifact.
+    original = source.read_bytes()
+    cache = project.parent / "test cache"
+    cache.mkdir(mode=0o700)
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+    env.pop("PEN_WTIME_AOT", None)
+    cmd = [Path(pen).resolve(), "test-guest", "--jobs", "1", "--filter", "spec_trial", source.name]
+
+    def run(status=0, **options):
+        result = subprocess.run(cmd, cwd=source.parent, text=True, capture_output=True,
+                                timeout=30, env={**env, **options})
+        assert result.returncode == status and ("FAIL " if status else "PASS ") + "spec_trial" in result.stderr, result
+
+    def artifacts():
+        return list(cache.rglob("library.so"))
+
+    try:
+        # Small tests and explicitly interpreted runs need no compiler cache.
+        run()
+        module = original + section(0, b"\x04bulk" + bytes(128 * 1024))
+        source.write_bytes(module)
+        run(PEN_WTIME_AOT="0")
+        assert not artifacts()
+        run()
+        library, = artifacts()
+        before = library.stat()
+        image = library.read_bytes()
+        run()
+        assert library.stat().st_mtime_ns == before.st_mtime_ns
+        broken = cache / "incomplete"
+        broken.write_bytes(b"partial library")
+        broken.replace(library)
+        run()
+        assert library.read_bytes() == image
+        source.write_bytes(module.replace(struct.pack("<I", 0x42545354), b"bad!"))
+        run(1)
+        assert len(artifacts()) == 2
+    finally:
+        source.write_bytes(original)
+    print("[PASS] targeted checkout worker, interpreter override, exact module reuse and cache repair")
 
 
 def check_reference_suite(pen, project, manifest, config, source, modes):

@@ -13,6 +13,15 @@ const DRAW_LANES: i64 = 44+4*MAX_DRAW_EXTRA+20+16;
 // Round up each dynamic binding to WebGPU's portable 256-byte alignment.
 const DRAW_STRIDE: i64 = ((DRAW_LANES+63)/64)*64;
 
+// The renderer stores the combined camera matrix as f32. Round the
+// product before inverting it so world positions reconstructed from
+// depth agree with the matrix the shaders use for projection.
+fn gpu_view_projection(proj: const Mat4&, view: const Mat4&) -> Mat4 {
+    var clip = mat4_mul(proj,view);
+    for &lane in clip.m { lane = (lane as! f32) as f64; }
+    return clip;
+}
+
 fn write_matrix(out: f32[:], at: i64, mat: const Mat4&) {
     for i in 16 { out[at+i] = mat.m[i] as! f32; }
 }
@@ -97,7 +106,7 @@ fn sky_uniform(out: f32[:], packet: const f32[:]) {
     out[61] = packet[HDR_PROJECTION+14];
     let view = mat4_from_f32(packet,HDR_VIEW);
     let proj = mat4_from_f32(packet,HDR_PROJECTION);
-    let vp = mat4_mul(proj,view);
+    let vp = gpu_view_projection(proj,view);
     let inverse = mat4_inverse(vp);
     write_matrix(out,64,vp);
     write_matrix(out,80,inverse);

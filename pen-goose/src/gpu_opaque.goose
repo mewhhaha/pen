@@ -217,7 +217,7 @@ fn opaque_init(g: GpuFrame&, o: OpaqueScene&, depth: u32, samples: u32,
 fn atmosphere_uniform(data: f32[:], p: const f32[:], width: u32, height: u32) {
     let view = mat4_from_f32(p,HDR_VIEW);
     let proj = mat4_from_f32(p,HDR_PROJECTION);
-    let vp = mat4_mul(proj,view);
+    let vp = gpu_view_projection(proj,view);
     let unproject = mat4_inverse(vp);
     write_matrix(data,0,unproject);
     let camera = mat4_inverse(view);

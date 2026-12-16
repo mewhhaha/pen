@@ -130,14 +130,6 @@ fn contact_projection(g: const GpuFrame&, p: const f32[:], result: f32[:]) {
     }
 }
 
-// Invert the same f32 view-projection matrix that the shaders read.
-// Keeping extra precision before inversion moves distant history samples.
-fn temporal_clip(proj: const Mat4&, view: const Mat4&) -> Mat4 {
-    var clip = mat4_mul(proj,view);
-    for &lane in clip.m { lane = (lane as! f32) as f64; }
-    return clip;
-}
-
 fn screen_light(g: const GpuFrame&, sky: f32[:], t: const TemporalView&, p: const f32[:], frame: u32) {
     let level = screen_level(p);
     if level <= 0 { return; }
@@ -145,7 +137,7 @@ fn screen_light(g: const GpuFrame&, sky: f32[:], t: const TemporalView&, p: cons
     var projection: f32[16] = [0.0;16];
     contact_projection(g,p,projection);
     let proj = mat4_from_f32(projection,0);
-    let clip = temporal_clip(proj,view);
+    let clip = gpu_view_projection(proj,view);
     let inverse = mat4_inverse(clip);
     let ready: f32 = if t.accumulated && t.contacts >= 2 { 1.0 } else { 0.0 };
     let scale = level as f32;
@@ -251,7 +243,7 @@ fn temporal_finish(g: GpuFrame&, t: TemporalView&, p: const f32[:], samples: u32
     }
     let proj = mat4_from_f32(p,HDR_PROJECTION);
     let view = mat4_from_f32(p,HDR_VIEW);
-    let clip = temporal_clip(proj,view);
+    let clip = gpu_view_projection(proj,view);
     let inverse = mat4_inverse(clip);
     let w = g.post_w as f32;
     let h = g.post_h as f32;

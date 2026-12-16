@@ -65,7 +65,7 @@ fn decal_init(g: GpuFrame&, d: DecalLayer&, samples: u32, pbr: bool) {
 fn decal_view(g: GpuFrame&, d: const DecalLayer&, p: const f32[:], pbr: bool) {
     let view = mat4_from_f32(p,HDR_VIEW);
     let projection = mat4_from_f32(p,HDR_PROJECTION);
-    let vp = mat4_mul(projection,view);
+    let vp = gpu_view_projection(projection,view);
     let inverse = mat4_inverse(vp);
     var values: f32[56] = [0.0;56];
     write_matrix(values,0,vp);

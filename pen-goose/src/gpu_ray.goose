@@ -246,7 +246,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     let ao = p[HDR_QUALITY_OCCLUSION] > 0.0;
     let view = mat4_from_f32(p,HDR_VIEW);
     let projection = mat4_from_f32(p,HDR_PROJECTION);
-    let clip = mat4_mul(projection,view);
+    let clip = gpu_view_projection(projection,view);
     let eye = mat4_inverse(view);
     var vp: f32[16] = [0.0;16];
     write_matrix(vp,0,clip);

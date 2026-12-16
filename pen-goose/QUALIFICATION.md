@@ -13,6 +13,39 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Camera precision on 17 December
+
+Rust Pen `c9b3b5e5` and Goose `31aa24bc` came from `6041313`.
+Both the Goose interpreter and guest AOT worker matched all 130 input
+and output packet pairs, schemas and final snapshots on Gdev `a78e12b1`
+and Wchair `881cf540`. The rendering comparison used the same bundles,
+1280 × 720, a headless RTX 4080 SUPER and `compare_render.py --aot`.
+Gdev used `--gdev`. Wchair used the default script.
+
+Gdev's loading screen matched. The first visible scene showed a small
+difference across the picture. With the last packet held fixed and
+screen-space reflections disabled, turning off ambient occlusion reduced
+the number of differing RGB channels from 11,526 to 190. The atmosphere
+pass reconstructs nearby points from depth to filter occlusion. Rust
+rounds the view-projection product to f32 before inversion. Goose now
+shares that rounding step across the passes that invert the product.
+
+Five Rust draws of the last Gdev frame agreed on 921,472 of 921,600
+pixels. Comparing the same pixels before and after the change, the
+number of differences fell from 10,091 to three. Each remaining difference
+was one level. On the full image, including pixels that varied between
+Rust runs, the mean absolute channel error against the same Rust capture
+fell from 0.004524 to 0.000433 on a 0–255 scale. On Wchair the error
+was 0.05173 before and after. Two Rust captures differed by 0.05313.
+In both games the two updated Goose captures were identical and the
+recordings matched Rust. These are measurements on these scenes and GPU.
+
+The updated Linux CLI `62325d8e`, player `3d1854da` and GPU device
+`722d15d6` passed 69 GPU and eight desktop GPU checks. Browser host
+`795c098c` passed 85 checks. ARM64 player `b1b99aab` passed six under
+QEMU. Windows CLI `10156236` and player `b13c6e60` passed all 12
+under Wine, including local packaging and WebGPU replay.
+
 ### Native folder exports on 17 December
 
 An unoptimized Windows build under Wine hit the 300-second checkout

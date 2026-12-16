@@ -2667,3 +2667,10 @@ Windows and macOS folder exports share the Goose streaming copy routine
 with the CLI. [Windows CLI `c8562735`](pen-goose/QUALIFICATION.md#native-folder-exports-on-17-december)
 built and ran the 190 MiB baseline player under Wine, checked its store
 object and preserved the last good export on a bad player stamp.
+
+[Camera precision](pen-goose/QUALIFICATION.md#camera-precision-on-17-december)
+now matches Rust's f32 view-projection product before inversion.
+Linux CLI `62325d8e` reduced Gdev differences from 10,091 pixels to
+three where five Rust captures agreed. Wchair remained within the
+variation between Rust runs. The GPU, desktop GPU, browser, ARM64
+and Windows under Wine checks passed.

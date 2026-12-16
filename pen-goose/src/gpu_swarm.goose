@@ -123,7 +123,7 @@ fn swarm_seed(g: GpuFrame&, s: Swarm&, v: const f32[:], force: bool) {
 fn swarm_draw(g: GpuFrame&, s: Swarm&, p: const f32[:], v: const f32[:], color: u32, resolve: u32, depth: u32) {
     let view = mat4_from_f32(p,HDR_VIEW);
     let proj = mat4_from_f32(p,HDR_PROJECTION);
-    let vp = mat4_mul(proj,view);
+    let vp = gpu_view_projection(proj,view);
     let flags = clamp_f64((v[11] as f64)+0.5,0.0,4294967295.0) as! u32;
     var params: f32[56] = [0.0;56];
     write_matrix(params,0,vp);

@@ -443,6 +443,8 @@ fn kernel(i: u32) {
         let out = compute(&gpu, &library(), kernel, &input, 15, 3, Some(&world), None);
         let (zeroed, coated) = out.split_at(cases.len() * 6);
         assert_same(&format!("standard_surface with every lobe at weight 0 under {name}"), &cases, 3, zeroed);
-        assert!(coated.chunks_exact(6).any(|row| row[..3] != row[3..]), "a coat should change the light under {name}");
+        let (pairs, rest) = coated.as_chunks::<6>();
+        assert!(rest.is_empty());
+        assert!(pairs.iter().any(|row| row[..3] != row[3..]), "a coat should change the light under {name}");
     }
 }

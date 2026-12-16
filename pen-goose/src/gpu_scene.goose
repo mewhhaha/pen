@@ -1589,7 +1589,9 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, cat: const Catalog&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
-    if !gpu_collect(g,s) { return false; }
+    // Resolution changes use the previous frame's GPU timestamps.
+    if (g.timing.budget > 0.0 || g.trial || g.preview || g.history_only || g.timing.active != g.timing.enabled) &&
+       !gpu_collect(g) { return false; }
     let width = if g.preview { g.width as i64 } else { viewport_w };
     let height = if g.preview { g.height as i64 } else { viewport_h };
     if g.target == 0 {
@@ -1631,36 +1633,48 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
     if g.timing.active { gpu_resolution(g.timing); }
     let ok = gpu_record_native(g,s,dir,assets,p,lay,retained,width,height) { commands =>
-        g_chunk(commands,true);
+        // The first upload starts the next submission. Drain the previous
+        // reply before any chunk, including a mid-frame asset upload.
+        if gpu_collect(commands) { g_chunk(commands,true); }
+        else { commands.bytes.clear(); }
     };
+    if !gpu_collect(g) { return false; }
     if !ok {
         // An empty final chunk cancels a partially prepared upload. Drain
         // its acknowledgement before a live session retries on this pipe.
         if g.streaming { g.bytes.clear(); let _ = g_finish(g,width,height,pixels); }
         return false;
     }
+    if g.timing.log {
+        g.stats.render_scale = g.timing.scale;
+        g.stats.gpu_instances = s.cull.entries;
+        g.stats.cull_input = s.cull.bytes;
+        g.stats.cull_upload = s.cull.uploaded;
+        g.stats.instance_upload = s.cull.transforms;
+    }
     if g.stats.boundaries[0] != 0 { g.stats.boundaries[5] = clock_ns(); }
     if !g_finish(g,width,height,pixels) { return false; }
     if live_loads && !g.loads.initialized { start_preload(g.loads,cat,assets); }
-    return g.pending_frame != 0 || gpu_metrics(g,s);
+    return g.pending_frame != 0 || gpu_metrics(g,g.stats);
 }
 
-fn gpu_collect(g: GpuFrame&, s: const GpuScene&) -> bool {
-    if g.pending_frame == 0 { return true; }
+fn gpu_collect(g: GpuFrame&) -> bool {
+    if g.pending_frame == 0 { return !g.submission_failed; }
     let frame = g.pending_frame;
     g.pending_frame = 0;
     send_word(WINDOW_GPU);
     send_word(G_COLLECT_FRAME);
     var result: u8[>..] = [];
-    if !read_exact(result,4) || binary::u32le(result,0) != 1 || !gpu_metrics(g,s) {
+    if !read_exact(result,4) || binary::u32le(result,0) != 1 || !gpu_metrics(g,g.pending_stats) {
+        g.submission_failed = true;
         write_stderr(str("error: WebGPU submission failed for frame ",frame,"\n"));
         return false;
     }
-    if g.stats.boundaries[0] != 0 { submission_log(frame,g.stats); }
+    if g.pending_stats.boundaries[0] != 0 { submission_log(frame,g.pending_stats); }
     return true;
 }
 
-fn gpu_metrics(g: GpuFrame&, s: const GpuScene&) -> bool {
+fn gpu_metrics(g: GpuFrame&, stats: DrawStats&) -> bool {
     if g.timing.active {
         var times: u8[>..] = [];
         if !read_exact(times,(G_TIME_COUNT+1)*4) { return false; }
@@ -1669,15 +1683,15 @@ fn gpu_metrics(g: GpuFrame&, s: const GpuScene&) -> bool {
         g.timing.frames += 1;
         if g.timing.log {
             let t = g.timing.ms;
-            let d = g.stats;
+            let d = stats;
             write_stderr(str("gpu at ",g.timing.frames,": draws ",d.calls," instanced ",d.instanced,
                              " instances ",d.instances," triangles ",d.triangles," shadow_faces ",d.shadow_faces," kept ",d.shadow_kept,
                              " resident ",d.resident," cluster_input ",d.cluster_input," cluster_upload ",d.cluster_upload,
                              " tlas_input ",d.tlas_input," tlas_upload ",d.tlas_upload,
                              " transformed ",d.transformed," probes ",d.probes," rays ",d.rays," scroll_in ",d.scroll_in,
-                             " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",s.cull.entries,
-                             " cull_input ",s.cull.bytes," cull_upload ",s.cull.uploaded,
-                             " instance_upload ",s.cull.transforms," render_scale ",g.timing.scale,
+                             " culled ",d.culled," shadow_culled ",d.shadow_culled," gpu_instances ",d.gpu_instances,
+                             " cull_input ",d.cull_input," cull_upload ",d.cull_upload,
+                             " instance_upload ",d.instance_upload," render_scale ",d.render_scale,
                              " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw," ray_query ",g.ray_query,
                              " recent_ms shadow ",t[G_SHADOW_MS]," culling ",t[G_CULL_MS],
                              " volume ",t[G_VOLUME_MS]," scene ",t[G_SCENE_MS],
@@ -1688,12 +1702,12 @@ fn gpu_metrics(g: GpuFrame&, s: const GpuScene&) -> bool {
                              " overlay ",t[G_OVERLAY_MS]," total ",t[G_TOTAL_MS],"\n"));
         }
     }
-    if g.stats.boundaries[0] != 0 {
+    if stats.boundaries[0] != 0 {
         var times: u8[>..] = [];
         if !read_exact(times,20) { return false; }
-        g.stats.shadow_reused = binary::f32_of_bits(binary::u32le(times,12)) as i64;
-        g.stats.shadow_recorded = binary::f32_of_bits(binary::u32le(times,16)) as i64;
-        for i in 3 { g.stats.device_ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
+        stats.shadow_reused = binary::f32_of_bits(binary::u32le(times,12)) as i64;
+        stats.shadow_recorded = binary::f32_of_bits(binary::u32le(times,16)) as i64;
+        for i in 3 { stats.device_ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
     }
     return true;
 }

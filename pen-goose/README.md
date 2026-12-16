@@ -18,7 +18,7 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime’s `rewrite/goose` branch at 7912b973](https://github.com/mewhhaha/wtime/tree/7912b973430507f8adb9d516891028201fb8e550). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime’s `rewrite/goose` branch at 787accac](https://github.com/mewhhaha/wtime/tree/787accacf76dbe29e241ff4e3733f31eb47b61f7). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
 Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
 
@@ -773,9 +773,12 @@ Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play
 
 With `--headless --gpu --overlap`, the native player draws each tick,
 including during scripted play. The device holds one submission result
-while the host computes the next frame. The host checks that result
-before accepting the new packet. Screenshots, saves, timeline changes
-and kernel requests synchronize the two sides. Replay, debugging, movies
+while the host simulates the next frame and prepares its GPU commands.
+The host checks the previous result before sending the first command
+chunk, accepting the packet or writing settings. Adaptive resolution
+needs the previous frame’s timings and waits before choosing the scale.
+Screenshots, saves, timeline changes and kernel requests also synchronize
+the two sides. Replay, debugging, movies
 and network sessions use the ordinary schedule. With
 `PEN_GPU_SURFACE_LOG=1`, `queued` counts deferred submissions and
 `readbacks` counts copies of pixels to the CPU. Frame timings include

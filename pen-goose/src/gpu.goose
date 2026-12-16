@@ -105,6 +105,11 @@ struct DrawStats {
     shadow_culled: i64 = 0,
     shadow_faces: i64 = 0, shadow_kept: i64 = 0,
     resident: i64 = 0,
+    render_scale: f32 = 1.0,
+    gpu_instances: i64 = 0,
+    cull_input: i64 = 0,
+    cull_upload: i64 = 0,
+    instance_upload: i64 = 0,
     cluster_input: i64 = 0,
     cluster_upload: i64 = 0,
     tlas_input: i64 = 0,
@@ -159,6 +164,9 @@ root struct GpuFrame {
     native_overlap: bool = false,
     queue_frame: i64 = 0,
     pending_frame: i64 = 0,
+    // The next picture can replace stats before this submission replies.
+    pending_stats: DrawStats = DrawStats {},
+    submission_failed: bool = false,
     loads: Preload = Preload {},
     discard_before: u32 = 0,
     trial: bool = false,
@@ -735,6 +743,7 @@ fn g_read_bytes(g: GpuFrame&, count: i64, pixels: u8[>..]&) -> bool {
     flush_stdout();
     if g.queue_frame != 0 {
         g.pending_frame = g.queue_frame;
+        g.pending_stats = g.stats;
         g.queue_frame = 0;
         return true;
     }

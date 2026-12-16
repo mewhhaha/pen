@@ -21,7 +21,7 @@ import tempfile
 
 from cameras import check_cameras
 from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
-from services import recorded_events
+from services import make_guest, recorded_events
 from mesh import check_scene_sprites, check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
 from video import check_video
 from images import VERTEX, check_images, shot_pixels
@@ -253,17 +253,32 @@ def check_offscreen_overlap(tmp, pen, bundle, features, budget):
     reply = subprocess.check_output([pen.with_name("pen-gpu")], input=commands + words(0), timeout=30)
     assert reply == words(features, budget, 1, features, budget, 0, 0), reply
 
-    # The first draw negotiates features. Fail the second after the next
-    # guest call. The player must attribute the error to the queued frame.
-    result = subprocess.run(
-        [pen.with_name("pen-bin"), "--allow-env", "PEN_GPU_PIPE", "--allow-files", tmp, "--",
-         "run", bundle, "--gpu", "--headless", "--no-settle", "--overlap", "--frames", "5",
-         "--size", "160x120", "--data", tmp / "failure-data"],
-        env=dict(os.environ, PEN_GPU_PIPE="1"), input=words(0x04000000, budget, 1, 0),
-        capture_output=True, timeout=30,
-    )
-    assert result.returncode == 1 and b"submission failed for frame 2" in result.stderr, result.stderr
-    assert result.stdout.endswith(collect) and result.stdout.count(collect) == 1
+    # The guest changes a preference on tick three (after validation and
+    # two live ticks). Only publish it once tick two has succeeded. A later
+    # device failure must still leave that accepted preference on disk.
+    game = tmp / "queued"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    make_guest(game, [], preferences=[123], live_tick="""
+        (if (i32.lt_u (local.get $frames) (i32.const 4))
+          (then (local.set $reply (i32.const 16384))))""")
+    for failed in (2, 3):
+        data = tmp / f"failure-{failed}"
+        result = subprocess.run(
+            [pen.with_name("pen-bin"), "--allow-env", "PEN_GPU_PIPE", "--allow-files", tmp, "--",
+             "run", game, "--gpu", "--headless", "--no-settle", "--overlap", "--frames", "5",
+             "--size", "160x120", "--data", data],
+            env=dict(os.environ, PEN_GPU_PIPE="1"),
+            input=words(0x04000000, budget, *([1] * (failed - 1)), 0),
+            capture_output=True, timeout=30,
+        )
+        assert result.returncode == 1 and f"submission failed for frame {failed}".encode() in result.stderr, result.stderr
+        assert result.stdout.endswith(collect) and result.stdout.count(collect) == failed - 1
+        saved = data / "preferences.json"
+        if failed == 2:
+            assert not saved.exists()
+        else:
+            assert json.loads(saved.read_text()) == [123]
 
     for mode in ("serial", "overlap", "replay"):
         dest = tmp / mode

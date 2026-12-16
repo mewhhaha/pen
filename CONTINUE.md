@@ -2558,3 +2558,11 @@ query and apply. Rebuild the SDL device with the host and regenerate
 language bindings. Wchair 456b33e0 selected an 800×600 borderless window
 on Xvfb. Both SDL and WebGPU replayed the 25-frame trace exactly.
 The saved choice lives in display.json and an explicit --size wins.
+
+Goose wtime `787accac` reproduced the native and portable compiler ELFs.
+The CLI `7d9f8adc` matched all 901 Gdev packet pairs and the 10,908-byte
+snapshot. With headless overlap the host prepares the next GPU commands
+before collecting the prior reply. It waits before starting a new upload
+or committing settings. Both 724-frame games kept exact recordings and
+traces. Wchair medians fell from 5.22–5.29 to 3.62–4.26 ms in paired
+runs. See pen-goose/QUALIFICATION.md for load sensitivity and hashes.

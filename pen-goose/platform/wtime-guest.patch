@@ -145,25 +145,25 @@
 +#endif
      uintptr_t floor = low + (size < 262144 ? size/2 : 131072);
      if (high > low && sp >= low && sp < high) {
-@@ -170,5 +180,9 @@
- PUBLIC void wtime_aot_drop(Ctx *ctx) {
-     if (!ctx || ctx->depth) return;
+@@ -188,5 +198,9 @@
+     scrub_bytes(ctx->mem[0].base,ctx->mem[0].len);
+ #endif
 +#ifdef _WIN32
 +    VirtualFree(ctx->mem[0].base,0,MEM_RELEASE);
 +#else
      munmap(ctx->mem[0].base,allocation(ctx));
 +#endif
-     free(ctx);
+     release_context(ctx);
  }
-@@ -185,5 +199,11 @@
+@@ -203,5 +217,11 @@
      ctx->user=user;
      size_t bytes=allocation(ctx);
 -#ifdef WT_GUARD_ACTIVE
 +#ifdef _WIN32
 +    uint8_t *base=VirtualAlloc(NULL,bytes,MEM_RESERVE,PAGE_READWRITE);
-+    if (!base) { free(ctx); status(12,trap); return NULL; }
++    if (!base) { release_context(ctx); status(12,trap); return NULL; }
 +    if (MIN_PAGES && !VirtualAlloc(base,MIN_PAGES<<16,MEM_COMMIT,PAGE_READWRITE)) {
-+        VirtualFree(base,0,MEM_RELEASE); free(ctx); status(12,trap); return NULL;
++        VirtualFree(base,0,MEM_RELEASE); release_context(ctx); status(12,trap); return NULL;
 +    }
 +#elif defined(WT_GUARD_ACTIVE)
      size_t init_bytes=(size_t)(MIN_PAGES<<16);

@@ -56,8 +56,8 @@ def compile_objects(source, objects, cc, jobs, baseline):
     for header in sorted(source.glob("*.h")):
         build.update(header.name.encode() + b"\0" + header.read_bytes())
 
-    def compile_unit(file):
-        flags = ["-O0" if baseline or file.stat().st_size > LARGE_FUNCTION else "-O1"]
+    def compile_unit(file, fast=baseline):
+        flags = ["-O0" if fast or file.stat().st_size > LARGE_FUNCTION else "-O1"]
         digest = build.copy()
         digest.update(repr(flags).encode() + file.read_bytes())
         obj = objects / (digest.hexdigest() + ".o")
@@ -69,7 +69,22 @@ def compile_objects(source, objects, cc, jobs, baseline):
 
     files = sorted(units(source), key=lambda f: -f.stat().st_size)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(compile_unit, files))
+        built = list(pool.map(compile_unit, files))
+        if baseline and TARGETS["macos-arm64"] in cc:
+            # AArch64 BL reaches 128 MiB. Zig can overflow a branch to
+            # a stub at the far end of __text depending on object order.
+            # Bound the text by the total object size, leaving room for
+            # the platform host and stubs. Keep the giant bodies at -O0.
+            eligible = [i for i, f in enumerate(files) if f.stat().st_size <= LARGE_FUNCTION]
+            eligible.sort(key=lambda i: -built[i].stat().st_size)
+            # Fixed batches keep the same objects regardless of job count.
+            for start in range(0, len(eligible), 4):
+                if sum(obj.stat().st_size for obj in built) <= 124 * 1024 * 1024:
+                    break
+                group = eligible[start:start+4]
+                for i, obj in zip(group, pool.map(lambda i: compile_unit(files[i], False), group)):
+                    built[i] = obj
+        return built
 
 
 def goose(args, src, dest, host=False):

@@ -1053,7 +1053,7 @@ fn resume(mut store: impl AsContextMut<Data = State>) {
 /// At the guest's epoch deadline: samples it while its probe samples, then
 /// interrupts it once it has run past its deadline or its cancel hook fired,
 /// else continues without falsely interrupting unrelated stores sharing an engine.
-fn deadline_reached(mut store: wasmtime::StoreContextMut<'_, State>) -> wasmtime::Result<UpdateDeadline> {
+fn deadline_reached(mut store: wasmtime::StoreHookState<'_, State>) -> wasmtime::Result<UpdateDeadline> {
     let profile = store.data().probe.as_ref().and_then(|probe| probe.sampling());
     if let Some(profile) = &profile {
         profile.sample(&WasmBacktrace::capture(&store), &store.data().symbols);

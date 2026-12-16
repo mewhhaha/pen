@@ -25,7 +25,7 @@ wgpu = { version = "30", default-features = false, features = ["std", "parking_l
 # feature adds Cranelift. Builds with and without it must agree on every
 # feature that changes the engine's Wasm features or tunables, or a
 # game.cwasm from one would not load in the other.
-wasmtime = { version = "49", default-features = false, features = ["anyhow", "runtime", "std", "gc", "gc-drc", "backtrace"] }
+wasmtime = { version = "50.0.4", default-features = false, features = ["anyhow", "runtime", "std", "gc", "gc-drc", "backtrace"] }
 
 # Every member opts in with `[lints] workspace = true`.
 # An `as` that can change an integer's value (truncate, lose its sign, wrap)

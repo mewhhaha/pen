@@ -14,6 +14,7 @@ struct AccessText { start: i64 = 0, end: i64 = 0 }
 struct AccessItem {
     key: i64, role: i64, parent: i64, index: i64 = 0,
     first: i64 = -1, last: i64 = -1, next: i64 = -1, count: i64 = 0,
+    ui_role: i64 = 0, promoted: bool = false, plain: bool = false,
     name: AccessText = AccessText {}, description: AccessText = AccessText {}, text: AccessText = AccessText {},
     states: u64 = 0, actions: i64 = 0, live: i64 = 0,
     numeric: bool = false,
@@ -107,6 +108,7 @@ fn access_widgets(tree: AccessTree&,ui: const f32[:],parent: i64,base: i64) {
         if numeric && (actions & (1<<UI_ACTION_SET_VALUE)) == 0 { states |= state_bit(43); }
         places[i] = tree.items.len;
         access_add(tree,AccessItem {key:base+n.id,role:role,parent:if n.parent < 0 { parent } else { places[n.parent] },
+            ui_role:n.role,promoted:scope[i].promoted,plain:n.role == UI_ROLE_GROUP && b == n.start && !n.interactive,
             name:if n.role == UI_ROLE_TEXT && n.name == 0 { text } else { name },description:desc,text:text,
             states:states,actions:actions,live:v[LANE_UI_NODE_LIVE] as i64,numeric:numeric,
             value:v[LANE_UI_NODE_VALUE],minimum:v[LANE_UI_NODE_MINIMUM],maximum:v[LANE_UI_NODE_MAXIMUM],step:v[LANE_UI_NODE_STEP],

@@ -99,6 +99,50 @@ def check_rumble(tmp):
     print("[PASS] desktop controller slot, motor strengths, duration limits and stop")
 
 
+def check_window_access(tmp):
+    """The device activates on demand, then the guest changes the native slider."""
+    from accessibility import controls
+    game = tmp / "window-controls"
+    controls(game, writable=True)
+    rec = game / "recording"
+    cmd = [PLAYER, "--allow-files", game, "--", "--window", "--game", game,
+           "--data", game / "data", "--size", "64x64", "--frames", "4", "--fps", "60",
+           "--mute", "--record-input", rec]
+    action = (-2, 5, 10, 72.5, 0)
+    polls = [None, (-2, -1, 0, 0, 0), action, None]
+    requests = b"".join(struct.pack("<I5f", 1, *e) if e else bytes(4) for e in polls)
+    reply = subprocess.check_output(cmd, input=requests, timeout=30)
+    assert struct.unpack_from("<4I", reply) == (0, 0, 64, 64)
+    at = 16
+    tick = 0
+    updates = []
+    while at < len(reply):
+        kind = struct.unpack_from("<H", reply, at)[0]
+        at += 4
+        if kind == 1:
+            tick += 1
+        elif kind == 2:
+            at += 64 * 64 * 4
+        elif kind == 22:  # system cursor visibility
+            at += 4
+        elif kind == 26:
+            length, generation, w, h, title, caption, game_lanes, tools = struct.unpack_from("<8I", reply, at)
+            assert (w, h, tools) == (64, 64, 0)
+            start = at + 32 + title + caption
+            ui = struct.unpack_from(f"<{game_lanes}f", reply, start)
+            i = 0
+            while i < len(ui) and ui[i] != 10:
+                i += 24 + int(ui[i+21])
+            updates.append((tick, generation, ui[i+16]))
+            at += 4 + length
+        else:
+            assert kind == 0 and at == len(reply), (kind, at)
+    assert updates == [(2, 1, 50), (3, 2, 72.5)], updates
+    actions = [e for frame in recorded_events(rec) for e in frame if e[0] <= 0 or e[0] == 12]
+    assert actions == [(12, 5, 10, 72.5, 0)], actions
+    print("[PASS] window accessibility activation, slider update and recording")
+
+
 def check_clock(tmp):
     # Simulate a device that stalls the second poll. Time this at the
     # player boundary, independently of display refresh and launch cost.
@@ -676,6 +720,7 @@ if __name__ == "__main__":
                 check_mixer(Path(tmp))
                 check_rumble(Path(tmp))
                 check_urls(Path(tmp))
+                check_window_access(Path(tmp))
                 check_clock(Path(tmp))
                 check_overlap(Path(tmp))
                 check_monitor_pcm(Path(tmp))

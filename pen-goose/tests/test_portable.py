@@ -117,8 +117,11 @@ def prepare(root, platform, gpu, aot, network):
         assert exe.read_bytes() == player.read_bytes()
         dest = exe.parent if windows else exe.parent.parent / "Resources"
         assert (dest / "game/game.wasm").read_bytes() == (game / "game.wasm").read_bytes()
-        for filename in ("LICENSE.SDL2", "LICENSE.OPUS"):
+        for filename in ("LICENSE.SDL2", "LICENSE.OPUS", "LICENSE.ACCESSKIT"):
             assert (dest / filename).stat().st_size > 100
+        for name in ("accesskit", "pen-access-callbacks"):
+            lib = name + ".dll" if windows else "lib" + name + ".dylib"
+            assert (exe.parent / lib).is_file()
         if gpu:
             assert (dest / "LICENSE.WGPU").is_file()
             assert (exe.parent / ("wgpu_native.dll" if windows else "libwgpu_native.dylib")).is_file()
@@ -155,6 +158,9 @@ def prepare(root, platform, gpu, aot, network):
         subprocess.run([pen, "run", "--headless", "--game", game, "--frames", "4", "--size", "160x128",
                         "--record-input", root / "linux.rec", "--screenshot", root / "linux.png"], check=True)
         packet_reference(pen, game, root / "linux-packets")
+    if windows:
+        from accessibility import controls
+        controls(root / "controls", writable=True)
     from portable_steam import prepare_steam
     prepare_steam(root, platform)
     audio_game(root, False)
@@ -187,6 +193,9 @@ def run(root, platform, gpu, aot, network, movie):
     windows = platform == "windows"
     wine = windows and sys.platform != "win32"
     exe = executable(root, platform)
+    if windows and not wine and os.environ.get("PEN_TEST_WINDOWS_UIA") == "1":
+        from portable_access import check_uia
+        check_uia(exe, root)
     cwd = root / "outside the app"
     cwd.mkdir(exist_ok=True)
 

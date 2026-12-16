@@ -2646,3 +2646,9 @@ Linux CLI `2822b79a` and player `4b818619` prepare opening images
 and compile WebGPU pipelines on Goose workers. The [startup comparison](pen-goose/QUALIFICATION.md#packaged-gpu-startup)
 uses the same two packaged guests and a fresh cache per cold/warm pair.
 All 69 GPU, eight desktop GPU, six ARM64 and 85 browser checks passed.
+
+Linux CLI `83b41465` packaged Windows baseline player `f1c56e7e`.
+The [desktop accessibility checks](pen-goose/QUALIFICATION.md#desktop-accessibility)
+cover Linux AT-SPI, Windows adapter activation under Wine and the recorded
+slider action. Run the native Windows UI Automation check in CI. VoiceOver
+still needs a native Mac check.

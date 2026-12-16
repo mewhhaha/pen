@@ -13,6 +13,31 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Desktop accessibility
+
+Linux CLI `83b41465`, player `0a24371a` and AT-SPI device `8d08c3e1`
+passed the private bus test and both desktop suites (20 software and
+eight GPU checks). The Windows baseline player `f1c56e7e`, SDL device
+`9a8fdf30`, GPU window `8e12207c` and callbacks `1086c00e` passed
+11 package checks under Wine. The offscreen image matched Linux exactly.
+
+The screen reader adapter uses the same Goose tree as the Linux AT-SPI
+device. An isolated Windows test under Wine sent `WM_GETOBJECT` to the
+SDL window. The device requested a snapshot and received a tree update.
+A 90-frame player run with the request preserved a clean recording.
+Wine returned zero to the client. This check covers activation and
+delivery only. The Windows CI check reads the Volume slider via UI
+Automation and asks for a new value. VoiceOver requires a separate
+native check.
+
+AccessKit's tree inspector on Linux reported the expected Unicode
+slider label, range, scaled bounds, focus and live caption. Twelve
+threads delivered 250 distinct callback messages through SDL. The
+AOT player protocol check verifies on-demand activation, a slider
+change from 50 to 72.5 and exactly one UI action in the recording.
+The packaged Linux AT-SPI check on a private bus covers modal scope,
+focus, increment and set value.
+
 ### Desktop display modes
 
 Wchair (`456b33e0596b591a690410b802e417a3b552978a4fad81b1ef40d059b9d28407`)

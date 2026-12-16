@@ -1361,6 +1361,19 @@ the focused control, ranges, actions and active captions. The file starts
 fresh on each run and includes a frame number only when the tree changes.
 It works headlessly without an accessibility service.
 
+Windows and macOS desktop builds bundle AccessKit C 0.24.0 with the
+window device. A Windows UI Automation or macOS accessibility request
+activates the tree. Pen sends a copy of the visible game controls,
+console and captions when they change. Actions return through the
+window event queue. Only game actions reach the game recording.
+Set `PEN_A11Y=0` to skip the adapter. If the Windows Visual C++ runtime
+is unavailable the game can still start, with a warning on stderr.
+
+On an isolated Windows desktop set `PEN_TEST_WINDOWS_UIA=1` when running
+`tests/test_portable.py run windows` to check a live slider through UI
+Automation. This check creates a real window. The device protocol test
+in `tests/test_desktop.py` runs without an assistive client.
+
 The Linux `--desktop` build and desktop packages also include a Goose
 AT-SPI device. Set `PEN_A11Y_ATSPI=1` for the CLI or `./play` to publish
 the game and console on the session's accessibility bus. A headless run

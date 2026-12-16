@@ -1,6 +1,7 @@
 // Both native accessibility outputs use the visible game and console
 // packets. A text dump works without a window or a running bus.
 import std;
+import window_wire;
 import binary;
 import os;
 import json;
@@ -15,6 +16,7 @@ import tunables;
 
 root struct TreeDump {
     dir: u8[>..] = [],
+    window_active: bool = false,
     generation: u32 = 0,
     snapshot: u8[>..] = [],
     consumed: i64 = 0,
@@ -23,10 +25,10 @@ root struct TreeDump {
     last: u8[>..] = [],
 }
 
-fn tree_dump_open(d: TreeDump&,dir: const u8[:],checkout: bool) -> bool {
+fn tree_dump_open(d: TreeDump&,dir: const u8[:],checkout: bool,window:bool) -> bool {
     let _ = env("PEN_ACCESS_DIR",d.dir);
     let _ = env("PEN_A11Y_DUMP",d.file);
-    if d.file.len == 0 && d.dir.len == 0 { return true; }
+    if d.file.len == 0 && d.dir.len == 0 && !window { return true; }
     if d.file.len > 0 {
         var empty: u8[>..] = [];
         if !ensure_directory(path_dir(d.file)) || !write_file(d.file,empty) {
@@ -228,7 +230,13 @@ fn access_publish(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],la
         for v in tools[overlay.ui_start..overlay.services_start] { binary::write_f32le(bytes,v); }
     }
     if bytes[4..] == d.snapshot[..] { return; }
-    if !write_file_atomic(str(d.dir,"/tree"),bytes) {
+    if d.window_active {
+        send_word(WINDOW_ACCESS_TREE);
+        send_word(bytes.len as u32);
+        write_stdout(bytes);
+        flush_stdout();
+    }
+    if d.dir.len > 0 && !write_file_atomic(str(d.dir,"/tree"),bytes) {
         write_stderr("pen: cannot publish the accessibility tree\n");
         d.dir.clear();
         return;
@@ -257,4 +265,24 @@ fn access_input(d: TreeDump&,events: EventRecord[>..]&,console: EventRecord[>..]
             if running { console.push(event); }
         } else if !replay { events.push(event); }
     }
+}
+
+// Keep device notices out of the game, recordings and network packets.
+fn access_window_input(d:TreeDump&,events:EventRecord[>..]&,console:EventRecord[>..]&,running:bool,replay:bool) {
+    var n:i64 = 0;
+    for i in events.len {
+        let e = events[i];
+        if e.a == WINDOW_ACCESS_ACTION as f32 {
+            if e.b == -1.0 {
+                d.window_active = true;
+                d.snapshot.clear();
+                continue;
+            }
+            let action = ev_make(EV_UI_ACTION,e.b,e.c,e.d,0.0);
+            if e.e != 0.0 {
+                if running { console.push(action); }
+            } else if !replay { events[n] = action; n += 1; }
+        } else { events[n] = e; n += 1; }
+    }
+    if n < events.len { events.resize(n,ev_make(0,0.0,0.0,0.0,0.0)); }
 }

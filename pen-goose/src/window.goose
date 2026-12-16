@@ -1,7 +1,10 @@
-// Linux device process. Goose's native FFI supplies SDL2. The AOT player
+// Desktop device process. Goose's native FFI supplies SDL2. The AOT player
 // owns the guest VM, renderer, audio mixing and player data. The optional
 // Steam device reads installed Workshop scenes and stages copies for upload.
 import std;
+import window_access;
+import access_model;
+import device_entry;
 import os;
 import binary;
 import packets;
@@ -15,6 +18,8 @@ import steam_device;
 import steam_workshop;
 
 extern "libSDL2-2.0.so.0" {
+    fn SDL_ShowWindow(window:u64);
+    fn access_version(version:u8&) = "SDL_GetVersion";
     fn SDL_Init(flags: u32) -> i32;
     fn SDL_GetError() -> u64;
     fn SDL_SetHint(name: const u8&, value: const u8&) -> i32;
@@ -127,21 +132,6 @@ fn ensure_sdl_surface(s: WindowSurface&) {
     s.texture = texture;
 }
 
-fn logical_viewport(window: u64, w: i32, h: i32) -> f64, f64, f64, f64 {
-    var win_w: i32 = w;
-    var win_h: i32 = h;
-    SDL_GetWindowSize(window,win_w,win_h);
-    if win_w <= 0 || win_h <= 0 || (win_w == w && win_h == h) {
-        return 0.0, 0.0, w as f64, h as f64;
-    }
-    let sx = (win_w as f64)/(w as f64);
-    let sy = (win_h as f64)/(h as f64);
-    let sc = min(sx,sy);
-    let vw = (w as f64)*sc;
-    let vh = (h as f64)*sc;
-    return ((win_w as f64)-vw)*0.5, ((win_h as f64)-vh)*0.5, vw, vh;
-}
-
 struct InputMethod {
     window: u64 = 0,
     fullscreen: DesktopFallback = DesktopFallback {},
@@ -223,16 +213,32 @@ fn lose_focus(ime: InputMethod&, mouse: MouseState&, touches: TouchState&, event
 }
 
 fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, touches: TouchState&, ime: InputMethod&, steam: SteamDevice&,
-              workshop: Workshop&, requested: u32) -> bool {
+              workshop: Workshop&, requested: u32, adapter:WindowAccess&, tree:const AccessTree&) -> bool {
     // SDL_Event is a 56-byte union. Read each member at its SDL2 offset.
     var raw: u8[64] = [0; 64];
     var events: EventRecord[>..] = [];
+    if adapter.adapter != 0 && pen_access_poll() != 0 {
+        events.push(ev_make(WINDOW_ACCESS_ACTION,-1.0,0.0,0.0,0.0));
+    }
     let overlay = steam_frame(steam,workshop);
     steam_input_frame(steam.input,events);
     if overlay { lose_focus(ime,mouse,touches,events); }
     if !ime.field.active { end_composition(ime,events); }
     while events.len < WINDOW_EVENTS-MAX_GAMEPADS*(2+GAMEPAD_BUTTON_COUNT+GAMEPAD_AXIS_COUNT)-MAX_TOUCHES-32 && SDL_PollEvent(raw[0]) != 0 {
         let kind = integer(raw,0);
+        if adapter.adapter != 0 {
+            if kind == adapter.code as i32 {
+                let request = binary::u64le(raw,16);
+                kit_action(tree,request,events);
+                accesskit_action_request_free(request);
+                continue;
+            }
+            if kind == 0x200 && raw[12] == 6 { kit_present(adapter,tree,ime.window); }
+            if adapter.mac && kind == 0x200 && (raw[12] == 12 || raw[12] == 13) {
+                let changes = accesskit_macos_subclassing_adapter_update_view_focus_state(adapter.adapter,raw[12] == 12);
+                if changes != 0 { accesskit_macos_queued_events_raise(changes); }
+            }
+        }
         if kind == 0x100 || (kind == 0x200 && raw[12] == 14) { return false; }
         if kind == 0x200 && raw[12] == 6 { locate_field(ime); }
         if kind == 0x200 && raw[12] == 13 {
@@ -410,12 +416,20 @@ fn window_run<OnEvent>(defer_renderer: bool) {
     if SDL_Init(32) != 0 { device_error("SDL_Init"); }
     let _ = SDL_InitSubSystem(0x2000);
     let title: u8[4] = ['P','e','n',0];
-    let window = SDL_CreateWindow(title[0],0x2fff0000,0x2fff0000,w,h,32);
+    let window = SDL_CreateWindow(title[0],0x2fff0000,0x2fff0000,w,h,if WINDOW_ACCESS { 40 } else { 32 });
     if window == 0 { device_error("SDL_CreateWindow"); }
     var surf = WindowSurface { window: window, flags: flags, w: w, h: h };
     if !defer_renderer { ensure_sdl_surface(surf); }
     var picture: u8[>..] = [];
     let _ = OnEvent(WIN_EV_SETUP,bytes,surf,picture);
+    var adapter = WindowAccess {};
+    var tree = AccessTree {};
+    const if WINDOW_ACCESS {
+        var wm:u8[72] = [0;72];
+        access_version(wm[0]);
+        if SDL_GetWindowWMInfo(window,wm[0]) != 0 { kit_open(adapter,binary::u32le(wm,4),binary::u64le(wm,8)); }
+        SDL_ShowWindow(window);
+    }
     SDL_StartTextInput();
     var opus = OpusDevice {};
     let audio_id: u32 = if samples > 0 { open_audio(samples) } else { 0 };
@@ -437,7 +451,14 @@ fn window_run<OnEvent>(defer_renderer: bool) {
         if kind == WINDOW_POLL {
             ime.renderer = surf.renderer;
             let requested = request_audio(demand,audio_id,samples,header>>16);
-            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop,requested) { send_word(WINDOW_CLOSE); }
+            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop,requested,adapter,tree) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_ACCESS_TREE {
+            if adapter.adapter == 0 || !read_exact(bytes,4) { break; }
+            let size = binary::u32le(bytes,0);
+            if size > 67108864 || !read_exact(bytes,size as i64) { break; }
+            tree.items.clear(); tree.strings.clear(); tree.slots.clear(); tree.focus = 1;
+            if !access_snapshot(tree,bytes) { break; }
+            kit_present(adapter,tree,window);
         } else if kind == WINDOW_CURSOR {
             if !read_exact(bytes,4) { break; }
             let _ = SDL_ShowCursor(if binary::u32le(bytes,0) != 0 { 1 } else { 0 });
@@ -514,6 +535,7 @@ fn window_run<OnEvent>(defer_renderer: bool) {
             picture.clear();
         } else { break; }
     }
+    kit_close(adapter);
     let _ = OnEvent(WIN_EV_CLOSE,bytes,surf,picture);
     for controller in controllers.handles {
         if controller != 0 { SDL_GameControllerClose(controller); }

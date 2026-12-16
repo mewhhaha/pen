@@ -8,6 +8,10 @@ import packets;
 // Poll replies carry the event count in the low 16 bits and the
 // requested stereo frame count in the high 16. The presentation echoes
 // the frame count above the opcode, including after an early input poll.
+// An activated platform screen reader requests a snapshot with action -1.
+// Other replies carry action, widget ID, value and console flag.
+const WINDOW_ACCESS_ACTION: i64 = -2;
+const WINDOW_ACCESS_TREE: u32 = 26;
 const WINDOW_POLL: u32 = 1;
 // Local browser call carrying the new backing size in the display frame.
 const WINDOW_RESIZE: u32 = 23;

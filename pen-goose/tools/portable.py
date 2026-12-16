@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 from player_libs import opus_device, sdl_device
+from player_access import access_device
 from player_gpu import gpu_window
 
 
@@ -126,6 +127,8 @@ def device_sources(root, platform, windows):
     # systems. Only shared library names and the OS entry point change.
     names = {
         'import engine from "../platform/native";': "import engine;",
+        "libaccesskit.so": "accesskit.dll" if windows else "@executable_path/libaccesskit.dylib",
+        "libpen-access-callbacks.so": "pen-access-callbacks.dll" if windows else "@executable_path/libpen-access-callbacks.dylib",
         "libwgpu_native.so": "wgpu_native.dll" if windows else "@executable_path/libwgpu_native.dylib",
         "libpen-gpu-callbacks.so": "pen-gpu-callbacks.dll" if windows else "@executable_path/libpen-gpu-callbacks.dylib",
         "./guest.so": "guest.dll" if windows else "@executable_path/libguest.dylib",
@@ -137,7 +140,7 @@ def device_sources(root, platform, windows):
     }
     folder = root / "device"
     folder.mkdir()
-    for src in (PEN / "src").glob("*.goose"):
+    for src in [*(PEN / "src").glob("*.goose"), *(PORT / "access").glob("*.goose")]:
         text = src.read_text()
         for lib, target in names.items():
             text = text.replace(lib, target)
@@ -233,6 +236,7 @@ def build(args, root):
             guest_device(args, root, device, cc)
     if args.desktop:
         window = f"pen-goose-window-v1:{args.stamp}"
+        window += access_device(args, CACHE, root, device, cc, goose)
         (device / "version.txt").write_text(window)
         goose(args, device / "window_device.goose", root / "window.c")
     if args.gpu:

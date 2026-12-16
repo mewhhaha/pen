@@ -1,5 +1,5 @@
-// The native loader accepts a single job at a time. Its private heap has
-// no pointers into the host or the device. Only byte blocks cross queues.
+// Native asset workers own private heaps. Opening textures use a bounded
+// batch. Later frames can speculate on one asset at a time.
 import std;
 import os;
 import binary;

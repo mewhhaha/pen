@@ -152,7 +152,7 @@ jobs:
             tar -xzf "players/player-$target.tar.gz" -C "$target"
             flags=(--cli --aot --network --movie)
             if [[ "$RUNNER_OS" == Windows ]]; then
-              export WGPU_BACKEND=dx12
+              export WGPU_BACKEND=dx12 PEN_TEST_WINDOWS_UIA=1
               flags+=(--gpu)
             elif system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
               flags+=(--gpu)

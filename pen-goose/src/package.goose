@@ -471,6 +471,7 @@ fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:]
            key[..] == "libguest.dylib" || key[..] == "libpen-aot-callback.dylib")))) ||
            key[..] == "pen-window" || key[..] == "pen-window-gpu" ||
            (!win && (key[..] == "sdl2" || key[..] == "libopusfile.dylib" ||
+                     key[..] == "libaccesskit.dylib" || key[..] == "libpen-access-callbacks.dylib" ||
                      key[..] == "libwgpu_native.dylib" || key[..] == "libpen-gpu-callbacks.dylib")) {
             return package_error("game name collides with a player device");
         }
@@ -484,13 +485,17 @@ fn package_cross(out: Package&, cli: const u8[:], size: i64, target: const u8[:]
            !package_aot(out,"",wasm,0,target,bin) { return false; }
     }
     if !desktop { return true; }
-    if !package_cross_device(out,cli,target,bin,if win { "pen-window.exe" } else { "pen-window" },"window") ||
+    let access: const u8[:][2] = [
+        if win { "accesskit.dll" } else { "libaccesskit.dylib" },
+        if win { "pen-access-callbacks.dll" } else { "libpen-access-callbacks.dylib" },
+    ];
+    if !package_cross_worker(out,cli,target,bin,"window",access) ||
        !package_cross_device(out,cli,target,bin,if win { "SDL2.dll" } else { "SDL2" },"") ||
        !package_cross_device(out,cli,target,bin,if win { "libopusfile-0.dll" } else { "libopusfile.dylib" },"") {
         return false;
     }
     if out.gpu && !package_cross_gpu(out,cli,target,bin) { return false; }
-    let notices: const u8[:][2] = ["LICENSE.SDL2","LICENSE.OPUS"];
+    let notices: const u8[:][3] = ["LICENSE.SDL2","LICENSE.OPUS","LICENSE.ACCESSKIT"];
     for file in notices {
         let source = str(path_dir(out.runtime),"/",file);
         let dest = str(out.resources,file);

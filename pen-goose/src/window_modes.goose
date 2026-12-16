@@ -212,3 +212,18 @@ fn display_request(window: u64, fallback: DesktopFallback&, kind: u32, bytes: u8
     flush_stdout();
     return true;
 }
+
+fn logical_viewport(window: u64, w: i32, h: i32) -> f64, f64, f64, f64 {
+    var win_w: i32 = w;
+    var win_h: i32 = h;
+    SDL_GetWindowSize(window,win_w,win_h);
+    if win_w <= 0 || win_h <= 0 || (win_w == w && win_h == h) {
+        return 0.0, 0.0, w as f64, h as f64;
+    }
+    let sx = (win_w as f64)/(w as f64);
+    let sy = (win_h as f64)/(h as f64);
+    let sc = min(sx,sy);
+    let vw = (w as f64)*sc;
+    let vh = (h as f64)*sc;
+    return ((win_w as f64)-vw)*0.5, ((win_h as f64)-vh)*0.5, vw, vh;
+}

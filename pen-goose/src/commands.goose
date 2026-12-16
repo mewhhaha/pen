@@ -841,7 +841,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if recorded && !read_edits(edits,history.scene_header) { return 1; }
     var interface = TreeDump {};
     const if !WEB_GUEST {
-        if !tree_dump_open(interface,target_dir,opts.checkout) { return 1; }
+        if !tree_dump_open(interface,target_dir,opts.checkout,!opts.headless) { return 1; }
     }
     var audit = UiAudit {};
     if !opts.browser && !audit_open(audit) { return 1; }
@@ -1304,6 +1304,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                          graphics,gpu_scene,asset_store,active.scene) { break; }
         }
         const if !WEB_GUEST {
+            if !opts.headless { access_window_input(interface,events,tools.events,running,watching || debug.replaying); }
             if interface.dir.len > 0 {
                 access_input(interface,events,tools.events,running,watching);
             }
@@ -2430,7 +2431,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
 
         const if !WEB_GUEST {
-            if interface.dir.len > 0 && last_lay.valid {
+            if (interface.window_active || interface.dir.len > 0) && last_lay.valid {
                 access_publish(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,replacement.width,replacement.height);
             }
             if interface.file.len > 0 && last_lay.valid {

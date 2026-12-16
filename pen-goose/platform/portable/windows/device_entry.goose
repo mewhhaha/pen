@@ -19,3 +19,5 @@ fn prepare_device() {
     prepare_worker();
     SDL_SetMainReady();
 }
+
+const WINDOW_ACCESS: bool = true;

@@ -2394,3 +2394,13 @@ errors as Rust 11402b7 in eight codegen runs. The test plugin ran both
 directly and with its environment supplied by a sibling component.
 Pen uses the Goose wtime socket types without invoking socket services.
 The bare reactor fixture also checks stale and wrong-kind handles.
+
+## Shared instance buffers on PR #5
+
+CLI 2a098d31 and device f573d531 matched Rust 11402b7 on instance bytes,
+writes, recordings and traces for 184 frames each on Wchair and Gdev.
+Wchair uploads fell from a median 58,640 to 7,040 bytes. Gdev dropped
+from 400 bytes to zero. The sparse test moves retained and immediate
+instances and changes a tint, then repeats the packet without a write.
+DDGI counts differed on 12 of 182 shared Wchair samples. Host frame
+times still differ. See pen-goose/QUALIFICATION.md for the comparisons.

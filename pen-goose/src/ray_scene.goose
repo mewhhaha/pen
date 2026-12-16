@@ -31,6 +31,7 @@ struct RayMesh {
     nodes: i64 = 0, count: i64 = 0, triangles: i64 = 0,
 }
 struct RayObject {
+    serial: u64 = 0,
     mesh: i64,
     bounds: RayBox,
     transform: f32[16],
@@ -262,7 +263,7 @@ fn ray_geometry<Flush>(g: GpuFrame&, pool: RayPool&, assets: const AssetStore&, 
     var tris: f32[>..] = [];
     for &entry,i in pool.meshes {
         if !entry.attempted { continue; }
-        let mesh = assets.meshes[i];
+        let mesh .= assets.meshes[i];
         if tris.len+mesh.idx_count*8 > 33554432 {
             ray_truncate(g,pool,0);
             return false;
@@ -395,8 +396,8 @@ fn ray_order(draws: const MeshDraw[:], retained: i64, count: i64, materials: i64
 
 fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, edits: RayBox[>..]&,
                       assets: const AssetStore&, draws: const MeshDraw[:],
-                      uniforms: const f32[:], retained: i64, retained_count: i64,
-                      tree_rows: u8[>..]&, instance_rows: u8[>..]&) -> bool {
+                      uniforms: const f32[:], keys: const UniformKey[:], retained: i64, retained_count: i64,
+                      tree_rows: f32[>..]&, instance_rows: f32[>..]&) -> bool {
     let revision = pool.solid_revision;
     if !ray_geometry<Flush>(g,pool,assets,draws) { pool.count = 0; return false; }
     var items: RayItem[>..] = [];
@@ -405,25 +406,35 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
     var order: RayDraw[>..] = [];
     ray_order(draws,retained,retained_count,assets.materials.len,order);
     for pick in order {
-        let draw = draws[pick.index];
-        let mesh = pool.meshes[draw.mesh];
+        let draw .= draws[pick.index];
+        let mesh .= pool.meshes[draw.mesh];
         if mesh.vertices == 0 { continue; }
         let at = (draw.offset as i64)/4;
+        let serial = keys[at/DRAW_STRIDE].serial;
+        let slot = count;
+        let same_mesh = slot < objects.len && objects[slot].mesh == draw.mesh &&
+                        (draw.mesh < assets.solid_base || revision == pool.solid_revision) &&
+                        binary::bits_of_f32(objects[slot].row[36]) == (mesh.nodes as u32) &&
+                        binary::bits_of_f32(objects[slot].row[37]) == (mesh.count as u32) &&
+                        binary::bits_of_f32(objects[slot].row[38]) == (mesh.triangles as u32);
+        // A draw row keeps its serial until its material, parameters or
+        // transform change. Geometry can be rebuilt independently.
+        if same_mesh && objects[slot].serial == serial {
+            if !g.ray_query { items.push(RayItem {bounds: objects[slot].bounds, index: slot}); }
+            count += 1;
+            continue;
+        }
         var row: f32[40] = [0.0;40];
         if !ray_shade(row[28..36],assets,assets.materials[draw.material],uniforms[at+40..at+44]) { continue; }
-        let slot = count;
         count += 1;
         let model = uniforms[at..at+16];
         if slot < objects.len {
-            let old = objects[slot];
-            if old.mesh == draw.mesh && (draw.mesh < assets.solid_base || revision == pool.solid_revision) &&
-               bytes_of(old.transform[..]) == bytes_of(model) &&
-               binary::bits_of_f32(old.row[36]) == (mesh.nodes as u32) &&
-               binary::bits_of_f32(old.row[37]) == (mesh.count as u32) &&
-               binary::bits_of_f32(old.row[38]) == (mesh.triangles as u32) {
+            let old .= objects[slot];
+            if same_mesh && same_lanes(old.transform,model) {
+                objects[slot].serial = serial;
                 // A material edit changes the shader record and nearby
                 // lighting, but not the inverse transform or bounds.
-                if bytes_of(old.row[28..36]) != bytes_of(row[28..36]) {
+                if !same_lanes(old.row[28..36],row[28..36]) {
                     copy_lanes(objects[slot].row,28,row[28..36]);
                     edits.push(old.bounds);
                 }
@@ -435,7 +446,7 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
         }
         g.stats.transformed += 1;
         let item = ray_instance(mesh,model,row,slot);
-        var record = RayObject {mesh: draw.mesh, bounds: item.bounds, transform: [0.0;16], row: row};
+        var record = RayObject {serial:serial, mesh: draw.mesh, bounds: item.bounds, transform: [0.0;16], row: row};
         copy_lanes(record.transform,0,model);
         if slot < objects.len { objects[slot] = record; }
         else { objects.push(record); }
@@ -464,7 +475,8 @@ fn ray_prepare<Flush>(g: GpuFrame&, pool: RayPool&, objects: RayObject[>..]&, ed
         let grow = size > pool.instance_bytes;
         g_grow_buffer(g,pool.instances,pool.instance_bytes,size,G_BUF_STORAGE);
         g.stats.tlas_input = size;
-        g.stats.tlas_upload = g_records<Flush>(g,pool.instances,instance_rows,bytes_of(rows[..]),160,grow);
+        let written,_ = g_records<Flush>(g,pool.instances,instance_rows,rows,40,grow);
+        g.stats.tlas_upload = written;
         if rebuild {
             g_words(g,[G_TLAS,pool.tree,pool.count as u32]);
             for obj in objects {
@@ -503,7 +515,7 @@ fn ray_instance(mesh: const RayMesh&, model: const f32[:], row: f32[:], slot: i6
 }
 
 fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], items: RayItem[:],
-                   tree_rows: u8[>..]&, instance_rows: u8[>..]&) -> bool {
+                   tree_rows: f32[>..]&, instance_rows: f32[>..]&) -> bool {
     for &item in items {
         for k in 3 { item.center[k] = (item.bounds.lo[k]+item.bounds.hi[k])*0.5; }
     }
@@ -519,7 +531,8 @@ fn ray_tree<Flush>(g: GpuFrame&, pool: RayPool&, objects: const RayObject[:], it
     g_grow_buffer(g,pool.instances,pool.instance_bytes,ordered.len*4,G_BUF_STORAGE);
     g_grow_buffer(g,pool.tree,pool.tree_bytes,nodes.len*4,G_BUF_STORAGE);
     g.stats.tlas_input = (nodes.len+ordered.len)*4;
-    g.stats.tlas_upload = g_records<Flush>(g,pool.instances,instance_rows,bytes_of(ordered[..]),160,more_instances);
-    g.stats.tlas_upload += g_records<Flush>(g,pool.tree,tree_rows,bytes_of(nodes[..]),32,more_nodes);
+    let placed,_ = g_records<Flush>(g,pool.instances,instance_rows,ordered,40,more_instances);
+    let tree,_ = g_records<Flush>(g,pool.tree,tree_rows,nodes,8,more_nodes);
+    g.stats.tlas_upload = placed+tree;
     return true;
 }

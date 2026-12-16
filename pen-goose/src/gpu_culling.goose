@@ -80,7 +80,7 @@ fn instance_key(mesh: i64, mat: i64) -> u64 {
 // A retained batch with fixed GPU slots cannot grow. A smaller batch
 // accepts immediate draws of the same (mesh, catalog material), without
 // folding in a different material by parameter equivalence alone.
-fn instance_partitions(stats: DrawStats&, draws: MeshDraw[:], start: i64, count: i64, materials: i64) {
+fn instance_partitions(draws: MeshDraw[:], start: i64, count: i64, materials: i64) {
     if count == 0 { return; }
     var sizes = dictionary<u64,i64> {};
     var members = dictionary<u64,bool> {};
@@ -90,25 +90,42 @@ fn instance_partitions(stats: DrawStats&, draws: MeshDraw[:], start: i64, count:
         if d.radius >= 0.0 {
             sizes.update(instance_key(d.mesh,d.batch_material),0) { n =>
                 n += 1;
-                if n == INSTANCE_THRESHOLD { stats.resident += INSTANCE_THRESHOLD; }
-                else if n > INSTANCE_THRESHOLD { stats.resident += 1; }
             };
         }
     }
     for &d in draws {
-        if d.batch == 0 || (d.source >= start && d.source < start+count) { continue; }
+        if d.batch == 0 { continue; }
         let size = sizes.get(instance_key(d.mesh,d.batch_material));
-        if !members.contains(instance_key(d.mesh,d.material)) || (size && size >= INSTANCE_THRESHOLD) {
+        let fixed = size && size >= INSTANCE_THRESHOLD;
+        if d.source >= start && d.source < start+count {
+            d.gpu_resident = fixed;
+        } else if fixed || !members.contains(instance_key(d.mesh,d.material)) {
             d.batch_material += materials;
         }
     }
 }
 
-fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
+// Reflection probes cull against a single box enclosing all six faces.
+fn capture_box(p: const f32[:], capture: i64) -> Mat4 {
+    let at = capture+LANE_REFLECTION_PROBE_POSITION;
+    let scale: f32 = 1.0/p[capture+LANE_REFLECTION_PROBE_FAR];
+    var box = mat4_identity();
+    box.m[0] = scale;
+    box.m[5] = scale;
+    box.m[10] = 0.5*scale;
+    box.m[12] = -p[at]*scale;
+    box.m[13] = -p[at+1]*scale;
+    box.m[14] = 0.5-0.5*p[at+2]*scale;
+    return box;
+}
+
+fn cull_dispatch<Flush>(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
                  lay: const PacketLayout&, local: const LightFace[:], capture: i64, draws: MeshDraw[:],
                  meshes: const MeshBuffers[:], uniforms: const f32[:],
-                 view_cache: u8[>..]&, batch_cache: u8[>..]&, command_cache: u8[>..]&, input_cache: u8[>..]&) {
+                 view_cache: u8[>..]&, batch_cache: u8[>..]&, command_cache: u8[>..]&,
+                 fixed_cache: f32[>..]&, input_cache: f32[>..]&) {
     pass.cascades = if p[HDR_SHADOW_TEXELS] > 0.0 { p[HDR_CASCADE_COUNT] as! i64 } else { 0 };
+    pass.capture = 1+pass.cascades+local.len;
     if draws.len < INSTANCE_THRESHOLD { return; }
     var order: i64[>..] = [];
     for draw,i in draws {
@@ -116,14 +133,14 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     }
     if order.len < INSTANCE_THRESHOLD { return; }
     sort(order) { i,j =>
-        let a = draws[i];
-        let b = draws[j];
-        if a.batch_material != b.batch_material { a.batch_material < b.batch_material }
+        let a .= draws[i];
+        let b .= draws[j];
+        if a.gpu_resident != b.gpu_resident { a.gpu_resident }
+        else if a.batch_material != b.batch_material { a.batch_material < b.batch_material }
         else if a.mesh != b.mesh { a.mesh < b.mesh }
         else { a.offset < b.offset }
     };
     // A single enclosing box selects instances for all six faces.
-    pass.capture = 1+pass.cascades+local.len;
     let views = pass.capture+(if capture >= 0 { 1 } else { 0 });
     let all = ((1 as u32) << (views as u32))-1;
     let noncaster: u32 = if capture >= 0 { 1 | ((1 as u32) << (pass.capture as u32)) } else { 1 };
@@ -135,17 +152,17 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     while cursor < order.len {
         let start = cursor;
         let leader = order[start];
-        let d = draws[leader];
+        let d .= draws[leader];
         cursor += 1;
         while cursor < order.len {
-            let other = draws[order[cursor]];
+            let other .= draws[order[cursor]];
             if other.mesh != d.mesh || other.batch_material != d.batch_material { break; }
             cursor += 1;
         }
         let count = cursor-start;
         if count < INSTANCE_THRESHOLD { continue; }
         let margin = g.programs[assets.materials[d.material].shader_id].stages.margin;
-        let mesh = assets.meshes[d.mesh];
+        let mesh .= assets.meshes[d.mesh];
         let levels: i64 = if margin > 0.0 { 1 } else { mesh.levels };
         let visible = if d.casts { all } else { noncaster };
         let active = popcount(visible) as i64;
@@ -153,6 +170,7 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
         // A WebGPU storage binding is guaranteed up to 128 MiB. Keep
         // batches that do not fit on the ordinary CPU visibility path.
         if needed*80 > 134217728 { continue; }
+        if d.gpu_resident { g.stats.resident += count; }
         for i in order[start..cursor] {
             draws[i].gpu_batch = true;
             let at = (draws[i].offset as i64)/4;
@@ -228,26 +246,22 @@ fn cull_dispatch(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: 
     }
     for face,i in local { cull_view(values,1+pass.cascades+i,face.vp); }
     if capture >= 0 {
-        let at = capture+LANE_REFLECTION_PROBE_POSITION;
-        let scale: f32 = 1.0/p[capture+LANE_REFLECTION_PROBE_FAR];
-        var box = mat4_identity();
-        box.m[0] = scale;
-        box.m[5] = scale;
-        box.m[10] = 0.5*scale;
-        box.m[12] = -p[at]*scale;
-        box.m[13] = -p[at+1]*scale;
-        box.m[14] = 0.5-0.5*p[at+2]*scale;
+        let box = capture_box(p,capture);
         cull_view(values,pass.capture,box);
     }
     pass.bytes = 4*(values.len+batches.len+commands.len);
     pass.uploaded = resident_upload(g,pass.params,view_cache,bytes_of(values[..32+24*views]),fresh);
     pass.uploaded += resident_upload(g,pass.batches,batch_cache,bytes_of(batches[..]),grow_batches);
     pass.uploaded += resident_upload(g,pass.commands,command_cache,bytes_of(commands[..]),grow_commands);
-    pass.transforms = resident_upload(g,pass.input,input_cache,bytes_of(instances[..]),grow_input);
-    if pass.transforms > 0 {
-        g.stats.instance_bytes += pass.transforms;
-        g.stats.instance_writes += 1;
-    }
+    // Keep retained rows in a stable prefix. An edit to one transform
+    // should not rewrite unrelated batches or the immediate stream.
+    let split = g.stats.resident*20;
+    let relocated = grow_input || fixed_cache.len != split;
+    let fixed_bytes,fixed_writes = g_records<Flush>(g,pass.input,fixed_cache,instances[..split],20,relocated);
+    let bytes,writes = g_records<Flush>(g,pass.input,input_cache,instances[split..],20,relocated,split);
+    pass.transforms = fixed_bytes+bytes;
+    g.stats.instance_bytes += pass.transforms;
+    g.stats.instance_writes += fixed_writes+writes;
     // The compute shader changes only the instance counts in the
     // indirect table. Clear these on the device before every dispatch.
     for i in commands.len/5 { g_words(g,[G_CLEAR_BUFFER,pass.commands,(20*i+4) as u32,4]); }

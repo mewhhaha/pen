@@ -863,12 +863,16 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 let warm = output[HDR_QUALITY_DDGI] > 0.0 || (opts.visual && temporal);
                 let drawn: i64 = if meter_first { 1 } else { 0 };
                 let draws: i64 = if warm { 36-drawn } else { 1 };
+                // The startup picture warms assets without a live retained
+                // table. Assign persistent slots on the first normal tick.
+                graphics.settling = true;
                 for i in draws {
                     graphics.history_only = i+1 < draws;
                     if warm && i+drawn > 0 { gpu_scene.post.effects.frame += 1; }
                     if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
                                 graphics,gpu_scene,asset_store,active.scene) { return 1; }
                 }
+                graphics.settling = false;
                 graphics.timing.enabled = timed;
                 if first_picture {
                     startup_mark(opts.startup,"first complete frame");

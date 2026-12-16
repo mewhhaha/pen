@@ -534,6 +534,14 @@ instance and triangle totals. During a developer session Goose calculates
 these totals from the visible bounds on the host. The `gpu_instances`
 field counts inputs to the compute pass, including offscreen geometry.
 
+The camera, shadow layers and reflection captures share one buffer for
+CPU-selected instances. The depth and color passes use the same camera
+range. For compute culling, retained instances occupy the front of the
+input buffer so adding immediate geometry leaves their slots intact.
+The renderer compares 80-byte rows, merges gaps of up to four rows and
+skips unchanged ranges. `PEN_FRAME_TIMES=1` reports the number of bytes
+written and the number of writes after `uploads` for each frame.
+
 `just pen-goose --gpu` builds a headless WebGPU device. Add `--desktop` to build the windowed version. A C compiler, Python 3, curl, a Vulkan driver and a working Vulkan loader are required. The build downloads and checks the wgpu-native v29.0.1.1 release for Linux x86-64 or AArch64. Python generates Goose declarations from the bundled header. All device logic and callbacks are written in Goose and built with `goosew` native FFI. The host and the game player are still built with `goosew` Direct Wasm64 and `wtime-aot`.
 
 For hardware ray queries and HDR output on Linux, build with

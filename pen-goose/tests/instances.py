@@ -64,8 +64,53 @@ def check_frame_batches(tmp, pen):
         instance_fixture(game, count)
         check_counts(game, pen, count)
     print("[PASS] direct and indirect batches, independent shadow culling and resident transforms")
+    check_sparse_updates(tmp, pen)
     check_material_batches(tmp, pen)
     check_shadow_bundles(tmp, pen)
+
+
+def check_sparse_updates(tmp, pen):
+    # Two groups of 35 on the GPU. Change the first and last immediate
+    # records plus the final retained record, then repeat the same update.
+    game = Path(tmp) / "sparse-instances"
+    header = scene_packet(instance_assets(game), 1)[:266]
+    header[3] = 35
+
+    def pose(x, y=0):
+        model = IDENTITY.copy()
+        model[0] = model[5] = model[10] = 0.18
+        model[12:14] = x, y
+        return model
+
+    def frame(y):
+        lanes = header.copy()
+        reset = y == 0
+        lanes[176:181] = [1, int(reset), 0, 35 if reset else 1, 0]
+        for i in range(35):
+            x = -0.5 if i == 0 else 0.5 if i == 34 else i + 4
+            red = int(i == 34 and y <= 0)
+            lanes.extend([0, 0, *pose(x, y if i == 0 else 0), 4, red, 1 - red, 0, 1, 0])
+        for i in range(35) if reset else [34]:
+            model = pose(0, -y) if i == 34 else pose(i + 4)
+            lanes.extend([i + 1, 0, i, 0, 0, *model, 4, 0, 0, 1, 1])
+        return lanes
+
+    first = frame(0)
+    make_frames(game, first, frame(0.5), frame(-0.5), startup=first, save_clock=True)
+    result = subprocess.run(
+        [pen, "run", "--game", game, "--gpu", "--headless", "--size", "320x240",
+         "--shots", game, "--script", "shot=a shot=b shot=c shot=d"],
+        text=True, capture_output=True, check=True, env=dict(os.environ, PEN_FRAME_TIMES="1"),
+    )
+    writes = re.findall(r"^frame \d+: .* ms uploads (\d+) (\d+) fields", result.stderr, re.MULTILINE)
+    assert writes[-4:] == [("5600", "2"), ("240", "3"), ("240", "3"), ("0", "0")], result.stderr
+    for name, y in zip("abcd", (120, 60, 180, 180)):
+        pixels = shot_pixels(game / (name + ".png"))
+        for x, row, channel in [(80, y, 1), (160, 240 - y, 2), (240, 120, int(name == "b"))]:
+            pos = (row * 320 + x) * 4
+            color = pixels[pos : pos + 3]
+            assert color[channel] > 150 and sum(color) - color[channel] < 10, (name, x, row, color)
+    print("[PASS] sparse transform and tint updates in simultaneous retained and immediate GPU batches")
 
 
 def material_batches(game):

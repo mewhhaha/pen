@@ -139,6 +139,7 @@ root struct GpuFrame {
     history_only: bool = false,
     local_picture: bool = false,
     loading_assets: bool = false,
+    settling: bool = false,
     bytes: u8[>..] = [],
     next_id: u32 = 1,
     texture_families: u32 = 0,
@@ -221,11 +222,19 @@ fn g_upload(g: GpuFrame&, buffer: u32, offset: u32, data: const u8[:]) {
     g_blob(g,data);
 }
 
+fn same_lanes(a: const f32[:], b: const f32[:]) -> bool {
+    if a.len != b.len { return false; }
+    for i in a.len {
+        if binary::bits_of_f32(a[i]) != binary::bits_of_f32(b[i]) { return false; }
+    }
+    return true;
+}
+
 // Upload complete changed records, merging gaps of up to four records.
-// Keep a byte copy so NaNs, signed zero, and integer bitfields all compare
+// Compare complete lanes by bit pattern so NaNs and signed zeros match
 // exactly. A replaced buffer needs a full write even when its rows match.
-fn g_records<Flush>(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:],
-                    stride: i64, replaced: bool) -> i64 {
+fn g_records<Flush>(g: GpuFrame&, id: u32, previous: f32[>..]&, data: const f32[:],
+                    stride: i64, replaced: bool, base: i64 = 0) -> i64,i64 {
     if replaced { previous.clear(); }
     let common = min(previous.len,data.len);
     var starts: i64[32] = [0;32];
@@ -235,7 +244,7 @@ fn g_records<Flush>(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:]
     var at: i64 = 0;
     while at < data.len {
         let end = if at < common { at+stride } else { data.len };
-        if end > common || data[at..end] != previous[at..end] {
+        if end > common || !same_lanes(data[at..end],previous[at..end]) {
             if runs > 0 && at-ends[runs-1] <= 4*stride {
                 changed += end-ends[runs-1];
                 ends[runs-1] = end;
@@ -259,21 +268,23 @@ fn g_records<Flush>(g: GpuFrame&, id: u32, previous: u8[>..]&, data: const u8[:]
         previous.clear();
         previous.append(data);
     } else {
-        previous.resize(data.len,0);
+        previous.resize(data.len,0.0);
         for i in runs {
             for j in starts[i]..ends[i] { previous[j] = data[j]; }
         }
     }
+    var writes: i64 = 0;
     for i in runs {
         var offset = starts[i];
         while offset < ends[i] {
-            let end = min(offset+G_CHUNK,ends[i]);
-            if g.bytes.len+end-offset > G_CHUNK { Flush(g); }
-            g_upload(g,id,offset as u32,data[offset..end]);
+            let end = min(offset+G_CHUNK/4,ends[i]);
+            if g.bytes.len+4*(end-offset) > G_CHUNK { Flush(g); }
+            g_upload(g,id,((base+offset)*4) as u32,bytes_of(data[offset..end]));
+            writes += 1;
             offset = end;
         }
     }
-    return changed;
+    return changed*4,writes;
 }
 
 fn g_texture(g: GpuFrame&, w: u32, h: u32, format: u32, usage: u32) -> u32 {

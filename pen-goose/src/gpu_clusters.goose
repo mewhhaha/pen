@@ -162,7 +162,7 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
         // A transform batch owns its instance ranges and culling. Only
         // standalone mesh draws can use a separate cluster index stream.
         if draw.hidden || draw.translucent || draw.solid || draw.batch != 0 || draw.first != 0 { continue; }
-        let geometry = assets.meshes[draw.mesh];
+        let geometry .= assets.meshes[draw.mesh];
         if geometry.joints >= 0 || geometry.targets > 0 || geometry.instance_count > 0 ||
            g.programs[assets.materials[draw.material].shader_id].stages.margin > 0.0 { continue; }
         if targets.len > 0 && (draw.source < lay.retained_after || draw.source >= lay.retained_after+retained.order.len) {
@@ -170,7 +170,7 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
             if index >= 0 && index < targets.len && targets[index] != 0 { continue; }
         }
         Prepare(assets,draw.mesh,near > 1.0e-5);
-        let rec = assets.meshes[draw.mesh];
+        let rec .= assets.meshes[draw.mesh];
         let kind: i64 = if near > 1.0e-5 && rec.clusters[1].count > 1 { 1 } else { 0 };
         let c = rec.clusters[kind];
         if c.count <= 1 { continue; }

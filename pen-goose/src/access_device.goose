@@ -293,9 +293,41 @@ fn register_app(a: const Adapter&) {
 }
 
 fn main() {
-    let conn = accessibility_bus();
-    if conn == 0 { write_stderr("pen: accessibility bus unavailable\n"); exit(1);return; }
-    var a = Adapter {conn:conn};
+    if !file_exists("standby") {
+        let conn = accessibility_bus();
+        if conn == 0 { write_stderr("pen: accessibility bus unavailable\n"); exit(1);return; }
+        let _ = serve_access(conn,0,0);
+        return;
+    }
+    let session = watch_accessibility();
+    if session == 0 { return; }
+    var sent:i64 = 0;
+    while true {
+        if accessibility_enabled(session) {
+            let conn = accessibility_bus();
+            if conn == 0 { break; }
+            // The game can keep changing while the client is away. Only
+            // register after the host has published a fresh snapshot.
+            if file_exists("tree") && !delete_file("tree") { bus_close(conn); break; }
+            if !delete_file("standby") { bus_close(conn); break; }
+            sent = serve_access(conn,session,sent);
+            if !write_file_atomic("standby","") { break; }
+            if dbus_connection_read_write(session,0) == 0 { break; }
+            // Avoid repeatedly reconnecting to a failed AT-SPI service.
+            if accessibility_enabled(session) { sleep_ms(250); }
+            continue;
+        }
+        // Sleep on the session connection while disabled. A new
+        // connection to AT-SPI registers the current tree on reactivation.
+        while !accessibility_changed(session) {
+            if dbus_connection_read_write(session,-1) == 0 { bus_close(session); return; }
+        }
+    }
+    bus_close(session);
+}
+
+fn serve_access(conn:u64,session:u64,sent:i64) -> i64 {
+    var a = Adapter {conn:conn,sent:sent};
     a.name.append(bus_text(dbus_bus_get_unique_name(conn)));
     var tree = AccessTree {};
     var last: i64 = 0;
@@ -321,6 +353,10 @@ fn main() {
                 }
             }
         }
+        if session != 0 {
+            if dbus_connection_read_write(session,0) == 0 { break; }
+            if accessibility_changed(session) && !accessibility_enabled(session) { break; }
+        }
         if dbus_connection_read_write(conn,8) == 0 { break; }
         for _ in 128 {
             let m = dbus_connection_pop_message(conn);
@@ -336,6 +372,7 @@ fn main() {
         }
     }
     bus_close(conn);
+    return a.sent;
 }
 
 // AT-SPI Object events carry (detail, index/state, auxiliary, value, properties).

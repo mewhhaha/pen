@@ -13,6 +13,7 @@ extern "libc.so.6" {
 extern "libdbus-1.so.3" {
     fn dbus_bus_get_private(kind: i32,error: u64) -> u64;
     fn dbus_connection_open_private(address: const u8&,error: u64) -> u64;
+    fn dbus_bus_add_match(conn:u64,rule:const u8&,error:u64);
     fn dbus_bus_register(conn: u64,error: u64) -> i32;
     fn dbus_bus_get_unique_name(conn: u64) -> u64;
     fn dbus_connection_set_exit_on_disconnect(conn: u64,exit_on_disconnect: i32);
@@ -162,4 +163,48 @@ fn accessibility_bus() -> u64 {
     dbus_connection_set_exit_on_disconnect(conn,0);
     if dbus_bus_register(conn,0) == 0 { bus_close(conn); return 0; }
     return conn;
+}
+
+// Subscribe before reading the initial value so enabling accessibility
+// during launch cannot leave a running window without a tree.
+fn watch_accessibility() -> u64 {
+    let session = dbus_bus_get_private(0,0);
+    if session != 0 {
+        dbus_connection_set_exit_on_disconnect(session,0);
+        let rule = terminated("type='signal',sender='org.a11y.Bus',path='/org/a11y/bus',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.a11y.Status'");
+        dbus_bus_add_match(session,rule[0],0);
+    }
+    return session;
+}
+
+fn accessibility_enabled(session:u64) -> bool {
+    let call = bus_call("org.a11y.Bus","/org/a11y/bus","org.freedesktop.DBus.Properties","Get");
+    var fields = BusIter {};
+    dbus_message_iter_init_append(call,fields.data[0]);
+    bus_string(fields,'s',"org.a11y.Status");
+    bus_string(fields,'s',"IsEnabled");
+    let reply = dbus_connection_send_with_reply_and_block(session,call,1500,0);
+    dbus_message_unref(call);
+    if reply == 0 { return false; }
+    var enabled = false;
+    if dbus_message_iter_init(reply,fields.data[0]) != 0 && dbus_message_iter_get_arg_type(fields.data[0]) == 'v' {
+        var value = BusIter {};
+        dbus_message_iter_recurse(fields.data[0],value.data[0]);
+        enabled = bus_read(value,'b') != 0;
+    }
+    dbus_message_unref(reply);
+    return enabled;
+}
+
+fn accessibility_changed(session:u64) -> bool {
+    var changed = false;
+    while true {
+        let signal = dbus_connection_pop_message(session);
+        if signal == 0 { return changed; }
+        if dbus_message_get_type(signal) == 4 && bus_text(dbus_message_get_member(signal))[..] == "PropertiesChanged" {
+            changed = true;
+        }
+        dbus_message_unref(signal);
+    }
+    return changed;
 }

@@ -17,6 +17,8 @@ import tunables;
 root struct TreeDump {
     dir: u8[>..] = [],
     window_active: bool = false,
+    bus_active: bool = false,
+    next_status: i64 = 0,
     generation: u32 = 0,
     snapshot: u8[>..] = [],
     consumed: i64 = 0,
@@ -236,8 +238,9 @@ fn access_publish(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],la
         write_stdout(bytes);
         flush_stdout();
     }
-    if d.dir.len > 0 && !write_file_atomic(str(d.dir,"/tree"),bytes) {
+    if d.bus_active && !write_file_atomic(str(d.dir,"/tree"),bytes) {
         write_stderr("pen: cannot publish the accessibility tree\n");
+        d.bus_active = false;
         d.dir.clear();
         return;
     }
@@ -248,6 +251,18 @@ fn access_publish(d: TreeDump&,svcs: const HostServices&,packet: const f32[:],la
 
 // No guest borrows or guest memory addresses cross the device boundary.
 fn access_input(d: TreeDump&,events: EventRecord[>..]&,console: EventRecord[>..]&,running: bool,replay: bool) {
+    // While the system has no client, skip copying the UI and polling
+    // individual actions. Only the native device talks to the session bus.
+    let now = clock_ns();
+    if now >= d.next_status {
+        d.next_status = now + 100000000;
+        let active = !file_exists(str(d.dir,"/standby"));
+        // The entire disconnect can fit between polls. The device removes
+        // the old tree before activation, even if its contents are identical.
+        if active && (!d.bus_active || !file_exists(str(d.dir,"/tree"))) { d.snapshot.clear(); }
+        d.bus_active = active;
+    }
+    if !d.bus_active { return; }
     for _ in 128 {
         let path = str(d.dir,"/action-",d.consumed);
         var data: u8[>..] = [];

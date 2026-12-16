@@ -1374,17 +1374,22 @@ On an isolated Windows desktop set `PEN_TEST_WINDOWS_UIA=1` when running
 Automation. This check creates a real window. The device protocol test
 in `tests/test_desktop.py` runs without an assistive client.
 
-The Linux `--desktop` build and desktop packages also include a Goose
-AT-SPI device. Set `PEN_A11Y_ATSPI=1` for the CLI or `./play` to publish
-the game and console on the session's accessibility bus. A headless run
-then paces frames at the selected rate or replay speed so an assistive client can interact. The
-device uses `libdbus-1.so.3`. It reads a copied interface when it changes
-and returns requested actions through a private directory. The guest
-sets the next value and focus. Replays use recorded actions.
+Linux desktop builds and packages follow the session bus setting
+`org.a11y.Status.IsEnabled` while a window is open. Turning on accessibility
+during play publishes the current game and console through AT-SPI. Turning
+it off disconnects the device. It uses `libdbus-1.so.3` and exchanges
+snapshots and actions with the Goose host through a private directory.
+The guest sets the next value and focus. Replays use recorded actions.
+
+Set `PEN_A11Y_ATSPI=1` to force AT-SPI on, including in headless mode.
+A headless run then paces frames at the selected rate or replay speed
+so a client can interact. Set `PEN_A11Y_ATSPI=0` to skip the Linux device
+or `PEN_A11Y=0` to disable desktop adapters on all three platforms.
 
 Run `/usr/bin/python3 pen-goose/tests/test_atspi.py` with AT-SPI 2,
 PyGObject, `gdbus`, `dbus-run-session` and WABT installed. The test starts
-a private bus and operates a packaged game without opening a window.
+a private bus and operates a packaged game headlessly and with the SDL
+dummy driver. It checks the first slider value after reconnecting.
 
 ```sh
 PEN_A11Y_AUDIT=out/accessibility.txt pen-goose/out/pen run --project DIR --gpu --frames 60 --screenshot out/game.png

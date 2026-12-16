@@ -2652,3 +2652,9 @@ The [desktop accessibility checks](pen-goose/QUALIFICATION.md#desktop-accessibil
 cover Linux AT-SPI, Windows adapter activation under Wine and the recorded
 slider action. Run the native Windows UI Automation check in CI. VoiceOver
 still needs a native Mac check.
+
+Linux desktop sessions follow AT-SPI activation. CLI `3fdc36d6`
+packaged players `8f5a2824` (x86-64) and `ff4adf1d` (ARM64). Both
+passed the private bus test, including the first slider value after
+reconnection. The optimized Windows player `51ad4832` from the AccessKit
+checkpoint passed 11 package checks under Wine.

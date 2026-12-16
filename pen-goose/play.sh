@@ -4,11 +4,13 @@
 set -euo pipefail
 unset PEN_GUEST_OFFER PEN_GUEST_AOT
 dir="$(cd "$(dirname "$0")" && pwd)"
-if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
-    if [[ -x "$dir/pen-access" ]]; then
-        exec bash "$dir/access.sh" "$dir/pen-access" "$0" "$@"
-    fi
-    echo "pen: PEN_A11Y_ATSPI needs the --desktop build" >&2
+if [[ -f $dir/access.sh && ${1:-} != apply && ${1:-} != check-workers && ${1:-} != packets ]]; then
+    source "$dir/access.sh"
+    has_window=1
+    for option in "$@"; do
+        if [[ $option == --headless ]]; then has_window=0; fi
+    done
+    launch_access_device "$has_window" "$@"
 fi
 if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
     for ((pos=1; pos<$#; pos++)); do
@@ -85,6 +87,9 @@ if [[ -x "$dir/player-bin" ]]; then
         game=$2
         if [[ $1 == --player-bundle ]]; then game+=/game; fi
         player=("$dir/player-bin" --allow-files "$2" --allow-env PEN_SMOKE_FRAMES)
+        if [[ -n ${PEN_ACCESS_DIR:-} ]]; then
+            player+=(--allow-files "$PEN_ACCESS_DIR" --allow-env PEN_ACCESS_DIR)
+        fi
         set -- --game "$game" --data "$2/data"
         if [[ ! -x $device || -z ${DISPLAY:-}${WAYLAND_DISPLAY:-}${SDL_VIDEODRIVER:-} ]]; then window=0; fi
     else

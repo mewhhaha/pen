@@ -31,11 +31,9 @@ case "${1:-}" in
        ((BASH_VERSINFO[0]>5 || (BASH_VERSINFO[0]==5 && BASH_VERSINFO[1]>=1))); then
         export PEN_KERNEL_WORKERS=auto
     fi
-    if [[ -z ${PEN_ACCESS_DIR:-} && -n ${PEN_A11Y_ATSPI:-} && $PEN_A11Y_ATSPI != 0 ]]; then
-        if [[ -x "$dir/pen-access" ]]; then
-            exec bash "$dir/access.sh" "$dir/pen-access" "$0" "$@"
-        fi
-        echo "pen: PEN_A11Y_ATSPI needs the --desktop build" >&2
+    if [[ -f $dir/access.sh ]]; then
+        source "$dir/access.sh"
+        launch_access_device "$window" "$@"
     fi
     if [[ -z ${PEN_MOVIE_WORK:-} ]]; then
         for ((pos=1; pos<$#; pos++)); do

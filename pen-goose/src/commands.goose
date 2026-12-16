@@ -1306,7 +1306,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         const if !WEB_GUEST {
             if !opts.headless { access_window_input(interface,events,tools.events,running,watching || debug.replaying); }
             if interface.dir.len > 0 {
-                access_input(interface,events,tools.events,running,watching);
+                access_input(interface,events,tools.events,running,watching || debug.replaying);
             }
         }
         var request_report = false;
@@ -2431,7 +2431,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
 
         const if !WEB_GUEST {
-            if (interface.window_active || interface.dir.len > 0) && last_lay.valid {
+            if (interface.window_active || interface.bus_active) && last_lay.valid {
                 access_publish(interface,svcs,last_pkt,last_lay,tools.packet,tools.layout,running,replacement.width,replacement.height);
             }
             if interface.file.len > 0 && last_lay.valid {

@@ -9,7 +9,7 @@ from mesh import make_frames
 from services import frame_header, make_guest
 
 
-def controls(game, *, writable=False, dismiss=False):
+def controls(game, *, writable=False, dismiss=False, settle=False):
     assets = game / "assets"
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["bell.wav"]}')
@@ -87,7 +87,18 @@ def controls(game, *, writable=False, dismiss=False):
                       (f32.store (i32.const {number - 32}) (f32.const 1))))
               (if (f32.eq (f32.load (i32.const 32804)) (f32.const 5))
                 (then (f32.store (i32.const {number}) (f32.load (i32.const 32812)))))))"""
-    make_guest(game, [], flags=[156, 175], sounds=[(0, 0, 0.5, 0, 1, 24000, 0)], ui=ui, live_tick=change)
+    declarations = ""
+    if settle:
+        # Keep changing while the accessibility client is disconnected.
+        declarations = "(global $ticks (mut i32) (i32.const 0))"
+        change += f"""
+          (if (f32.eq (f32.load (i32.const {number})) (f32.const 60))
+            (then
+              (global.set $ticks (i32.add (global.get $ticks) (i32.const 1)))
+              (if (i32.eq (global.get $ticks) (i32.const 30))
+                (then (f32.store (i32.const {number}) (f32.const 65))))))"""
+    make_guest(game, [], flags=[156, 175], sounds=[(0, 0, 0.5, 0, 1, 24000, 0)],
+               ui=ui, live_tick=change, declarations=declarations)
 
     return ui
 

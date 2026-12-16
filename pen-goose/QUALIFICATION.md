@@ -19,7 +19,20 @@ Linux CLI `83b41465`, player `0a24371a` and AT-SPI device `8d08c3e1`
 passed the private bus test and both desktop suites (20 software and
 eight GPU checks). The Windows baseline player `f1c56e7e`, SDL device
 `9a8fdf30`, GPU window `8e12207c` and callbacks `1086c00e` passed
-11 package checks under Wine. The offscreen image matched Linux exactly.
+11 package checks under Wine. The optimized Windows player `51ad4832`
+passed the same checks and measured 14.76 MB against a 15 MB budget.
+Both offscreen images matched Linux exactly.
+
+The Linux window now follows desktop accessibility settings. On a
+private D-Bus session, the previous packaged window never appeared
+without an explicit flag. During a reconnect the initial implementation
+reported 60 after the guest had changed the slider to 65. With the new
+snapshot on activation the first read returned 65, and setting 72.5
+succeeded. The headless and SDL dummy runs both finished at
+`18eed9cac73a7a34` on x86-64 (CLI `3fdc36d6`, player `8f5a2824`,
+device `59e5a797`) and ARM64 under QEMU (player `ff4adf1d`, device
+`8fe9c140`). The x86-64 CLI also passed the window test directly.
+All 20 desktop and eight desktop GPU checks passed on x86-64.
 
 The screen reader adapter uses the same Goose tree as the Linux AT-SPI
 device. An isolated Windows test under Wine sent `WM_GETOBJECT` to the

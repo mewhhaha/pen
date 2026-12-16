@@ -97,8 +97,12 @@ function hideJspi() {
   delete WebAssembly.promising;
 }
 const server = http.createServer(async (req, res) => {
-  const name = path.basename(new URL(req.url, 'http://localhost').pathname) || 'index.html';
   try {
+    const name = decodeURIComponent(new URL(req.url, 'http://localhost').pathname.slice(1)) || 'index.html';
+    if (name.includes('\\') || name.split('/').some(s => !s || s === '.' || s === '..')) {
+      res.writeHead(400).end();
+      return;
+    }
     const data = await fs.readFile(path.join(site, name));
     requests.add(name);
     // The static replay site relies on the service worker for isolation.

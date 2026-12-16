@@ -7,6 +7,7 @@ import binary;
 import sha256;
 import globs;
 import staging;
+import asset_graph;
 import transfer;
 import web_zip;
 import deflate;
@@ -116,11 +117,12 @@ fn prepare_site(site: const u8[:], size: i64, zip: WebZip&) -> bool {
     let placeholder = "const EXPORT = null;";
     let at = find(source,placeholder);
     if at < 0 || at != rfind(source,placeholder) { return staging_error("invalid service worker template"); }
-    var listing: u8[>..] = [];
+    var listing = AssetPaths {};
     var files = PathSet {};
-    if !list_dir(site,listing) { return false; }
-    for name in split(listing,'\n') {
-        if name.len > 0 && name != "service-worker.js" { add_path(files,name); }
+    if !asset_files(site,listing) { return false; }
+    for i in listing.keys.len {
+        let name = asset_key(listing,i);
+        if name != "service-worker.js" { add_path(files,name); }
     }
     sort_paths(files);
     var hash = SiteHash { state: Sha256State {} };

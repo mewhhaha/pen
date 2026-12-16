@@ -798,7 +798,9 @@ pen-goose/out/pen build --web --game "$GAME" --out dist/site
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/site
 ```
 
-Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. The page loads the entire game archive into memory. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
+Open <http://127.0.0.1:8000/> and select **Play**. Use a browser with WebAssembly memory64, Web Audio and the selected graphics API. Software builds use WebGL 2 for display. Saves are scoped to the page path. Preferences and input bindings use the same localStorage keys as Rust Pen (`pen.preferences`, `pen.engine-preferences` and `pen.bindings`). Use separate origins for games that should have independent settings.
+
+A full export uses WebGPU when the opening 60 frames need a 3D scene. Pass `--gpu` if a game starts in a 2D menu and switches to 3D later. Full WebGPU exports with the inspection API load common assets together and fetch individual `.mesh.json` files on first use. Deploy the entire output directory, including nested `assets/` paths. Software and compact exports keep meshes in the archive.
 
 ### Embedding a browser player
 
@@ -829,7 +831,7 @@ With WebAssembly JS Promise Integration (JSPI), the page can run compiled guest 
 
 WebKit and the worker path need cross-origin isolation. On WebKit, growing an unshared memory64 can copy several GiB during startup. The WebKit player uses shared memory even with JSPI. It uses the worker bridge if the browser cannot decode shared text views. Serve the page and its workers with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The development server supplies these headers. For a static export on HTTPS or localhost, Pen's service worker can add them on a single automatic reload. An embedding page must also allow cross-origin isolation.
 
-Static sites use Pen’s service worker on HTTPS or localhost. Play once online to cache the game, then reload to play offline. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
+Static sites use Pen’s service worker on HTTPS or localhost. The browser caches the files it uses. You can replay visited scenes offline. New scenes may need meshes that have not been cached. For a complete local copy, serve the export directory or unpack the ZIP and serve its contents. The cache version includes every original file and the worker template. `pen web` keeps serving development files directly.
 
 The Goose exporter writes deterministic gzip and Brotli copies for files of at least 1,024 bytes when gzip saves at least 10%. It keeps Brotli if it meets the same threshold. A server can serve these files with the matching `Content-Encoding`. The worker checks for Brotli support and falls back to original files on plain static hosts. The encoder uses a 32 KiB match search, so sizes differ from the original quality-11 Brotli output.
 
@@ -859,7 +861,7 @@ In a checkout, the CLI list takes precedence over `web.features` in `pen.json`, 
 {"web":{"features":["render-2d","gamepad"]}}
 ```
 
-Add `--gpu` to `pen build --web` to use WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. GTEX v3 recipes use separate color planes so 1024×1024 RGBA images fit within browser memory regions. The working set supports up to 24 full-size planes, shared across the recipe's live intermediates. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser copies the finished texture directly to a WebGPU canvas. With an accessibility color filter active, the browser reads the pixels into Goose and uploads the filtered result to that canvas. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
+Add `--gpu` to `pen build --web` to require WebGPU for the same WGSL pipelines, compute tasks and scenes as the Linux GPU player. This export requires a WebGPU adapter and a secure context such as localhost. GTEX v3 recipes use separate color planes so 1024×1024 RGBA images fit within browser memory regions. The working set supports up to 24 full-size planes, shared across the recipe's live intermediates. Goose uploads textures in batches, releases their decoded CPU pixels, and keeps the device resources across frames. The browser copies the finished texture directly to a WebGPU canvas. With an accessibility color filter active, the browser reads the pixels into Goose and uploads the filtered result to that canvas. Existing game shaders that use derivatives in nonuniform control flow receive a browser warning unless the shader explicitly specifies the diagnostic.
 
 A checkout that declares `compiler.devtools` builds both programs for the site. A loose game can provide `devtools.wasm` next to `game.wasm`. The exporter optimizes each guest separately and includes the full player. Omit `--web-compact` for these games. The tools run from the bundle with their own state, without a compiler or watcher.
 

@@ -102,19 +102,7 @@ export async function connectFiles(canvas, options, signal) {
     document.title = current.title;
     canvas.setAttribute('aria-label', current.title);
   }
-  // Keep dependency resolution in Goose. Suspend only the unpacked
-  // player's file calls. No Wasm view is held over a network request.
-  function fileImports(fs, access) {
-    let os;
-    const wrap = name => suspend(async (...args) => {
-      const path = decoder.decode(access().readSlice(args).bytes);
-      await current.ensure(path);
-      os ??= createOsImports(access(), {fs}).imports;
-      return os[name](...args);
-    });
-    const reads = ['gs_os_read_file', 'gs_os_read_file_range', 'gs_os_file_exists'];
-    return Object.fromEntries(reads.map(name => [name, wrap(name)]));
-  }
+  const fileImports = assetReader(path => current.ensure(path));
   if (build === null) return {bundle: current.bundle, fileImports};
   let loading = false, next = 0, pending;
   async function refresh() {
@@ -142,4 +130,39 @@ export async function connectFiles(canvas, options, signal) {
     return current.bundle;
   }
   return {bundle: current.bundle, development, fileImports};
+}
+
+// Archived materials and shaders are already local. Only the meshes the
+// game actually opens need a round trip. Create their parent directories
+// before handing the filesystem to Goose, just as for the packed files.
+export function mountMeshes(files, pending, signal) {
+  const dirs = new Set();
+  for (const name of pending.keys()) dirs.add(name.slice(0, name.lastIndexOf('/')));
+  const bundle = new MemoryFS({files, dirs});
+  async function fetchMesh(name) {
+    const url = relative(name.slice('game/'.length));
+    const response = await fetch(url, {signal});
+    if (!response.ok) throw Error(`Could not load ${url} (HTTP ${response.status})`);
+    const data = new Uint8Array(await response.arrayBuffer());
+    if (data.length !== pending.get(name)) throw Error('Wrong size for ' + name);
+    if (!bundle.writeFile(name, data)) throw Error('Could not mount ' + name);
+    pending.delete(name);
+  }
+  return {bundle, fileImports: assetReader(name => pending.has(name) && fetchMesh(name))};
+}
+
+// Let Goose resolve dependencies. Decode the path before suspending and
+// reacquire the destination memory on return, even after memory.grow.
+function assetReader(ensure) {
+  return (fs, access) => {
+    let os;
+    const wrap = name => suspend((...args) => {
+      const path = decoder.decode(access().readSlice(args).bytes);
+      os ??= createOsImports(access(), {fs}).imports;
+      const pending = ensure(path);
+      return pending ? pending.then(() => os[name](...args)) : os[name](...args);
+    });
+    const reads = ['gs_os_read_file', 'gs_os_read_file_range', 'gs_os_file_exists'];
+    return Object.fromEntries(reads.map(name => [name, wrap(name)]));
+  };
 }

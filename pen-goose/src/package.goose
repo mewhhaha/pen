@@ -132,11 +132,17 @@ fn package_member(out: Package&, key: const u8[:], data: const u8[:], mode: i64)
         return true;
     }
     if out.web && out.index.len > 1 { out.index.push(','); }
-    // A full host can run the shipped guest through the browser test API.
-    // The player and the API read the same files, with no second Wasm copy.
-    if out.web && out.browser.checks && (name == "game/game.wasm" || name == "game/main.scene") {
-        let file = if name == "game/game.wasm" { "game.wasm" } else { "scene.bin" };
-        if !write_file_atomic(str(path_dir(out.temp),"/",file),data) { return package_error(str("cannot write ",file)); }
+    // Keep small, frequently used assets together. Leave catalog meshes
+    // addressable so the renderer can fetch them on first use. Inspection
+    // and playback share the same guest and starting scene.
+    let mesh = out.gpu && starts_with(name,"game/assets/") && ends_with(name,".mesh.json");
+    if out.web && out.browser.checks && (mesh || name == "game/game.wasm" || name == "game/main.scene") {
+        let file = if mesh { name[5..] } else if name == "game/game.wasm" { "game.wasm" } else { "scene.bin" };
+        if !safe_relative(file) { return package_error("invalid web file name"); }
+        let dest = str(path_dir(out.temp),"/",file);
+        if !ensure_directory(path_dir(dest)) || !write_file_atomic(dest,data) {
+            return package_error(str("cannot write ",file));
+        }
         out.index.push('[');
         json::format_string(out.index,name);
         out.index.push(',');
@@ -495,7 +501,6 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     let gpu = out.gpu;
     let desktop = out.desktop;
     let aot = out.aot;
-    if web && gpu && !package_member(out,"webgpu","1",420) { return false; }
     let base = path_dir(assets_dir);
     let source = if file_exists(dir) { base } else { dir };
     var name: u8[>..] = [];
@@ -611,7 +616,11 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     var needs = SceneNeeds {};
     let scanned = scene_probe(wasm,scene,catalog,needs,err);
     if scanned { scene_json(assets_dir,catalog,needs,hints); }
-    if web && gpu && !out.browser.full {
+    // A catalog can contain unused meshes. Select WebGPU for full
+    // exports when the opening frames actually need a scene pass.
+    if web && scanned && needs.scene && !out.browser.compact && !out.browser.flat { out.gpu = true; }
+    if web && out.gpu && !package_member(out,"webgpu","1",420) { return false; }
+    if web && out.gpu && !out.browser.full {
         if out.browser.flat && needs.scene {
             return package_error("opening frames require scene rendering, use --web-features web-3d");
         }
@@ -635,7 +644,7 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
     return package_flush(out);
 }
 
-// Mount the same game files in the browser's standard MemoryFS in one fetch.
+// Export the browser filesystem index and the selected player.
 fn export_site(host: const u8[:], dest: const u8[:], index: const u8[:], player: const u8[:], checks: bool) -> bool {
     write_stderr(str("build: browser host ",player,"\n"));
     var files: u8[>..] = [];

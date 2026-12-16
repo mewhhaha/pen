@@ -212,10 +212,6 @@ def check_embedding(tmp, game):
     (assets / "parts").mkdir()
     (assets / "mesh.wgsl").rename(assets / "parts/body.wgsl")
     (assets / "mesh.wgsl").write_text('#include "parts/body.wgsl"\n')
-    catalog = json.loads((assets / "catalog.json").read_text())
-    catalog["meshes"].append("unseen.mesh.json")
-    (assets / "catalog.json").write_text(json.dumps(catalog))
-    (assets / "unseen.mesh.json").write_bytes((assets / "quad.mesh.json").read_bytes())
     for without in ("", "jspi"):
         subprocess.run(["node", Path(__file__).with_name("embed.mjs"), tmp / "webgpu", game, tmp / "webgpu.png"],
                        check=True, env=web_test_environment(without))
@@ -480,6 +476,8 @@ def compare(tmp, game, mode, script, *, settle=True):
     gpu = ["--gpu"] if mode in ("undo", "video", "webgpu", "cameras", "material-views", "color", "decals", "weighted", "temporal", "reflections", "solids", "particles", "indirect", "rays", "reservoirs", "diffusion", "lines", "shapes", "world", "feedback", "batches", "uncover", "retest", "reverse", "cluster", "detail", "swarm", "radiance", "outline", "animation") else []
     compact = mode in ("keyboard", "stream", "locale")
     profile = ["--web-compact"] if compact else gpu
+    if mode == "webgpu":
+        profile = []  # The opening mesh draws select WebGPU even without --gpu.
     if mode in ("shapes", "world"):
         profile = ["--web-features", "web-2d"]
     if mode == "video":
@@ -617,6 +615,13 @@ if __name__ == "__main__":
             # shader and its inset variant should be compiled during play.
             catalog_path = mesh / "assets/catalog.json"
             catalog = json.loads(catalog_path.read_text())
+            # The worker must preserve the literal asset path when caching
+            # and fetching it. A second catalog entry should stay on disk.
+            assets = mesh / "assets"
+            (assets / "models").mkdir()
+            catalog["meshes"] = ["models/quad #1%25?.mesh.json", "unseen.mesh.json"]
+            (assets / "unseen.mesh.json").write_bytes((assets / "quad.mesh.json").read_bytes())
+            (assets / "quad.mesh.json").rename(assets / catalog["meshes"][0])
             for key in ("warm", "cold"):
                 name = key + ".material.json"
                 catalog["materials"].append(name)

@@ -2535,3 +2535,10 @@ Rebuild the site with the matching player and JS bindings. Chromium
 matched all 437 native Gdev packets and the final snapshot with JSPI
 enabled and disabled. For browser tests use the current Gdev timeline
 coordinates and complete optional command arguments before Enter.
+
+Linux CLI a39260d3 splits full WebGPU exports into a startup archive
+and on-demand meshes. Keep the assets tree when deploying. Gdev loaded
+seven of 380 meshes in ten frames and matched the eager replay pixels.
+Rust Pen with Wasmtime 50.0.4 matched the Goose worker on 120 Gdev
+packet pairs and the final snapshot. Rebuild Rust players and their
+precompiled games together after the dependency change.

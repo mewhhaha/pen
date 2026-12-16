@@ -49,19 +49,32 @@ export async function play(canvas, options, message, ready) {
       ({bundle, development, fileImports} = await connectFiles(canvas, options, listeners.signal));
     } else if (Array.isArray(index)) {
       // Full exports also expose the guest and scene to the test API.
-      const loose = index.filter(([, start]) => typeof start === 'string');
+      const pending = new Map(), entries = [];
+      for (const row of index) {
+        const [name, file, size] = row;
+        if (typeof file === 'string' && name.startsWith('game/assets/')) {
+          if (file !== name.slice(5) || !file.endsWith('.mesh.json')) {
+            throw Error('Invalid mesh reference: ' + file);
+          }
+          pending.set(name, size);
+        } else entries.push(row);
+      }
+      const loose = entries.filter(([, start]) => typeof start === 'string');
       const [bytes, ...parts] = await Promise.all(['game.tar', ...loose.map(([name, file]) => {
         if ((name === 'game/game.wasm' && file === 'game.wasm') ||
             (name === 'game/main.scene' && file === 'scene.bin')) return file;
         throw new Error(`Invalid file reference for ${name}`);
       })].map(async url => (await asset(url)).arrayBuffer()));
       let part = 0;
-      const files = new Map(index.map(([name, start, size]) => {
+      const files = new Map(entries.map(([name, start, size]) => {
         const data = typeof start === 'string' ? new Uint8Array(parts[part++]) : new Uint8Array(bytes, start, size);
         if (data.length !== size) throw new Error(`Wrong size for ${name}`);
         return [name, data];
       }));
-      bundle = new MemoryFS({ files });
+      if (pending.size) {
+        const {mountMeshes} = await import('./loose.js');
+        ({bundle, fileImports} = mountMeshes(files, pending, listeners.signal));
+      } else bundle = new MemoryFS({files});
     } else {
       const { connect } = await import('./development.js');
       development = await connect(index, asset);

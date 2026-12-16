@@ -161,10 +161,14 @@ if [[ $entry == main || $entry == player ]]; then
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
+# Cross-builds share these files. Publish only complete extracts so a
+# concurrent compiler cannot embed a shader while awk is writing it.
+generated=$(mktemp -d "$here/out/.generated-XXXXXXXX")
+trap 'rm -rf "$generated"' EXIT
 if [[ -n ${PEN_BUILD+x} ]]; then
-  printf '1%s' "$PEN_BUILD" > "$here/out/build-label"
+  printf '1%s' "$PEN_BUILD" > "$generated/build-label"
 else
-  printf 0 > "$here/out/build-label"
+  printf 0 > "$generated/build-label"
 fi
 # The offline review page shares the reference player's style and controls.
 for part in STYLE SCRIPT; do
@@ -173,12 +177,12 @@ for part in STYLE SCRIPT; do
     emit && /^"#;$/ { found=1; exit }
     emit {print}
     END {if (!found) exit 1}
-  ' "$repo_root/crates/pen/src/review.rs" > "$here/out/review-$part.html"
+  ' "$repo_root/crates/pen/src/review.rs" > "$generated/review-$part.html"
 done
 # Some of the shared shaders are literals in the reference renderer.
 # Extract these at build time so only WGSL goes into the player.
 extract_shader() {
-  local name="$1" source="$2" dest="$here/out/$3.wgsl"
+  local name="$1" source="$2" dest="$generated/$3.wgsl"
   awk -v name="$name" '
     $0 ~ ("^(pub )?const " name ": .*r#\"$") { emit=1; next }
     emit && /^"#;$/ { found=1; exit }
@@ -199,7 +203,11 @@ awk '
   emit && /^";$/ { found=1; exit }
   emit {print}
   END {if (!found) exit 1}
-' "$repo_root/crates/pen-render/src/volume.rs" > "$here/out/volume-scene.wgsl"
+' "$repo_root/crates/pen-render/src/volume.rs" > "$generated/volume-scene.wgsl"
+
+mv -f "$generated"/* "$here/out/"
+rmdir "$generated"
+trap - EXIT
 
 if [[ "$entry" == main ]]; then
   device_cc=("${CC:-cc}")

@@ -9,7 +9,6 @@ import bench;
 import worker_package;
 import options;
 import desktop;
-import audio_monitor;
 import patch;
 import launcher;
 import report_transport;
@@ -127,16 +126,5 @@ fn main() {
         exit(cmd_packets(opts,timing));
     }
     if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
-    // A standalone offscreen game with no GPU or movie has no device
-    // exchanges. Specialize that loop without the desktop mixers or IO.
-    // Keeping separate shipping paths also limits goosew's single-caller
-    // inlining to fit the pinned AArch64 register allocator at -O1.
-    if opts.headless && !opts.gpu && opts.movie_dir.len == 0 {
-        var monitor = AudioMonitor {};
-        let result = run_game(opts,monitor,null) { kind,events,rgba,catalog,packet,layout,assets,graphics,renderer,store,retained =>
-            true
-        };
-        exit(result);
-    }
     exit(cmd_run(opts));
 }

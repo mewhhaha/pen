@@ -56,7 +56,7 @@ fn run_case(handle: u64, name: const u8[:], kind: i64, tag: u8, flags: i64, deta
             let site = aot_site(handle,false);
             var wasm: u8[>..] = [];
             var code = WasmModule {};
-            if site != 0 && read_file("guest.wasm",wasm) && decode_with_code(wasm,code,[],[],true) {
+            if site != 0 && read_file("guest.wasm",wasm) && decode_with_code(wasm,code,[],[],WasmCode.Skip) {
                 describe_trap(detail,code,site);
             }
         }

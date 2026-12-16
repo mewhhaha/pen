@@ -118,7 +118,7 @@ fn decode_game(sess: PenSession&, m: WasmModule&, wasm_bytes: const u8[:], prefe
     // local kernel batch needs interpreter code in such a session.
     let offered = prefer_slot > 0 && sess.aot_slot == 0 && !trace_metered(sess);
     let external = offered || sess.aot_slot > 0 || (sess.web_slot != 0 && !sess.capture);
-    if !decode_with_code(wasm_bytes,m,[],[],external) {
+    if !decode_with_code(wasm_bytes,m,[],[],if external { WasmCode.Skip } else { WasmCode.Compile }) {
         sess.err.append("wasm decode failed: ");
         sess.err.append(m.err);
         return false;

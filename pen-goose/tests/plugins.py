@@ -1315,6 +1315,29 @@ def check_diagnostics(pen, project, source, expected):
     print("[PASS] plugin diagnostics, Unicode columns, overlay text, related spans and generated source")
 
 
+def invalid_functions(module):
+    """Keep the original ABI and declarations, change the first function body."""
+    parts = [(sid, module[a:b]) for sid, a, b in core_sections(module)]
+    code = next(data for sid, data in parts if sid == 10)
+    _, offset = read_leb(code, 0)
+    size, start = read_leb(code, offset)
+
+    def replace(payload):
+        return module[:8] + b"".join(section(sid, payload if sid == 10 else data)
+                                  for sid, data in parts)
+
+    yield replace(b"\0"), "missing function body"
+    for body, error in [
+        (b"\x00\x00", "invalid function body length"),
+        (b"\x00\x00\x0b\x01", "invalid function body length"),
+        (b"\x00\x02", "invalid block type"),
+        (b"\x00\x00\x20" + leb(65536) + b"\x1a\x0b", "local index OOB"),
+        (b"\x00\x02\x40\x0c\x02\x0b\x0b", "br depth out of range"),
+        (b"\x00\x04\x40\x05\x05\x0b\x0b", "unexpected else"),
+    ]:
+        yield replace(code[:offset] + leb(len(body)) + body + code[start + size:]), error
+
+
 def check_compiler(pen, tmp, game):
     project = Path(tmp) / "compiled with spaces"
     installed = Path(tmp) / "shared plugins"
@@ -1339,6 +1362,16 @@ def check_compiler(pen, tmp, game):
     invoke()
     output = project / ".pen/runtime/game.wasm"
     assert output.read_bytes() == expected
+    # Validation at publication and the interpreter's full decoder must
+    # reject the same malformed code. Keep the last working game on disk.
+    for broken, error in invalid_functions(expected):
+        source.write_bytes(broken)
+        invoke(failure=error)
+        assert output.read_bytes() == expected
+        result = subprocess.run([pen, "inspect", source], text=True, capture_output=True, timeout=10)
+        assert result.returncode and error in result.stderr, result
+    source.write_bytes(expected)
+
     # Representation zero is valid, distinct from the host resource handle.
     original = plugin.read_bytes()
     standard = standard32(Path(__file__).with_name("compiler.wat").read_text())

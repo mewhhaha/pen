@@ -791,7 +791,7 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: c
 // the file and signal a live reload when the program actually changed.
 fn publish_module(path: const u8[:], wasm: const u8[:]) -> bool,bool {
     var game = WasmModule {};
-    if !decode_wasm_module(wasm,game) { return plugin_error(str("invalid game module: ",game.err)),false; }
+    if !decode_with_code(wasm,game,[],[],WasmCode.Check) { return plugin_error(str("invalid game module: ",game.err)),false; }
     if game.abi_kind != ABI_PEN_GUEST_1 && game.abi_kind != ABI_SQUID { return plugin_error("missing Pen guest ABI"),false; }
     var old: u8[>..] = [];
     let same = read_file(path,old) && old[..] == wasm;

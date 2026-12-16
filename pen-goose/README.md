@@ -13,7 +13,7 @@ pen-goose/src/*.goose
 Build with:
 
 ```sh
-bash pen-goose/build.sh              # optimized (-O1 CLI, -O2 player) Direct Wasm64 + wtime-aot native ELF
+bash pen-goose/build.sh              # optimized Direct Wasm64 + Goose wtime-aot native ELF
 bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
@@ -72,7 +72,14 @@ pen-goose/out/pen build --target aarch64-unknown-linux-gnu --desktop --gpu --net
 
 Omit `--aot` to interpret the guest. Use `--network` when building the player and the game to ship the socket device. The Linux build flag `--http` also enables it. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
 
-Both targets build the player at `-O2` and use the standard Goose directory listing and atomic write imports directly.
+Both Linux targets use the standard Goose directory listing and atomic write imports.
+The CLI defaults to `goosew -O1`. For a shipping build, put Binaryen's `wasm-opt`
+on the build machine's `PATH` (tested with version 133). The player then uses
+`goosew -O2` followed by duplicate function removal, dead code removal and
+local instruction simplification before native compilation. Without Binaryen,
+or with `--baseline`, the player defaults to `-O1`. An explicit `--O0`, `--O1`
+or `--O2` selects that Goose optimization level and skips the extra passes.
+These settings are separate from optimization of a game's Wasm at export.
 
 Run `just test-pen-goose-aarch64` with QEMU user emulation and Python 3.12+ on Linux x86-64. Set `QEMU_AARCH64` for a custom emulator path.
 

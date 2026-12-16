@@ -3,7 +3,7 @@
 # The AOT executable needs no libc. The optional SDL2 device uses native Goose FFI.
 #
 # Usage:
-#   bash pen-goose/build.sh              # optimized native build (-O1 CLI, -O2 player)
+#   bash pen-goose/build.sh              # optimized native build
 #   bash pen-goose/build.sh --baseline   # fast cold x64 baseline build
 #   bash pen-goose/build.sh --O0         # fast Goose dev build
 #   bash pen-goose/build.sh --check      # type- and lifetime-check only
@@ -83,9 +83,19 @@ fi
 # full CLI. The native hosts back only the pages that are touched.
 if [[ $entry == main || $entry == player ]]; then max_pages=4194304; fi
 
-# Keep the CLI smaller for packaging. Both optimization levels build.
+# Keep one copy of the session loop in the player. A few local Binaryen
+# passes shrink its inlined Wasm before native code generation. Avoid -Oz
+# here because it slows the 437-frame Gdev recording by about half.
+compact_player=0
 wasm_opt="${opt_flag:--O2}"
 if [[ -z "$opt_flag" && "$entry" == main ]]; then wasm_opt=-O1; fi
+if [[ $entry == player && -z $portable && -z $opt_flag ]]; then
+  if (( ${#aot_extra[@]} == 0 )) && command -v wasm-opt >/dev/null; then
+    compact_player=1
+  else
+    wasm_opt=-O1
+  fi
+fi
 opt_flag="${opt_flag:--O2}"
 
 resolve_goosew() {
@@ -260,7 +270,7 @@ if [[ "$entry" == main ]]; then
       continue
     fi
     flags=()
-    if [[ $device == window ]]; then flags=(-Wl,-rpath,'$ORIGIN'); fi
+    if [[ $device == window ]]; then flags=('-Wl,-rpath,$ORIGIN'); fi
     "$GOOSEW" "$here/src/${device}_device.goose" --target c "$opt_flag" -o "$bin/$device.c"
     "${device_cc[@]}" "$opt_flag" "$bin/$device.c" -lm -ldl -pthread "${flags[@]}" -o "$bin/pen-$device.new"
     publish_device "pen-$device" "$device"
@@ -348,6 +358,14 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   --cache-dir "$bin/.goose-cache" \
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
+
+if ((compact_player)); then
+  echo "pen-goose: compacting the shipping player with wasm-opt"
+  wasm-opt --all-features "$bin/$output.wasm" --duplicate-function-elimination \
+    --remove-unused-module-elements --dce --optimize-instructions --vacuum \
+    -o "$bin/$output.compact.wasm"
+  mv -f "$bin/$output.compact.wasm" "$bin/$output.wasm"
+fi
 
 if [[ -n $portable ]]; then
   echo "pen-goose: compiling $portable with the Goose wtime-aot C backend and Zig"

@@ -2593,4 +2593,9 @@ recordings at frame 8. Build the player together with its launcher.
 The shipped Bounce and Gdev launchers passed scripts/smoke.sh on
 NVIDIA and Mesa, including all 437 packet pairs per game. For a GPU
 package scripts/cold-start.sh now requires a complete rendered frame.
-Player `f74fefd2` exceeded the Linux size and loaded-host startup budgets.
+
+Linux CLI `b0639c8b` checks plugin output before replacing a module.
+Player `af589a95` with Binaryen 133 is 17.37 MB against the 19 MB limit.
+Bounce and Gdev passed the same smoke and packet checks. The cold GPU
+start on Gdev exceeded 8 s under heavy CPU contention. Repeat with
+five runs on a quiet machine. Keep measured host loads with the times.

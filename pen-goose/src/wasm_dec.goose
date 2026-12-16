@@ -688,15 +688,16 @@ fn parse_custom_section(src: const u8[:], sec_start: i64, sec_end: i64, m: WasmM
 // Control frame used during function bytecode compilation.
 struct CtrlFrame {
     kind: i64,          // 0=func, 1=block, 2=loop, 3=if
-    param_slots: i64,
-    res_slots: i64,
-    start_height: i64,  // operand stack height BEFORE params
-    start_vlen: i64,    // vwidths.len BEFORE params
-    loop_pc: i64,
-    else_patch: i64,    // code idx of JMP_ZERO target (or -1)
-    else_seen: bool,
-    end_patches_head: i64,
-    unreachable: bool,
+    block_type: i64 = -1,
+    param_slots: i64 = 0,
+    res_slots: i64 = 0,
+    start_height: i64 = 0,  // operand stack height BEFORE params
+    start_vlen: i64 = 0,    // vwidths.len BEFORE params
+    loop_pc: i64 = 0,
+    else_patch: i64 = -1,   // code idx of JMP_ZERO target (or -1)
+    else_seen: bool = false,
+    end_patches_head: i64 = -1,
+    unreachable: bool = false,
 }
 
 struct PatchNode {
@@ -705,21 +706,25 @@ struct PatchNode {
 }
 
 root struct CompilerScratch {
+    // Check compiler output with the same reader and index checks as the
+    // interpreter. No VM slots, width stack or jump patches are needed.
+    checking: bool = false,
     vwidths: u8[>..] = [],
     vheight: i64 = 0,
     ctrls: CtrlFrame[>..] = [],
     patches: PatchNode[>..] = [],
     local_off: i64[>..] = [],
     local_wide: u8[>..] = [],
-    br_targets: i64[>..] = [],
 }
 
 fn cs_push_val(cs: CompilerScratch&, w: u8) {
+    if cs.checking { return; }
     cs.vwidths.push(w);
     cs.vheight += w as i64;
 }
 
 fn cs_pop_val(cs: CompilerScratch&) -> u8 {
+    if cs.checking { return 1; }
     let top_ctrl .= cs.ctrls[cs.ctrls.len - 1];
     if cs.vwidths.len <= top_ctrl.start_vlen {
         return 1;
@@ -737,12 +742,14 @@ fn cs_pop_n(cs: CompilerScratch&, n: i64) {
 }
 
 fn cs_emit(m: WasmModule&, v: u32) -> i64 {
+    if m.metadata_only { return -1; }
     let idx = m.code.len;
     m.code.push(v);
     return idx;
 }
 
 fn cs_emit_u64(m: WasmModule&, v: u64) {
+    if m.metadata_only { return; }
     m.code.push((v & 0xffff_ffff) as! u32);
     m.code.push((v >> 32) as! u32);
 }
@@ -766,6 +773,7 @@ fn cs_patch_all_ends(cs: CompilerScratch&, m: WasmModule&, ctrl_idx: i64, target
 
 fn cs_block_type(src: const u8[:], r: Rdr&, m: const WasmModule&) -> i64, i64, i64, i64, i64 {
     // Returns (param_cnt, param_slots, res_cnt, res_slots, type_idx_or_neg)
+    if r.pos >= r.end { r.bad = true; return 0, 0, 0, 0, 0; }
     let first = src[r.pos];
     if first == 0x40 {
         r.pos += 1;
@@ -818,6 +826,7 @@ fn compile_func_body(
     m: WasmModule&,
     cs: CompilerScratch&,
 ) -> bool {
+    let checking = cs.checking;
     var r = Rdr { pos: body_start, end: body_end, bad: false };
     cs.vwidths.clear();
     cs.vheight = 0;
@@ -827,13 +836,16 @@ fn compile_func_body(
     cs.local_wide.clear();
 
     let ty = m.types[m.funcs[func_idx].type_idx];
+    var local_count = ty.param_len;
     var slot_cur: i64 = 0;
-    for i in ty.param_len {
-        let vt = m.type_pool[ty.param_start + i];
-        let w = vt_width(vt);
-        cs.local_off.push(slot_cur);
-        cs.local_wide.push(w as! u8);
-        slot_cur += w;
+    if !checking {
+        for i in ty.param_len {
+            let vt = m.type_pool[ty.param_start + i];
+            let w = vt_width(vt);
+            cs.local_off.push(slot_cur);
+            cs.local_wide.push(w as! u8);
+            slot_cur += w;
+        }
     }
     let param_slots = slot_cur;
 
@@ -842,7 +854,12 @@ fn compile_func_body(
     for _ in local_decl_cnt {
         let cnt = r_uleb(src, r) as! i64;
         let vt = r_u8(src, r);
-        if r.bad { mod_fail(m, "bad local decl"); return false; }
+        if r.bad || cnt < 0 || cnt > 0xffff_ffff - local_count {
+            mod_fail(m, "bad local decl");
+            return false;
+        }
+        local_count += cnt;
+        if checking { continue; }
         let w = vt_width(vt);
         for _ in cnt {
             cs.local_off.push(slot_cur);
@@ -862,25 +879,79 @@ fn compile_func_body(
     cs.vheight = total_local_slots;
     cs.ctrls.push(CtrlFrame {
         kind: 0,
-        param_slots: 0,
         res_slots: ty.res_slots,
         start_height: total_local_slots,
-        start_vlen: 0,
         loop_pc: code_start,
-        else_patch: -1,
-        else_seen: false,
-        end_patches_head: -1,
-        unreachable: false,
     });
 
-    // Track block type tags alongside ctrls so `else` / `end` restores exact vwidths.
-    var ctrl_btags: i64[>..] = [m.funcs[func_idx].type_idx];
-
-    while r.pos < r.end && cs.ctrls.len > 0 {
-        let op = r_u8(src, r);
-        if r.bad { mod_fail(m, "unexpected EOF in function body"); return false; }
-
-        if op == 0x00 {
+    while r.pos < r.end && cs.ctrls.len > 0 && !r.bad {
+        let op = src[r.pos];
+        r.pos += 1;
+        if op >= 0x20 && op <= 0x22 {
+            // Local access accounts for over half the instructions in the
+            // Squid games. Decode the common one- and two-byte indices here.
+            var lidx: i64 = 0;
+            if r.pos < r.end && src[r.pos] < 128 {
+                lidx = src[r.pos] as i64;
+                r.pos += 1;
+            } else if r.pos + 1 < r.end && src[r.pos + 1] < 128 {
+                lidx = (src[r.pos] & 0x7f) as i64 + (src[r.pos + 1] as i64) * 128;
+                r.pos += 2;
+            } else { lidx = r_uleb(src, r) as! i64; }
+            if lidx < 0 || lidx >= local_count { mod_fail(m, "local index OOB"); return false; }
+            if checking { continue; }
+            let off = cs.local_off[lidx];
+            let w = cs.local_wide[lidx];
+            if op == 0x20 {
+                m.code.push(if w == 2 { OP_SYN_LGET2 } else { 0x20 });
+                m.code.push(off as! u32);
+                cs.vwidths.push(w);
+                cs.vheight += w as i64;
+            } else if op == 0x21 {
+                let _ = cs_pop_val(cs);
+                m.code.push(if w == 2 { OP_SYN_LSET2 } else { 0x21 });
+                m.code.push(off as! u32);
+            } else {
+                m.code.push(if w == 2 { OP_SYN_LTEE2 } else { 0x22 });
+                m.code.push(off as! u32);
+            }
+        } else if op >= 0x28 && op <= 0x3e {
+            // Scalar loads and stores have the same two immediate operands.
+            let _align = r_uleb(src, r);
+            let offset = r_uleb(src, r) as! u32;
+            if checking { continue; }
+            let _ = cs_pop_val(cs);
+            if op < 0x36 { cs_push_val(cs, 1); } else { let _ = cs_pop_val(cs); }
+            m.code.push(op as u32);
+            m.code.push(offset);
+        } else if op == 0x41 || op == 0x43 {
+            // i32.const, f32.const
+            let v = if op == 0x41 { r_sleb(src, r, 32) as! u32 } else { r_u32_le(src, r) };
+            if checking { continue; }
+            m.code.push(op as u32);
+            m.code.push(v);
+            cs_push_val(cs, 1);
+        } else if op == 0x42 || op == 0x44 {
+            // i64.const, f64.const
+            let v = if op == 0x42 { r_sleb(src, r, 64) as! u64 } else { r_u64_le(src, r) };
+            if checking { continue; }
+            m.code.push(op as u32);
+            cs_emit_u64(m, v);
+            cs_push_val(cs, 1);
+        } else if op >= 0x45 && op <= 0xc4 {
+            if checking { continue; }
+            // Core numeric unary/binary ops (all 1-slot in, 1-slot out)
+            let is_unary = op == 0x45 || op == 0x50 ||
+                (op >= 0x67 && op <= 0x69) ||
+                (op >= 0x79 && op <= 0x7b) ||
+                (op >= 0x8b && op <= 0x91) ||
+                (op >= 0x99 && op <= 0x9f) ||
+                (op >= 0xa7 && op <= 0xc4);
+            let _ = cs_pop_val(cs);
+            if !is_unary { let _ = cs_pop_val(cs); }
+            let _ = cs_emit(m, op as u32);
+            cs_push_val(cs, 1);
+        } else if op == 0x00 {
             // unreachable
             let _ = cs_emit(m, 0x00);
             cs_set_unreachable(cs);
@@ -890,6 +961,11 @@ fn compile_func_body(
             // block (0x02), loop (0x03), if (0x04)
             let pcnt, pslots, rcnt, rslots, btag = cs_block_type(src, r, m);
             if r.bad { mod_fail(m, "invalid block type"); return false; }
+            let kind = (op as i64) - 1;
+            if checking {
+                cs.ctrls.push(CtrlFrame { kind: kind });
+                continue;
+            }
             var else_patch: i64 = -1;
             if op == 0x04 {
                 let _ = cs_pop_val(cs);
@@ -898,27 +974,25 @@ fn compile_func_body(
             }
             let start_h = if cs.vheight >= pslots { cs.vheight - pslots } else { total_local_slots };
             let start_vl = if cs.vwidths.len >= pcnt { cs.vwidths.len - pcnt } else { 0 };
-            let k = if op == 0x02 { 1 } else if op == 0x03 { 2 } else { 3 };
             cs.ctrls.push(CtrlFrame {
-                kind: k,
+                kind: kind,
+                block_type: btag,
                 param_slots: pslots,
                 res_slots: rslots,
                 start_height: start_h,
                 start_vlen: start_vl,
                 loop_pc: m.code.len,
                 else_patch: else_patch,
-                else_seen: false,
-                end_patches_head: -1,
-                unreachable: false,
             });
-            ctrl_btags.push(btag);
         } else if op == 0x05 {
             // else
             let ci = cs.ctrls.len - 1;
-            if ci < 0 || cs.ctrls[ci].kind != 3 {
+            if ci < 0 || cs.ctrls[ci].kind != 3 || cs.ctrls[ci].else_seen {
                 mod_fail(m, "unexpected else");
                 return false;
             }
+            cs.ctrls[ci].else_seen = true;
+            if checking { continue; }
             let _ = cs_emit(m, OP_SYN_JMP);
             let jmp_patch = cs_emit(m, 0);
             cs_add_end_patch(cs, ci, jmp_patch);
@@ -927,7 +1001,6 @@ fn compile_func_body(
                 m.code[cs.ctrls[ci].else_patch] = else_pc;
                 cs.ctrls[ci].else_patch = -1;
             }
-            cs.ctrls[ci].else_seen = true;
             cs.ctrls[ci].unreachable = false;
             // Restore operand stack to block entry + params
             let svl = cs.ctrls[ci].start_vlen;
@@ -936,7 +1009,7 @@ fn compile_func_body(
                 cs.vwidths.pop();
                 cs.vheight -= w as i64;
             }
-            let btag = ctrl_btags[ci];
+            let btag = cs.ctrls[ci].block_type;
             if btag >= 0 {
                 let bty = m.types[btag];
                 for pi in bty.param_len {
@@ -947,6 +1020,7 @@ fn compile_func_body(
         } else if op == 0x0b {
             // end
             let ci = cs.ctrls.len - 1;
+            if checking { cs.ctrls.pop(); continue; }
             let end_pc = m.code.len as! u32;
             if cs.ctrls[ci].kind == 3 && !cs.ctrls[ci].else_seen && cs.ctrls[ci].else_patch >= 0 {
                 m.code[cs.ctrls[ci].else_patch] = end_pc;
@@ -956,9 +1030,8 @@ fn compile_func_body(
             let svl = cs.ctrls[ci].start_vlen;
             let sh = cs.ctrls[ci].start_height;
             let rslots = cs.ctrls[ci].res_slots;
-            let btag = ctrl_btags[ci];
+            let btag = cs.ctrls[ci].block_type;
             cs.ctrls.pop();
-            ctrl_btags.pop();
             if kind == 0 {
                 let _ = cs_emit(m, OP_SYN_RET);
                 let _ = cs_emit(m, rslots as! u32);
@@ -977,7 +1050,8 @@ fn compile_func_body(
             let depth = r_uleb(src, r) as! i64;
             if op == 0x0d { let _ = cs_pop_val(cs); }
             let target_ci = cs.ctrls.len - 1 - depth;
-            if target_ci < 0 { mod_fail(m, "br depth out of range"); return false; }
+            if target_ci < 0 || target_ci >= cs.ctrls.len { mod_fail(m, "br depth out of range"); return false; }
+            if checking { continue; }
             let tctrl = cs.ctrls[target_ci];
             let arity = if tctrl.kind == 2 { tctrl.param_slots } else { tctrl.res_slots };
             let _ = cs_emit(m, if op == 0x0c { OP_SYN_BR } else { OP_SYN_BR_IF });
@@ -993,16 +1067,15 @@ fn compile_func_body(
         } else if op == 0x0e {
             // br_table
             let cnt = r_uleb(src, r) as! i64;
-            cs.br_targets.clear();
-            for _ in cnt + 1 {
-                cs.br_targets.push(r_uleb(src, r) as! i64);
-            }
+            if cnt < 0 || cnt >= r.end - r.pos { mod_fail(m, "bad br_table length"); return false; }
             let _ = cs_pop_val(cs);
             let _ = cs_emit(m, OP_SYN_BR_TABLE);
             let _ = cs_emit(m, cnt as! u32);
-            for d in cs.br_targets {
+            for _ in cnt + 1 {
+                let d = r_uleb(src, r) as! i64;
                 let target_ci = cs.ctrls.len - 1 - d;
-                if target_ci < 0 { mod_fail(m, "br_table depth out of range"); return false; }
+                if target_ci < 0 || target_ci >= cs.ctrls.len { mod_fail(m, "br_table depth out of range"); return false; }
+                if checking { continue; }
                 let tctrl = cs.ctrls[target_ci];
                 let arity = if tctrl.kind == 2 { tctrl.param_slots } else { tctrl.res_slots };
                 let pc_slot = cs_emit(m, if tctrl.kind == 2 { tctrl.loop_pc as! u32 } else { 0 });
@@ -1022,6 +1095,7 @@ fn compile_func_body(
             // call (0x10), return_call (0x12)
             let fidx = r_uleb(src, r) as! i64;
             if fidx < 0 || fidx >= m.funcs.len { mod_fail(m, "call index OOB"); return false; }
+            if checking { continue; }
             let cty = m.types[m.funcs[fidx].type_idx];
             cs_pop_n(cs, cty.param_len);
             let _ = cs_emit(m, if op == 0x10 { 0x10 } else { OP_SYN_CALL_RET });
@@ -1039,6 +1113,7 @@ fn compile_func_body(
             let tidx = r_uleb(src, r) as! i64;
             let tbl = r_uleb(src, r) as! i64;
             if tidx < 0 || tidx >= m.types.len { mod_fail(m, "call_indirect type OOB"); return false; }
+            if checking { continue; }
             let cty = m.types[tidx];
             let _ = cs_pop_val(cs); // table index
             cs_pop_n(cs, cty.param_len);
@@ -1062,10 +1137,8 @@ fn compile_func_body(
             var sel_w: u8 = 1;
             if op == 0x1c {
                 let n = r_uleb(src, r) as! i64;
-                for i in n {
-                    let vt = r_u8(src, r);
-                    if i == 0 { sel_w = vt_width(vt) as! u8; }
-                }
+                if n != 1 { mod_fail(m, "bad typed select"); return false; }
+                sel_w = vt_width(r_u8(src, r)) as! u8;
             }
             let _ = cs_pop_val(cs); // cond
             let w2 = cs_pop_val(cs);
@@ -1073,28 +1146,11 @@ fn compile_func_body(
             if op == 0x1b { sel_w = w1; if w2 == 2 { sel_w = 2; } }
             let _ = cs_emit(m, if sel_w == 2 { OP_SYN_SELECT2 } else { 0x1b });
             cs_push_val(cs, sel_w);
-        } else if op == 0x20 || op == 0x21 || op == 0x22 {
-            // local.get / local.set / local.tee
-            let lidx = r_uleb(src, r) as! i64;
-            if lidx < 0 || lidx >= cs.local_off.len { mod_fail(m, "local index OOB"); return false; }
-            let off = cs.local_off[lidx];
-            let w = cs.local_wide[lidx];
-            if op == 0x20 {
-                let _ = cs_emit(m, if w == 2 { OP_SYN_LGET2 } else { 0x20 });
-                let _ = cs_emit(m, off as! u32);
-                cs_push_val(cs, w);
-            } else if op == 0x21 {
-                let _ = cs_pop_val(cs);
-                let _ = cs_emit(m, if w == 2 { OP_SYN_LSET2 } else { 0x21 });
-                let _ = cs_emit(m, off as! u32);
-            } else {
-                let _ = cs_emit(m, if w == 2 { OP_SYN_LTEE2 } else { 0x22 });
-                let _ = cs_emit(m, off as! u32);
-            }
         } else if op == 0x23 || op == 0x24 {
             // global.get / global.set
             let gidx = r_uleb(src, r) as! i64;
             if gidx < 0 || gidx >= m.globals.len { mod_fail(m, "global index OOB"); return false; }
+            if checking { continue; }
             let w = vt_width(m.globals[gidx].val_type) as! u8;
             if op == 0x23 {
                 let _ = cs_emit(m, if w == 2 { OP_SYN_GGET2 } else { 0x23 });
@@ -1119,22 +1175,6 @@ fn compile_func_body(
                 let _ = cs_emit(m, 0x26);
                 let _ = cs_emit(m, tbl);
             }
-        } else if op >= 0x28 && op <= 0x35 {
-            // loads
-            let _align = r_uleb(src, r);
-            let offset = r_uleb(src, r) as! u32;
-            let _ = cs_pop_val(cs);
-            let _ = cs_emit(m, op as u32);
-            let _ = cs_emit(m, offset);
-            cs_push_val(cs, 1);
-        } else if op >= 0x36 && op <= 0x3e {
-            // stores
-            let _align = r_uleb(src, r);
-            let offset = r_uleb(src, r) as! u32;
-            let _ = cs_pop_val(cs);
-            let _ = cs_pop_val(cs);
-            let _ = cs_emit(m, op as u32);
-            let _ = cs_emit(m, offset);
         } else if op == 0x3f {
             // memory.size
             let _mem = r_uleb(src, r);
@@ -1145,30 +1185,6 @@ fn compile_func_body(
             let _mem = r_uleb(src, r);
             let _ = cs_pop_val(cs);
             let _ = cs_emit(m, 0x40);
-            cs_push_val(cs, 1);
-        } else if op == 0x41 {
-            // i32.const
-            let v = r_sleb(src, r, 32) as! u32;
-            let _ = cs_emit(m, 0x41);
-            let _ = cs_emit(m, v);
-            cs_push_val(cs, 1);
-        } else if op == 0x42 {
-            // i64.const
-            let v = r_sleb(src, r, 64) as! u64;
-            let _ = cs_emit(m, 0x42);
-            cs_emit_u64(m, v);
-            cs_push_val(cs, 1);
-        } else if op == 0x43 {
-            // f32.const
-            let v = r_u32_le(src, r);
-            let _ = cs_emit(m, 0x43);
-            let _ = cs_emit(m, v);
-            cs_push_val(cs, 1);
-        } else if op == 0x44 {
-            // f64.const
-            let v = r_u64_le(src, r);
-            let _ = cs_emit(m, 0x44);
-            cs_emit_u64(m, v);
             cs_push_val(cs, 1);
         } else if op == 0xd0 {
             // ref.null
@@ -1185,18 +1201,6 @@ fn compile_func_body(
             let fidx = r_uleb(src, r) as! u32;
             let _ = cs_emit(m, 0xd2);
             let _ = cs_emit(m, fidx);
-            cs_push_val(cs, 1);
-        } else if op >= 0x45 && op <= 0xc4 {
-            // Core numeric unary/binary ops (all 1-slot in, 1-slot out)
-            let is_unary = op == 0x45 || op == 0x50 ||
-                (op >= 0x67 && op <= 0x69) ||
-                (op >= 0x79 && op <= 0x7b) ||
-                (op >= 0x8b && op <= 0x91) ||
-                (op >= 0x99 && op <= 0x9f) ||
-                (op >= 0xa7 && op <= 0xc4);
-            let _ = cs_pop_val(cs);
-            if !is_unary { let _ = cs_pop_val(cs); }
-            let _ = cs_emit(m, op as u32);
             cs_push_val(cs, 1);
         } else if op == 0xfc {
             let sub = r_uleb(src, r) as! u32;
@@ -1412,6 +1416,11 @@ fn compile_func_body(
             return false;
         }
     }
+    // The final end must close the function at the declared boundary.
+    if r.bad || cs.ctrls.len != 0 || r.pos != r.end {
+        mod_fail(m, "invalid function body length");
+        return false;
+    }
     m.funcs[func_idx].code_end = m.code.len;
     return true;
 }
@@ -1536,13 +1545,18 @@ fn decode_wasm_module(src: const u8[:], m: WasmModule&) -> bool {
     return decode_with_code(src,m,[],[]);
 }
 
-// Metadata-only results are for external Wasm engines. They contain
-// function signatures and lifecycle metadata but cannot instantiate a VM.
+// A compiler reply must pass the body decoder before publication. External
+// engines can skip the bodies because they validate their own executable.
+// Only Compile produces a module that the interpreter can instantiate.
+enum WasmCode { Compile, Check, Skip }
+
 // Only reuse function bodies from this exact module. Reparse metadata and
 // segment descriptions on every call so none of the VM's state is shared.
-fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], code: const u32[:], metadata_only: bool = false) -> bool {
+fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], code: const u32[:],
+                    mode: WasmCode = WasmCode.Compile) -> bool {
     clear_module(m);
-    m.metadata_only = metadata_only;
+    let skip_bodies = mode == WasmCode.Skip;
+    m.metadata_only = mode != WasmCode.Compile;
     if src.len < 8 || src[0] != 0x00 || src[1] != 0x61 || src[2] != 0x73 || src[3] != 0x6d {
         mod_fail(m, "not a Wasm module (bad magic)");
         return false;
@@ -1552,7 +1566,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         return false;
     }
 
-    var cs = CompilerScratch {};
+    var cs = CompilerScratch { checking: mode == WasmCode.Check };
     var pos: i64 = 8;
     var func_code_idx: i64 = 0;
 
@@ -1790,7 +1804,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         } else if sid == 10 {
             // Code section
             let cnt = r_uleb(src, r) as! i64;
-            if code.len > 0 {
+            if code.len > 0 && !m.metadata_only {
                 if r.bad || func_code_idx != 0 || cnt != funcs.len || cnt != m.funcs.len { return false; }
                 m.funcs.clear();
                 m.funcs.append(funcs);
@@ -1811,12 +1825,16 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
                     mod_fail(m, "code count exceeds function count");
                     return false;
                 }
-                if !metadata_only && !compile_func_body(src, b_start, b_end, func_code_idx, m, cs) {
+                if !skip_bodies && !compile_func_body(src, b_start, b_end, func_code_idx, m, cs) {
                     return false;
                 }
                 func_code_idx += 1;
             }
-        } else if sid == 11 && !metadata_only {
+            if r.bad || r.pos != r.end {
+                mod_fail(m, "invalid code section length");
+                return false;
+            }
+        } else if sid == 11 && !skip_bodies {
             // Data section
             let cnt = r_uleb(src, r) as! i64;
             for _ in cnt {
@@ -1844,6 +1862,7 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
                     mod_fail(m, "truncated data segment");
                     return false;
                 }
+                if cs.checking { r.pos += dlen; continue; }
                 let dstart = m.data_bytes.len;
                 m.data_bytes.append(src[r.pos..r.pos + dlen]);
                 r.pos += dlen;
@@ -1855,6 +1874,11 @@ fn decode_with_code(src: const u8[:], m: WasmModule&, funcs: const WasmFunc[:], 
         } else if sid == 12 {
             // DataCount section (already validated implicitly by data section)
         }
+    }
+
+    if func_code_idx != m.funcs.len {
+        mod_fail(m, "missing function body");
+        return false;
     }
 
     // Auto-detect pen:guest/1 or mod when no squid:abi custom section was present.

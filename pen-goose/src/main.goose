@@ -218,7 +218,7 @@ fn open_run_source(opts: const RunOpts&, view: Presentation&) -> bool {
     }
     var trace: u8[>..] = [];
     if env("PEN_TRACE_SYSTEMS",trace) { return true; }
-    if !decode_with_code(source.wasm,view.code,[],[],true) {
+    if !decode_with_code(source.wasm,view.code,[],[],WasmCode.Skip) {
         write_stderr(str("error: wasm decode failed: ",view.code.err,"\n")); return false;
     }
     if prefer_compiled_guest(opts.checkout,view.code) {

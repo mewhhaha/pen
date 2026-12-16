@@ -336,6 +336,63 @@ def check_clipboard(tmp):
     print("[PASS] opt-in Unicode clipboard, recorded replies and headless replay")
 
 
+def check_display(tmp, gpu=False):
+    # This Xvfb has one 640x480 output. Query after each transition to
+    # observe SDL's actual state, including following a failed request.
+    game = tmp / ("display-gpu" if gpu else "display")
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    settings = game / "data/display.json"
+    rec = game / "display.penrec"
+    trace = game / "display.trace"
+    query = (3, [0] * 4)
+    sequence = [query, (4, [1, 480, 360, 0]), query, (4, [2, 481, 360, 0]), query,
+                (4, [2, 640, 480, 0]), query, (4, [0, 400, 300, 0]), query,
+                (4, [1, 480, 360, 0]), (4, [0, 319, 240, 0]), (4, [0, 400.5, 300, 0]), query]
+
+    def play(ops, *extra):
+        requests = [(n, 3, op, args, []) for n, (op, args) in enumerate(ops, 1)]
+        make_guest(game, requests, second_frame="(local.set $reply (i32.const 16384))")
+        flags = ["--gpu", "--overlap"] if gpu else []
+        cmd = [PEN_GOOSE, "desktop", game, *flags, "--data", settings.parent, "--mute",
+               "--frames", "2", "--record-input", rec, "--trace", trace, *extra]
+        run = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        assert run.returncode == 0 and "rejected=0" in run.stderr, run.stderr
+        replies = [e for e in list(recorded_events(rec))[1] if e[0] in (13, 14)]
+        answers = {}
+        for kind, a, b, c, d in replies:
+            if kind == 13:
+                answers[b] = (a, c, d, [])
+            else:
+                answers[a][3].append((b, c, d))
+        assert list(answers) == list(range(1, len(ops) + 1)), replies
+        return answers
+
+    answers = play(sequence, "--size", "400x320")
+    for rid, mode, w, h in [(1, 0, 400, 320), (3, 1, 480, 360), (5, 1, 480, 360),
+                            (7, 2, 640, 480), (9, 0, 400, 300), (13, 1, 480, 360)]:
+        status, current, lanes, sizes = answers[rid]
+        assert (status, current, lanes) == (0, mode, len(sizes) * 3), answers
+        assert sizes[0] == (w, h, 0) and (640, 480, 1) in sizes[1:], answers
+        assert [s[:2] for s in sizes[1:]] == sorted({s[:2] for s in sizes[1:]}), sizes
+    for rid, mode in [(2, 1), (6, 2), (8, 0), (10, 1)]:
+        assert answers[rid] == (0, mode, 0, []), answers
+    for rid in (4, 11, 12):
+        assert answers[rid] == (2, 0, 0, []), answers
+    assert json.loads(settings.read_text()) == [1, 480, 360]
+    saved = settings.stat().st_mtime_ns
+    replay = game / "replay.trace"
+    subprocess.run([PEN_GOOSE, "run", game, "--headless", "--data", settings.parent,
+                    "--size", "400x320", "--replay", rec, "--trace", replay], check=True, timeout=15)
+    assert trace.read_bytes() == replay.read_bytes()
+    restored = play([query])[1]
+    assert restored[1] == 1 and restored[3][0] == (480, 360, 0), restored
+    sized = play([query], "--size", "400x320")[1]
+    assert sized[1] == 0 and sized[3][0] == (400, 320, 0), sized
+    assert settings.stat().st_mtime_ns == saved
+    print("[PASS] display modes, rejected sizes, saved choice, explicit size and replay", "GPU" if gpu else "SDL")
+
+
 def check_local_picture(tmp):
     # Compare what the device actually displayed to a readback. An odd
     # width exercises WebGPU row padding. The first picture is different
@@ -599,11 +656,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         if sys.argv[1:] == ["--virtual-gpu"]:
             check_device(Path(tmp), gpu=True)
+            check_display(Path(tmp), gpu=True)
             check_local_picture(Path(tmp))
             from viewport import check_selection
             check_selection(PEN_GOOSE, Path(tmp))
         elif sys.argv[1:] == ["--virtual-display"]:
             check_device(Path(tmp))
+            check_display(Path(tmp))
             if Path(PEN_GOOSE).with_name("pen-socket").is_file():
                 check_monitor(PEN_GOOSE, Path(tmp))
             check_clipboard(Path(tmp))

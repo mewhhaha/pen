@@ -2552,3 +2552,9 @@ Rebuild players that embed the Hi-Z shaders. On Ubuntu's Mesa 25.2.8,
 per-invocation mip dimensions restored 33 of 33 visible instances in
 the occlusion test. The subsurface reference includes the horizontal
 RGBA16F store. Its point-light tolerance remains 0.2%.
+
+The desktop Goose hosts answer platform operations 3 and 4 for display
+query and apply. Rebuild the SDL device with the host and regenerate
+language bindings. Wchair 456b33e0 selected an 800×600 borderless window
+on Xvfb. Both SDL and WebGPU replayed the 25-frame trace exactly.
+The saved choice lives in display.json and an explicit --size wins.

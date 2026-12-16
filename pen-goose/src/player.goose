@@ -51,7 +51,6 @@ fn main() {
     var opts = RunOpts {startup:startup_begin(),packaged:true,shipping:true};
     opts.game_dir.append("game");
     var i: i64 = 1;
-    var size_set = false;
     while i < arg_count() {
         var flag: u8[>..] = [];
         arg(i,flag);
@@ -93,12 +92,12 @@ fn main() {
             if !opts.headless { print("  --clipboard  Allow the game to copy and paste text. Recordings include pasted text."); }
             return;
         }
-        let consumed = run_option(opts,flag,i,size_set);
+        let consumed = run_option(opts,flag,i);
         if consumed == 0 { write_stderr(str("unknown player option: ",flag,"\n")); }
         if consumed <= 0 { exit(2); }
         i += consumed;
     }
-    if opts.headless && !size_set { opts.width = 1920; opts.height = 1280; }
+    if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
     // A standalone offscreen game with no GPU or movie has no device
     // exchanges. Specialize that loop without the desktop mixers or IO.
     // Keeping separate shipping paths also limits goosew's single-caller

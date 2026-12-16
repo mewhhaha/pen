@@ -18,7 +18,7 @@ fn parse_size_arg(s: const u8[:]) -> i64, i64, bool {
 }
 
 // Number of arguments consumed, zero for an unknown flag, -1 on error.
-fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 {
+fn run_option(opts: RunOpts&, cur: const u8[:], i: i64) -> i64 {
     let argc = arg_count();
     var next_arg: u8[>..] = [];
     if cur == "--history" { opts.history = true; return 1; }
@@ -101,7 +101,7 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
         if !ok { write_stderr("error: invalid --size WxH\n"); return -1; }
         opts.width = w;
         opts.height = h;
-        size_set = true;
+        opts.size_set = true;
         return 2;
     }
     if cur == "--frame-budget" {

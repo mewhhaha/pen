@@ -128,6 +128,7 @@ root struct RunOpts {
     packets_dir: u8[>..] = [],
     against: u8[>..] = [],
     width: i64 = 960,
+    size_set: bool = false,
     height: i64 = 640,
     frames: i64 = -1,
     fps: f64 = 60.0,
@@ -989,12 +990,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let measure_frames = metrics.dir.len > 0 || metrics.crashes.len > 0 || metrics.crash_at > 0;
     if opts.gpu && measure_frames { let _ = g_adapter(metrics.adapter); }
     svcs.urls = !opts.headless && !opts.browser && !driven;
+    svcs.display = !opts.headless && !opts.browser && !driven && !recorded && !networking;
     var steam_app: u8[>..] = [];
     svcs.steam = !opts.headless && !opts.browser && !driven && env("SteamAppId",steam_app);
     if svcs.steam { svcs.workshop_scene.append(edited); }
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     const if !WEB_GUEST {
+        if svcs.display && !opts.size_set { restore_display(data_dir); }
         if !driven && !recorded && svcs.game_preferences.len == 0 {
             first_graphics_preset(svcs,assets_dir,opts.headless,opts.gpu);
         }

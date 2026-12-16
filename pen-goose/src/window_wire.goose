@@ -23,6 +23,17 @@ const WINDOW_RUMBLE: u32 = 12;
 const WINDOW_TEXT_FIELD: u32 = 13;
 // Visibility of the system pointer after applying console capture.
 const WINDOW_CURSOR: u32 = 22;
+// Query and apply both answer with status, mode, then counted u32 triples.
+// Apply takes one (mode, width, height) request and returns no triples.
+const WINDOW_DISPLAY_QUERY: u32 = 24;
+const WINDOW_DISPLAY_APPLY: u32 = 25;
+
+struct WindowChoice {
+    mode: u32 = 0,
+    width: u32 = 0,
+    height: u32 = 0,
+}
+
 // A live GPU picture stays on the SDL device. Neither command replies:
 // a guest worker may already be writing the next result on the same pipe.
 const WINDOW_GPU_LOCAL: u32 = 14;

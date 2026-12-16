@@ -74,6 +74,9 @@ root struct HostServices {
     reports_dir: u8[>..] = [],
     clipboard: bool = false,
     urls: bool = false,
+    display: bool = false,
+    display_dirty: bool = false,
+    display_choice: WindowChoice = WindowChoice {},
     steam: bool = false,
     workshop_scene: u8[>..] = [],
     workshop_pending: i64 = 0,
@@ -821,6 +824,44 @@ fn clipboard_answer(enabled: bool, op: i64, vals: const f32[:], out: f32[>..]&) 
     return SERVICE_STATUS_OK;
 }
 
+// Keep the device exchange synchronous. The reply is queued in the same
+// order as other services and only appears as input on the next live tick.
+fn window_display(apply: bool, choice: WindowChoice, out: f32[>..]&) -> i64,f32 {
+    var bytes: u8[>..] = [];
+    if apply {
+        binary::write_u32le(bytes,WINDOW_DISPLAY_APPLY);
+        binary::write_u32le(bytes,choice.mode);
+        binary::write_u32le(bytes,choice.width);
+        binary::write_u32le(bytes,choice.height);
+        write_stdout(bytes);
+        flush_stdout();
+    } else { send_word(WINDOW_DISPLAY_QUERY); }
+    if !read_exact(bytes,12) { return SERVICE_STATUS_FAILED,0.0; }
+    let status = binary::u32le(bytes,0) as i64;
+    let mode = binary::u32le(bytes,4);
+    let count = binary::u32le(bytes,8) as i64;
+    if count > MAX_SERVICE_DATA/3 || !read_exact(bytes,count*12) { return SERVICE_STATUS_FAILED,0.0; }
+    if status != SERVICE_STATUS_OK { return status,0.0; }
+    if mode > 2 || (apply && count != 0) || (!apply && count < 2) { return SERVICE_STATUS_FAILED,0.0; }
+    for i in count*3 { out.push(binary::u32le(bytes,i*4) as f32); }
+    return SERVICE_STATUS_OK,mode as f32;
+}
+
+fn display_answer(svcs: HostServices&, req: ServiceReqEntry, out: f32[>..]&) -> i64,f32 {
+    if req.operation == PLATFORM_OP_DISPLAY_QUERY { return window_display(false,WindowChoice {},out); }
+    let mode,okm = whole_nonneg(req.a);
+    let width,okw = whole_nonneg(req.b);
+    let height,okh = whole_nonneg(req.c);
+    if !okm || !okw || !okh || mode > 2 { return SERVICE_STATUS_FAILED,0.0; }
+    let choice = WindowChoice {mode: mode as u32, width: width as u32, height: height as u32};
+    let status,value = window_display(true,choice,out);
+    if status == SERVICE_STATUS_OK {
+        svcs.display_choice = choice;
+        svcs.display_dirty = true;
+    }
+    return status,value;
+}
+
 fn services_answer_one(
     svcs: HostServices&,
     req: ServiceReqEntry,
@@ -860,6 +901,8 @@ fn services_answer_one(
             status = SERVICE_STATUS_OK;
             val = if svcs.handheld { 1.0 } else { 0.0 };
             utf8_to_codepoints(svcs.device_name, ans_vals);
+        } else if svcs.display && (req.operation == PLATFORM_OP_DISPLAY_QUERY || req.operation == PLATFORM_OP_DISPLAY_APPLY) {
+            status,val = display_answer(svcs,req,ans_vals);
         }
     } else if req.service == SERVICE_PREFERENCES {
         if req.operation == PREFERENCES_OP_SET {

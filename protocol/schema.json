@@ -520,9 +520,11 @@
       "values": [
         "os",
         "locale",
-        "device"
+        "device",
+        "display_query",
+        "display_apply"
       ],
-      "doc": "What the game runs on, answered as text: the operating system (linux, windows, macos, web), the player's locale (a BCP 47 tag, en-US), and the device (value 1 on a Steam Deck, with its name as text)."
+      "doc": "What the game runs on, answered as text: the operating system (linux, windows, macos, web), the player's locale (a BCP 47 tag, en-US), and the device (value 1 on a Steam Deck, with its name as text). Native window display operations follow. Query returns the mode (0 windowed, 1 undecorated window, 2 fullscreen), then width, height and zero followed by triples of available pixel sizes and fullscreen support. Apply takes mode, width and height in a, b and c. Unsupported exclusive sizes fail without changing the window."
     },
     {
       "name": "PathfindingOperation",

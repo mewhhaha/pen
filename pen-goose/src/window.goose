@@ -10,6 +10,7 @@ import devices;
 import window_wire;
 import opus_device;
 import window_keys;
+import window_modes;
 import steam_device;
 import steam_workshop;
 
@@ -37,9 +38,6 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyTexture(texture: u64);
     fn SDL_DestroyRenderer(renderer: u64);
     fn SDL_DestroyWindow(window: u64);
-    fn SDL_GetWindowSize(window: u64, w: i32&, h: i32&);
-    fn SDL_GetWindowFlags(window: u64) -> u32;
-    fn SDL_SetWindowFullscreen(window: u64, flags: u32) -> i32;
     fn SDL_GetWindowWMInfo(window: u64, info: u8&) -> i32;
     fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
     fn SDL_ShowCursor(visible: i32) -> i32;
@@ -146,6 +144,7 @@ fn logical_viewport(window: u64, w: i32, h: i32) -> f64, f64, f64, f64 {
 
 struct InputMethod {
     window: u64 = 0,
+    fullscreen: DesktopFallback = DesktopFallback {},
     renderer: u64 = 0,
     w: i32 = 0,
     h: i32 = 0,
@@ -190,8 +189,7 @@ fn device_key(ime: InputMethod&, raw: const u8[:], down: bool, events: EventReco
     if scan == 68 {
         // F11 switches borderless desktop fullscreen. Neither edge is game input.
         if down && !repeat {
-            let full = (SDL_GetWindowFlags(ime.window) & 1) != 0;
-            let _ = SDL_SetWindowFullscreen(ime.window,if full { 0 } else { 0x1001 });
+            toggle_fullscreen(ime.window,ime.fullscreen);
         }
         return;
     }
@@ -443,6 +441,9 @@ fn window_run<OnEvent>(defer_renderer: bool) {
         } else if kind == WINDOW_CURSOR {
             if !read_exact(bytes,4) { break; }
             let _ = SDL_ShowCursor(if binary::u32le(bytes,0) != 0 { 1 } else { 0 });
+        } else if kind == WINDOW_DISPLAY_QUERY || kind == WINDOW_DISPLAY_APPLY {
+            if !display_request(window,ime.fullscreen,kind,bytes) { break; }
+            if kind == WINDOW_DISPLAY_APPLY { locate_field(ime); }
         } else if kind == WINDOW_TEXT_FIELD {
             if !read_exact(bytes,20) { break; }
             ime.renderer = surf.renderer;

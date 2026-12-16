@@ -298,10 +298,16 @@ const url_op_open = 0
 
 // What the game runs on, answered as text: the operating system (linux, windows,
 // macos, web), the player's locale (a BCP 47 tag, en-US), and the device (value
-// 1 on a Steam Deck, with its name as text).
+// 1 on a Steam Deck, with its name as text). Native window display operations
+// follow. Query returns the mode (0 windowed, 1 undecorated window, 2
+// fullscreen), then width, height and zero followed by triples of available
+// pixel sizes and fullscreen support. Apply takes mode, width and height in a, b
+// and c. Unsupported exclusive sizes fail without changing the window.
 const platform_op_os = 0
 const platform_op_locale = 1
 const platform_op_device = 2
+const platform_op_display_query = 3
+const platform_op_display_apply = 4
 
 // The shortest 4-connected path over a grid of `a` columns and `b` rows whose
 // cells are the request's values (0 open, anything else blocked), from cell `c`

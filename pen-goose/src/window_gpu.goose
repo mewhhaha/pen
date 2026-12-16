@@ -1,5 +1,6 @@
 import device_entry;
 import window;
+import window_modes;
 import steam_device;
 import binary;
 import window_wire;

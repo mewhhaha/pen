@@ -9,6 +9,7 @@ import text_util;
 import packets;
 import assets;
 import services;
+import window_wire;
 import script;
 
 fn data_directory(out: u8[>..]&) {
@@ -153,6 +154,31 @@ fn setting_key(file: const u8[:]) -> u8[>..] {
     return str("pen.",file[..file.len-5]);
 }
 
+// A stale choice (for example after unplugging a monitor) leaves the new
+// window at its default size. Only an explicit game request writes it back.
+fn restore_display(dir: const u8[:]) {
+    var path: u8[>..] = [];
+    var raw: u8[>..] = [];
+    path_join(dir,"display.json",path);
+    if !read_file(path,raw) { return; }
+    var doc: json::Node[>..] = [];
+    var dec: u8[>..] = [];
+    let root,err = json::parse(raw,doc,dec);
+    if err.len > 0 || !root || !json_is_arr(root) { return; }
+    var field .= root.first;
+    var values: u32[3] = [0;3];
+    for i in 3 {
+        if !field { return; }
+        let value,ok = json::as_i64(field);
+        if !ok || value < 0 || value > 16777215 { return; }
+        values[i] = value as u32;
+        field .= field.next;
+    }
+    if field || values[0] > 2 { return; }
+    var ignored: f32[>..] = [];
+    let _,_ = window_display(true,WindowChoice {mode: values[0], width: values[1], height: values[2]},ignored);
+}
+
 fn load_settings(s: HostServices&, dir: const u8[:]) {
     const if WEB_GUEST { s.pref_reduced_motion = page_reduce_motion(); }
     let files: const u8[:][3] = ["preferences.json", "engine-preferences.json", "bindings.json"];
@@ -234,6 +260,13 @@ fn format_bindings(out: u8[>..]&, list: const ActionBinding[:]) {
 
 fn keep_settings(s: HostServices&, dir: const u8[:], game: const f32[:]) -> bool {
     var data: u8[>..] = [];
+    const if !WEB_GUEST {
+        if s.display_dirty {
+            let d = s.display_choice;
+            let _ = write_settings(dir,"display.json",str("[",d.mode,",",d.width,",",d.height,"]"));
+            s.display_dirty = false;
+        }
+    }
     if game.len > 0 && game != s.game_preferences[..] {
         data.push('[');
         for value, i in game {

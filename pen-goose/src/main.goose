@@ -228,7 +228,7 @@ fn open_run_source(opts: const RunOpts&, view: Presentation&) -> bool {
     return true;
 }
 
-fn run_selected(opts: RunOpts&, size_set: bool) -> i64 {
+fn run_selected(opts: RunOpts&) -> i64 {
     var module = WasmModule {};
     var source = GameSource {};
     var catalog = Catalog {};
@@ -239,7 +239,7 @@ fn run_selected(opts: RunOpts&, size_set: bool) -> i64 {
     if !prepare_game(opts,view) { return 1; }
     opts.game_ms = compiler.game_ms;
     opts.tools_ms = compiler.tools_ms;
-    if opts.headless && !size_set { opts.width = 1920; opts.height = 1280; }
+    if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
     return present_game(opts,view);
 }
 
@@ -283,7 +283,6 @@ fn cli_main() -> i64 {
     var assets_only = false;
     var update_flag = false;
     var suite = VisualOptions {};
-    var size_set = false;
     var force_headless = false;
 
     var cur: u8[>..] = [];
@@ -527,7 +526,7 @@ fn cli_main() -> i64 {
         if cmd[..] != "run" && (cur[..] == "--devtools-listen" || cur[..] == "--broadcast" || cur[..] == "--spectate" || cur[..] == "--net") {
             write_stderr("network sessions require run\n"); return 2;
         }
-        let consumed = run_option(opts,cur,i,size_set);
+        let consumed = run_option(opts,cur,i);
         if consumed < 0 { return 2; }
         if consumed > 0 { i += consumed; continue; }
         if (cmd[..] == "test-guest" || cmd[..] == "test-squid") &&
@@ -684,7 +683,7 @@ fn cli_main() -> i64 {
         }
         compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
             opts.file_steps.len > 0 || tool_script(opts.script_text) || tool_environment();
-        return run_selected(opts,size_set);
+        return run_selected(opts);
     }
     if cmd[..] == "fuzz" {
         if pos_args.len > 0 {
@@ -695,7 +694,7 @@ fn cli_main() -> i64 {
         return cmd_play_checks(opts,out_path,play_seed,play_runs);
     }
     if str_eq(cmd, "bench") {
-        if !size_set { opts.width = 1280; opts.height = 720; }
+        if !opts.size_set { opts.width = 1280; opts.height = 720; }
         if timing.has_threshold && timing.bases.len == 0 {
             write_stderr("error: --threshold is for --compare\n"); return 2;
         }
@@ -712,7 +711,7 @@ fn cli_main() -> i64 {
         return cmd_packets(opts,timing);
     }
     if str_eq(cmd, "packets") {
-        if !size_set { opts.width = 1280; opts.height = 720; }
+        if !opts.size_set { opts.width = 1280; opts.height = 720; }
         if pos_args.len > 0 {
             let p0 = pos_args[0];
             opts.packets_dir.append(pos_pool[p0.start..p0.start + p0.len]);

@@ -752,6 +752,19 @@ dist/desktop/play
 
 The packaged `play` launcher starts the AOT player with access to the package directory and saves to `data/`. Bash connects its streams to the Goose device process. The player runs the guest, mixes sound and renders software frames. The device reads SDL events, presents pixels, decodes Opus bytes and queues stereo samples. A resizable window preserves the logical dimensions given by `--size`. Keyboard, text composition, mouse, up to 16 controllers and touch feed the session. Use `--frames`, `--script`, `--record-input`, `--replay` and `--shot` as with `run`.
 
+Games can query and change the physical window through the platform
+service. `display_query` returns the mode as its value, followed by
+`[width, height, 0]` and a list of `[width, height, fullscreen]` triples.
+`display_apply` takes the mode, width and height in `a`, `b` and `c`.
+Choose 0 for a normal window, 1 for a borderless window or 2 for
+fullscreen. Exclusive sizes must match a display mode. On Wayland the
+compositor controls the display and fullscreen uses its desktop size.
+
+A successful change saves `[mode,width,height]` in `display.json` in
+the game data directory. An explicit `--size` overrides that choice on
+launch. Resizing keeps the logical game viewport and input mapping.
+Replays use the recorded service replies and leave display settings alone.
+
 Desktop sessions use real elapsed time. `--fps 30` fixes the simulation step and paces playback against accumulated deadlines. Replays use recorded intervals. Headless runs and movie captures default to 60 fps. A pause excludes time spent waiting, and a single step on the real clock advances by 1/60 s.
 
 `PEN_PRESENT_MODE` selects display synchronization. On a WebGPU window with a native X11 or Wayland swapchain surface, `auto-vsync`, `auto-no-vsync`, `fifo`, `fifo-relaxed`, `immediate` and `mailbox` map directly to the adapter's supported `WGPUPresentMode` values. Software windows and SDL2 fallbacks map those six values to SDL2's two synchronization choices (`auto-vsync`, `fifo` and `fifo-relaxed` request vsync; `auto-no-vsync`, `immediate` and `mailbox` do not) and retry without sync if renderer creation fails. The device requests 48 kHz stereo samples based on its queue depth and observed frame intervals. Movie audio uses its own mixer and clock.
@@ -1027,7 +1040,7 @@ Run `just sync-protocol goose` after a change to `protocol/schema.json`. It buil
 | `gpu_sky.goose`, `gpu_outdoors.goose` | Atmospheric scattering, cloud marching, terrain, water and foliage |
 | `gpu_post.goose`, `gpu_bloom.goose`, `gpu_effects.goose` | Metering, exposure adaptation, bloom, sharpening and display-space post-processing |
 | `gpu_native.goose`, `gpu_callbacks.goose`, `gpu_device.goose`, `window_gpu.goose` | Linux WebGPU resource management, readback and native device entry points |
-| `desktop.goose`, `window.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
+| `desktop.goose`, `window.goose`, `window_modes.goose`, `window_wire.goose`, `window_keys.goose` | AOT player transport, SDL2 device, Opus decoding and key translation |
 | `browser_sound.goose`, `web/sound.js`, `web/speaker.js` | Browser mixer instance, clock, meter exchange and Web Audio output |
 | `mixer.goose`, `recipe.goose`, `resample.goose` | Clip cache, persistent voices, stereo mixing and deterministic sound graphs |
 | `audio_source.goose`, `opus_device.goose`, `ogg.goose` | On-demand WAV and Opus decoding, independent stream cursors and Ogg page ranges |

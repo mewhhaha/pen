@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import socket
 import struct
@@ -59,6 +60,7 @@ def check_push(pen, scratch, *, server=None, sender=None):
                 assert f"{expected} of 4 files" in result.stderr, result
 
         push(None, "other")
+        push(None, extra=("--run", "pen"))
         assert not live.exists()
         push(4)
         assert os.access(live / "pen", os.X_OK)
@@ -86,3 +88,71 @@ def check_push(pen, scratch, *, server=None, sender=None):
         proc.wait(timeout=10)
         proc.stderr.close()
     print("[PASS] push and serve, incremental and interrupted package transfers")
+
+
+def check_pushed_game(pen, scratch, game):
+    """The receiver should play only the Wasm guest with its installed runtime."""
+    root = Path(scratch) / "pushed"
+    src, dest = root / "export", root / "receiver"
+    shutil.copytree(game, src / "game")
+    for entry in ("play", "pen", "Example Game"):
+        (src / entry).write_bytes(b"not an executable")
+        (src / entry).chmod(0o755)
+    (src / "unrelated").write_bytes(b"data")
+    env = dict(os.environ, PEN_SMOKE_FRAMES="2", PEN_STEAM="0")
+    for key in ("DISPLAY", "WAYLAND_DISPLAY", "SDL_VIDEODRIVER"):
+        env.pop(key, None)
+    local = subprocess.check_output(
+        [Path(pen).with_name("player-bin"), "--allow-files", src, "--", "--game", src / "game",
+         "--headless", "--frames", "2"], timeout=20, text=True, env=env)
+    expected = re.search(r"frames=2 schema=\d+ fnv1a=\w+", local)[0].encode()
+    host = subprocess.Popen(
+        [pen, "serve", "--listen", "127.0.0.1:0", "--dir", dest, "--token", "fixture", "--allow-run"],
+        stderr=subprocess.PIPE, start_new_session=True, env=env, bufsize=0)
+
+    def receive(pattern):
+        lines = []
+        while select.select([host.stderr], [], [], 15)[0]:
+            line = host.stderr.readline()
+            if not line:
+                break
+            lines.append(line)
+            if match := re.search(pattern, line):
+                return match[0]
+        raise AssertionError((pattern, lines, host.poll()))
+
+    try:
+        address = receive(rb"127\.0\.0\.1:\d+").decode()
+
+        def request(entry, *, ok=True, source=src):
+            result = subprocess.run(
+                [pen, "push", address, "--token", "fixture", "--package", source, "--name", "Example Game",
+                 "--run", entry], capture_output=True, timeout=30, text=True)
+            assert (result.returncode == 0) == ok, result
+            if ok:
+                assert f"started {entry}" in result.stderr, result
+                receive(expected)
+            return result.stderr
+
+        live = dest / "Example Game"
+        request("unrelated", ok=False)
+        assert not live.exists()
+        request("play")
+        (live / "data").mkdir(exist_ok=True)
+        (live / "data/save").write_bytes(b"local")
+        wasm = src / "game/game.wasm"
+        raw = wasm.read_bytes()
+        wasm.write_bytes(b"broken")
+        assert "game.wasm" in request("pen", ok=False)
+        assert (live / "game/game.wasm").read_bytes() == raw
+        wasm.write_bytes(raw)
+        assert "0 of" in request("Example Game")
+        assert (live / "data/save").read_bytes() == b"local"
+        request("game.wasm", source=src / "game")
+        assert (live / "data/save").read_bytes() == b"local"
+    finally:
+        if host.poll() is None:
+            host.terminate()
+        host.wait(timeout=10)
+        host.stderr.close()
+    print("[PASS] opt-in pushed game playback, local player hash, bad replacement and saves")

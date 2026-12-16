@@ -21,7 +21,7 @@ from play_checks import check_gameplay
 from relay import check_relay
 from spectate import check_spectate
 from netplay import check_netplay
-from transfer import check_push
+from transfer import check_push, check_pushed_game
 from material_panel import check_materials
 from tool_pictures import check_slots, check_tool_pictures
 from guest_probe import check_probe
@@ -562,6 +562,7 @@ def main():
             check_spectate(PEN_GOOSE, bundle_dir, tmp)
             check_netplay(PEN_GOOSE, bundle_dir, tmp)
             check_push(PEN_GOOSE, tmp)
+            check_pushed_game(PEN_GOOSE, tmp, bundle_dir)
             check_remote(PEN_GOOSE, tmp)
             check_development_history(PEN_GOOSE, tmp)
             check_capture(PEN_GOOSE, tmp)

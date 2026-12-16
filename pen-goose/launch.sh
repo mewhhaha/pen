@@ -150,7 +150,8 @@ run_cli() {
   # compiler open while another builds a generator. No shell command strings.
   local work id op ms limit cwd count value i fd size status n worker end env_count supervisor
   local -a readers=() writers=() workers=() argv=() roots=() exclude=()
-  local output digest recipe_pid=''
+  local -a playing=()
+  local output digest recipe_pid=
   local timed_out=999999999
   work="$(mktemp -d /var/tmp/pen-children-XXXXXXXX)"
   close_input() {
@@ -173,7 +174,26 @@ run_cli() {
       unset 'readers[id]'
     fi
   }
+  # Player groups are keyed by our own child PIDs. Received package names
+  # are only ever compared as data and cannot name an executable.
+  stop_players() {
+    local child active live job
+    live=$(jobs -pr)
+    for child in "${!playing[@]}"; do
+      active=0
+      while read -r job; do
+        if [[ $job == "$child" ]]; then active=1; break; fi
+      done <<<"$live"
+      if ((active)); then
+        if [[ -n ${1:-} && ${playing[child]} != "$1" ]]; then continue; fi
+        kill -TERM -- "-$child" 2>/dev/null || kill -TERM "$child" 2>/dev/null || true
+      fi
+      wait "$child" 2>/dev/null || true
+      unset 'playing[child]'
+    done
+  }
   cleanup_children() {
+    if ((${#playing[@]})); then stop_players; fi
     for id in "${!workers[@]}"; do stop_child; done
   }
   cleanup_launch() {
@@ -269,6 +289,19 @@ run_cli() {
         (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" \
           exec cargo run --quiet --locked --manifest-path "$output" --bin "$value" -- "${argv[@]}") 3<&- 4>&- || status=$?
         reply "$status" ;;
+      player-stop|player-loose|player-bundle)
+        [[ $1 == serve ]] && field value && [[ $value == /* ]] || exit 1
+        if [[ $op == player-stop ]]; then
+          if ((${#playing[@]})); then stop_players "$value"; fi
+        else
+          if [[ ! -x "$dir/player-bin" || ! -x "$dir/play" ]] || ! command -v setsid >/dev/null; then
+            reply 1; continue
+          fi
+          PEN_KERNEL_WORKERS=0 PEN_A11Y_ATSPI=0 PEN_STEAM=0 PEN_REPORTS=off \
+            setsid "$dir/play" "--$op" "$value" </dev/null >&2 3<&- 4>&- &
+          playing[$!]="$value"
+        fi
+        reply 0 ;;
       package-list)
         [[ $1 == push ]] || exit 1
         field value && [[ $value == /* ]] || exit 1

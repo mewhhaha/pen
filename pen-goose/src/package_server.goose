@@ -23,7 +23,38 @@ fn token_matches(a: const u8[:],b: const u8[:]) -> bool {
     return diff == 0;
 }
 
-fn read_offer(v: PackageVersion&,raw: u8[>..]&,token: const u8[:]) -> const u8[:] {
+// A push can select the Pen game inside the package. Only the installed
+// player interprets it. Never pass a sender's file name to a process launcher.
+root struct PlayOffer {
+    entry: u8[>..] = [],
+    loose: bool = false,
+}
+
+fn check_entry(v: const PackageVersion&, play: const PlayOffer&) -> const u8[:] {
+    let entry = play.entry[..];
+    var module = false;
+    var catalog = false;
+    var launcher: i64 = -1;
+    var target: i64 = -1;
+    // A sender may list entries in any order. Keep the original indices.
+    for file,i in v.files {
+        let path = entry_text(v.pool,file.name);
+        if path == entry { target = i; }
+        if path == "play" { launcher = i; }
+        if path == (if play.loose { "game.wasm" } else { "game/game.wasm" }) { module = true; }
+        if path == (if play.loose { "assets/catalog.json" } else { "game/assets/catalog.json" }) { catalog = true; }
+    }
+    if target < 0 { return "the requested game entry is missing"; }
+    if !module || !catalog { return "expected a Pen game with game.wasm and assets/catalog.json"; }
+    // Folder builds also copy play under the game's name.
+    if play.loose || entry == "game/game.wasm" || entry == "pen" || entry == "play" ||
+       (launcher >= 0 && !contains(entry,'/') &&
+        entry_text(v.pool,v.files[target].digest) == entry_text(v.pool,v.files[launcher].digest)) { return ""; }
+    return "only a Pen game launcher or game.wasm can start the installed player";
+}
+
+fn read_offer(v: PackageVersion&, raw: u8[>..]&, token: const u8[:], allow_run: bool,
+              play: PlayOffer&) -> const u8[:] {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root,_ = json::parse(raw,doc,decoded);
@@ -36,8 +67,17 @@ fn read_offer(v: PackageVersion&,raw: u8[>..]&,token: const u8[:]) -> const u8[:
     let name,n = json::as_string(json::member(root,"name"));
     if !n || !push_name(name) { return "invalid package name"; }
     v.game.append(name);
-    let _,run = json::as_string(json::member(root,"run"));
-    if run { return "this server starts nothing it is sent"; }
+    let requested = json::member(root,"run");
+    let entry,run = json::as_string(requested);
+    if requested && !run {
+        match requested.val { Null => {}, _ => { return "invalid game entry"; }, }
+    }
+    if run {
+        if !allow_run { return "this server starts nothing it is sent (pen serve --allow-run)"; }
+        if !safe_relative(entry) { return "invalid game entry"; }
+        play.entry.append(entry);
+        play.loose = entry == "game.wasm";
+    }
     let files = json::member(root,"files");
     if !files || !json_is_arr(files) || !files.first { return "empty file list"; }
     var item = files.first;
@@ -64,7 +104,7 @@ fn read_offer(v: PackageVersion&,raw: u8[>..]&,token: const u8[:]) -> const u8[:
         let after = entry_text(v.pool,v.files[names[i]].name);
         if before == after { return "duplicate package file"; }
     }
-    return "";
+    return if run { check_entry(v,play) } else { "" };
 }
 
 fn incoming_file(t: Transfer&,path: const u8[:],size: i64,hash: const u8[:]) -> bool {
@@ -123,15 +163,32 @@ fn refuse_offer(t: const Transfer&,reason: const u8[:]) {
     let _ = transfer_reply(t.pipe,reply);
 }
 
-fn transfer_receive(t: Transfer&,root: const u8[:],token: const u8[:]) {
+fn player_request(op: const u8[:], destination: const u8[:]) -> bool {
+    child_request(op,1,1);
+    pipe_field(destination);
+    return child_reply() == 0;
+}
+
+fn transfer_receive(t: Transfer&,root: const u8[:],token: const u8[:],allow_run: bool) {
     t.inbound.clear(); t.cursor = 0;
     var raw: u8[>..] = [];
     if !transfer_message(t,raw) { return; }
     var v = PackageVersion {};
-    let reason = read_offer(v,raw,token);
+    var play = PlayOffer {};
+    let reason = read_offer(v,raw,token,allow_run,play);
     if reason.len > 0 { refuse_offer(t,reason); return; }
     var stage = Staging {};
     path_join(root,v.game,stage.target);
+    // A transfer must not replace the receiver's own installation, nor
+    // adopt an external save directory through a package symlink.
+    var exe: u8[>..] = [];
+    var installation: u8[>..] = [];
+    var previous: u8[>..] = [];
+    arg(0,exe);
+    if !resolve_path(path_dir(exe),installation) || within_root(installation,stage.target) ||
+       (is_dir(stage.target) && (!resolve_path(stage.target,previous) || previous[..] != stage.target[..])) {
+        refuse_offer(t,"invalid package destination"); return;
+    }
     path_join(root,str(".pen-build-",random_seed()),stage.work);
     if file_exists(stage.target) || file_exists(stage.work) || is_dir(stage.work) || !make_dir(stage.work) {
         refuse_offer(t,"cannot stage this package"); return;
@@ -150,21 +207,37 @@ fn transfer_receive(t: Transfer&,root: const u8[:],token: const u8[:]) {
     }
     reply.append("]}");
     if !transfer_reply(t.pipe,reply) { let _ = discard_output(stage.work); return; }
-    let received = transfer_install(t,v,stage,need);
+    var received = transfer_install(t,v,stage,need);
+    let requested = play.entry.len > 0;
+    var invalid_module = false;
+    if received && requested {
+        let wasm = str(stage.work,if play.loose { "/game.wasm" } else { "/game/game.wasm" });
+        var header: u8[>..] = [];
+        received = read_file(wasm,0,8,header) == 8 && header[..] == "\x00asm\x01\x00\x00\x00";
+        invalid_module = !received;
+    }
+    // Even an update without --run replaces the previous game's files.
+    // Wait until every digest matches before retiring its player.
+    if received && allow_run { received = player_request("player-stop",stage.target); }
     let ok = staging_finish(stage,received);
+    let started = ok && requested && player_request(if play.loose { "player-loose" } else { "player-bundle" },stage.target);
     reply.clear();
     format(reply,"{\"files\":",v.files.len,",\"sent\":",if ok { need.len } else { 0 },
            ",\"bytes\":",if ok { bytes } else { 0 },",\"at\":");
     json::format_string(reply,stage.target);
-    reply.append(",\"started\":null,\"failed\":");
-    if ok { reply.append("null"); }
-    else { reply.append("\"package transfer or digest check failed\""); }
+    reply.append(",\"started\":");
+    if started { json::format_string(reply,play.entry); } else { reply.append("null"); }
+    reply.append(",\"failed\":");
+    if invalid_module { reply.append("\"invalid game.wasm header\""); }
+    else if !ok { reply.append("\"package transfer or digest check failed\""); }
+    else if requested && !started { reply.append("\"cannot start the installed Pen player\""); }
+    else { reply.append("null"); }
     reply.push('}');
     let _ = transfer_reply(t.pipe,reply);
     if ok { write_stderr(str("serve: received ",need.len," of ",v.files.len," files for ",v.game,"\n")); }
 }
 
-fn package_server(t: Transfer&,address: const u8[:],dir: const u8[:],token: const u8[:]) -> bool {
+fn package_server(t: Transfer&,address: const u8[:],dir: const u8[:],token: const u8[:],allow_run: bool) -> bool {
     var root: u8[>..] = [];
     if !ensure_directory(dir) || !resolve_path(dir,root) || root[..] == "/" { return false; }
     var spec: u8[>..] = [];
@@ -175,7 +248,7 @@ fn package_server(t: Transfer&,address: const u8[:],dir: const u8[:],token: cons
     while address[end-1] != ':' { end -= 1; }
     write_stderr(str("serve: packages pushed to ",address[..end],port," go in ",root,"\n"));
     while link_call(t.pipe,LINK_ACCEPT,"") == 0 {
-        transfer_receive(t,root,token);
+        transfer_receive(t,root,token,allow_run);
         if link_call(t.pipe,LINK_CLOSE,"") != 0 { return false; }
     }
     return false;
@@ -187,15 +260,20 @@ fn transfer_command(server: bool) -> i64 {
     var dir: u8[>..] = [];
     var name: u8[>..] = [];
     var run: u8[>..] = [];
+    var allow_run = false;
     var i: i64 = 2;
     while i < arg_count() {
         var opt: u8[>..] = [];
         arg(i,opt); i += 1;
         if opt[..] == "--help" || opt[..] == "-h" {
-            if server { print("pen serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT]"); }
+            if server {
+                print("pen serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT] [--allow-run]");
+                print("  --allow-run    Allow --run play or game.wasm to start the installed Pen player");
+            }
             else { print("pen push ADDRESS [--package DIR] [--name NAME] [--token TEXT] [--run FILE]"); }
             return 0;
         }
+        if server && opt[..] == "--allow-run" { allow_run = true; continue; }
         if !server && address.len == 0 && opt.len > 0 && opt[0] != '-' {
             address.append(opt); continue;
         }
@@ -223,7 +301,7 @@ fn transfer_command(server: bool) -> i64 {
             append_hex_u64(token,random_seed()); append_hex_u64(token,random_seed());
             write_stderr(str("serve: the token is ",token,"\n"));
         }
-        ok = package_server(t,address,dir,token);
+        ok = package_server(t,address,dir,token,allow_run);
     } else {
         if token.len == 0 { write_stderr("pen push needs --token TEXT or PEN_PUSH_TOKEN\n"); return 2; }
         if address.len == 0 { write_stderr("pen push needs an address\n"); return 2; }

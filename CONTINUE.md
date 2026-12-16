@@ -2448,3 +2448,8 @@ With `--hdr` or `--ray-query`, offline WGSL validation now calls Naga
 in the existing platform library. CLI fda499ca and helper b073d1bb
 matched Rust Pen 11402b7 on 32 shaders and all 181 diagnostic lines.
 The macOS ARM64 baseline also bounds object size before linking.
+
+`serve --allow-run` uses the receiver's installed player for bundled or
+loose Wasm. Sender-provided native files never run. CLI 007987d0 and
+player f9c4de3f passed both senders, Xvfb, per-game replacement and
+shutdown checks. Use `--http --desktop` for windowed playback.

@@ -145,13 +145,18 @@ fn transfer_files(t: Transfer&,v: const PackageVersion&,raw: u8[>..]&) -> bool {
     return true;
 }
 
-fn push_done(raw: u8[>..]&) -> bool {
+fn push_done(raw: u8[>..]&, run: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let root,_ = json::parse(raw,doc,decoded);
     if !root { return false; }
     let reason,failed = json::as_string(json::member(root,"failed"));
     if failed { write_stderr(str("pen serve: ",reason,"\n")); return false; }
+    if run.len != 0 {
+        let entry,ok = json::as_string(json::member(root,"started"));
+        if !ok || entry != run { write_stderr("pen serve did not confirm the requested game entry\n"); return false; }
+        write_stderr(str("push: started ",entry,"\n"));
+    }
     let sent,s = json::as_i64(json::member(root,"sent"));
     let files,f = json::as_i64(json::member(root,"files"));
     let bytes,b = json::as_i64(json::member(root,"bytes"));
@@ -187,5 +192,5 @@ fn push_package(t: Transfer&,address: const u8[:],directory: const u8[:],name: c
     var data: u8[>..] = [];
     push_offer(v,token,run,data);
     return transfer_reply(t.pipe,data) && transfer_message(t,data) && transfer_files(t,v,data) &&
-           transfer_message(t,data) && push_done(data);
+           transfer_message(t,data) && push_done(data,run);
 }

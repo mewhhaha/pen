@@ -1019,7 +1019,18 @@ pen-goose/out/pen push 127.0.0.1 --package .pen/package --token TOKEN
 
 By default the listener uses 127.0.0.1 on port 7811 and installs under the Pen data directory in `pushed`. Use `--listen ADDRESS:PORT` to change the listener and `--name NAME` to override the game's name. Either end can use `PEN_PUSH_TOKEN`. Use a trusted network and a dedicated destination directory. The transfer includes the token in plaintext.
 
-Goose and Rust exchange version 1 manifests and request only files whose contents changed. The receiver checks the staged files before replacing the package and keeps local saves for recognized Pen packages. Goose can forward `--run FILE` to a compatible server. The Goose receiver rejects launch requests. Pushes use the protocol's 16 MiB manifest and 8 GiB package limits. The Linux launcher uses GNU find and dd for file modes and ranged reads.
+Goose and Rust exchange version 1 manifests and request only files whose contents changed. The receiver checks the staged files before replacing the package and keeps local saves for recognized Pen packages. Pushes use the protocol's 16 MiB manifest and 8 GiB package limits. The Linux launcher uses GNU find and dd for file modes and ranged reads.
+
+To play a transferred game on the receiver, build with `--http` and add `--desktop` for a window. Start the receiver with `--allow-run` and use one of the package entries as the value of `--run`.
+
+```sh
+pen-goose/out/pen serve --dir ./received --allow-run
+pen-goose/out/pen push 127.0.0.1 --package .pen/package --token TOKEN --run play
+```
+
+The receiver starts its own player with access to the installed package. The entries `play`, a named copy of `play`, `pen` and `game/game.wasm` select the packaged game. Use `--run game.wasm` for a loose bundle. Each layout needs an asset catalog. The receiver interprets the guest Wasm and never launches a transferred native program, script or AOT library. It uses the installed SDL device when a display is available. Otherwise it plays headlessly. Linux needs `setsid` to manage each player's lifetime.
+
+A replacement stops the previous player for that name once the transfer and digest checks pass. Other games keep running. Stopping the receiver stops the players it started. Without `--allow-run`, the receiver declines launch requests before staging the files.
 
 ## Live developer tools
 

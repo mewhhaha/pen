@@ -45,8 +45,19 @@ mods=0
 window=1
 gpu=0
 if [[ -x "$dir/player-bin" ]]; then
-    player=("$dir/player-bin" --allow-files / --allow-env '*')
-    if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
+    if [[ ${1:-} == --player-bundle || ${1:-} == --player-loose ]]; then
+        # The receiver supplies a directory, never executable code or
+        # launch flags. Only the local interpreter and devices may run.
+        [[ $# == 2 && $2 == /* && -d $2 ]] || exit 2
+        game=$2
+        if [[ $1 == --player-bundle ]]; then game+=/game; fi
+        player=("$dir/player-bin" --allow-files "$2" --allow-env PEN_SMOKE_FRAMES)
+        set -- --game "$game" --data "$2/data"
+        if [[ ! -x $device || -z ${DISPLAY:-}${WAYLAND_DISPLAY:-}${SDL_VIDEODRIVER:-} ]]; then window=0; fi
+    else
+        player=("$dir/player-bin" --allow-files / --allow-env '*')
+        if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
+    fi
 else
     # Applying an update needs the sibling staging directory and the
     # patch. This path never boots a game or starts a display device.

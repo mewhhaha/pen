@@ -107,7 +107,7 @@ fn print_usage() {
     print("    --cache DIR                 Override PEN_ASSET_CACHE or the assets folder in Pen's cache");
     print("  export --project DIR --out DIR  Export Wasm, source assets and scene for verification");
     print("  build --project DIR [--out DIR]  Ship a folder in .pen/package or a .tar archive");
-    print("  serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT]");
+    print("  serve [--listen ADDRESS:PORT] [--dir DIR] [--token TEXT] [--allow-run]");
     print("  push ADDRESS [--package DIR] [--name NAME] [--token TEXT] [--run FILE]");
     print("  remote ADDRESS [OPERATION [A [B [C [D]]]]] [--text STRING] [--follow]");
     print("  relay [--listen ADDRESS:PORT]   TCP and WebSocket room relay (requires --http)");

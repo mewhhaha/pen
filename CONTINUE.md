@@ -2604,8 +2604,9 @@ Native Windows WARP at `9b588bd` passed the 274 renderer unit tests
 and all eight exposure tests with DXC. It failed the local fog test
 at 0.879% after 40 still frames. The limit is 0.3%. The exact history
 fetch in both renderers passed the 13 enabled volume tests on
-NVIDIA, Mesa and Direct3D 12 under Wine. Verify on WARP. Investigate
-the depth order of transparent surfaces on Direct3D 12 separately.
+NVIDIA, Mesa and Direct3D 12 under Wine. Both WARP jobs passed the
+13 tests at `cb0ac2a` and reproduced the reversed depth weighting of
+transparent surfaces.
 
 Linux CLI `79ba495d` and player `1ceaeee7` report the mapped guest
 trap site and callers. Rebuild the guest workers, sessions and browser
@@ -2622,3 +2623,9 @@ snapshots with the interpreter. Its matching player is `11a82c91`. Build with
 Gdev `a23e70c4` passed all three tests in `tests/interface_speech.sq`
 in 89 seconds. Interpreter-only runs still exceed the default deadline
 in two cases. See pen-goose/QUALIFICATION.md for timings and identities.
+
+Full checkout runs with `282d4577` passed all 82 Wchair and 1,464 Gdev
+guest tests plus 17 native tests. CLI `8835f112` and player `d3d0de85`
+use clip W directly on D3D12 for weighted transparency. The depth
+ordering case matched Vulkan at shader models 6.0 and 6.8 through
+Wine. Verify the eight wired pipeline tests on native Windows WARP.

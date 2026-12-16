@@ -159,6 +159,9 @@ def prepare(root, platform, gpu, aot, network):
     prepare_steam(root, platform)
     audio_game(root, False)
     audio_game(root, True)
+    if gpu:
+        from mesh import oit_fixture
+        oit_fixture(root / "weighted", 1, weighted=True)
     if aot:
         # These fixtures reuse the player binary. Keep only the changed
         # library and module identity for each guest in the test artifact.
@@ -166,7 +169,10 @@ def prepare(root, platform, gpu, aot, network):
         mapped = root / "mapped-trap"
         mapped_guest(mapped)
         kernel, _, _ = kernel_context(root)
-        for fixture in (root / "voice", kernel, mapped):
+        fixtures = [root / "voice", kernel, mapped]
+        if gpu:
+            fixtures.append(root / "weighted")
+        for fixture in fixtures:
             (fixture / "game.json").write_text(json.dumps({"name": NAME}))
             with tempfile.TemporaryDirectory(dir=root) as temp:
                 dist = Path(temp)
@@ -291,13 +297,22 @@ def run(root, platform, gpu, aot, network, movie):
         rows = [e for frame in recorded_events(cwd / "audio.rec") for e in frame if e[0] == 14 and e[1] == 42]
         name = bytes(int(x) for row in rows for x in row[2:] if x)
         assert name.startswith(b"windows" if windows else b"macos"), name
-    if aot:
-        from netplay import digest
 
-        def install_guest(name):
+    def install_guest(name):
+        if aot:
             for file in ("module.sha256", "guest.dll" if windows else "libguest.dylib"):
                 shutil.copyfile(root / name / file, exe.parent / file)
 
+    if gpu:
+        from mesh import check_weighted_depth
+        install_guest("weighted")
+        play("--headless", "--game", "../weighted", "--gpu", "--size", "320x240",
+             "--script", "shot=near shot=reverse", "--shots", ".")
+        check_weighted_depth(cwd)
+        print(f"[PASS] {platform} transparency favors the nearer surface in both draw orders")
+
+    if aot:
+        from netplay import digest
         install_guest("mapped-trap")
         play("--headless", "--game", "../mapped-trap", "--frames", "1",
              refuse=b"at src/world.sq:40:6")

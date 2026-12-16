@@ -24,7 +24,7 @@ fn oit_program(g: GpuFrame&, dir: const u8[:], assets: const AssetStore&, key: i
         let name = assets.dependency_names[span.start..span.start+span.len];
         var code: u8[>..] = [];
         var variant: u8[>..] = [];
-        if load_wgsl(dir,name,code) && derive_oit(code,variant) {
+        if load_wgsl(dir,name,code) && derive_oit(code,g.clip_w,variant) {
             g.programs[key].oit = if variant.len == 0 { g.programs[key].shader } else { g_shader(g,variant) };
         }
     }

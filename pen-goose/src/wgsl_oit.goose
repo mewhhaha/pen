@@ -62,7 +62,7 @@ fn oit_parameters(code: const u8[:], t: const ShaderToken[:], start: i64, end: i
     return true;
 }
 
-fn derive_oit(code: const u8[:], out: u8[>..]&) -> bool {
+fn derive_oit(code: const u8[:], clip_w: bool, out: u8[>..]&) -> bool {
     var t: ShaderToken[>..] = [];
     if !tokenize_shader(code,t) { return false; }
     var frag: i64 = -1;
@@ -100,8 +100,12 @@ fn derive_oit(code: const u8[:], out: u8[>..]&) -> bool {
     out.append(declaration);
     out.append(") -> OitOutput {\n  let _pen_oit_c = _pen_oit_inner(");
     out.append(call);
-    out.append(");\n  let _pen_oit_z = clamp(1.0 / max(");
+    // Naga 30 exposes SV_Position.w directly on D3D12. Other
+    // backends supply WGSL's reciprocal of the clip-space w.
+    out.append(");\n  let _pen_oit_z = clamp(");
+    if !clip_w { out.append("1.0 / max("); }
     out.append(position);
-    out.append(", 5e-3), 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
+    if !clip_w { out.append(", 5e-3)"); }
+    out.append(", 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
     return true;
 }

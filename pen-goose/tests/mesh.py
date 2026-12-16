@@ -638,18 +638,22 @@ def check_lighting_layers(tmp, run):
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
 
 
-def oit_fixture(game, samples, *, opacity=0.5):
+def oit_fixture(game, samples, *, opacity=0.5, weighted=False):
     prepare_mesh(game)
     assets = game / "assets"
     (assets / "catalog.json").write_text(json.dumps({
         "meshes": ["quad.mesh.json"],
         "materials": ["red.json", "blue.json", "green.json", "fallback.json"], "sounds": [],
     }))
-    vertex = """
+    # Both quads cover the same pixels. Vary only clip w so an inverted
+    # depth weight swaps the visible red and blue contributions.
+    position = ("let w = select(3.5, 2.0, draw[8].r > 0.0); return vec4f(p * w, w);"
+                if weighted else "return vec4f(p, 1.0);")
+    vertex = f"""
         @group(1) @binding(0) var<uniform> draw: array<vec4f,11>;
-        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {
-          return vec4f(p, 1.0);
-        }
+        @vertex fn vertex(@location(0) p: vec3f) -> @builtin(position) vec4f {{
+          {position}
+        }}
     """
     for name, color, shader in [
         ("red", [1, 0, 0, opacity], """
@@ -679,10 +683,21 @@ def oit_fixture(game, samples, *, opacity=0.5):
     header = frame(False)[:266]
     header[8], header[67], header[235], header[257] = 0, samples, 0, 1
     header[157:159] = [0, 0]
-    header[3] = 3
     r, b, g, fallback = [[0, material, *IDENTITY, *([0]*6)] for material in range(4)]
+    if weighted:
+        header[3] = 2
+        make_frames(game, header+r+b, header+b+r)
+        return header+r+b, header+b+r
+    header[3] = 3
     make_frames(game, header+r+b+g, header+g+b+r, header+fallback+b+r)
     return header+r+b+g, header+g+b+r
+
+
+def check_weighted_depth(directory):
+    a, b = [shot_pixels(directory / f"{name}.png") for name in ("near", "reverse")]
+    i = (120*320+160)*4
+    red, green, blue = a[i:i+3]
+    assert a == b and red > 2*blue and blue > green, (a[i:i+3], b[i:i+3])
 
 
 def check_oit(tmp, run):
@@ -701,7 +716,11 @@ def check_oit(tmp, run):
         assert shot_pixels(game / "d.png") == a
         e = shot_pixels(game / "e.png")
         assert e[i] > e[i+2] > e[i+1], e[i:i+3]
-    print("[PASS] order-independent mesh layers, custom fragment inputs and sorted fallback at 1× and 4× MSAA")
+        depth = tmp / f"weighted-depth-{samples}"
+        oit_fixture(depth, samples, weighted=True)
+        run(depth, "--script", "shot=near shot=reverse", "--shots", str(depth))
+        check_weighted_depth(depth)
+    print("[PASS] depth weights, order-independent mesh layers, custom fragment inputs and sorted fallback at 1× and 4× MSAA")
 
 
 def area_fixture(game):

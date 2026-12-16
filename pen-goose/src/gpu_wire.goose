@@ -30,6 +30,8 @@ const G_FEATURE_RECIPES: u32 = 0x10000000;
 // Offscreen playback can hold one completion at the device while
 // the guest runs. Only the matching collection request has a reply.
 const G_FEATURE_OVERLAP: u32 = 0x04000000;
+// The D3D12 backend passes the original clip w to the pixel shader.
+const G_FEATURE_CLIP_W: u32 = 0x02000000;
 const G_QUEUE_FRAME: u32 = 0x3ffffff0;
 const G_COLLECT_FRAME: u32 = 0x3fffffef;
 // Late-load hints and mesh decoding are only exchanged between frames.

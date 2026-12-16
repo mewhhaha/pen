@@ -782,15 +782,15 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
         count += 1;
         d.features |= G_FEATURE_RAY_QUERY;
     }
-    if wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_PipelineCache) != 0 && gpu_cache_supported() {
-        var info = WGPUAdapterInfo {};
-        if wgpuAdapterGetInfo(d.adapter,info) == WGPUStatus_Success {
-            if gpu_cache_path(d.cache,info) {
-                required[count] = WGPUNativeFeature_PipelineCache;
-                count += 1;
-            }
-            wgpuAdapterInfoFreeMembers(info);
+    var info = WGPUAdapterInfo {};
+    if wgpuAdapterGetInfo(d.adapter,info) == WGPUStatus_Success {
+        if info.backendType == WGPUBackendType_D3D12 { d.features |= G_FEATURE_CLIP_W; }
+        if wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_PipelineCache) != 0 &&
+           gpu_cache_supported() && gpu_cache_path(d.cache,info) {
+            required[count] = WGPUNativeFeature_PipelineCache;
+            count += 1;
         }
+        wgpuAdapterInfoFreeMembers(info);
     }
     let timestamps = wgpuAdapterHasFeature(d.adapter,WGPUFeatureName_TimestampQuery) != 0 &&
                      wgpuAdapterHasFeature(d.adapter,WGPUNativeFeature_TimestampQueryInsideEncoders) != 0;

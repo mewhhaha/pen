@@ -1602,12 +1602,13 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g.storage_budget = binary::u32le(answer,4);
         let features = binary::u32le(answer,0);
         g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
+        g.clip_w = (features&G_FEATURE_CLIP_W) != 0;
         g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
         g.native_images = (features&G_FEATURE_RECIPES) != 0;
         g.native_overlap = (features&G_FEATURE_OVERLAP) != 0;
         assets.native_recipes = g.native_images;
         assets.native_meshes = (features & G_FEATURE_PREPARE) != 0;
-        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE|G_FEATURE_OVERLAP);
+        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE|G_FEATURE_OVERLAP|G_FEATURE_CLIP_W);
         g.output_display = GpuDisplay {};
         if (features&G_FEATURE_HDR) != 0 {
             if !read_exact(answer,12) { return false; }

@@ -160,7 +160,7 @@ fn print_usage() {
     print("  --no-wasm-cache               Skip automatic compilation and guest cache reuse");
     print("  --frames N                    Number of frames to run");
     print("  --script STEPS                Inline scripted input steps");
-    print("  --script-file FILE            Read scripted input steps from file");
+    print("  --script-file FILE            Append input steps from FILE after --script (repeatable)");
     print("  --data DIR                    Directory for preferences, bindings and reports");
     print("  --overlay                     Open the checkout's developer console (also PEN_OVERLAY=1)");
     print("  --overlay-shot FILE.png       Capture the last frame with developer tools");
@@ -683,7 +683,7 @@ fn cli_main() -> i64 {
             write_stderr("--clipboard requires windowed play\n"); return 2;
         }
         compiler.check_devtools = !opts.headless || opts.overlay || opts.overlay_file.len > 0 ||
-            opts.script_file.len > 0 || tool_script(opts.script_text) || tool_environment();
+            opts.file_steps.len > 0 || tool_script(opts.script_text) || tool_environment();
         return run_selected(opts,size_set);
     }
     if cmd[..] == "fuzz" {

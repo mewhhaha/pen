@@ -518,6 +518,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
 fn mesh_updates(s: GpuScene&, p: const f32[:], lay: const PacketLayout&, dt: f32) {
     s.swarm.pending = swarm_offset(p,lay) != 0;
     s.elapsed += dt;
+    if fog_level(p) == 0 { s.opaque.volume.remembered = false; }
     if p[HDR_QUALITY_RAY_TRACING] == 0.0 { s.tracing.remembered = false; }
     if p[HDR_QUALITY_DDGI] == 0.0 {
         for &grid in s.indirect.grids { grid.rays = 0; }

@@ -393,7 +393,7 @@ def check_local_picture(tmp):
     if "surface=1 " in mixed.stderr:
         assert "readbacks=2 presented=15" in mixed.stderr, mixed.stderr
     rep = subprocess.run(
-        [PEN_GOOSE, "desktop", *common, "--fps", "60", "--replay", rec, "--mute"],
+        [PEN_GOOSE, "desktop", *common, "--fps", "60", "--frames", "45", "--replay", rec, "--mute"],
         env=dict(env, PEN_GPU_TIMES="1", PEN_FRAME_TIMES="1"),
         capture_output=True, text=True, timeout=30, check=True,
     )
@@ -414,6 +414,82 @@ def check_local_picture(tmp):
         _, fb_log = proc.communicate(timeout=10)
         assert seen_fb and proc.returncode == 0 and "surface=0 " in fb_log and "presented=0" in fb_log, fb_log
     print("[PASS] device-local GPU picture matches offscreen pixels during overlapped play")
+
+
+def check_shortcuts(tmp, game):
+    import re
+    import tarfile
+
+    path = tmp / "shortcuts"
+    path.mkdir()
+    rec = path / "live.penrec"
+    trace = path / "live.trace"
+    play = [PEN_GOOSE, "run", "--game", game, "--size", "320x240", "--data", path, "--mute"]
+    cmd = [*play, "--window", "--overlap", "--frames", "225", "--fps", "60",
+           "--record-input", rec, "--trace", trace]
+    reports = []
+
+    def keys(*args):
+        subprocess.run(["xdotool", "key", "--delay", "9", *args], check=True, timeout=5)
+
+    def report():
+        # A report confirms the transport command was processed, including
+        # while paused. Wait for the file before issuing another command.
+        keys("ctrl+shift+b")
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            found = set((path / "reports").glob("*.penbug")).difference(reports)
+            if found:
+                reports.append(found.pop())
+                return
+            assert proc.poll() is None, proc.stderr.read()
+            time.sleep(0.02)
+        raise AssertionError(f"no report after {len(reports)} commands")
+
+    with subprocess.Popen(cmd, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            end = time.monotonic() + 10
+            while True:
+                windows = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Pen$"],
+                                         capture_output=True, text=True)
+                if windows.stdout:
+                    break
+                assert proc.poll() is None, proc.stderr.read()
+                assert time.monotonic() < end, "no SDL window"
+                time.sleep(0.03)
+            time.sleep(0.35)
+            window = subprocess.check_output(
+                ["xdotool", "search", "--onlyvisible", "--name", "^Pen$"], text=True
+            ).splitlines()[0]
+            subprocess.run(["xdotool", "windowfocus", window], check=True)
+            keys("F11", "F11", "ctrl+shift+p")
+            report()
+            keys("ctrl+shift+period")
+            report()
+            keys("ctrl+shift+comma")
+            report()
+            keys("ctrl+shift+r")
+            report()
+            assert proc.wait(timeout=15) == 0, proc.stderr.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+    positions = []
+    for path in reports:
+        with tarfile.open(path) as archive:
+            positions.append(int(re.search(rb"at frame (\d+)", archive.extractfile("report.txt").read())[1]))
+            assert b"Windowed software renderer" in archive.extractfile("log.txt").read()
+    first, stepped, rewound, replaying = positions
+    assert (stepped, rewound) == (first + 1, first) and replaying < first, positions
+    reserved = {1114635, *map(ord, "BPR,.")}  # F11 and physical Ctrl+Shift shortcuts
+    events = [e for batch in recorded_events(rec) for e in batch]
+    assert all(e[0] >= 0 and (e[0] not in (1, 2) or e[1] not in reserved) for e in events), events
+    final = {int(row.split()[0]): row for row in trace.read_bytes().splitlines()}
+    replay = tmp / "shortcuts.trace"
+    subprocess.run([*play, "--headless", "--replay", rec, "--trace", replay], check=True, timeout=15)
+    assert replay.read_bytes().splitlines() == [final[i] for i in range(len(final))]
+    print("[PASS] SDL host shortcuts, paused step, rewind, recent replay, reports and recorded guest input")
 
 
 def check_device(tmp, gpu=False):
@@ -477,7 +553,7 @@ def check_device(tmp, gpu=False):
     assert any(ev[:2] == (2, 1114369) for ev in events)
     assert any(ev[0] == 5 and ev[2:4] == (40, 60) for ev in events)
     assert (6, 0, 40, 60, 100) in events and all(ev[0] != 22 for ev in events), events[:20]
-    replay = subprocess.run([PEN_GOOSE, "run", game, *flags, "--size", "320x240", "--replay", rec,
+    replay = subprocess.run([PEN_GOOSE, "run", game, *flags, "--headless", "--size", "320x240", "--replay", rec,
                              "--shot", tmp / "replay.png"], text=True, capture_output=True, check=True)
     assert replay.stdout.split("fnv1a=")[1].split()[0] in log
     assert final.read_bytes() == (tmp / "replay.png").read_bytes()
@@ -515,6 +591,8 @@ def check_device(tmp, gpu=False):
     print("[PASS] packaged SDL2 player, X11 pixels, keyboard, mouse and 90-frame replay", *flags, *aot)
     if gpu:
         check_dev_shaders(PEN_GOOSE, tmp, game)
+    else:
+        check_shortcuts(tmp, game)
 
 
 if __name__ == "__main__":

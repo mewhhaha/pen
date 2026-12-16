@@ -158,6 +158,11 @@ def check_development_history(pen, scratch):
             assert request("seek", at) == "ok 0"
             reach(at)
             assert value() == initial + 2 * at, (at, value(), initial)
+        # Unlike a replay= script step, the service clamps negative
+        # durations to zero and replays from the latest checkpoint.
+        assert request("replay", "-0.1") == "ok 0"
+        assert request("pause") == "ok 0"
+        assert request("replay", 0) == "ok 0"
     print("[PASS] new program rewinds through old inputs and discards stale checkpoints")
 
 

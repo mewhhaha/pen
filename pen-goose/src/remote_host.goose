@@ -57,6 +57,7 @@ root struct RemoteHost {
     seek: i64 = -1,
     cursor: i64 = -1,
     replaying: bool = false,
+    recent: f64 = -1.0,
     peak: i64 = 0,
     base: i64 = 0,
     keep: bool = false,
@@ -454,14 +455,15 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         reply.append(h.log[at..]);
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
         set_paused(sc,op != DEVTOOLS_OP_PLAY);
-        h.step = if op == DEVTOOLS_OP_STEP { max(1,min(600,index)) } else { 0 };
+        if op == DEVTOOLS_OP_STEP { h.step += if whole { max(1,min(600,index)) } else { 1 }; }
+        if op == DEVTOOLS_OP_PLAY { h.step = 0; }
     } else if op == DEVTOOLS_OP_SEMANTIC {
         let start = if h.keep && tl.moments.len > 0 { h.base+earliest } else { -1 };
         let target = semantic_answer(h.observations,request[8..],reply,start,h.base+history.frames.len);
         if h.observations.tag > 0 { h.keep = true; }
         if target >= 0 {
             h.seek = target-h.base;
-            h.step = 0; h.replaying = false; set_paused(sc,true);
+            h.step = 0; h.recent = -1.0; h.replaying = false; set_paused(sc,true);
         }
     } else if op == DEVTOOLS_OP_SYSTEMS {
         let first,valid = whole_nonneg(b);
@@ -482,9 +484,13 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         else if op == DEVTOOLS_OP_SEEK && (!whole || index < h.base+earliest || index > history.frames.len+h.base) {
             reply[1] = SERVICE_STATUS_FAILED as f32;
             utf8_to_codepoints("outside_retained_history",reply);
+        } else if op == DEVTOOLS_OP_REPLAY {
+            h.seek = -1;
+            h.step = 0;
+            h.recent = max(0.0,a);
         } else {
             h.seek = if op == DEVTOOLS_OP_SEEK { index-h.base } else { max(earliest,remote_before(h,history,a)) };
-            h.step = 0; h.replaying = op == DEVTOOLS_OP_REPLAY; set_paused(sc,true);
+            h.step = 0; h.recent = -1.0; h.replaying = false; set_paused(sc,true);
         }
     } else if op == DEVTOOLS_OP_COMMAND || op == DEVTOOLS_OP_TUNE {
         if (op == DEVTOOLS_OP_TUNE && !whole) || h.queued.len >= MAX_EVENTS {
@@ -619,7 +625,7 @@ fn remote_trim(h: RemoteHost&,tl: Timeline&,history: RecordingData&) {
     if h.keep {
         // Keep the checkpoint at or before the time cutoff, within the
         // host's bounded snapshot and edit-history regions.
-        let start = history_before(history,history.frames.len,HISTORY_SECONDS);
+        let start = history_before(history,remote_cursor(h,history),HISTORY_SECONDS);
         keep = 0;
         while keep+1 < tl.moments.len {
             let head = tl.moments[keep];
@@ -629,7 +635,9 @@ fn remote_trim(h: RemoteHost&,tl: Timeline&,history: RecordingData&) {
         }
     }
     if keep == 0 { return; }
-    let cut = if h.recording { 0 } else { tl.moments[keep].frame_idx };
+    // A replay file already holds all future inputs. Retire only old
+    // checkpoints while playing it, avoiding a copy of the entire suffix.
+    let cut = if h.recording || h.cursor >= 0 { 0 } else { tl.moments[keep].frame_idx };
     timeline_forget(tl,history,keep,cut);
     h.base += cut;
     if tl.moments.len > 0 {

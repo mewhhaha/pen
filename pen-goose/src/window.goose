@@ -38,6 +38,8 @@ extern "libSDL2-2.0.so.0" {
     fn SDL_DestroyRenderer(renderer: u64);
     fn SDL_DestroyWindow(window: u64);
     fn SDL_GetWindowSize(window: u64, w: i32&, h: i32&);
+    fn SDL_GetWindowFlags(window: u64) -> u32;
+    fn SDL_SetWindowFullscreen(window: u64, flags: u32) -> i32;
     fn SDL_GetWindowWMInfo(window: u64, info: u8&) -> i32;
     fn SDL_SetRelativeMouseMode(enabled: i32) -> i32;
     fn SDL_ShowCursor(visible: i32) -> i32;
@@ -149,6 +151,8 @@ struct InputMethod {
     h: i32 = 0,
     field: TextField = TextField {},
     composing: bool = false,
+    held: bool[56] = [false;56],
+    modifiers: u32 = 0,
 }
 
 fn locate_field(ime: const InputMethod&) {
@@ -179,8 +183,42 @@ fn end_composition(ime: InputMethod&, events: EventRecord[>..]&) {
     }
 }
 
+fn device_key(ime: InputMethod&, raw: const u8[:], down: bool, events: EventRecord[>..]&) {
+    let repeat = raw[13] != 0;
+    let scan = integer(raw,16);
+    ime.modifiers = binary::u32le(raw,24) & 65535;
+    if scan == 68 {
+        // F11 switches borderless desktop fullscreen. Neither edge is game input.
+        if down && !repeat {
+            let full = (SDL_GetWindowFlags(ime.window) & 1) != 0;
+            let _ = SDL_SetWindowFullscreen(ime.window,if full { 0 } else { 0x1001 });
+        }
+        return;
+    }
+    let key = shortcut_code(scan);
+    if key != 0 {
+        // Require Ctrl and Shift with neither Alt nor the system key.
+        let mods = ime.modifiers;
+        let chord = (mods & 0x00c0) != 0 && (mods & 3) != 0 && (mods & 0x0f00) == 0;
+        if down && chord && (!repeat || ime.held[scan]) {
+            if !repeat || key == ',' || key == '.' {
+                events.push(ev_make(WINDOW_SHORTCUT,key as f32,0.0,0.0,0.0));
+            }
+            ime.held[scan] = true;
+            return;
+        }
+        // A release still belongs to the host after a modifier was released.
+        if !down && ime.held[scan] { ime.held[scan] = false; return; }
+    }
+    if repeat { return; }
+    let code = button_code(scan,integer(raw,20));
+    if code > 0.0 { events.push(ev_make(if down { EV_KEY_DOWN } else { EV_KEY_UP },code,0.0,0.0,0.0)); }
+}
+
 fn lose_focus(ime: InputMethod&, mouse: MouseState&, touches: TouchState&, events: EventRecord[>..]&) {
     end_composition(ime,events);
+    ime.modifiers = 0;
+    for i in ime.held.len { ime.held[i] = false; }
     if mouse.locked { let _ = SDL_SetRelativeMouseMode(0); mouse.locked = false; }
     cancel_touches(touches,events);
     events.push(ev_make(EV_FOCUS_LOST,0.0,0.0,0.0,0.0));
@@ -201,13 +239,10 @@ fn poll_input(w: i32, h: i32, controllers: Controllers&, mouse: MouseState&, tou
         if kind == 0x200 && raw[12] == 6 { locate_field(ime); }
         if kind == 0x200 && raw[12] == 13 {
             lose_focus(ime,mouse,touches,events);
-        } else if (kind == 0x300 || kind == 0x301) && raw[13] == 0 {
-            let code = button_code(integer(raw,16),integer(raw,20));
-            if code > 0.0 {
-                let tag = if kind == 0x300 { EV_KEY_DOWN } else { EV_KEY_UP };
-                events.push(ev_make(tag,code,0.0,0.0,0.0));
-            }
+        } else if kind == 0x300 || kind == 0x301 {
+            device_key(ime,raw,kind == 0x300,events);
         } else if kind == 0x303 || kind == 0x302 {
+            if kind == 0x303 && !ime.composing && (ime.modifiers & 0x0cc0) != 0 { continue; }
             var end: i64 = 12;
             while end < 44 && raw[end] != 0 { end += 1; }
             if kind == 0x303 {

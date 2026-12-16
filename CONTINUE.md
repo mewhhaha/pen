@@ -2497,3 +2497,11 @@ Keep platform/wtime-round.patch until vector rounding preserves live
 x64 registers upstream. Without it, tests/determinism.steps on Gdev
 first produced a nonfinite camera coordinate at tick 219 (960×640).
 The patched candidate matched Rust Pen for all 901 ticks.
+
+CLI 0a67d5f2 and player 2c5b28ad matched 49 Rust replay traces and all
+ten Gdev determinism artifacts. Repeat --script-file to combine the
+determinism and rewind steps. Keep the 146-frame paused jump recording
+in tests/test_pen_goose.py. Rust 11402b7 loses 38 inputs when writing
+this case but replays the Goose file correctly. Check replay limits on
+both headless and windowed hosts. See pen-goose/QUALIFICATION.md for
+the controlled Wchair fog capture and desktop shortcuts.

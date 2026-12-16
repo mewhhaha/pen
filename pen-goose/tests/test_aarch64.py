@@ -139,7 +139,7 @@ def desktop(tmp, bundle, runtime):
         reference = (tmp / "desktop.trace").read_text()
         for headless, name in (([], "window"), (["--headless"], "offscreen")):
             subprocess.run(
-                [*play, *headless, "--gpu", "--replay", "live.rec", "--shot", name + ".png", "--trace", name],
+                [*play, *headless, "--gpu", "--frames", "4", "--replay", "live.rec", "--shot", name + ".png", "--trace", name],
                 cwd=dest,
                 env=env,
                 check=True,

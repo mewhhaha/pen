@@ -72,6 +72,78 @@ def sha256_file(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def check_recent(pen, bundle, tmp):
+    # The inline steps run before both files. The half-second replay on
+    # tick 72 starts at checkpoint 30, crossing an embedded save load.
+    root = Path(tmp) / "recent"
+    root.mkdir()
+    play = [pen, "run", "--game", bundle, "--headless", "--size", "320x240"]
+    inline = "down=ArrowRight wait=5"
+    earlier = "wait=34 save=quick wait=7 load=quick up=ArrowRight wait=22"
+    (root / "setup").write_text(earlier + " # no final newline")
+    (root / "travel").write_text("replay=0.5 wait=46")
+    run([*play, "--script-file", "setup", "--script", inline, "--script-file", "travel",
+         "--trace", "live", "--record-input", "history"], cwd=root)
+    (root / "quick").unlink()
+    run([*play, "--replay", "history", "--trace", "after"], cwd=root)
+    run([*play, "--script", f"{inline} {earlier} wait=5", "--trace", "reference"], cwd=root)
+    reference = (root / "reference").read_bytes().splitlines()
+    assert len(reference) == 77, len(reference)
+    assert (root / "live").read_bytes().splitlines() == reference[:72] + reference[30:]
+    assert (root / "after").read_bytes().splitlines() == reference
+
+    # A shorter limit copies the prefix. A longer one continues live at
+    # zero delta, and the newly recorded timeline still includes the load.
+    for count in (24, 92):
+        run([*play, "--replay", "history", "--frames", str(count), "--trace", "played",
+             "--record-input", "copy"], cwd=root)
+        played = (root / "played").read_bytes().splitlines()
+        assert len(played) == count and played[:77] == reference[:count]
+        run([*play, "--replay", "copy", "--trace", "copied"], cwd=root)
+        assert (root / "copied").read_bytes().splitlines() == played
+    run([*play, "--replay", "history", "--script", "wait=5 shot=one wait=3",
+         "--shots", "shots", "--trace", "scripted"], cwd=root)
+    assert (root / "scripted").read_bytes().splitlines() == reference[:9]
+    assert (root / "shots/one.png").is_file()
+
+    # Jump forward in the retained future while paused. The recording
+    # must keep every input between the rewind point and the new cursor.
+    run([*play, "--script", "wait=140 pause rewind=88 replay=0.5 wait=55",
+         "--trace", "jumping", "--record-input", "jumped"], cwd=root)
+    final = {int(row.split()[0]): row for row in (root / "jumping").read_bytes().splitlines()}
+    assert len(final) == 146
+    run([*play, "--replay", "jumped", "--trace", "final"], cwd=root)
+    assert (root / "final").read_bytes().splitlines() == [final[i] for i in range(146)]
+
+    # At two ticks per second the 30-second history covers two checkpoint
+    # intervals. Frame 90 has not run yet, so rewinding to 30 still has
+    # the checkpoint at zero for redrawing the preceding picture.
+    run([*play, "--fps", "2", "--frames", "212", "--trace", "slow",
+         "--record-input", "full"], cwd=root)
+    slow = (root / "slow").read_bytes().splitlines()
+    for mode in (["--fps", "2"], ["--replay", "full"]):
+        run([*play, *mode, "--script", "wait=90 rewind=60 step=7 resume wait=32",
+             "--trace", "edge"], cwd=root)
+        assert (root / "edge").read_bytes().splitlines() == slow[:90] + slow[:70]
+        # Once the target has expired, a failed rewind must preserve the cursor.
+        result = run([*play, *mode, "--script", "wait=157 rewind=120 step=5 resume wait=20",
+                      "--trace", "expired"], cwd=root)
+        assert "history starts at frame 90" in result.stderr, result
+        assert (root / "expired").read_bytes().splitlines() == slow[:183]
+    run([*play, "--replay", "full", "--frames", "291", "--script", "wait=212 replay=48 wait=72",
+         "--trace", "back"], cwd=root)
+    back = (root / "back").read_bytes().splitlines()
+    assert back[:274] == slow + slow[150:]
+    # The first live input after both replays has zero elapsed time and
+    # no queued asset events. Its output still shows the last recorded tick.
+    empty_input = fnv(struct.pack("<5f", 0, 320, 240, 0, 0))
+    assert back[274].split() == [b"212", f"{empty_input:016x}".encode(), slow[-1].split()[2]]
+    for value in ("0", "-1", "later"):
+        failed = run([*play, "--script", f"replay={value}"], cwd=root, check=False)
+        assert failed.returncode and "replay" in failed.stderr, failed
+    print("[PASS] multiple script files, timed replay across loads and return to live input")
+
+
 def ensure_rust_guest_bundle(tmp_dir):
     rg_dir = os.path.join(REPO_ROOT, "examples", "rust-guest")
     wasm_path = os.path.join(
@@ -547,6 +619,7 @@ def main():
             f.write(data[:-8] + struct.pack("<II", 2, 0))
         assert run([PEN_GOOSE, "run", bundle_dir, "--replay", copy], check=False).returncode != 0
         print("[PASS] branched recordings, embedded saves and truncated replay")
+        check_recent(PEN_GOOSE, bundle_dir, tmp)
 
         check_visual(PEN_GOOSE, bundle_dir, tmp)
         check_overlay(PEN_GOOSE, tmp)

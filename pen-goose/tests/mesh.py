@@ -626,6 +626,15 @@ def check_lighting_layers(tmp, run):
     header[233], fog[11:14] = 2, [0, 0, 2]
     a, b = render(first, header+solid+fog)
     assert a[0] > 45 and b[2] > 45 and a[2] == b[0] == 0 and a[1] < 125, (a, b)
+    # Keep one grid resolution so the second blue medium reuses the
+    # first frame's red lighting even when only the last shot is requested.
+    first[233] = header[233]
+    a, b = render(first, header+solid+fog)
+    last = game / "last.png"
+    run(game, "--frames", "2", "--screenshot", str(last))
+    rgb = shot_pixels(last)
+    assert b[0] > 0 and b[2] > 0, (a, b)
+    assert rgb == shot_pixels(game / "b.png")
     print("[PASS] transparent draw order, occluded overlays, sky cube, resident probes and local volume tiers")
 
 

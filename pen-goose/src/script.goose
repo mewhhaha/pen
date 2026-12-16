@@ -42,6 +42,7 @@ const STEP_LIFT: i64 = 28;
 const STEP_REPORT: i64 = 29;
 const STEP_ADVANCE: i64 = 30;
 const STEP_OVERLAY: i64 = 31;
+const STEP_REPLAY: i64 = 32;
 const DRAG_FRAMES: i64 = 8;
 
 struct ScriptStep {
@@ -84,7 +85,8 @@ root struct ScriptRunner {
     has_save: bool = false,
     load_path: u8[>..] = [],
     has_load: bool = false,
-    rewind_frames: i64 = 0,
+    rewind_frames: i64 = -1,
+    replay_seconds: f64 = 0.0,
 }
 
 // Any explicit transport command supersedes automatic recovery.
@@ -286,6 +288,14 @@ fn script_add_token(sc: ScriptRunner&, decl: const Declarations&, tok: const u8[
         sc.steps.push(ScriptStep { kind: STEP_LOAD, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
+    if str_eq(key, "replay") {
+        let seconds, ok = parse_f64_simple(val);
+        if !ok || !(seconds > 0.0) {
+            err_out.append("replay takes a positive number of seconds"); return false;
+        }
+        sc.steps.push(ScriptStep { kind: STEP_REPLAY, text_span: StrSpan { start: 0, len: 0 }, a: seconds, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        return true;
+    }
     if str_eq(key, "rewind") {
         let n, ok = parse_i64_simple(val);
         if !ok || n < 0 { err_out.append("invalid rewind=N"); return false; }
@@ -484,7 +494,8 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.save_path.clear();
     sc.has_load = false;
     sc.load_path.clear();
-    sc.rewind_frames = 0;
+    sc.rewind_frames = -1;
+    sc.replay_seconds = 0.0;
 
     // A queued release precedes the next step on the same tick.
     if sc.release_tag == EV_KEY_UP {
@@ -670,6 +681,11 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     if step.kind == STEP_LOAD {
         sc.has_load = true;
         sc.load_path.append(sc_str(sc, step.text_span));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_REPLAY {
+        sc.replay_seconds = step.a;
         sc.pos += 1;
         return;
     }

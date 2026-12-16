@@ -55,6 +55,9 @@ const STREAM_WINDOW: i64 = 16384;
 const STREAM_SLOTS: i64 = 8;
 const WINDOW_CLOSE: u32 = 0xffffffff;
 const WINDOW_EVENTS: i64 = 4096;
+// SDL reserves these keys for the host. The session consumes them
+// before passing the remaining input to tools, the game or a recording.
+const WINDOW_SHORTCUT: i64 = -1;
 const WINDOW_SAMPLES: i64 = 48000 / 60;
 
 fn read_exact(out: u8[>..]&, size: i64) -> bool {

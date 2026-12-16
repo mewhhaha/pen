@@ -58,6 +58,7 @@ import canonical;
 import gpu;
 import gpu_scene;
 import gpu_temporal;
+import gpu_volume;
 import window_wire;
 import codegen;
 import services;
@@ -105,7 +106,7 @@ root struct RunOpts {
     data_dir: u8[>..] = [],
     mod_paths: u8[>..] = [],
     script_text: u8[>..] = [],
-    script_file: u8[>..] = [],
+    file_steps: u8[>..] = [],
     shots_dir: u8[>..] = [],
     game_ms: i64 = -1,
     tools_ms: i64 = -1,
@@ -211,28 +212,14 @@ fn remote_shots(debug: RemoteHost&, image: const Framebuffer&) {
 
 fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> bool {
     var err: u8[>..] = [];
-    if opts.script_file.len > 0 || opts.script_text.len > 0 || opts.packets_dir.len > 0 {
+    if opts.file_steps.len > 0 || opts.script_text.len > 0 || opts.packets_dir.len > 0 {
         let dir = if opts.game_dir.len > 0 { opts.game_dir[..] } else { "." };
         if !read_declarations(decl,dir,err) {
             write_stderr(str("error: ",err,"\n")); return false;
         }
     }
-    if opts.script_file.len > 0 {
-        var stxt: u8[>..] = [];
-        if !read_file(opts.script_file, stxt) {
-            write_stderr("error: cannot read script file "); write_stderr(opts.script_file); write_stderr("\n");
-            return false;
-        }
-        if !script_parse(sc, decl, stxt, err) {
-            write_stderr("error: "); write_stderr(err); write_stderr("\n");
-            return false;
-        }
-    }
-    if opts.script_text.len > 0 {
-        if !script_parse(sc, decl, opts.script_text, err) {
-            write_stderr("error: "); write_stderr(err); write_stderr("\n");
-            return false;
-        }
+    if !script_parse(sc,decl,opts.script_text,err) || !script_parse(sc,decl,opts.file_steps,err) {
+        write_stderr(str("error: ",err,"\n")); return false;
     }
     return true;
 }
@@ -410,21 +397,42 @@ extern fn end_web_timing(values: f64[:]) = "wgpu_end_timing";
 extern fn browser_shortcut() -> i32 = "pen_shortcut";
 extern fn browser_transport(frame: i64, paused: bool, replaying: bool) = "pen_transport";
 
-fn page_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const RecordingData&, tl: const Timeline&) {
-    loop {
-        let key = browser_shortcut();
-        if key == 0 { break; }
+fn transport_shortcut(debug: RemoteHost&, sc: ScriptRunner&, history: const RecordingData&, tl: const Timeline&, key: i64) {
+    if key == 'P' {
+        set_paused(sc,!sc.paused);
+        if !sc.paused { debug.step = 0; }
+    } else if key == '.' {
+        set_paused(sc,true);
+        debug.step += 1;
+    } else if key == ',' && tl.moments.len > 0 {
+        let at = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history) };
+        debug.seek = max(tl.moments[0].frame_idx,at-1);
+        debug.recent = -1.0;
         debug.step = 0;
-        if key == 'P' { set_paused(sc,!sc.paused); }
-        else if key == '.' { set_paused(sc,true); debug.step = 1; }
-        else if (key == ',' || key == 'R') && history.frames.len > 0 && tl.moments.len > 0 {
-            let at = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history) };
-            debug.replaying = key == 'R';
-            let target = if debug.replaying { remote_before(debug,history,5.0) } else { at-1 };
-            debug.seek = max(tl.moments[0].frame_idx,target);
-            set_paused(sc,true);
+        set_paused(sc,true);
+    } else if key == 'R' && history.frames.len > 0 {
+        debug.seek = -1;
+        debug.step = 0;
+        debug.recent = 5.0;
+    }
+}
+
+fn desktop_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const RecordingData&, tl: const Timeline&,
+                      events: EventRecord[>..]&, allow_travel: bool) -> bool {
+    var report = false;
+    var n: i64 = 0;
+    for i in events.len {
+        let e = events[i];
+        if e.a == WINDOW_SHORTCUT as f32 {
+            if e.b == 'B' as f32 { report = true; }
+            else if allow_travel { transport_shortcut(debug,sc,history,tl,e.b as i64); }
+        } else {
+            events[n] = e;
+            n += 1;
         }
     }
+    if n < events.len { events.resize(n,ev_make(0,0.0,0.0,0.0,0.0)); }
+    return report;
 }
 
 fn autosave_page(slot: PageSlot&, name: const u8[:], game: LiveGame&) {
@@ -511,7 +519,8 @@ fn draw_history<Display>(fb: Framebuffer&, packet: const f32[:], lay: const Pack
 }
 
 fn advance_picture(scene: const GpuScene&, p: const f32[:]) -> bool {
-    return scene.swarm.pending || needs_history(p) || p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0 ||
+    return scene.swarm.pending || needs_history(p) || fog_level(p) > 0 ||
+           p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0 ||
            scene.reflections.planned > 0 ||
            (p[HDR_EXPOSURE_AUTO] != 0.0 &&
            (p[HDR_EXPOSURE_DT] > 0.0 || p[HDR_EXPOSURE_CUT] > 0.0 ||
@@ -671,8 +680,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var alternate = RecordingData {};
     var history: RecordingData& = primary;
     var candidate: RecordingData& = alternate;
-    var replay_mode = false;
+    let from_file = opts.replay_file.len > 0;
     let watching = opts.spectator.len != 0;
+    let recorded = from_file || watching;
     let networking = opts.net_spec.len > 0;
     var link = NetLink {};
     var net = NetSession {};
@@ -686,7 +696,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     var watch = Watch {};
     if watching {
-        if opts.replay_file.len > 0 || developing || opts.script_text.len > 0 || opts.script_file.len > 0 {
+        if opts.replay_file.len > 0 || developing || opts.script_text.len > 0 || opts.file_steps.len > 0 {
             write_stderr("error: --spectate supplies its own input and game timeline\n");
             return 2;
         }
@@ -695,7 +705,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             return 1;
         }
         write_stderr(str("watching ",opts.spectator," from frame ",watch.next,"\n"));
-        replay_mode = true;
     }
     if opts.replay_file.len > 0 {
         var rraw: u8[>..] = [];
@@ -711,7 +720,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             write_stderr("error: recording schema mismatch\n");
             return 1;
         }
-        replay_mode = true;
     }
 
     var sc = ScriptRunner {};
@@ -719,14 +727,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if !read_script(opts,sc,decl) { return 1; }
     let has_script = sc.steps.len > 0;
     let listening = opts.listen.len != 0;
-    if listening && (has_script || replay_mode || networking || streaming || driven) {
+    if listening && (has_script || recorded || networking || streaming || driven) {
         write_stderr("error: --devtools-listen needs a live local session without scripted controls\n"); return 2;
     }
     let open_tools = opts.overlay || tool_environment();
     var asked = open_tools || opts.overlay_file.len != 0;
     var script_history = false;
     for step in sc.steps {
-        if step.kind == STEP_REWIND || step.kind == STEP_REPORT { script_history = true; }
+        if step.kind == STEP_REWIND || step.kind == STEP_REPLAY || step.kind == STEP_REPORT { script_history = true; }
         if step.kind == STEP_OVERLAY || (step.kind == STEP_SHOT && step.a != 0.0) { asked = true; }
     }
     var tools = ToolsGuest {layout:empty_layout()};
@@ -744,7 +752,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var tools_adapter = StateAdapter {};
     var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
     var composite = Framebuffer {};
-    let local = !networking && !watching && !replay_mode && !streaming;
+    let local = !networking && !recorded && !streaming;
     let inspectable = !opts.browser && opts.gpu && (opts.checkout || developing) && local && !driven;
     let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven &&
         (!opts.checkout || opts.tools_ms >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
@@ -766,7 +774,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let limit = if opts.frames >= 0 { opts.frames } else { profile.smoke };
     let max_frames: i64 = if watching {
         if limit > 0 { limit } else { 2147483647 }
-    } else if replay_mode {
+    } else if from_file && limit <= 0 && !has_script && opts.headless {
         history.frames.len
     } else if limit >= 0 {
         limit
@@ -789,7 +797,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var edits = EditHistory {};
     var replacement = Replacement {width: opts.width,height: opts.height,gpu: opts.gpu,layout: empty_layout()};
     replacement.assets.append(assets_dir);
-    if replay_mode && !read_edits(edits,history.scene_header) { return 1; }
+    if recorded && !read_edits(edits,history.scene_header) { return 1; }
     var interface = TreeDump {};
     const if !WEB_GUEST {
         if !tree_dump_open(interface,target_dir,opts.checkout) { return 1; }
@@ -802,7 +810,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let settle = !opts.no_settle && (opts.settle || opts.headless || making_movie);
     // A replay, external driver or editor can display a picture before
     // the first live input. Keep their catalog available immediately.
-    var deferred = !settle && !driven && !replay_mode && !developing && !debugging && !networking;
+    var deferred = !settle && !driven && !recorded && !developing && !debugging && !networking;
     if cold && !deferred { load_assets(assets_dir,active.cat,asset_store); }
     if opts.gpu && !opts.browser {
         var value: u8[>..] = [];
@@ -821,10 +829,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     // A replay starts at the snapshot *after* validation. Recover the
     // opening display history in an independent invocation when drawing.
-    let start_display = !replay_mode || (opts.gpu && need_render);
+    let start_display = !recorded || (opts.gpu && need_render);
     var resumed = false;
     const if WEB_GUEST { resumed = page_spectate_active() == 0 && read_page_save("pen.autosave",active.sess.schema,initial); }
-    else { resumed = !replay_mode && read_saved(quicksave, active.sess.schema, initial); }
+    else { resumed = !recorded && read_saved(quicksave, active.sess.schema, initial); }
     if start_display {
         let ready = if resumed { restore_fresh(active.adapter,active.sess,active.code,active.vm,initial) }
                     else { session_request(active.sess,active.code,active.vm,OP_CREATE,initial,response) };
@@ -834,7 +842,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         if !resumed { session_accept(active.sess); }
         if !resumed && active.sess.has_scenes {
-            let path = if !replay_mode && file_exists(edited) { edited[..] } else { scene_path[..] };
+            let path = if !recorded && file_exists(edited) { edited[..] } else { scene_path[..] };
             if read_saved(path, active.sess.schema, initial) {
                 if !load_scene_state(active.adapter,active.sess,active.code,active.vm,initial) {
                     write_stderr("error: startup scene refused\n"); return 1;
@@ -922,7 +930,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     // Keep an initial moment only for sessions that retain inputs.
     let keep_inputs = opts.history || !opts.headless || developing || debugging || networking ||
         streaming || recording_active || script_history || driven;
-    if replay_mode {
+    if recorded {
         if start_display {
             retained_clear(active.scene);
             if !restart_program(active.sess,active.code,active.vm) {
@@ -935,6 +943,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
            !validate_checkpoint(active,history.start_state,opts.width,opts.height,validation) {
             write_stderr("error: failed to restore recording start state\n");
             return 1;
+        }
+        if from_file && keep_inputs {
+            timeline_push_moment(tl,edits,0,history.start_state,1,0.0);
         }
     } else if keep_inputs && !start_history(active,edits,history,tl) { return 1; }
 
@@ -973,7 +984,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     const if !WEB_GUEST {
-        if !driven && !replay_mode && svcs.game_preferences.len == 0 {
+        if !driven && !recorded && svcs.game_preferences.len == 0 {
             first_graphics_preset(svcs,assets_dir,opts.headless,opts.gpu);
         }
     }
@@ -981,7 +992,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var k_vm = WasmVm {};
     var k_code = WasmModule {};
     kernel_init(kh, active.code);
-    if !replay_mode && !networking { kernel_devices(kh,active.bytes); }
+    if !recorded && !networking { kernel_devices(kh,active.bytes); }
     if kh.enabled {
         let manifest_dir = if opts.asset_path.len == 0 { path_dir(assets_dir) }
                            else if file_exists(target_dir) { path_dir(target_dir) } else { target_dir };
@@ -1002,6 +1013,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var shots_written: i64 = 0;
     var rejected_frames: i64 = 0;
     var reset_time = true;
+    // Recorded frames never tick the steady clock, including when a
+    // second replay starts immediately at the end of the first one.
+    var first_live = true;
     var restored_next = false;
     var exit_requested = false;
 
@@ -1013,12 +1027,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var editor = DeveloperAssets {};
     var atlas = ToolAtlas {};
     var observations = Observations {};
-    var debug = RemoteHost {observations:observations,monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !replay_mode && !networking && !streaming};
+    var debug = RemoteHost {observations:observations,monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !recorded && !networking && !streaming};
     debug.record_path.append(opts.record_file);
-    debug.keep = opts.history || !opts.headless || developing || replay_mode;
-    for step in sc.steps {
-        if step.kind == STEP_REWIND || step.kind == STEP_REPORT { debug.keep = true; break; }
-    }
+    debug.keep = opts.history || !opts.headless || developing || recorded || script_history;
     var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
     if profile.active && !debugging { debug.numbers.resize(DEVTOOLS_FRAME_COUNT,0.0); }
@@ -1040,7 +1051,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if opts.tools_ms >= 0 { log_line(debug,1.0,str("plugins: dev tools compiled (",opts.tools_ms," ms)"),false); }
         if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
-    var file_playback = false;
+    // A replay file is a timeline with the cursor at the first input.
+    // The same transport handles stepping, rewinding and playing on live.
+    var file_playback = from_file && history.frames.len > 0;
+    if file_playback {
+        debug.cursor = 0;
+        debug.replaying = true;
+    }
     var hooks = PageHooks {};
     const if WEB_GUEST { hooks.enabled = page_qualify(); }
     var saves = PageSaves {};
@@ -1098,7 +1115,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         var fidx = if watching { watch.cursor } else { turn };
         if watching { watch.cursor += 1; }
-        if has_script && !replay_mode && opts.frames < 0 && script_done(sc) {
+        if has_script && !watching && opts.frames < 0 && script_done(sc) {
             break;
         }
         var reloaded = false;
@@ -1112,7 +1129,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             sc.has_save = false;
             sc.has_load = false;
             sc.has_report = false;
-            sc.rewind_frames = 0;
+            sc.rewind_frames = -1;
+            sc.replay_seconds = 0.0;
             dev.restore = false;
         } else if developing {
             if opts.headless { dev_pace(dev); }
@@ -1224,8 +1242,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         const if !WEB_GUEST {
             if interface.dir.len > 0 {
-                access_input(interface,events,tools.events,running,replay_mode);
+                access_input(interface,events,tools.events,running,watching);
             }
+        }
+        var request_report = false;
+        if desktop {
+            sc.advancing = false;
+            sc.has_report = false;
+            request_report = desktop_shortcuts(debug,sc,history,tl,events,!networking && !watching && !recovering);
         }
         if inspectable && !debugging { tools_route(tools,events,gpu_scene.inspector,true,false); }
         var timing = FrameClock {};
@@ -1245,7 +1269,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         autosave_page(saves.tools,"pen.devtools",program);
                     }
                 }
-                page_shortcuts(debug,sc,history,tl);
+                while true {
+                    let key = browser_shortcut();
+                    if key == 0 { break; }
+                    if !web_watching { transport_shortcut(debug,sc,history,tl,key); }
+                }
                 while web_watching && !web_stream_closed {
                     var raw: u8[>..] = [];
                     let size = page_spectate_poll(raw) as i64;
@@ -1482,11 +1510,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     mesh_cut(gpu_scene);
                 } else { remote_log(debug,"recording: could not restore the starting checkpoint",true); }
             }
-            if debug.seek < 0 {
+        }
+        if !recovering && (debugging || opts.browser || desktop) {
+            if debug.seek < 0 && debug.recent < 0.0 {
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
                 if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
                 if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
-                if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 {
+                if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 && !request_report {
                     const if WEB_GUEST {
                         browser_transport(debug.base+remote_cursor(debug,history),true,debug.replaying);
                     }
@@ -1496,8 +1526,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
         }
-        if has_script && !replay_mode && !recovering {
-            let stepping = debugging && sc.advancing;
+        if has_script && !watching && !recovering {
+            let stepping = (desktop || debugging) && sc.advancing;
             let start = events.len;
             script_tick(sc, replacement.width, events);
             if inspectable {
@@ -1513,15 +1543,22 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 tools_command(tools,sc.overlay_line);
             }
         }
+        if request_report && !sc.has_report && !watching {
+            sc.has_report = true;
+            sc.report_path.clear();
+        }
+        let seconds = if sc.replay_seconds > 0.0 { sc.replay_seconds } else { debug.recent };
+        let recent = !recovering && seconds >= 0.0;
+        debug.recent = -1.0;
         // Travel and paused script commands can replace the current picture
         // without executing the next guest call.
         const if !WEB_GUEST {
-            if graphics.pending_frame != 0 && (sc.paused || sc.rewind_frames > 0 || sc.has_load ||
+            if graphics.pending_frame != 0 && (sc.paused || sc.rewind_frames >= 0 || recent || sc.has_load ||
                sc.has_save || sc.has_report || sc.quit_hit) && !gpu_collect(graphics,gpu_scene) { return 1; }
         }
         // Both scripted and interactive stepping consume recorded input
         // while it exists. Only resuming live play abandons the suffix.
-        if debug.cursor >= 0 && debug.seek < 0 && sc.rewind_frames == 0 {
+        if debug.cursor >= 0 && debug.seek < 0 && sc.rewind_frames < 0 && !recent {
             if sc.advancing || (debug.replaying && !sc.paused) {
                 past = true;
                 fidx = debug.cursor;
@@ -1539,7 +1576,11 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 while count > 1 && tl.moments[count-1].frame_idx > debug.cursor { count -= 1; }
                 timeline_truncate(tl,count);
                 debug.cursor = -1;
-                if file_playback { file_playback = false; debug.live_local = true; }
+                if file_playback {
+                    file_playback = false;
+                    debug.live_local = !streaming;
+                    if !opts.browser { kernel_devices(kh,active.bytes); }
+                }
             }
         }
         if debugging && !past && debug.seek < 0 && (!sc.paused || sc.advancing) {
@@ -1549,45 +1590,45 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         var cap_strip: i64 = 0;
         if sc.paused { clock = GameClock {}; }
 
-        if replay_mode || past {
-            let rf = history.frames[fidx];
-            if (fidx > 0 || ((watching || web_watching) && watch.played)) && !replay_prepare(active,rf,replacement.width,replacement.height) {
-                write_stderr("error: failed to restore recording checkpoint\n");
-                return 1;
-            }
-            if watching || web_watching { watch.played = true; }
-            if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
-            input_pkt.clear();
-            for i in rf.input_len {
-                input_pkt.push(history.inputs_pool[rf.input_start + i]);
-            }
-        } else {
-            if networking && (sc.rewind_frames > 0 || sc.has_load || sc.paused) {
+        if !watching && !past {
+            if networking && (recent || sc.rewind_frames >= 0 || sc.has_load || sc.paused) {
                 write_stderr("net: time travel and local loads are unavailable in net sessions\n"); return 2;
             }
-            if sc.rewind_frames > 0 {
+            if sc.rewind_frames >= 0 {
+                set_paused(sc,true);
                 let earliest = debug.base+tl.moments[0].frame_idx;
                 let wanted = debug.base+remote_cursor(debug,history)-sc.rewind_frames;
                 if earliest > 0 && wanted < earliest {
                     write_stderr(str("time travel: the history starts at frame ",earliest,"\n"));
-                    sc.rewind_frames = 0;
+                    sc.rewind_frames = -1;
                     set_paused(sc,true);
                 }
             }
-            if recovering || ((sc.rewind_frames > 0 || debug.seek >= 0) && history.frames.len > 0) {
-                var target = if debug.seek >= 0 { debug.seek } else { remote_cursor(debug,history)-sc.rewind_frames };
-                if target < 0 { target = 0; }
-                if debug.recording && target < debug.record_first && !remote_finish_record(debug,history) {
-                    write_stderr("could not finish input recording before rewind\n"); return 1;
+            if recovering || ((recent || sc.rewind_frames >= 0 || debug.seek >= 0) && history.frames.len > 0) {
+                // At the live head, pending asset notifications belong to
+                // this tick. Starting another replay replaces its input.
+                if recent && debug.cursor < 0 && (settle || frames_run > 0) {
+                    opening_assets = false;
+                    startup_loading = false;
                 }
+                var target = if recent { history_before(history,history.frames.len,seconds) }
+                             else if debug.seek >= 0 { debug.seek }
+                             else { remote_cursor(debug,history)-sc.rewind_frames };
+                if target < 0 { target = 0; }
                 // A rewind redraws the last frame before the target. An
                 // interrupted guest still has the accepted picture there.
                 var m_idx: i64 = 0;
                 for mi in tl.moments.len {
                     let at = tl.moments[mi].frame_idx;
-                    if at < target || (recovering && at == target) { m_idx = mi; }
+                    if at < target || ((recovering || recent) && at == target) { m_idx = mi; }
                 }
                 let mom = tl.moments[m_idx];
+                // Recent replay starts at the last checkpoint covering the
+                // requested duration. The first recorded input runs this tick.
+                if recent { target = mom.frame_idx; }
+                if debug.recording && target < debug.record_first && !remote_finish_record(debug,history) {
+                    write_stderr("could not finish input recording before rewind\n"); return 1;
+                }
                 if !read_edits(edits,tl.histories[mom.edits.start..mom.edits.start+mom.edits.len]) ||
                    !restore_game(active.adapter,active.sess,active.code,active.vm,tl.states_pool[mom.state_start..mom.state_start+mom.state_len]) {
                     write_stderr("error: could not restore rewind checkpoint\n");
@@ -1693,34 +1734,76 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if debug.seek >= 0 {
                     remote_log(debug,str("at frame ",debug.base+target," (",history.frames.len-target," recorded frames ahead)"),false);
                 }
-                if !recovering { set_paused(sc,true); }
+                if recent {
+                    clock = GameClock {};
+                    debug.replaying = debug.cursor >= 0;
+                    set_paused(sc,false);
+                    if debug.replaying {
+                        past = true;
+                        fidx = debug.cursor;
+                    }
+                } else if !recovering { set_paused(sc,true); }
             }
 
-            if (sc.has_save && sc.paused && !sc.advancing) || sc.has_report {
-                var state: f32[>..] = [];
-                if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, state) {
-                    write_stderr("error: save snapshot failed\n");
-                    return 1;
+        }
+        if (sc.has_save && sc.paused && !sc.advancing) || sc.has_report {
+            var state: f32[>..] = [];
+            if !session_request(active.sess, active.code, active.vm, OP_SNAPSHOT, empty_f32, state) {
+                write_stderr("error: save snapshot failed\n");
+                return 1;
+            }
+            session_accept(active.sess);
+            var bytes: u8[>..] = [];
+            encode_save_file(active.sess.schema, state, bytes);
+            if sc.has_report {
+                var path: u8[>..] = [];
+                if sc.report_path.len > 0 {
+                    path.append(sc.report_path);
+                } else {
+                    path.append(data_dir);
+                    format(path, "/reports/report-", time_ns(), ".penbug");
                 }
-                session_accept(active.sess);
-                var bytes: u8[>..] = [];
-                encode_save_file(active.sess.schema, state, bytes);
-                if sc.has_report {
-                    var path: u8[>..] = [];
-                    if sc.report_path.len > 0 {
-                        path.append(sc.report_path);
-                    } else {
-                        path.append(data_dir);
-                        format(path, "/reports/report-", time_ns(), ".penbug");
-                    }
-                    if !write_report(path,active.bytes,history,tl,bytes,debug.base,remote_cursor(debug,history),
-                                     rejected_frames,hash_published_frame(last_pkt,last_lay,active.scene)) {
-                        write_stderr("error: could not write bug report\n"); return 1;
-                    }
-                    write_stderr(str("bug report written to ", path,"\n"));
-                } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
-            }
+                if !write_report(path,active.bytes,history,tl,bytes,debug.base,remote_cursor(debug,history),
+                                 rejected_frames,hash_published_frame(last_pkt,last_lay,active.scene),opts.headless,opts.gpu) {
+                    write_stderr("error: could not write bug report\n"); return 1;
+                }
+                write_stderr(str("bug report written to ", path,"\n"));
+            } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
+        }
 
+        // Save a checkpoint just before its input, once any travel
+        // has been handled. Taking it on the preceding tick can evict
+        // a rewind target while the user is still on the boundary.
+        let checkpoint = if past {
+            !web_watching && (tl.build > 0 || (file_playback && keep_inputs))
+        } else {
+            keep_inputs && !networking && !watching && (!streaming || has_script) &&
+                (!sc.paused || sc.advancing) && last_lay.valid
+        };
+        let at = if past { fidx } else { history.frames.len };
+        if checkpoint && at%MOMENT_INTERVAL == 0 && tl.moments.len > 0 &&
+           tl.moments[tl.moments.len-1].frame_idx < at {
+            if streaming && !has_script { timeline_truncate(tl,0); }
+            if !keep_moment(active,tl,edits,at,gpu_scene) { return 1; }
+            if !streaming && !driven { remote_trim(debug,tl,history); }
+        }
+        if watching || past {
+            // A recorded input replaces the pending local input, including
+            // preferences queued by a load on the preceding frame.
+            svcs.replay_preferences = false;
+            let rf = history.frames[fidx];
+            if !recent && (fidx > 0 || ((watching || web_watching) && watch.played)) &&
+               !replay_prepare(active,rf,replacement.width,replacement.height) {
+                write_stderr("error: failed to restore recording checkpoint\n");
+                return 1;
+            }
+            if watching || web_watching { watch.played = true; }
+            if rf.restored { active.scene.started = false; mesh_cut(gpu_scene); }
+            input_pkt.clear();
+            for i in rf.input_len {
+                input_pkt.push(history.inputs_pool[rf.input_start + i]);
+            }
+        } else {
             if sc.has_load && sc.paused && !sc.advancing {
                 var state: f32[>..] = [];
                 if read_saved(sc.load_path,active.sess.schema,state) &&
@@ -1776,7 +1859,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
                 actions_map_events(svcs, events);
                 let dt = if realtime { live_seconds(clock,reset_time || reloaded,sc.paused) }
-                    else if reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
+                    else if first_live || reset_time || reloaded { 0.0 } else { 1.0 / opts.fps };
+                first_live = false;
                 if !encode_input_frame(dt, replacement.width, replacement.height, events, empty_f32, input_pkt) {
                     write_stderr("error: invalid input or too many events\n");
                     return 1;
@@ -1800,7 +1884,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
         }
 
-        if paced && (!sc.paused || sc.advancing) && (!realtime || replay_mode || past) {
+        if paced && (!sc.paused || sc.advancing) && (!realtime || watching || past) {
             let before = if timing.start != 0 { clock_ns() } else { 0 };
             pace_input(clock,input_pkt[0]);
             if before != 0 { timing.pacing = clock_ns()-before; }
@@ -1855,7 +1939,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     mesh_updates(gpu_scene,render_pkt,lay,input_pkt[0]);
                     pending_history = need_render && advance_picture(gpu_scene,render_pkt);
                 }
-                if !replay_mode && !past {
+                if !watching && !past {
                     services_answer_frame<Page>(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
                     if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
@@ -1929,7 +2013,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             const if WEB_GUEST { if !web_watching { saves.game.dirty = true; } }
             exit_requested = lay.valid && lay.exit_requested;
             if debug.save_exports.len > 0 { remote_exports(debug,active); }
-            if debug.save_imports.len > 0 && (past || replay_mode) {
+            if debug.save_imports.len > 0 && (past || watching) {
                 remote_log(debug,"import requires a local, live game",true);
                 debug.save_imports.clear();
             }
@@ -1937,7 +2021,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if lay.valid && !follow_edits<Display>(active,spare,edits,lay,replacement) {
                 write_stderr("error: could not follow scene edit\n"); return 1;
             }
-            if replay_mode || past {
+            if watching || past {
                 if !replay_loads<Display>(active,spare,edits,replacement,history,fidx) {
                     write_stderr("error: could not apply recorded load\n"); return 1;
                 }
@@ -1983,7 +2067,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
             if observations.tag > 0 && lay.valid {
-                let frame = if past || replay_mode { fidx } else { history.frames.len-1 };
+                let frame = if past || watching { fidx } else { history.frames.len-1 };
                 let restored = replacement.changed || history.frames[frame].restored;
                 if sem_record(observations,debug.base+frame+1,last_pkt,lay,restored,true) {
                     set_paused(sc,true);
@@ -2014,17 +2098,20 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                        !keep_moment(active,tl,edits,watch.cursor,gpu_scene) { return 1; }
                 } else {
                     debug.cursor += 1;
-                    if tl.build > 0 && debug.cursor%MOMENT_INTERVAL == 0 &&
-                       tl.moments[tl.moments.len-1].frame_idx < debug.cursor &&
-                       !keep_moment(active,tl,edits,debug.cursor,gpu_scene) { return 1; }
                     if debug.cursor == history.frames.len {
                         debug.cursor = -1;
                         if file_playback {
-                            // Present this final tick and wait for an explicit resume.
-                            set_paused(sc,true);
-                            sc.advancing = true;
+                            if limit <= 0 {
+                                if opts.headless { exit_requested = true; }
+                                else {
+                                    // Present this final tick and wait for an explicit resume.
+                                    set_paused(sc,true);
+                                    sc.advancing = true;
+                                }
+                            }
                             file_playback = false;
-                            debug.live_local = true;
+                            debug.live_local = !streaming;
+                            if from_file && (limit > 0 || !opts.headless) { kernel_devices(kh,active.bytes); }
                         }
                         const if WEB_GUEST {
                             if debug.replaying {
@@ -2036,16 +2123,16 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         clock = GameClock {};
                     }
                 }
-            } else if !replay_mode || streaming {
-                let checkpoint_at = if replay_mode { frames_run } else { history.frames.len };
-                if !keep_inputs {
-                    // Headless playback without a history consumer can
-                    // release each input immediately.
-                    rec_truncate(history,0);
-                } else if lay.valid && (checkpoint_at % MOMENT_INTERVAL) == 0 {
-                    if streaming && (replay_mode || !has_script) { timeline_truncate(tl,0); }
-                    if !keep_moment(active,tl,edits,checkpoint_at,gpu_scene) { return 1; }
-                    if !streaming && !driven { remote_trim(debug,tl,history); }
+            } else if !watching && !keep_inputs {
+                // A headless run without a history consumer can
+                // release each input immediately.
+                rec_truncate(history,0);
+            } else if streaming && (watching || !has_script) && lay.valid {
+                // New viewers need the latest completed checkpoint.
+                let at = if watching { frames_run } else { history.frames.len };
+                if at%MOMENT_INTERVAL == 0 {
+                    timeline_truncate(tl,0);
+                    if !keep_moment(active,tl,edits,at,gpu_scene) { return 1; }
                 }
             }
         }
@@ -2053,10 +2140,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         let sought = debug.seek >= 0;
         if sought {
             debug.seek = -1;
-            if debug.replaying { set_paused(sc,false); }
             if debug.cursor < 0 { debug.replaying = false; }
         }
-        let final_end = if networking { net.settled-net.base } else if replay_mode { frames_run } else { remote_cursor(debug,history) };
+        let final_end = if networking { net.settled-net.base } else if watching { frames_run } else { remote_cursor(debug,history) };
         const if WEB_GUEST {
             if sought || reloaded { saves.game.dirty = true; }
             browser_transport(debug.base+final_end,sc.paused,debug.replaying);
@@ -2069,7 +2155,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if networking {
             let removed = net_prune(net,tl,history,recording_active);
             if streaming { stream.sent -= removed; stream.base += removed; }
-        } else if streaming && !replay_mode && !recording_active && !has_script &&
+        } else if streaming && !watching && !recording_active && !has_script &&
            tl.moments.len > 0 && tl.moments[0].frame_idx == history.frames.len {
             stream.base += stream.sent;
             stream.sent = 0;
@@ -2302,7 +2388,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if !net_poll(net,link,false) { return 1; }
         net_leave(net,link);
     }
-    if streaming && !broadcast_advance(stream,history,tl,if replay_mode { frames_run } else { history.frames.len },true) {
+    if streaming && !broadcast_advance(stream,history,tl,remote_cursor(debug,history),true) {
         write_stderr("error: failed to finish stream\n"); return 1;
     }
     if (opts.shot_file.len > 0 || opts.overlay_file.len > 0) && last_lay.valid {

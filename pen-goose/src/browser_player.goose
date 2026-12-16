@@ -200,7 +200,6 @@ fn run_browser<Render>(use_gpu: bool) {
     opts.browser = true;
     if file_exists("dev/build") { opts.dev_dir.append("dev"); }
     opts.gpu = use_gpu;
-    opts.frames = 2147483647;
     // Keep the frame clock in both modes. Only the software player
     // needs a WebGL context and a full-screen presentation pipeline.
     var image = gfx::Texture {0};

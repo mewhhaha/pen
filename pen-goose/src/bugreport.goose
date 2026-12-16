@@ -187,7 +187,8 @@ fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, ti
 }
 
 fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&, tl: const Timeline&,
-                state: const u8[:], base: i64, position: i64, rejected: i64, hash: u64) -> bool {
+                state: const u8[:], base: i64, position: i64, rejected: i64, hash: u64,
+                headless: bool, gpu: bool) -> bool {
     if !ensure_directory(path_dir(path)) { return false; }
     let timestamp = time_ns() / 1000000000;
     var game_hash = fnv1a_init();
@@ -206,7 +207,8 @@ fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&
     format(summary, ", state schema ", hist.schema, ", at frame ", base+position,
         "\nrecording.penrec: the last ", position - first.frame_idx, " frames\nstate.bin: the state at frame ", base+position, "\n");
     var log: u8[>..] = [];
-    format(log, "Headless software renderer, rejected frames ", rejected, "\nLast render packet fnv1a=");
+    format(log, if headless { "Headless " } else { "Windowed " }, if gpu { "WebGPU" } else { "software" },
+           " renderer, rejected frames ", rejected, "\nLast render packet fnv1a=");
     append_hex_u64(log, hash);
     log.push('\n');
     var bytes: u8[>..] = [];

@@ -1058,7 +1058,22 @@ Games with a scene export can checkpoint up to 200 edits. Undo and redo restore 
 
 Accepted scene and save loads are embedded in recordings. Playback reads the recorded state and leaves the player's saves untouched.
 
+## Replaying a session
+
+Use `--script` for inline input and repeat `--script-file FILE` to append more steps in file order. Pen always runs the inline steps first. For example, these commands record a session with a rewind, then play the first 60 frames.
+
+```sh
+pen-goose/out/pen run --game "$GAME" --headless --script 'wait=120 rewind=30 wait=15' --record-input demo.penrec
+pen-goose/out/pen run --game "$GAME" --headless --replay demo.penrec --frames 60
+```
+
+`rewind=N` goes back N frames. `replay=SECONDS` accepts a positive duration and starts at the last retained checkpoint covering that interval. Playback uses the recorded timings and embedded loads. If you rewind and then jump forward while paused, a new recording keeps every input up to the new cursor.
+
+With no script or explicit frame limit, a headless replay exits at the end of the file and a windowed replay pauses there. Set `--frames` above the recording length to continue with live input. Use a script during playback to take screenshots or control the timeline.
+
 ## Bug reports and paused stepping
+
+In the desktop player, press F11 to toggle borderless fullscreen. Hold Ctrl and Shift with P to pause or resume, period to step forward, comma to step back, R to replay the last five seconds, or B to write a bug report.
 
 A script can use `pause step=3 report=trace.penbug resume` to capture a precise boundary. A bare `report` uses the reports directory under `--data DIR` or the platform data directory. Each ustar file contains a session summary, renderer diagnostics, a quicksave and input since the checkpoint at or before the last 30 seconds. The headless host records its own diagnostics and leaves report retention to the caller.
 

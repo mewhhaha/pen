@@ -247,7 +247,7 @@ def check_game_aot(pen, bundle, tmp):
         invoke(pen, "build", "--cpu", "native\ncopy", "--game", bundle, "--out", "portable", ok=False)
         print("[PASS] portable x64 shipping default, target selection and failed rebuild preservation")
     (target / "live.penrec").write_bytes((root / "live.penrec").read_bytes())
-    invoke("env", "WTIME_AOT_BIN=/nonexistent", "./play", "--replay", "live.penrec",
+    invoke("env", "WTIME_AOT_BIN=/nonexistent", "./play", "--headless", "--replay", "live.penrec",
            "--shot", "play.png", "--size", "320x240", cwd=target)
     assert (target / "play.png").read_bytes() == (root / "vm.png").read_bytes()
     with (target / "game/game.wasm").open("ab") as out:

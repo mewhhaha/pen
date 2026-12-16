@@ -139,8 +139,13 @@ fn run_option(opts: RunOpts&, cur: const u8[:], i: i64, size_set: bool&) -> i64 
     }
     if str_eq(cur, "--script-file") {
         if i + 1 >= argc { write_stderr("error: missing value for --script-file\n"); return -1; }
-        opts.script_file.clear();
-        arg(i + 1, opts.script_file);
+        var path: u8[>..] = [];
+        arg(i + 1,path);
+        if !read_file(path,opts.file_steps) {
+            write_stderr(str("error: cannot read script file ",path,"\n")); return -1;
+        }
+        // A final comment or token cannot absorb the next file.
+        opts.file_steps.push('\n');
         return 2;
     }
     if str_eq(cur, "--shots") {

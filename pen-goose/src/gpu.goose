@@ -161,6 +161,7 @@ root struct GpuFrame {
     bytes: u8[>..] = [],
     next_id: u32 = 1,
     texture_families: u32 = 0,
+    open_images: bool = false,
     native_images: bool = false,
     native_overlap: bool = false,
     queue_frame: i64 = 0,

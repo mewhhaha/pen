@@ -923,6 +923,17 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         // engine's own sky, terrain and water already contribute light.
         // Preserve that meter reading even when adaptation dt stays zero.
         let meter_first = output[HDR_EXPOSURE_AUTO] != 0.0 || needs_history(output);
+        // Decode the opening materials while the device meters the sky and
+        // the host loads the meshes. Browser devices own their asset queues.
+        var queued_images = false;
+        const if !WEB_GUEST {
+            if cold && settle && opts.gpu && need_render && !driven {
+                if !gpu_open_features(graphics,asset_store) { return 1; }
+                if graphics.open_images {
+                    queued_images = opening_textures(assets_dir,asset_store,output,first,active.scene);
+                }
+            }
+        }
         if cold && settle && opts.gpu && need_render && meter_first {
             graphics.loading_assets = true;
             graphics.history_only = true;
@@ -955,6 +966,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     if !Display(WINDOW_GPU,starting,fb.rgba,active.cat,output,first,assets_dir,
                                 graphics,gpu_scene,asset_store,active.scene) { return 1; }
                 }
+                const if !WEB_GUEST { if queued_images { opening_end(); } }
                 graphics.settling = false;
                 graphics.timing.enabled = timed;
                 if first_picture {

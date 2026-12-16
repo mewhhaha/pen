@@ -108,7 +108,7 @@ fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: Asset
     // Lazily loaded catalog meshes must precede the transient brush data.
     if store.solid_source.len > 0 { clear_solids(store); }
     if store.native_meshes && raw.len >= 8192 && raw.len <= G_CHUNK &&
-       raw[..4] != "PMSH" && raw[..4] != "PMRP" && request_mesh(raw,store,mesh_idx) {
+       request_mesh(raw,store,mesh_idx) {
         if raw.len >= G_PRELOAD_MIN { store.recent_meshes.push(mesh_idx as u32); }
         return;
     }

@@ -12,10 +12,6 @@ extern "libc.so.6" {
     fn copy_value(dest: u64, src: const u64&, count: u64) -> u64 = "memcpy";
 }
 
-// Goose passes a fixed record reference as one machine address. The
-// generated overloads expose it as an opaque token for nested descriptors.
-export fn pen_gpu_address(p: u64) -> u64 { return p; }
-
 fn gpu_report(message: GpuMessage) {
     if message.data != 0 && message.length > 0 && message.length < 1048576 {
         let _ = report(2,message.data,message.length);

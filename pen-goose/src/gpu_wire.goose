@@ -36,6 +36,12 @@ const G_QUEUE_FRAME: u32 = 0x3ffffff0;
 const G_COLLECT_FRAME: u32 = 0x3fffffef;
 // Late-load hints and mesh decoding are only exchanged between frames.
 const G_FEATURE_PREPARE: u32 = 0x08000000;
+// Before the opening frame, send image bytes for speculative decoding.
+// A zero-length request drains this batch and discards any unused results.
+const G_FEATURE_OPEN_IMAGE: u32 = 0x01000000;
+const G_OPEN_IMAGE: u32 = 0x3fffffee;
+const G_OPEN_LIMIT: i64 = 64;
+const G_OPEN_BYTES: i64 = 16*1024*1024;
 const G_PRELOAD_MIN: i64 = 32768;
 const G_PRELOAD_LIMIT: i64 = 128;
 const G_PREPARE_IMAGE: u32 = 0x3ffffff4;

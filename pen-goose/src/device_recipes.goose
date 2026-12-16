@@ -53,7 +53,7 @@ fn device_mesh(loader: AssetLoader&, input: u8[>..]&) -> bool {
     return true;
 }
 
-fn stage_texture(loader: AssetLoader&, input: u8[>..]&, families: u32, stage: StagedTexture&) -> bool {
+fn stage_texture(loader: AssetLoader&, opening: OpeningBatch&, input: u8[>..]&, families: u32, stage: StagedTexture&) -> bool {
     if !device_read_asset(input) { return false; }
     stage.pixels.clear();
     let i = prepared_asset(loader,input,false);
@@ -61,7 +61,7 @@ fn stage_texture(loader: AssetLoader&, input: u8[>..]&, families: u32, stage: St
         let rec .= loader.cache[i];
         stage.tex = rec.tex;
         stage.pixels.append(loader.bytes[rec.decoded..rec.end]);
-    } else {
+    } else if !opening_take(opening,input,stage.tex,stage.pixels) {
         stage.tex = load_texture(input,stage.pixels,families);
     }
     let tex = stage.tex;

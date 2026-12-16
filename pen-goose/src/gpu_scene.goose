@@ -1586,6 +1586,37 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
     g_sprite_range(g,assets,p,lay,cursor,lay.sprites_count);
 }
 
+fn gpu_open_features(g: GpuFrame&, assets: AssetStore&) -> bool {
+    send_word(WINDOW_GPU);
+    send_word(G_QUERY_FEATURES);
+    var answer: u8[>..] = [];
+    if !read_exact(answer,8) { return false; }
+    g.storage_budget = binary::u32le(answer,4);
+    let features = binary::u32le(answer,0);
+    g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
+    g.clip_w = (features&G_FEATURE_CLIP_W) != 0;
+    g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
+    g.open_images = (features&G_FEATURE_OPEN_IMAGE) != 0;
+    g.native_images = (features&G_FEATURE_RECIPES) != 0;
+    g.native_overlap = (features&G_FEATURE_OVERLAP) != 0;
+    assets.native_recipes = g.native_images;
+    assets.native_meshes = (features & G_FEATURE_PREPARE) != 0;
+    g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE|G_FEATURE_OVERLAP|G_FEATURE_CLIP_W|G_FEATURE_OPEN_IMAGE);
+    g.output_display = GpuDisplay {};
+    if (features&G_FEATURE_HDR) != 0 {
+        if !read_exact(answer,12) { return false; }
+        if !g.preview {
+            g.output_display.space = binary::u32le(answer,0);
+            g.output_display.headroom = binary::f32_of_bits(binary::u32le(answer,4));
+            g.output_display.white = binary::f32_of_bits(binary::u32le(answer,8));
+            if g.output_display.space < G_EXTENDED_SRGB || g.output_display.space > G_HDR10 ||
+               !is_finite_f32(g.output_display.headroom) || g.output_display.headroom <= 1.0 ||
+               !is_finite_f32(g.output_display.white) || g.output_display.white <= 0.0 { return false; }
+        }
+    }
+    return true;
+}
+
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, cat: const Catalog&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
                viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
@@ -1594,34 +1625,7 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
        !gpu_collect(g) { return false; }
     let width = if g.preview { g.width as i64 } else { viewport_w };
     let height = if g.preview { g.height as i64 } else { viewport_h };
-    if g.target == 0 {
-        send_word(WINDOW_GPU);
-        send_word(G_QUERY_FEATURES);
-        var answer: u8[>..] = [];
-        if !read_exact(answer,8) { return false; }
-        g.storage_budget = binary::u32le(answer,4);
-        let features = binary::u32le(answer,0);
-        g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
-        g.clip_w = (features&G_FEATURE_CLIP_W) != 0;
-        g.ray_query = (features&G_FEATURE_RAY_QUERY) != 0;
-        g.native_images = (features&G_FEATURE_RECIPES) != 0;
-        g.native_overlap = (features&G_FEATURE_OVERLAP) != 0;
-        assets.native_recipes = g.native_images;
-        assets.native_meshes = (features & G_FEATURE_PREPARE) != 0;
-        g.texture_families = features & ~(G_FEATURE_MULTI_DRAW|G_FEATURE_RAY_QUERY|G_FEATURE_HDR|G_FEATURE_RECIPES|G_FEATURE_PREPARE|G_FEATURE_OVERLAP|G_FEATURE_CLIP_W);
-        g.output_display = GpuDisplay {};
-        if (features&G_FEATURE_HDR) != 0 {
-            if !read_exact(answer,12) { return false; }
-            if !g.preview {
-                g.output_display.space = binary::u32le(answer,0);
-                g.output_display.headroom = binary::f32_of_bits(binary::u32le(answer,4));
-                g.output_display.white = binary::f32_of_bits(binary::u32le(answer,8));
-                if g.output_display.space < G_EXTENDED_SRGB || g.output_display.space > G_HDR10 ||
-                   !is_finite_f32(g.output_display.headroom) || g.output_display.headroom <= 1.0 ||
-                   !is_finite_f32(g.output_display.white) || g.output_display.white <= 0.0 { return false; }
-            }
-        }
-    }
+    if g.target == 0 && !gpu_open_features(g,assets) { return false; }
     let live_loads = assets.native_meshes && !g.trial && !g.preview && !g.history_only && !g.settling;
     if live_loads {
         if g.loads.active {

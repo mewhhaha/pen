@@ -84,25 +84,11 @@ fn decode_mesh(raw: const u8[:], out: u8[>..]&, prepare: bool) -> bool {
     return out.len <= G_CHUNK;
 }
 
-// Only decode bounded images. GPU-specific compressed formats and
-// procedural textures stay on the ordinary path.
+// Later frames speculate on a single image. Reserve procedural recipes
+// for the materials actually referenced by the opening scene.
 fn preload_image(raw: const u8[:]) -> bool {
-    if raw.len < 24 { return false; }
-    if is_jpeg(raw) {
-        var scratch: u8[>..] = [];
-        let w,h,ok = jpeg_decode(raw,scratch,4194304,true);
-        return ok;
-    }
-    var w: i64 = 0;
-    var h: i64 = 0;
-    if png_read_be32(raw,0) == 0x89504e47 && png_read_be32(raw,12) == 0x49484452 {
-        w = png_read_be32(raw,16) as i64;
-        h = png_read_be32(raw,20) as i64;
-    } else if raw[..4] == "GTEX" && raw[4] == 2 {
-        w = binary::u32le(raw,8) as i64;
-        h = binary::u32le(raw,12) as i64;
-    }
-    return w > 0 && w <= 16384 && h > 0 && h <= 16384 && w*h <= 4194304;
+    if raw.len >= 5 && raw[..4] == "GTEX" && raw[4] != 2 { return false; }
+    return opening_space(raw) != 0;
 }
 
 thread_fn load_worker() {
@@ -188,4 +174,146 @@ fn stop_loader(loader: AssetLoader&) {
     if env("PEN_FRAME_TIMES",log) {
         write_stderr(str("asset prefetch hits ",loader.hits," prepared ",loader.filled," bytes ",loader.bytes.len,"\n"));
     }
+}
+
+// Opening images use independent copied jobs. Match the bytes again before
+// consuming an answer, even during startup, because an editor may save a
+// new version of the same file while the GPU is opening.
+struct OpeningJob {
+    id: i64 = 0,
+    size: i64 = 0,
+    data: LoadBlock[>..] = [],
+}
+
+struct OpeningImage {
+    id: i64 = 0,
+    size: i64 = 0,
+    tex: TextureInfo = TextureInfo {},
+    data: LoadBlock[>..] = [],
+}
+
+struct OpeningEntry {
+    start: i64 = 0,
+    end: i64 = 0,
+    bytes: i64 = 0,
+    available: bool = false,
+    tex: TextureInfo = TextureInfo {},
+    pixels: i64 = 0,
+}
+
+struct OpeningBatch {
+    workers: i64[3] = [0;3],
+    count: i64 = 0,
+    pending: i64 = 0,
+    total: i64 = 0,
+    hits: i64 = 0,
+    jobs: OpeningEntry[G_OPEN_LIMIT] = [OpeningEntry {};G_OPEN_LIMIT],
+    filled: i64 = 0,
+    input_bytes: i64 = 0,
+    raw: u8[>..] = [],
+}
+
+thread_fn opening_worker() {
+    while true {
+        let job = qget<OpeningJob>();
+        if job.size == 0 { return; }
+        let raw = bytes_of(job.data[..])[..job.size];
+        var out: u8[>..] = [];
+        var result = OpeningImage {id:job.id};
+        result.tex = load_texture(raw,out,0);
+        result.size = out.len;
+        load_blocks(result.data,out);
+        qput(result);
+    }
+}
+
+// Limit both the number of requests and their total decoded storage.
+// KTX2 has device-dependent variants. Keep it on the ordinary path.
+fn opening_space(raw: const u8[:]) -> i64 {
+    if raw.len < 24 { return 0; }
+    var w: i64 = 0;
+    var h: i64 = 0;
+    if png_read_be32(raw,0) == 0x89504e47 && png_read_be32(raw,12) == 0x49484452 {
+        w = png_read_be32(raw,16) as i64;
+        h = png_read_be32(raw,20) as i64;
+    } else if raw[..4] == "GTEX" {
+        w = binary::u32le(raw,8) as i64;
+        h = binary::u32le(raw,12) as i64;
+    } else if is_jpeg(raw) {
+        var scratch: u8[>..] = [];
+        let width,height,ok = jpeg_decode(raw,scratch,4194304,true);
+        if !ok { return 0; }
+        w = width;
+        h = height;
+    }
+    if w < 1 || h < 1 || w > 16384 || h > 16384 || w*h > 4194304 { return 0; }
+    if raw[..4] == "GTEX" {
+        if raw[4] != 2 && raw[4] != 3 { return 0; }
+        if raw[7] > 1 { return w*h*8; }
+    }
+    return w*h*4;
+}
+
+fn opening_find(batch: const OpeningBatch&, raw: const u8[:]) -> i64 {
+    for entry,i in batch.jobs[..batch.filled] {
+        if entry.end-entry.start == raw.len && batch.raw[entry.start..entry.end] == raw { return i; }
+    }
+    return -1;
+}
+
+fn opening_submit(batch: OpeningBatch&, raw: const u8[:]) {
+    if batch.filled >= batch.jobs.len || raw.len < G_PRELOAD_MIN ||
+       batch.input_bytes+raw.len > G_OPEN_BYTES || opening_find(batch,raw) >= 0 { return; }
+    let bytes = opening_space(raw);
+    if bytes == 0 || batch.total+bytes > LOADER_BUDGET { return; }
+    if batch.count < min(batch.workers.len,hardware_threads()-1) {
+        batch.workers[batch.count] = thread_spawn(opening_worker);
+        batch.count += 1;
+    }
+    if batch.count == 0 { return; }
+    var job = OpeningJob {id:batch.filled,size:raw.len};
+    load_blocks(job.data,raw);
+    batch.jobs[batch.filled] = OpeningEntry {start:batch.raw.len,end:batch.raw.len+raw.len};
+    batch.filled += 1;
+    batch.input_bytes += raw.len;
+    batch.raw.append(raw);
+    batch.pending += 1;
+    batch.total += bytes;
+    qput(job);
+}
+
+fn opening_take(batch: OpeningBatch&, raw: const u8[:], tex: TextureInfo&, pixels: u8[>..]&) -> bool {
+    let id = opening_find(batch,raw);
+    if id < 0 { return false; }
+    while !batch.jobs[id].available {
+        let result = qget<OpeningImage>();
+        batch.pending -= 1;
+        var job = batch.jobs[result.id];
+        job.available = true;
+        job.tex = result.tex;
+        job.pixels = batch.raw.len;
+        job.bytes = result.size;
+        batch.raw.append(bytes_of(result.data[..])[..result.size]);
+        batch.jobs[result.id] = job;
+    }
+    let job = batch.jobs[id];
+    tex = job.tex;
+    pixels.append(batch.raw[job.pixels..job.pixels+job.bytes]);
+    batch.hits += 1;
+    return true;
+}
+
+fn opening_stop(batch: OpeningBatch&) {
+    if batch.count == 0 { return; }
+    while batch.pending != 0 {
+        let _ = qget<OpeningImage>();
+        batch.pending -= 1;
+    }
+    for i in batch.count { qput(OpeningJob {}); }
+    for i in batch.count { thread_wait(batch.workers[i]); }
+    var log: u8[>..] = [];
+    if env("PEN_FRAME_TIMES",log) {
+        write_stderr(str("opening images ",batch.hits," hits from ",batch.filled," bytes ",batch.total," workers ",batch.count,"\n"));
+    }
+    batch = OpeningBatch {};
 }

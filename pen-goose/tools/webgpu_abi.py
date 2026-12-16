@@ -82,8 +82,12 @@ def generate(header, sources):
     for name in sorted(words & records.keys()):
         record(name)
     out.append("")
+    # Goose passes a fixed record by address at the native ABI. A zero-byte
+    # memmove returns that address and permits identical source and destination.
+    # This avoids re-entering the callback library from compiler threads.
     for typ in sorted(layout.keys() | {"u8", "u32", "u64"}):
-        out.append(f'extern fn gpu_address(value: const {typ}&) -> u64 = "pen_gpu_address";')
+        out.append(f'extern fn gpu_pointer(dst: const {typ}&, src: const {typ}&, n: u64) -> u64 = "memmove";')
+        out.append(f'fn gpu_address(value: const {typ}&) -> u64 {{ return gpu_pointer(value,value,0); }}')
     return "\n".join(out) + "\n"
 
 

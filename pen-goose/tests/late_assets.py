@@ -111,10 +111,23 @@ def check_replaced_assets(pen):
             prepare(0x3ffffff4, old)
             texture = words(2, 1, 128, 128, 1, 1, 1, 22, 3, 2)
             copy = words(39, 1, 25, 1, 128, 128)
-            send(words(6, 0x60000000 | len(texture)) + texture + words(0x3ffffffa, len(new)) + new +
-                 words(len(copy)) + copy)
-            assert gpu.stdout.read(28) == words(128, 128, 4, 0, 1, 1, 0)
-            assert value() == len(pixels) and gpu.stdout.read(len(pixels)) == pixels
+            def preview(image, expected):
+                send(words(6, 0x60000000 | len(texture)) + texture + words(0x3ffffffa, len(image)) + image +
+                     words(len(copy)) + copy)
+                assert gpu.stdout.read(28) == words(128, 128, 4, 0, 1, 1, 0)
+                assert value() == len(expected) and gpu.stdout.read(len(expected)) == expected
+
+            preview(new, pixels)
+            # Opening jobs can complete out of order. Change an image without
+            # changing its encoded length, then discard two unconsumed jobs.
+            for red in (12, 34, 56):
+                raw = image_file(bytes([red, 90, 100, 255]) * 128**2)
+                assert len(raw) == len(new)
+                send(words(6, 0x3fffffee, len(raw)) + raw)
+            preview(new, pixels)
+            preview(raw, bytes([56, 90, 100, 255]) * 128**2)
+            send(words(6, 0x3fffffee, 0))
+            preview(new, pixels)
             send(words(0))
             assert value() == 0 and gpu.wait(timeout=10) == 0
         finally:

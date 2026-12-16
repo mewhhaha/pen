@@ -103,6 +103,7 @@ extern fn wgpuBufferRelease(buffer: u64);
 extern fn wgpuTextureViewRelease(view: u64);
 extern fn wgpuTextureRelease(texture: u64);
 extern fn wgpuSamplerRelease(sampler: u64);
+extern fn wgpuShaderModuleAddRef(shader: u64);
 extern fn wgpuShaderModuleRelease(shader: u64);
 extern fn wgpuBindGroupLayoutRelease(layout: u64);
 extern fn wgpuBindGroupRelease(group: u64);
@@ -178,9 +179,15 @@ struct GpuSample {
 }
 
 root struct GpuDevice {
+    compiler_threads: i64[3] = [0;3],
+    compiler_count: i64 = 0,
+    compiler_limit: i64 = 0,
+    compiler_failed: bool = false,
+    pending: i64 = 0,
     queued: bool = false,
     queue_ok: bool = false,
     loader: AssetLoader = AssetLoader {},
+    opening: OpeningBatch = OpeningBatch {},
     cache: NativeCache = NativeCache {},
     callbacks: u64 = 0,
     on_map: u64 = 0,
@@ -704,6 +711,12 @@ fn gpu_device_open(d: GpuDevice&, startup: bool) -> bool {
     let request = dlsym(d.callbacks,"pen_gpu_request\0"[0]);
     let error = dlsym(d.callbacks,"pen_gpu_error\0"[0]);
     if request == 0 || error == 0 || d.on_map == 0 { return false; }
+    var setting: u8[>..] = [];
+    d.compiler_limit = clamp(hardware_threads()-1,0,d.compiler_threads.len);
+    if env("PEN_GPU_WORKERS",setting) {
+        let n,valid = parse_int(setting);
+        if valid { d.compiler_limit = clamp(n,0,d.compiler_threads.len); }
+    }
     d.instance = wgpuCreateInstance(0);
     if d.instance == 0 { return false; }
     if d.window_sub != 0 { d.surface = gpu_create_surface(d); }
@@ -846,6 +859,13 @@ fn release_resource(r: DeviceResource) {
 }
 
 fn gpu_device_close(d: GpuDevice&) {
+    let _ = gpu_compiled(d,0);
+    if d.compiler_count > 0 {
+        for _ in d.compiler_count { qput(PipelineWork {}); }
+        for i in d.compiler_count { thread_wait(d.compiler_threads[i]); }
+        d.compiler_count = 0;
+    }
+    opening_stop(d.opening);
     stop_loader(d.loader);
     var log: u8[>..] = [];
     if env("PEN_GPU_SURFACE_LOG",log) && log.len > 0 {
@@ -910,6 +930,11 @@ fn gpu_resource(d: GpuDevice&, id: u32, res: DeviceResource) {
     if at >= d.objects.len { d.objects.resize(at+1,DeviceResource {}); }
     // A view that no longer references this resource can be discarded
     // conservatively too. No bundle may outlive a replaced binding.
+    // Never let an old completion overwrite a replacement register.
+    if d.pending > 0 && d.objects[at].handle == 0 &&
+       (d.objects[at].kind == G_PIPELINE || d.objects[at].kind == G_COMPUTE) {
+        let _ = gpu_compiled(d,id);
+    }
     var users = d.objects[at].shadow_views;
     while users != 0 {
         let i = ctz(users);
@@ -1092,103 +1117,189 @@ fn gpu_blend_state(mode: u32) -> WGPUBlendState {
     return WGPUBlendState { color: comp, alpha: alpha };
 }
 
-fn gpu_make_pipeline(d: const GpuDevice&, r: GpuReader&) -> u64 {
-    var desc = WGPURenderPipelineDescriptor {};
-    if d.cache.entry.cache != 0 { desc.nextInChain = gpu_address(d.cache.entry.chain); }
-    desc.vertex.module_ = gpu_handle(d,next_word(r),G_SHADER);
-    desc.vertex.entryPoint = next_string(r);
-    var fragment = WGPUFragmentState {};
-    let fs = next_word(r);
-    if fs != 0 {
-        fragment.module_ = gpu_handle(d,fs,G_SHADER);
-        fragment.entryPoint = next_string(r);
+// Only numeric handles and owned data enter a compiler's private heap.
+// Resolve pointers to nested WebGPU descriptors on the consuming thread.
+struct PipelineWork {
+    id: u32 = 0,
+    kind: u32 = G_PIPELINE,
+    device: u64 = 0,
+    cache: PipelineCacheEntry = PipelineCacheEntry {},
+    desc: WGPURenderPipelineDescriptor = WGPURenderPipelineDescriptor {},
+    fragment: WGPUFragmentState = WGPUFragmentState {},
+    vertex_len: i64 = 0,
+    streams: WGPUVertexBufferLayout[16] = [WGPUVertexBufferLayout {};16],
+    attributes: WGPUVertexAttribute[64] = [WGPUVertexAttribute {};64],
+    targets: WGPUColorTargetState[8] = [WGPUColorTargetState {};8],
+    blends: WGPUBlendState[8] = [WGPUBlendState {};8],
+    depth: WGPUDepthStencilState = WGPUDepthStencilState { stencilReadMask: 0xffffffff, stencilWriteMask: 0xffffffff },
+    names: u8[>..] = [],
+}
+
+struct PipelineResult {
+    id: u32,
+    handle: u64,
+}
+
+fn pipeline_build(job: PipelineWork&) -> u64 {
+    if job.cache.cache != 0 { job.desc.nextInChain = gpu_address(job.cache.chain); }
+    if job.vertex_len != 0 {
+        job.desc.vertex.entryPoint = WGPUStringView { data:gpu_address(job.names[0]),length:job.vertex_len as u64 };
     }
-    desc.layout = gpu_make_pipeline_layout(d,r);
-    let buffers = next_count(r,16);
-    var streams: WGPUVertexBufferLayout[16] = [WGPUVertexBufferLayout {};16];
-    var attributes: WGPUVertexAttribute[64] = [WGPUVertexAttribute {};64];
-    var num: i64 = 0;
-    for i in buffers {
-        streams[i].stepMode = next_word(r);
-        streams[i].arrayStride = next_word(r) as u64;
-        let n = next_count(r,64-num);
-        streams[i].attributeCount = n as u64;
-        if n > 0 { streams[i].attributes = gpu_address(attributes[num]); }
-        for _ in n {
-            attributes[num].format = next_word(r);
-            attributes[num].offset = next_word(r) as u64;
-            attributes[num].shaderLocation = next_word(r);
-            num += 1;
+    if job.kind == G_COMPUTE {
+        var desc = WGPUComputePipelineDescriptor {};
+        desc.compute.module_ = job.desc.vertex.module_;
+        desc.compute.entryPoint = job.desc.vertex.entryPoint;
+        desc.nextInChain = job.desc.nextInChain;
+        desc.layout = job.desc.layout;
+        let pipeline = wgpuDeviceCreateComputePipeline(job.device,desc);
+        wgpuPipelineLayoutRelease(desc.layout);
+        return pipeline;
+    }
+    if job.desc.vertex.bufferCount != 0 {
+        var offset: i64 = 0;
+        for i in job.desc.vertex.bufferCount as! i64 {
+            let count = job.streams[i].attributeCount as! i64;
+            if count > 0 { job.streams[i].attributes = gpu_address(job.attributes[offset]); }
+            offset += count;
         }
+        job.desc.vertex.buffers = gpu_address(job.streams[0]);
     }
-    desc.vertex.bufferCount = buffers as u64;
-    if buffers != 0 { desc.vertex.buffers = gpu_address(streams[0]); }
-    desc.primitive.topology = next_word(r);
-    desc.primitive.cullMode = next_word(r);
-    desc.primitive.frontFace = next_word(r);
-    desc.multisample.count = next_word(r);
-    desc.multisample.mask = 0xffffffff;
-    var depth = WGPUDepthStencilState { stencilReadMask: 0xffffffff, stencilWriteMask: 0xffffffff };
-    depth.format = next_word(r);
-    if depth.format != 0 {
-        let comparison = next_word(r);
-        depth.depthCompare = comparison&255;
-        let mask = comparison>>G_STENCIL_SHIFT;
-        depth.depthWriteEnabled = next_word(r);
-        depth.depthBias = next_word(r) as! i32;
-        depth.depthBiasSlopeScale = next_float(r);
-        depth.depthBiasClamp = next_float(r);
-        if depth.format == G_DEPTH_STENCIL {
-            depth.stencilFront = WGPUStencilFaceState {
-                compare: WGPUCompareFunction_Always,
-                failOp: WGPUStencilOperation_Keep, depthFailOp: WGPUStencilOperation_Keep,
-                passOp: if depth.depthWriteEnabled == 1 { WGPUStencilOperation_Replace } else { WGPUStencilOperation_Keep } };
-            if mask != 0 {
-                depth.stencilReadMask = mask;
-                depth.stencilWriteMask = 0;
-                depth.stencilFront.compare = WGPUCompareFunction_Equal;
-                depth.stencilFront.passOp = WGPUStencilOperation_Keep;
-            }
-            depth.stencilBack = depth.stencilFront;
+    if job.depth.format != 0 { job.desc.depthStencil = gpu_address(job.depth); }
+    if job.fragment.module_ != 0 {
+        if job.names.len > job.vertex_len {
+            job.fragment.entryPoint = WGPUStringView { data:gpu_address(job.names[job.vertex_len]),length:(job.names.len-job.vertex_len) as u64 };
         }
-        desc.depthStencil = gpu_address(depth);
-    }
-    let colors = next_count(r,8);
-    var targets: WGPUColorTargetState[8] = [WGPUColorTargetState {};8];
-    var blends: WGPUBlendState[8] = [WGPUBlendState {};8];
-    for i in colors {
-        targets[i].format = next_word(r);
-        let mode = next_word(r);
-        if mode != G_REPLACE {
-            blends[i] = gpu_blend_state(mode);
-            targets[i].blend = gpu_address(blends[i]);
+        for i in job.fragment.targetCount as! i64 {
+            if job.blends[i].color.operation != 0 { job.targets[i].blend = gpu_address(job.blends[i]); }
         }
-        targets[i].writeMask = next_word(r) as u64;
+        if job.fragment.targetCount != 0 { job.fragment.targets = gpu_address(job.targets[0]); }
+        job.desc.fragment = gpu_address(job.fragment);
     }
-    if fs != 0 {
-        fragment.targetCount = colors as u64;
-        if colors != 0 { fragment.targets = gpu_address(targets[0]); }
-        desc.fragment = gpu_address(fragment);
-    }
-    let pipeline = wgpuDeviceCreateRenderPipeline(d.device,desc);
-    wgpuPipelineLayoutRelease(desc.layout);
+    let pipeline = wgpuDeviceCreateRenderPipeline(job.device,job.desc);
+    wgpuPipelineLayoutRelease(job.desc.layout);
     return pipeline;
 }
 
-fn gpu_make_compute(d: const GpuDevice&, r: GpuReader&) -> u64 {
-    var desc = WGPUComputePipelineDescriptor {};
-    if d.cache.entry.cache != 0 { desc.nextInChain = gpu_address(d.cache.entry.chain); }
-    desc.compute.module_ = gpu_handle(d,next_word(r),G_SHADER);
-    desc.compute.entryPoint = next_string(r);
-    desc.layout = gpu_make_pipeline_layout(d,r);
-    let id = wgpuDeviceCreateComputePipeline(d.device,desc);
-    wgpuPipelineLayoutRelease(desc.layout);
-    return id;
+thread_fn pipeline_worker() {
+    loop {
+        var job = qget<PipelineWork>();
+        if job.id == 0 { return; }
+        let pipeline = pipeline_build(job);
+        wgpuShaderModuleRelease(job.desc.vertex.module_);
+        if job.fragment.module_ != 0 { wgpuShaderModuleRelease(job.fragment.module_); }
+        qput(PipelineResult {job.id,pipeline});
+    }
 }
 
-fn gpu_dispatch(d: const GpuDevice&, r: GpuReader&, batch: bool) -> bool {
+// Only this thread touches the register table. Each reply consumes one
+// outstanding registration, including on failure. A zero request drains
+// the whole batch before reading the callback error or releasing resources.
+fn gpu_compiled(d: GpuDevice&, requested: u32) -> bool {
+    while d.pending > 0 {
+        if requested != 0 && gpu_object(d,requested).handle != 0 { break; }
+        let reply = qget<PipelineResult>();
+        d.pending -= 1;
+        d.objects[reply.id as i64].handle = reply.handle;
+        if reply.handle == 0 { d.compiler_failed = true; }
+    }
+    return !d.compiler_failed && (d.pending > 0 || d.error == 0);
+}
+
+fn gpu_render_state(d: const GpuDevice&, r: GpuReader&, job: PipelineWork&) {
+    let fs = next_word(r);
+    if fs != 0 {
+        job.fragment.module_ = gpu_handle(d,fs,G_SHADER);
+        job.names.append(next_blob(r));
+    }
+    job.desc.layout = gpu_make_pipeline_layout(d,r);
+    let buffers = next_count(r,16);
+    var num: i64 = 0;
+    for i in buffers {
+        job.streams[i].stepMode = next_word(r);
+        job.streams[i].arrayStride = next_word(r) as u64;
+        let n = next_count(r,64-num);
+        job.streams[i].attributeCount = n as u64;
+        for _ in n {
+            job.attributes[num].format = next_word(r);
+            job.attributes[num].offset = next_word(r) as u64;
+            job.attributes[num].shaderLocation = next_word(r);
+            num += 1;
+        }
+    }
+    job.desc.vertex.bufferCount = buffers as u64;
+    job.desc.primitive.topology = next_word(r);
+    job.desc.primitive.cullMode = next_word(r);
+    job.desc.primitive.frontFace = next_word(r);
+    job.desc.multisample.count = next_word(r);
+    job.desc.multisample.mask = 0xffffffff;
+    job.depth.format = next_word(r);
+    if job.depth.format != 0 {
+        let comparison = next_word(r);
+        job.depth.depthCompare = comparison&255;
+        let mask = comparison>>G_STENCIL_SHIFT;
+        job.depth.depthWriteEnabled = next_word(r);
+        job.depth.depthBias = next_word(r) as! i32;
+        job.depth.depthBiasSlopeScale = next_float(r);
+        job.depth.depthBiasClamp = next_float(r);
+        if job.depth.format == G_DEPTH_STENCIL {
+            job.depth.stencilFront = WGPUStencilFaceState {
+                compare: WGPUCompareFunction_Always,
+                failOp: WGPUStencilOperation_Keep, depthFailOp: WGPUStencilOperation_Keep,
+                passOp: if job.depth.depthWriteEnabled == 1 { WGPUStencilOperation_Replace } else { WGPUStencilOperation_Keep } };
+            if mask != 0 {
+                job.depth.stencilReadMask = mask;
+                job.depth.stencilWriteMask = 0;
+                job.depth.stencilFront.compare = WGPUCompareFunction_Equal;
+                job.depth.stencilFront.passOp = WGPUStencilOperation_Keep;
+            }
+            job.depth.stencilBack = job.depth.stencilFront;
+        }
+    }
+    let colors = next_count(r,8);
+    for i in colors {
+        job.targets[i].format = next_word(r);
+        let mode = next_word(r);
+        if mode != G_REPLACE {
+            job.blends[i] = gpu_blend_state(mode);
+        }
+        job.targets[i].writeMask = next_word(r) as u64;
+    }
+    job.fragment.targetCount = colors as u64;
+}
+
+fn gpu_make_pipeline(d: GpuDevice&, id: u32, kind: u32, r: GpuReader&) -> bool {
+    if d.pending >= 32 && !gpu_compiled(d,0) { return false; }
+    var job = PipelineWork { id: id, kind: kind, device: d.device, cache: d.cache.entry };
+    job.desc.vertex.module_ = gpu_handle(d,next_word(r),G_SHADER);
+    job.names.append(next_blob(r));
+    job.vertex_len = job.names.len;
+    if kind == G_PIPELINE { gpu_render_state(d,r,job); }
+    else { job.desc.layout = gpu_make_pipeline_layout(d,r); }
+    d.cache.dirty = true;
+    if d.compiler_limit == 0 {
+        let handle = pipeline_build(job);
+        gpu_resource(d,id,DeviceResource {kind:job.kind,handle:handle});
+        return handle != 0;
+    }
+    if d.compiler_count == 0 {
+        d.compiler_count = d.compiler_limit;
+        for i in d.compiler_count { d.compiler_threads[i] = thread_spawn(pipeline_worker); }
+    }
+    // A following command may immediately replace either shader. Keep
+    // both alive until the worker has finished with the pipeline layout.
+    wgpuShaderModuleAddRef(job.desc.vertex.module_);
+    if job.fragment.module_ != 0 { wgpuShaderModuleAddRef(job.fragment.module_); }
+    gpu_resource(d,id,DeviceResource { kind: job.kind });
+    d.pending += 1;
+    qput(job);
+    return true;
+}
+
+fn gpu_dispatch(d: GpuDevice&, r: GpuReader&, batch: bool) -> bool {
     if d.pass != 0 { return false; }
-    let pipeline = gpu_handle(d,next_word(r),G_COMPUTE);
+    let pipe_id = next_word(r);
+    if d.pending > 0 && !gpu_compiled(d,pipe_id) { return false; }
+    let pipeline = gpu_handle(d,pipe_id,G_COMPUTE);
     let pass = wgpuCommandEncoderBeginComputePass(d.encoder,0);
     if pass == 0 { return false; }
     wgpuComputePassEncoderSetPipeline(pass,pipeline);
@@ -1264,10 +1375,8 @@ fn gpu_create(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     else if op == G_SHADER { obj.handle = gpu_make_shader(d,r); }
     else if op == G_LAYOUT { obj.handle = gpu_make_layout(d,r); }
     else if op == G_GROUP { obj.handle = gpu_make_group(d,r); }
-    else if op == G_COMPUTE { obj.handle = gpu_make_compute(d,r); }
-    else if op == G_PIPELINE { obj.handle = gpu_make_pipeline(d,r); }
+    else if op == G_COMPUTE || op == G_PIPELINE { return gpu_make_pipeline(d,id,op,r); }
     else { return false; }
-    if obj.handle != 0 && (op == G_COMPUTE || op == G_PIPELINE) { d.cache.dirty = true; }
     gpu_resource(d,id,obj);
     return obj.handle != 0 || obj.view != 0;
 }
@@ -1358,7 +1467,9 @@ fn shadow_encode(d: GpuDevice&, r: GpuReader&, encoder: u64, bit: u64, draws: i6
         let op = next_word(r);
         if op == G_END { return true; }
         if op == G_SET_PIPELINE {
-            wgpuRenderBundleEncoderSetPipeline(encoder,shadow_object(d,next_word(r),G_PIPELINE,bit));
+            let pipe_id = next_word(r);
+            if d.pending > 0 && !gpu_compiled(d,pipe_id) { return false; }
+            wgpuRenderBundleEncoderSetPipeline(encoder,shadow_object(d,pipe_id,G_PIPELINE,bit));
         } else if op == G_SET_GROUP {
             let group = next_word(r);
             let id = shadow_object(d,next_word(r),G_GROUP,bit);
@@ -1445,7 +1556,9 @@ fn gpu_pass_op(d: GpuDevice&, r: GpuReader&, op: u32) -> bool {
     } else if op == G_STENCIL_REFERENCE {
         wgpuRenderPassEncoderSetStencilReference(d.pass,next_word(r));
     } else if op == G_SET_PIPELINE {
-        wgpuRenderPassEncoderSetPipeline(d.pass,gpu_handle(d,next_word(r),G_PIPELINE));
+        let pipe_id = next_word(r);
+        if d.pending > 0 && !gpu_compiled(d,pipe_id) { return false; }
+        wgpuRenderPassEncoderSetPipeline(d.pass,gpu_handle(d,pipe_id,G_PIPELINE));
     } else if op == G_SET_GROUP {
         let group = next_word(r);
         let id = gpu_handle(d,next_word(r),G_GROUP);
@@ -1697,6 +1810,8 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: Sta
     }
     while r.pos < input.len {
         let op = next_word(r);
+        if d.pending > 0 && (op == G_READ ||
+            op == G_READ_RGBA32F || op == G_SUBMIT || op == G_CAMERA_END) && !gpu_compiled(d,0) { return false; }
         if op >= G_BUFFER && op <= G_COMPUTE {
             if !gpu_create(d,r,op) { return false; }
         } else if op == G_BLAS || op == G_TLAS {
@@ -1753,7 +1868,7 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: Sta
             if !finish || d.pass != 0 || !gpu_read_picture<Read>(d,r,op) { return false; }
             return r.pos == input.len && d.error == 0;
         } else if !gpu_pass_op(d,r,op) { return false; }
-        if d.error != 0 { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
+        if d.compiler_failed || (d.pending == 0 && d.error != 0) { write_stderr(str("\nGPU operation ",op," at ",r.pos," failed\n")); return false; }
     }
     if d.encoding != 0 { d.submission[0] += ((clock_ns()-d.encoding)/1000000.0) as f32; }
     return !finish;
@@ -1774,14 +1889,17 @@ fn gpu_receive_rows<Read>(d: GpuDevice&, input: u8[>..]&, first: u32) -> bool {
             continue;
         }
         if header == G_DECODE_TEXTURE {
-            if !stage_texture(d.loader,input,d.features,stage) || !read_exact(input,4) { return false; }
+            if !stage_texture(d.loader,d.opening,input,d.features,stage) || !read_exact(input,4) { return false; }
             header = binary::u32le(input,0);
             continue;
         }
         let n = header & 0x3fffffff;
         let more = (header&G_MORE) != 0;
         if n == 0 || !read_exact(input,n as i64) { return false; }
-        if ok { ok = gpu_execute<Read>(d,input,!more,stage); }
+        if ok {
+            ok = gpu_execute<Read>(d,input,!more,stage);
+            if d.pending != 0 && !gpu_compiled(d,0) { ok = false; }
+        }
         if !more { return ok; }
         if !read_exact(input,4) { return false; }
         header = binary::u32le(input,0);
@@ -1836,6 +1954,7 @@ fn gpu_trial(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&, size: u32) -> boo
     d.objects.clear();
     d.objects.append(saved);
     d.error = 0;
+    d.compiler_failed = false;
     return ok;
 }
 
@@ -1891,6 +2010,12 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
         return true;
     }
     if size == G_BAKE_MESH { return device_clusters(input); }
+    if size == G_OPEN_IMAGE {
+        if !device_read_asset(input) { return false; }
+        if input.len == 0 { opening_stop(d.opening); }
+        else { opening_submit(d.opening,input); }
+        return true;
+    }
     if size == G_DECODE_MESH { return device_mesh(d.loader,input); }
     if size == G_PREPARE_MESH || size == G_PREPARE_IMAGE {
         if !device_read_asset(input) { return false; }
@@ -1917,7 +2042,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     }
     if size == G_QUERY_FEATURES {
         let hdr = d.screen.space != 0;
-        send_word(d.features | G_FEATURE_RECIPES | G_FEATURE_PREPARE | G_FEATURE_OVERLAP | (if hdr { G_FEATURE_HDR } else { 0 }));
+        send_word(d.features | G_FEATURE_OPEN_IMAGE | G_FEATURE_RECIPES | G_FEATURE_PREPARE | G_FEATURE_OVERLAP | (if hdr { G_FEATURE_HDR } else { 0 }));
         send_word(d.storage_budget);
         if hdr {
             send_word(d.screen.space);

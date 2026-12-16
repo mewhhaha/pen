@@ -2641,3 +2641,8 @@ Linux CLI `bb760df0` and player `6a7c24fd` staged the Windows CLI
 `79d78aeb` and Mac CLIs `57a10f47` (ARM64) and `119fd072` (Intel).
 The Windows CLI passed the checkout and package tests under Wine,
 including editing and reverting a large test module between runs.
+
+Linux CLI `2822b79a` and player `4b818619` prepare opening images
+and compile WebGPU pipelines on Goose workers. The [startup comparison](pen-goose/QUALIFICATION.md#packaged-gpu-startup)
+uses the same two packaged guests and a fresh cache per cold/warm pair.
+All 69 GPU, eight desktop GPU, six ARM64 and 85 browser checks passed.

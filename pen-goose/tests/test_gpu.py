@@ -206,6 +206,30 @@ def check_failed_materials(tmp):
     print("[PASS] failed material dependencies, white atlas fallback and skipped particles and ribbons")
 
 
+def check_pipeline_workers():
+    def words(*values):
+        return struct.pack(f"<{len(values)}I", *values)
+
+    def trial(entry):
+        # A valid shader with a missing entry point fails during pipeline
+        # creation. Replace pending registers and drop the shader immediately.
+        wgsl = b"@compute @workgroup_size(1) fn main() {}"
+        body = words(4, 1, len(wgsl)) + wgsl
+        for i in range(40):
+            name = entry if i == 3 else b"main"
+            body += words(9, 2 + i % 8, 1, len(name)) + name + words(0)
+        body += words(10, 1, 28)
+        return words(6, 0x80000000 | len(body)) + body
+
+    device = Path(PEN_GOOSE).with_name("pen-gpu")
+    stream = trial(b"main") + trial(b"missing") + trial(b"main") + words(0)
+    for workers in ("0", "3"):
+        result = subprocess.run([device], input=stream, capture_output=True, timeout=60,
+                                env=dict(os.environ, PEN_GPU_WORKERS=workers))
+        assert result.returncode == 0 and result.stdout == words(1, 0, 1, 0), result
+    print("[PASS] serial and parallel pipeline replacement, failed entry and recovery")
+
+
 def check_device_assets():
     def words(*values):
         return struct.pack(f"<{len(values)}I", *values)
@@ -432,8 +456,9 @@ if __name__ == "__main__":
         answer = subprocess.check_output([Path(PEN_GOOSE).with_name("pen-gpu")], input=query)
         features, budget, closed = struct.unpack("<III", answer)
         assert 64 <= budget <= 128 * 1024 * 1024
-        assert not closed and not (features & ~0xDC000007)
-        assert features & 0x1C000000 == 0x1C000000
+        assert not closed and not (features & ~0xDD000007)
+        assert features & 0x1D000000 == 0x1D000000
+        check_pipeline_workers()
         check_device_assets()
         check_offscreen_overlap(tmp, Path(PEN_GOOSE), bundle, features, budget)
         check_replaced_assets(PEN_GOOSE)

@@ -735,10 +735,24 @@ adapter checks. It replaces the file atomically on shutdown after creating
 pipelines. An incompatible cache starts empty. A missing extension,
 unwritable cache directory or unsupported adapter still permits rendering.
 
-For loose assets, the native WebGPU device can decode mesh JSON and build
-meshlets on a cache miss. After the opening scene, Pen remembers up to
-128 large meshes and images used during play. A successful run saves
-catalog and dependency indexes in `$XDG_CACHE_HOME/pen/assets/preload-v1`
+The native WebGPU device compiles render and compute pipelines on up to
+three Goose workers. The device waits for a pipeline on first use and
+collects all outstanding results before submission or rollback of a shader
+trial. Set `PEN_GPU_WORKERS=0` for serial compilation or choose 1 to 3
+workers. This setting is independent of the game's kernel workers.
+
+During startup Pen collects texture references from the first scene,
+including retained and inset draws. Up to three workers decode PNG, JPEG
+and GTEX images while the host prepares meshes and the device computes
+exposure. The opening batch is limited to 64 images, 16 MiB of source
+data and a 64 MiB decoded image budget. The device compares source bytes
+before using a result, so even a same-size edit takes effect.
+
+The native device also decodes mesh JSON, packed meshes and procedural
+mesh recipes and builds meshlets on a cache miss. After the opening scene,
+Pen remembers up to 128 large meshes and images used during play. It
+saves catalog and dependency indexes after a successful run in
+`$XDG_CACHE_HOME/pen/assets/preload-v1`
 under a hash of the ordered names. On subsequent runs the host reads at
 most one candidate per picture (32 KiB through 8 MiB). A Goose worker
 prepares one job at a time and retains up to 64 MiB of file and decoded

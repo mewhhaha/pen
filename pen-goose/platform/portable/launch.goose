@@ -174,13 +174,15 @@ fn start_player() {
     }
     // The launcher needs paths such as --game=DIR and --record=FILE
     // before device selection. Leave invalid flags intact for the player.
+    let packets=raw.len>1 && raw[1]=="packets";
+    let command=if packets { "packets" } else { "-" };
     var argv: const u8[:][>..]=[];
     for word,i in raw {
         let key,value,has_value=split_once(word,'=');
         var split=false;
         if i!=0 && has_value && starts_with(key,"--") {
             for opt in CLI_OPTIONS {
-                if opt.name==key && opt.value.len>0 && cli_allows(opt.commands,"-") { split=true; break; }
+                if opt.name==key && opt.value.len>0 && cli_allows(opt.commands,command) { split=true; break; }
             }
         }
         if split { argv.push(key); argv.push(value); }
@@ -189,7 +191,7 @@ fn start_player() {
     let gpu_path=str(dir,DEVICE_GPU);
     let sdl_path=str(dir,DEVICE);
     let installed_gpu=file_exists(gpu_path);
-    var headless=false;
+    var headless=packets;
     var request=false;
     var software=false;
     var game=false;
@@ -208,6 +210,7 @@ fn start_player() {
     }
     if argv.len==0 { exit(1); }
     push_arg(argv[0]);
+    if packets { push_arg("packets"); }
     for word,i in argv {
         if word=="--record" {
             if i+1>=argv.len { write_stderr("expected --record FILE\n"); exit(2); }
@@ -234,6 +237,7 @@ fn start_player() {
         push_arg(str(dir,GAME_PATH));
     }
     for i in 1..argv.len {
+        if packets && i==1 { continue; }
         let v=argv[i];
         if v!="--headless" && v!="--window" && v!="--gpu" && v!="--software" { push_arg(v); }
     }

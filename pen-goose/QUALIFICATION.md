@@ -1,7 +1,7 @@
 # Linux x86-64 candidate
 
-The digests below identify the build with Linux CLI `bb3df190` and
-player `e60a1579`. Individual measurements name the candidates tested.
+The digests below identify the build with Linux CLI `7bb00c17` and
+player `f74fefd2`. Individual measurements name the candidates tested.
 Both Linux GPU builds use `--ray-query` with wgpu-native v29.0.1.1
 (`6aed50955d934ac36049ba8d002034841633ae02`) plus the ray query, display,
 pipeline cache and WGSL patches in `platform/` with wgpu-core 30.0.1. The x86-64 run
@@ -210,6 +210,31 @@ With Squid `0aed3090`, Ink `24babbb8` and the Squid plugin
 the CLI rebuilt both games and their developer tools. Gdev `a23e70c4`
 passed 1,464 guest and 17 native tests. Wchair `b1cb8dbe` passed
 82 guest tests. The checkouts came from complete Git archives.
+
+### Packaged players and bug reports
+
+With Linux CLI `7bb00c17`, both Gdev `a23e70c4` and Wchair `b1cb8dbe`
+produced the same 52-frame traces and recordings as Rust Pen. The bug
+reports at frame 8 contained byte-identical `state.bin` and
+`recording.penrec`. The console displayed both compiler messages, compile
+times and the restore summary. Timing digits differ from Rust. The remote
+log test sent 4,103 messages and checked 2,000 retained lines, pagination,
+Unicode and a long diagnostic in the report.
+
+The named launchers for Linux player `f74fefd2` ran from outside the
+installation with explicit paths. Both Bounce and Gdev passed
+`scripts/smoke.sh` on NVIDIA and Mesa 25.2.8 software Vulkan. Each
+exported 437 input and output packet pairs, extension records, schema
+and final snapshot identical to Rust's. The four-frame packaged test
+also matched Linux on AArch64 under QEMU and Windows under Wine.
+Both macOS exports passed the file and update checks on Linux.
+
+An earlier cold-start measurement stopped after simulation. The script
+now requires a complete GPU frame for a GPU package. In a paired Gdev run
+with separate empty caches under heavy CPU contention, the Goose process
+tree took 12.43 s elapsed (5.79 CPU seconds) and Rust 39.03 s (49.75 CPU
+seconds). Both exceeded 8 s. The Linux executable was 23,759,344 bytes
+against the 19 MB budget. These measurements apply to `f74fefd2`.
 
 ### Checkout builds, overlay input and reproducibility
 
@@ -577,8 +602,8 @@ The recording and trace stayed identical.
 ```text
 76543b3a7e1452af7eb5751ddcbd275888708c438dfb4c268cc7e3ff04d96f11  wtime-aot
 4ff52dcd77f3ada84ea0775c007c35ade71a086f2b7a39a22e5cb4d7a181181a  wtime-aot.elf
-b891f28ed0abcddd3a8d8173d8792ac2c97007fc6b6b82ff58fd6e20febba575  pen
-bb3df190630a0d06edb691e7ea2424d68bebecaa3cc5cc9156c26833f2b0ecb5  pen-bin
+4c600aa79d9bc661e4a37e5bd5af9ce267f12741d37a5dc33bfc2372a822ac2f  pen
+7bb00c17c76586dca04f1d60b302907023444a26d8503f529bbf5edc8488bf43  pen-bin
 efb593654ddeb71d249b21efc41c0f6446395c5a50aadc5da320327dbd416544  session-bin
 5f4db13136d9d6e7dee87452ab2d62f77120da4076186c3f0bb8b0dc1c0cff6e  session.wasm
 3e257a16667903c6430e297aa3b333dbe40ccb1d994f58fa929734b766376e59  pen-socket
@@ -586,12 +611,12 @@ efb593654ddeb71d249b21efc41c0f6446395c5a50aadc5da320327dbd416544  session-bin
 8d17d8f38ac5cb00c00f2835c5efc16c1bbae4c18bdba1ecb2c86a2185031048  access.sh
 e7b7c79321d6517f922aa775ad2021cddc9c80b9bdffa754f62b91cfd8f28f0c  aot.sh
 ac7c71caad110f08f9ca04495641b4c6a9a430aeb2f6b8e2621133bd1cb53592  pen-audio
-e60a15791c8dc5f114e859c74ca23af20fb24e70682323bd6fa67695381baf0a  player-bin
-0a4519d76131f8e998fe2c2e709cd3d3cf34fb980aed0362ce16b6245cc656f4  browser/player.wasm
-eb89e28547609a8711a252ce28e184dd94c3db71aaf8354748c27d709e0bfd72  browser/player_compact.wasm
-2ab5c4888f17801ace3c5cb5fa21b7a81a5f8586de7611598941de00a05acf59  browser/player_2d.wasm
+f74fefd2a3ce09cc34a17e74740233f069825d32cca507400bb49f546a2f5ae4  player-bin
+fbe61ba8dde3421fb9e5e5646ad647dbb404a8c80d994f782057663314d5b3fb  browser/player.wasm
+8ee0dfb73481e7352d9a2bcacb9d35746216ed2fbde6d9c6149af101fd17f971  browser/player_compact.wasm
+fb61331b424f64214fcc63541436202eada37acc894aaee37e52b026f0c25fc8  browser/player_2d.wasm
 404a73173e9cdd7f8c3fc51b82027044b92ec812ee7705c601f49ce200f36f2f  browser/pen_web.js
-99efcfb5bf52ce6129ddda4955a6dd06eb5f1b58025931027f8dfaa50d88f4ba  browser/pen_web_bg.wasm
+2ca781a47fbfb2199fb9a146655faf168a95e42cb71cb8087e0673ad910dceef  browser/pen_web_bg.wasm
 9f62ec1ae2915a5e5c9743ca7a917f83fbb755557cb08f8a90e0db1ec2dc5b4f  browser/player.js
 6725b579ae4723bf59a9739e9bbed12d90012ce65bcd87d1d4c99738345901c8  browser/loose.js
 6ec4f9e50db0c044996367bfc486967d3763225561d89eb760a37fb02fecf75f  browser/webgpu.js
@@ -607,8 +632,8 @@ f6529d70c868cf49c9f5108da606368327f06ac9b51bd4a0ce515f51016fc395  browser/sound.
 a2cbe22c645268508f42ea51b40437f537275a97d9b11ca34da714999f640794  browser/accessibility.js
 7eec2f6e7a79612bf9b84479e21e7d9046b2b90857feda0239d5df8929d6473b  browser/index.html
 0905c41be69aed4cd498647b60d2c732e6693093a3043585a7586a8804bd601e  pen-window
-c3d3113d0cdf12f8d1dba711d283640f998ecd9574ff959a064021280a2451c8  pen-gpu
-c4e66161a391f1a4cfcc76a8f0b883ab6fbb787be6509df8799e738c0e40ba6d  pen-window-gpu
+51f02dc3f9e7659d7fc09ff549fd603f292dc18f1be99e73b520eaaa90231887  pen-gpu
+3c3f72a32b78cad399e6b6ee121c081de1d740df1336a7d9ecd4e1405319347f  pen-window-gpu
 bbd0a60bcad0df8faa3d63f704004bab1e85235fb9fe1238ac5a93ba2be853ba  libpen-gpu-callbacks.so
 39601851f4bd8eff2cd485d7ac77bab15cf5e5eed9cfd69292a60570f4977b91  libwgpu_native.so
 ad240e4cd0872033a62137bba1d4ec1f0a0ca985a753f253140d76e617f40032  test-aot
@@ -621,21 +646,21 @@ c7dba41583b495a715997deb04f61af062ca9a50bafff5212c382dfa6402620b  pen-guest
 Cross-built on x86-64. The player and packaged devices ran under QEMU user emulation with Debian 12 libraries and Mesa lavapipe.
 
 ```text
-0d2fbd3054494c00e0a4555a8a6d7ba3f6eef33e18f4fa93d2198c93ca1d719e  aarch64/pen-bin
-40357180b3929e453043a6a59459a3de8fc50186d737c4dbcb32b5ac3bc96426  aarch64/player-bin
-95472e296f03631a03004dcdc6ffde689c4011b016b6fbeb9ec3ce1205b7ee32  aarch64/pen-window
-b2381dbfc5344ff7fd0fcdfbff6df8c30e9eaf2cf0a1790e5780c3e8ab21a919  aarch64/pen-access
-e2fc064392a9d0fbc2893d6a450ea241bc346eb5d075eab2479a25ec4fb00770  aarch64/pen-audio
-58d37cd39fe2cb75a3ee7528fd42446fed4226f11880aa8db9983100b7cdea09  aarch64/pen-socket
-36af7c57d42caeffaa5b0e35764638119ceed1d9411a77c27ede90c9cccc9d94  aarch64/pen-guest
-dfd3f3cb39c7395317d8a6c54bf8b38d8d6887bdf81488bd217160f0ac98c9b1  aarch64/libpen-aot-callback.so
-6c08ec5ee718f2659acaa9de8cedac8b2f4e7640f03e57f06bf46d254630f266  aarch64/pen-gpu
-de61233cac73c57e6255590398af27ce866d3a4c6fef5a211efd54ba751e3692  aarch64/pen-window-gpu
-f0877cad224150549ce3aadc9d3a05f5c525eadadc6973f0e612eb6e1f9f1718  aarch64/libpen-gpu-callbacks.so
+1dcba08484428a89c66bd2c2d80cda3a45bde937dd1eb3c96181c3b860e68ff5  aarch64/pen-bin
+93cd8fea187efab0fdcb392989a1fabf6cbd9776212b08e552a73c27fdb90ded  aarch64/player-bin
+bd231e3f893c73dd3aaa721e35be0ab38bece555df57942233b0bbcbdf6d35d9  aarch64/pen-window
+1796a4cf97b2f49e9a226abd4be9896c73befc93f48740a58f3c53ce786e31a1  aarch64/pen-access
+9fb2887b53073c507acc0b67044f2eef245161957e61f9b69ad90e006974bfeb  aarch64/pen-audio
+3502d14bd00e8eb489c1030cbc248e9bf66572b5592abb0a6e59d406c4a53af2  aarch64/pen-socket
+ffa1a4a32d7d2f19d8853f87a9fd5f5c4f9a4d1200c9d1211fdd642382362f1c  aarch64/pen-guest
+06702c9f4c4ebe2894be23406d289924425dc75644ec6046e35e033034d84690  aarch64/libpen-aot-callback.so
+bb5bf0f6096aacff7505841c852e11d7c0d4d74ef4b283810cb8f105c8a59c5a  aarch64/pen-gpu
+8b5e92ebd1ad4c3bf716542e7149608113c46d3efb2e7849710d0c969c7da0ab  aarch64/pen-window-gpu
+3cd62b98f24c6e340db873777a4f659687107ccb82f11464ae535911785ffc01  aarch64/libpen-gpu-callbacks.so
 d82357a1a53c4d9b0eb90d0b3c1cd75526789d841626d67c786f47c3ef3335e1  aarch64/libwgpu_native.so
 e7b7c79321d6517f922aa775ad2021cddc9c80b9bdffa754f62b91cfd8f28f0c  aarch64/aot.sh
-b891f28ed0abcddd3a8d8173d8792ac2c97007fc6b6b82ff58fd6e20febba575  aarch64/pen
-e22ce690fd73d956dc847db3cc665c020ba37583cc7cdb28aa04ce86752af1ee  aarch64/play
+4c600aa79d9bc661e4a37e5bd5af9ce267f12741d37a5dc33bfc2372a822ac2f  aarch64/pen
+970f0b9b180cf95099411d99c7ca72781910787aef444805eb7e5ce4d11e94fa  aarch64/play
 ```
 
 # Windows and macOS players
@@ -733,35 +758,35 @@ The Windows backend commits individual Wasm pages on demand. A 20-frame audio ru
 in a 27.4 GiB linear address range.
 
 ```text
-0c15474e09df4aae8724d95f6019bf123fc4173c207a4c8fa55cb189ba1fc94e  windows/player.wasm
-ee96eb9ef6a3da118f4d2e73604641c4738196a8e266ac470f28a6fb50af99e3  windows/pen-guest.exe
-3f53a048c632795d980fe9937a36810e84090ae31fe598b5f382d578662a50de  windows/pen-socket.exe
-4e1c7470192595229b173c9666082fb2483480408e99b4358fa9c798840fe97a  windows/pen-aot-callback.dll
-9e52b484629ccd1364c3d57e22651c869ed907645a172c52d2592783d5ea995f  windows/player.exe
-dcff7cac17b5eb9931b30c69e139342643e5585d300838bdd1d14aa791b6eb39  windows/pen-window.exe
-6e1307a7a9b3ff19c9efa5093c215ca2e0c93d9bb2815c0f54ee9096a795c4d7  windows/pen-window-gpu.exe
+f7bfb4f73165250a6e832adb20a4cf3a4193b4807cdd6ac5a8065f860da01f24  windows/player.wasm
+a23dd2a9116a5c3c4dcd477c44080dbd55d9acac232bed250b1ce4d159155657  windows/pen-guest.exe
+467c5325dad20b09dbd058b4bb8db63dc0218b870899da1f360d5a327980afc9  windows/pen-socket.exe
+79042a0616be166a32b0244d1eb1ec4247a554930531187d1a2c8e0956727504  windows/pen-aot-callback.dll
+b60e99414c1cd43a9089b396dc9e5f9132221bab45e939c1e93161e4d7796ac6  windows/player.exe
+8ada942b5a3bc96869d91e9d8780c408a0a01d405b20cb00630b6dc719d47903  windows/pen-window.exe
+a5edd5978d8ab8a07e172351ee033c80742f3c3b3f5e3b6be40f494b755588c0  windows/pen-window-gpu.exe
 b37740a72a7a9706216df9f0134894bb7a850b356fd149398c67d874cbcfacb4  windows/SDL2.dll
 4367662eb280bc7a777e0d81edd8450893e75ffb414bfd6b8443260f41ae2d87  windows/libopusfile-0.dll
 61da1bec4f888a20253d42b535f2952c51d8e9fd24efbc687318c2d20d139262  windows/wgpu_native.dll
-d7d348a37536cba1a127f23a0d3a193c305a32c8caac779e3736abfb78d03908  windows/pen-gpu-callbacks.dll
-0c15474e09df4aae8724d95f6019bf123fc4173c207a4c8fa55cb189ba1fc94e  macos-arm64/player.wasm
-9395b8f3a91e4bae661152470d54b3618428f95e9c1151f43acac28de47a1268  macos-arm64/pen-guest
-824523ff4442620656c6b2f9f4710d8ac47c91e5aa3a91df6087ece2760d4480  macos-arm64/pen-socket
-35d1ad255bfe26d9d35ef95453f1e61892d7beaf271a571f11485bc9c33145e4  macos-arm64/libpen-aot-callback.dylib
-4e4e2898fe5560180c4b317c4009180c3fb8c7dcec28870fc519a7e602f55ad2  macos-arm64/player
-4c0a4b81620bddefb45bd919a5fdf13457ec9cef65219e43ac257ec81efd945a  macos-arm64/pen-window
-4f14210eb4b4bec5fe74f54d69feebf19489f05555e48c0c290247a08bbec494  macos-arm64/pen-window-gpu
+a99010e0a65012571c38b53584894ef59791ae8e7f56ec1087d8beb72cfec8f5  windows/pen-gpu-callbacks.dll
+f7bfb4f73165250a6e832adb20a4cf3a4193b4807cdd6ac5a8065f860da01f24  macos-arm64/player.wasm
+5170de800ad51c0184edf642bad479e118b286b5d1b732ff305746dfd6fd8f85  macos-arm64/pen-guest
+b30b6b2e118ae3c8d97bb106e7bcfbe1b17d926a156a292f427020a162e99efa  macos-arm64/pen-socket
+fa28cdffe8b72a6c5cfe9ca328cba7836e61b9c73d1869cebc9b367d3cd14308  macos-arm64/libpen-aot-callback.dylib
+0c058bf6886dfb6f1966649345b066f925412116c68c2b588711dc228485911f  macos-arm64/player
+97846f529ce3d481763dbae6f794094e22a3dd59868a5e6b23d7c1319d00562b  macos-arm64/pen-window
+f5fefa5404dff6347fe99445c1b920fd51d86e0c37f9e23d5b97b433fd84aff0  macos-arm64/pen-window-gpu
 bc96277325b2e1dc75a13cf70f5ddcf63005d29e93f54a8b7adc7f5c3c017b91  macos-arm64/SDL2
 5bce383d136f8b86fe78a1d18307d517fccfcd343ab28c9ce4e1f5733af7e793  macos-arm64/libopusfile.dylib
 e72e8f1777dd0315bfee91c6b7e7b105234d5c1cc1621db4cf92ffee2ac2ae32  macos-arm64/libwgpu_native.dylib
 0faace2d763ed1eefb18b82474937510640429c6c77f0886c0110039f8fd3adb  macos-arm64/libpen-gpu-callbacks.dylib
-0c15474e09df4aae8724d95f6019bf123fc4173c207a4c8fa55cb189ba1fc94e  macos-x64/player.wasm
-7b5fb90f00587766995c5cc5ca8517036ca8af2678e57ca1895324809dc1934f  macos-x64/pen-guest
-c703dbf5e06f3451963d6294eca6e8c26e4c893bddf78a028afe253faa2a7196  macos-x64/pen-socket
-065ae04d8325b88b693265497c73c7cf88145ccd30b5d387e82ab9f512488800  macos-x64/libpen-aot-callback.dylib
-c2ae1989034d415067148ed5c1ddb3038aed0f6976fa65c9a0d2f9382ab0b734  macos-x64/player
-e27998138dd78a240c39cad923dea192ea52ed89649ef9f500d961bafa16a539  macos-x64/pen-window
-ac6b56718fd0d28e72a00ba2e49f5e5744a99d694b5026dcd5e464f24e61603d  macos-x64/pen-window-gpu
+f7bfb4f73165250a6e832adb20a4cf3a4193b4807cdd6ac5a8065f860da01f24  macos-x64/player.wasm
+c50bc9bc46fab92d32e6cf93cd1ed59b5639ee45994c692f95fee2e2c6baf970  macos-x64/pen-guest
+6e66677ae9955f143e6e1e72cee9a22e73b94f2b0aa0787972ccb5169f6cf177  macos-x64/pen-socket
+b3446fb6a7d01e4e9dfb9d7afdf4f435da452bc4626661df809bf6aeae391c3f  macos-x64/libpen-aot-callback.dylib
+bb207f97272c30548e10cbfbad2db1d2dc76957db964b54bf392b119df868c3a  macos-x64/player
+3ab05f8e0b0905e3024c192ca1faf2a6f60b0b989703f0cff2f345cf54ef207c  macos-x64/pen-window
+3756ee0f384e6c80ec5a54623de8303af2eddbb99f3bcc749dfe6edb2f6d095d  macos-x64/pen-window-gpu
 bc96277325b2e1dc75a13cf70f5ddcf63005d29e93f54a8b7adc7f5c3c017b91  macos-x64/SDL2
 43a79c9ddbe18f1864e6d3b3bfdd193192992fca528e910c58895c1a9aea798a  macos-x64/libopusfile.dylib
 d5175b3c0675e7f66b677a7c28537ff260a698c82fff96179247cd9c9dec6c8d  macos-x64/libwgpu_native.dylib

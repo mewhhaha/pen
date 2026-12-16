@@ -21,7 +21,7 @@ fi
 # Match the live host's worker policy. Headless checks retain synchronous
 # execution unless explicitly configured. The supervisor starts no guest
 # workers until Goose dispatches a real batch.
-if [[ -z ${PEN_KERNEL_WORKERS:-} && -x $dir/pen-window && -f $dir/kernel.sh &&
+if [[ ${1:-} != packets && -z ${PEN_KERNEL_WORKERS:-} && -x $dir/pen-window && -f $dir/kernel.sh &&
       ${PEN_KERNELS:-} != 0 && ${PEN_KERNELS:-} != false ]] &&
    ((BASH_VERSINFO[0]>5 || (BASH_VERSINFO[0]==5 && BASH_VERSINFO[1]>=1))); then
     setting=auto
@@ -31,7 +31,7 @@ if [[ -z ${PEN_KERNEL_WORKERS:-} && -x $dir/pen-window && -f $dir/kernel.sh &&
     if [[ -n $setting ]]; then export PEN_KERNEL_WORKERS=auto; fi
 fi
 if [[ -z ${PEN_KERNEL_DIR:-} && ${PEN_KERNEL_WORKERS:-} =~ ^(auto|[1-9][0-9]{0,8})$ &&
-      ${1:-} != apply && ${1:-} != check-workers ]]; then
+      ${1:-} != apply && ${1:-} != check-workers && ${1:-} != packets ]]; then
     worker="$dir/player-bin"
     if [[ ! -x $worker ]]; then worker="$dir/pen"; fi
     exec bash "$dir/kernel.sh" "$worker" "$0" "$@"
@@ -46,6 +46,37 @@ net=0
 mods=0
 window=1
 gpu=0
+packets=0
+if [[ ${1:-} == packets ]]; then
+    packets=1
+    window=0
+    shift
+fi
+work=''
+staged=()
+destinations=()
+# wtime grants directories. Stage explicit file arguments outside the
+# installation so a request for one file never grants its entire parent.
+finish_player() {
+    local status=$? i
+    if ((status == 0)); then
+        for i in "${!staged[@]}"; do
+            if [[ -f ${staged[i]} && ! -L ${staged[i]} ]]; then
+                if [[ ${staged[i]} == *.scene ]] && cmp -s -- "${staged[i]}" "${destinations[i]}"; then continue; fi
+                mv -fT -- "${staged[i]}" "${destinations[i]}" || status=1
+            fi
+        done
+    fi
+    if [[ -n $work ]]; then rm -rf -- "$work"; fi
+    exit "$status"
+}
+player_work() {
+    if [[ -z $work ]]; then
+        work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
+        trap finish_player EXIT
+    fi
+}
+
 if [[ -x "$dir/player-bin" ]]; then
     if [[ ${1:-} == --player-bundle || ${1:-} == --player-loose ]]; then
         # The receiver supplies a directory, never executable code or
@@ -59,7 +90,7 @@ if [[ -x "$dir/player-bin" ]]; then
     else
         may_compile=1
         player=("$dir/player-bin" --allow-files / --allow-env '*')
-        if [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
+        if ((!packets)) && [[ $# -gt 0 && $1 != -* ]]; then game=$1; shift; set -- --game "$game" "$@"; fi
     fi
 else
     # Applying an update needs the sibling staging directory and the
@@ -76,8 +107,8 @@ else
         exec 3<&"${UPDATE[0]}" 4>&"${UPDATE[1]}"
         while IFS= read -r -d '' op <&3 && [[ -n $op ]]; do
             [[ $op == executable ]] || exit 1
-            IFS= read -r -d '' id <&3
-            IFS= read -r -d '' delay <&3
+            IFS= read -r -d '' _ <&3
+            IFS= read -r -d '' _ <&3
             IFS= read -r -d '' file <&3
             if [[ $file == "$parent"/.pen-build-*/?* && -f $file && ! -L $file ]] && chmod 755 -- "$file"; then
                 printf '000000000' >&4
@@ -108,9 +139,54 @@ else
     if [[ -n ${PEN_KERNEL_DIR:-} ]]; then
         player+=(--allow-files "$PEN_KERNEL_DIR" --allow-env PEN_KERNEL_DIR)
     fi
-    if [[ -f module.sha256 ]]; then aot=1; fi
+    if [[ -f $dir/module.sha256 ]]; then aot=1; fi
     if [[ ! -x $device ]]; then window=0; fi
-    set -- --data data "$@"
+    # Relative paths still belong to the game. Explicit absolute paths
+    # can point to release inputs and outputs outside the installation.
+    options=("$@")
+    for ((i=0; i<${#options[@]}; ++i)); do
+        kind=${options[i]}
+        case "$kind" in
+            --game|--assets|--shots|--data|--scene|--mod|--script-file|--replay|--screenshot|--shot|--overlay-shot|--trace|--record-input)
+                ((++i)) ;;
+            --out|-o) if ((!packets)); then continue; fi; kind=--out; ((++i)) ;;
+            --size|--fps|--frames|--script) ((++i)); continue ;;
+            -*) continue ;;
+            *) if ((!packets)); then continue; fi; kind=--out ;;
+        esac
+        path=${options[i]:-}
+        if [[ $path != /* ]]; then continue; fi
+        path=$(realpath -ms -- "$path")
+        options[i]=$path
+        if [[ $path == "$dir" ]]; then options[i]=.; continue; fi
+        if [[ $path == "$dir/"* ]]; then
+            options[i]=./${path#"$dir/"}
+            continue
+        fi
+        if [[ ( $kind == --game || $kind == --mod ) && -f $path ]]; then kind=module; fi
+        case "$kind" in
+            --game|--assets|--mod|--shots|--data|--out)
+                if [[ $path == / ]]; then echo "pen: expected a directory below /" >&2; exit 1; fi
+                case "$kind" in --shots|--data|--out) mkdir -p -- "$path" ;; esac
+                player+=(--allow-files "$path") ;;
+            *)
+                player_work
+                if [[ ! -d $work/files ]]; then mkdir "$work/files"; player+=(--allow-files "$work/files"); fi
+                local_file=$work/files/$i
+                if [[ $kind == module ]]; then local_file+=.wasm; fi
+                if [[ $kind == --scene ]]; then local_file+=.scene; fi
+                options[i]=$local_file
+                if [[ $kind == --script-file || $kind == --replay || $kind == module ]]; then
+                    cp -- "$path" "$local_file"
+                else
+                    if [[ $kind == --scene && -f $path ]]; then cp -- "$path" "$local_file"; fi
+                    staged+=("$local_file")
+                    destinations+=("$path")
+                fi ;;
+        esac
+    done
+    set -- "${options[@]}"
+    if ((!packets)); then set -- --data data "$@"; fi
 fi
 for arg in "$@"; do
     case "$arg" in
@@ -150,6 +226,7 @@ elif ((!window)) && [[ -n ${PEN_MOVIE_WORK:-} ]]; then
     fi
 fi
 mode=()
+if ((packets)); then mode+=(packets); fi
 if ((window)); then
     if [[ ! -x $device ]]; then
         echo "Build the device with just pen-goose --desktop (and --gpu for WebGPU) first" >&2
@@ -158,7 +235,7 @@ if ((window)); then
     mode+=(--window)
 fi
 for arg in "$@"; do
-    case "$arg" in --help|-h|--version|-V) exec "${player[@]}" -- "${mode[@]}" "$arg" ;; esac
+    case "$arg" in --help|-h|--version|-V) "${player[@]}" -- "${mode[@]}" "$arg"; exit ;; esac
 done
 if ((window)) && [[ -n ${PEN_STEAM_APP_ID:-} && ${PEN_STEAM:-1} == 1 &&
                     ( ! -x $dir/player-bin || -n ${PEN_STEAM:-} || -n ${PEN_STEAM_DEBUG:-} ) ]]; then
@@ -167,7 +244,7 @@ fi
 # Snapshot the queue and consent before the game can change either. The
 # Goose worker sends approved report bodies one at a time in the background.
 start_report_delivery() (
-    coproc REPORTS { exec ./pen --allow-files . -- send-reports "$1" "$2"; }
+    coproc REPORTS { exec ./pen --allow-files . --allow-files "$1" --allow-files "$2" -- send-reports "$1" "$2"; }
     exec 3<&"${REPORTS[0]}" 4>&"${REPORTS[1]}"
     IFS= read -r -d '' state <&3 && [[ $state == ready ]] || return 0
     {
@@ -192,7 +269,7 @@ start_report_delivery() (
     } <&3 >&4 &
 )
 
-if [[ ! -x $dir/player-bin && ${PEN_REPORTS:-} != off ]]; then
+if ((!packets)) && [[ ! -x $dir/player-bin && ${PEN_REPORTS:-} != off ]]; then
     report_game=game
     report_data=data
     for ((pos=1; pos<=$#; pos++)); do
@@ -208,8 +285,7 @@ if [[ ! -x $dir/player-bin && ${PEN_REPORTS:-} != off ]]; then
     fi
 fi
 if ((aot || link || net || mods>1)); then
-    work="$(mktemp -d /var/tmp/pen-game-XXXXXXXX)"
-    trap 'rm -rf -- "$work"' EXIT
+    player_work
 fi
 if ((link || net)); then
     if [[ ! -f $dir/link.sh ]]; then echo "This player needs a socket device" >&2; exit 1; fi
@@ -235,7 +311,7 @@ fi
 player+=(-- "${mode[@]}")
 status=0
 if ((!window)); then
-    if ((mods<2 && !aot && !link && !net && !${#codec[@]})); then exec "${player[@]}" "$@"; fi
+    if [[ -z $work ]] && ((!${#codec[@]})); then exec "${player[@]}" "$@"; fi
     coproc HEADLESS { exec "${player[@]}" "$@"; }
     pid=$HEADLESS_PID
     exec 3<&"${HEADLESS[0]}" 4>&"${HEADLESS[1]}"

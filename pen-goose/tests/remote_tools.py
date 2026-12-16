@@ -9,6 +9,7 @@ import signal
 import socket
 import struct
 import subprocess
+import tarfile
 import time
 
 from services import frame_header, make_guest, packet, recorded_events
@@ -166,6 +167,106 @@ def check_development_history(pen, scratch):
     print("[PASS] new program rewinds through old inputs and discards stale checkpoints")
 
 
+def message(i, op, a=0, b=0, c=0, d=0):
+    return struct.pack("<I8f", 8, i, 5, op, a, b, c, d, 0)
+
+
+def answer(stream, i):
+    size, = struct.unpack("<I", stream.read(4))
+    lanes = struct.unpack(f"<{size}f", stream.read(size * 4))
+    assert lanes[:2] == (i, 0) and lanes[3] == size - 4, lanes
+    return lanes[2], lanes[4:]
+
+
+def check_compiler_log(pen, scratch):
+    """Page the same diagnostics that a developer gets in a local bug report."""
+    root = Path(scratch) / "build log"
+    project = root / "example"
+    root.mkdir()
+    subprocess.run([pen, "new", project, "--plugin", "sample", "--entry", "src/input.bin"],
+                   check=True, capture_output=True)
+    (project / "src/assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    make_guest(root, [])
+    (root / "game.wasm").rename(project / "src/input.bin")
+    # Overflow the 2,000-line history twice, then force a page boundary
+    # on either side of one line longer than a whole service answer.
+    source = Path(__file__).with_name("compiler.wat").read_text()
+    colored = "\x1b[31mcafé\x1b[0m".encode()
+    encoded = "".join(f"\\{c:02x}" for c in colored)
+    start = '  (func (export "pen:plugin/compiler@0.4.0#[static]session.open")'
+    source = source.replace(start, f"""
+  (data (i32.const 3122) "{encoded}done")
+  (func $diagnostics (local $n i32)
+    i32.const 4100 local.set $n
+    loop
+        i32.const 0 i32.const 3122 i32.const {len(colored)} call $log
+        local.get $n i32.const 1 i32.sub local.tee $n br_if 0
+    end
+    i32.const 1 i32.const 3122 i32.const {len(colored)} call $log
+    i32.const 1000000 i32.const 120 i32.const 25000 memory.fill
+    i32.const 0 i32.const 1000000 i32.const 25000 call $log
+    i32.const 0 i32.const {3122+len(colored)} i32.const 4 call $log)
+""" + start)
+    check = "global.get $testing global.get $released i32.or if unreachable end"
+    source = source.replace(check, check + " call $diagnostics", 1)
+    subprocess.run(["wat2wasm", "-", "-o", root / "sample.wasm"], input=source, text=True, check=True)
+    cmd = [pen, "run", "--project", project, "--headless", "--size", "160x128"]
+    env = {**os.environ, "PEN_PLUGINS": str(root)}
+    output = root / "build.log"
+    with output.open("wb") as stream:
+        process = subprocess.Popen([*cmd, "--frames", "900", "--devtools-listen", "127.0.0.1:0"],
+                                   stdout=stream, stderr=stream, start_new_session=True, env=env)
+        try:
+            end = time.monotonic() + 30
+            while time.monotonic() < end and process.poll() is None:
+                addr = re.search(rb"dev tools listen on 127\.0\.0\.1:(\d+)", output.read_bytes())
+                if addr:
+                    break
+                time.sleep(.025)
+            else:
+                raise AssertionError(output.read_bytes()[-256:])
+            with socket.create_connection(("127.0.0.1", int(addr[1])), timeout=10) as sock, sock.makefile("rb") as reader:
+                def page(cursor):
+                    sock.sendall(message(1, 0, cursor))
+                    serial, values = answer(reader, 1)
+                    lines = []
+                    at = 0
+                    while at < len(values):
+                        end = at + 3 + int(values[at + 2])
+                        text = "".join(chr(int(c)) for c in values[at+3:end])
+                        lines.append((*values[at:at+2], text))
+                        at = end
+                    assert at == len(values)
+                    return serial, lines
+
+                cursor, lines = 0, []
+                while True:
+                    following, current = page(cursor)
+                    if not current:
+                        assert following == cursor
+                        break
+                    assert following > cursor and following < 4110
+                    lines.extend(current)
+                    cursor = following
+                assert len(lines) == 2000 and cursor == 4104
+                assert lines[:-4] == [(1, 0, "café")] * 1996
+                assert lines[-4:-1] == [(1, 1, "café"), (1, 0, "x" * 11997), (1, 0, "done")]
+                assert lines[-1][2].startswith("plugins: game compiled (")
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+            process.wait(10)
+    subprocess.run([*cmd, "--script", "wait=3 report=sample.penbug"], cwd=root,
+                   env=env, capture_output=True, timeout=30, check=True)
+    with tarfile.open(root / "sample.penbug") as report:
+        log = report.extractfile("log.txt").read().decode().splitlines()
+        assert log[:1997] == ["café"] * 1997
+        assert log[1997:1999] == ["x" * 25000, "done"]
+        summary = report.extractfile("report.txt").read()
+        assert b"frames: 3" in summary and b"system: " in summary and b"at frame 3" in summary
+    print("[PASS] compiler levels, Unicode, colour removal, retention, whole-line pagination and bug reports")
+
+
 def check_remote(pen, scratch, *, client=None, mode=()):
     game = Path(scratch) / "counter"
     rec = game / "run.penrec"
@@ -217,14 +318,8 @@ def check_remote(pen, scratch, *, client=None, mode=()):
         # Split one request across polls, and send two others together. The
         # watch is local to this connection. The CLI uses different clients.
         with socket.create_connection(("127.0.0.1", int(match[1])), timeout=10) as sock, sock.makefile("rb") as stream:
-            def message(i, op, a=0, b=0, c=0, d=0):
-                return struct.pack("<I8f", 8, i, 5, op, a, b, c, d, 0)
-
             def read(i):
-                size, = struct.unpack("<I", stream.read(4))
-                lanes = struct.unpack(f"<{size}f", stream.read(size*4))
-                assert lanes[:2] == (i, 0) and lanes[3] == size-4, lanes
-                return lanes[4:]
+                return answer(stream, i)[1]
 
             sock.sendall(message(0, 1, 1))
             read(0)  # Enable measurement before the game resumes.

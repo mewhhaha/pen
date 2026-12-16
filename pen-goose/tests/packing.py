@@ -7,6 +7,7 @@ import zlib
 
 from mesh import prepare_mesh
 from packed import instance_recipe
+from player_packets import CAPTURE, compare_capture, packet_reference
 
 
 def check_packing(tmp, run, pen):
@@ -118,6 +119,24 @@ def check_publication(pen, project, compiled):
     launcher = folder / config["game"]["name"]
     invoke("--frames", "2", "--shot", "first.png", binary=launcher)
     first = (folder / "first.png").read_bytes()
+    captures = (project / "test files").resolve()
+    captures.mkdir()
+    steps = captures / "play.steps"
+    steps.write_text(CAPTURE[2])
+    packet_reference(pen, folder / "game", captures / "cli")
+    invoke("packets", "--size=160x128", captures / "player", "--script-file", steps, "--frames", "4", binary=launcher)
+    compare_capture(captures / "cli", captures / "player")
+    flags = ("--headless", "--data", captures / "data", "--size=160x128")
+    picture = captures / "outside.png"
+    recording = captures / "run.penrec"
+    invoke(*flags, "--script-file", steps, "--frames", "4", "--trace", captures / "live.trace",
+           "--shot", picture, "--record-input", recording, binary=launcher)
+    invoke(*flags, "--replay", recording, "--trace", captures / "replay.trace",
+           "--screenshot", captures / "again.png", binary=launcher)
+    assert (captures / "live.trace").read_bytes() == (captures / "replay.trace").read_bytes()
+    assert picture.read_bytes() == (captures / "again.png").read_bytes()
+    invoke(*flags, "--script", "bad-step", "--shot", picture, failure="bad-step", binary=launcher)
+    assert picture.read_bytes() == (captures / "again.png").read_bytes()
     sentinel = folder / "data/progress"
     sentinel.parent.mkdir(exist_ok=True)
     sentinel.write_bytes(b"keep this")

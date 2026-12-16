@@ -1,6 +1,7 @@
 // The session polls developer clients between turns. Only copied numeric
 // packets and explicit snapshots enter a response.
 import std;
+import dev_log;
 import engine;
 import browser_replay;
 import browser_hooks;
@@ -79,25 +80,16 @@ root struct RemoteHost {
     summaries: f32[>..] = [],
     queued: EventRecord[>..] = [],
     numbers: f32[>..] = [],
-    log: f32[>..] = [],
-    serial: i64 = 0,
+    log: DevLog&,
 }
 
 fn remote_log(h: RemoteHost&,msg: const u8[:],error: bool) {
     const if WEB_GUEST { page_note(msg); }
-    log_line(h,0.0,msg,error);
+    log_line(h,5.0,msg,error);
 }
 
 fn log_line(h: RemoteHost&,source: f32,msg: const u8[:],error: bool) {
-    var codes: f32[>..] = [];
-    utf8_to_codepoints(msg,codes);
-    let count = min(MAX_SERVICE_DATA-3,codes.len);
-    if h.log.len+count+3 > MAX_SERVICE_DATA { h.log.clear(); }
-    h.log.push(source);
-    h.log.push(if error { 1.0 } else { 0.0 });
-    h.log.push(count as f32);
-    h.log.append(codes[..count]);
-    h.serial += 1;
+    log_keep(h.log,source,msg,error);
 }
 
 fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
@@ -111,7 +103,6 @@ fn remote_begin(h: RemoteHost&,pending: PendingFrames&,address: const u8[:],
     while address[end-1] != ':' { end -= 1; }
     let line = str("devtools: remote dev tools listen on ",address[..end],port);
     write_stderr(str(line,"\n"));
-    remote_log(h,line,false);
     pending.slots.resize(STREAM_CLIENTS,PendingFrame {});
     remote_setup(h,width,height,recording);
     return true;
@@ -372,7 +363,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
             reply.resize(4,0.0);
             reply[1] = SERVICE_STATUS_FAILED as f32;
         }
-        if message.len > 0 { log_line(h,if ok { 3.0 } else { 0.0 },message,!ok); }
+        if message.len > 0 { log_line(h,3.0,message,!ok); }
     } else if op == DEVTOOLS_OP_EXPORT || op == DEVTOOLS_OP_IMPORT {
         if !remote_save_request(h,op == DEVTOOLS_OP_EXPORT,request[8..],reply) {
             reply[1] = SERVICE_STATUS_FAILED as f32;
@@ -448,15 +439,7 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
         reply[2] = audit.count as f32;
         reply.append(audit.answer);
     } else if op == DEVTOOLS_OP_LOG {
-        // The returned serial lets a persistent client follow new lines.
-        let skip = h.serial-index;
-        var at: i64 = 0;
-        var lines: i64 = 0;
-        while at < h.log.len { lines += 1; at += 3+(h.log[at+2] as i64); }
-        at = 0;
-        while at < h.log.len && lines > skip { at += 3+(h.log[at+2] as i64); lines -= 1; }
-        reply[2] = max(index,h.serial) as f32;
-        reply.append(h.log[at..]);
+        log_answer(h.log,index,reply);
     } else if op == DEVTOOLS_OP_PAUSE || op == DEVTOOLS_OP_PLAY || op == DEVTOOLS_OP_STEP {
         set_paused(sc,op != DEVTOOLS_OP_PLAY);
         if op == DEVTOOLS_OP_STEP { h.step += if whole { max(1,min(600,index)) } else { 1 }; }

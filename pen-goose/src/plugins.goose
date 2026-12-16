@@ -1,7 +1,7 @@
 // Canonical wasm32 bindings for wit/pen-plugin.wit. Resolve
 // component lifts or use the export names of a bare core reactor.
 import std;
-import build_report;
+import dev_log;
 import os;
 import json;
 import assets;
@@ -169,7 +169,7 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&, may_leave: bool = true) -> b
         let n = u32v(a[2]) as i64;
         let message,valid = read_string(vm.mem,p,n,encoding);
         if !valid { return false; }
-        write_stderr(message); write_stderr("\n");
+        plugin_message(message,a[0] != 0);
         return true;
     }
     if starts_with(ns,"wasi:") {

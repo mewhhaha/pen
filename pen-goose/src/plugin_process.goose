@@ -2,7 +2,7 @@
 // Both paths resolve the program name against the current checkout and
 // pass a copied environment and argument vector to the same launcher.
 import std;
-import build_report;
+import dev_log;
 import os;
 import assets;
 import json;
@@ -35,6 +35,12 @@ root struct Compiler {
 }
 
 var compiler = Compiler {};
+
+fn plugin_message(msg: const u8[:],error: bool) {
+    write_stderr(msg);
+    write_stderr("\n");
+    log_keep(process_log,1.0,msg,error);
+}
 
 fn plugin_cache_path(name: const u8[:], out: u8[>..]&) {
     var base: u8[>..] = [];

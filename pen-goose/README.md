@@ -473,6 +473,27 @@ That script clears its output directory before running both builds.
 
 A native folder includes a version manifest in `game/files.json`. A checkout build saves the version under `.pen/store`. Use `--store DIR` to choose another store or to retain versions when packaging prebuilt bundles. The patch command accepts two native folders or stored version IDs (including unique prefixes).
 
+Run the conformance script with the player you plan to ship. Linux,
+Windows and macOS launchers accept `packets DIR` without opening a
+window. A package built with `--aot` uses its bundled guest worker.
+On Linux, use absolute paths for files outside the installation.
+The launcher stages individual external files in a private directory
+and publishes screenshots, traces and recordings only on success.
+
+```sh
+player="$GAME/dist/player/play"
+"$player" packets "$PWD/pairs" --script-file "$PWD/tests/conformance.steps"
+```
+
+For a Linux package built with `--desktop --gpu`, run
+`scripts/smoke.sh "$player" FRESH_OUTPUT EXPECTED_PAIRS` to check a
+30-frame capture and compare the packets with a reference. The script
+clears the output directory first. It requests a software adapter by
+default. Set `PEN_SMOKE_GPU=1` to exercise the hardware adapter.
+Measure time to the first complete frame with `just cold-start "$player"`.
+This uses the packaged WebGPU device. For Mesa software Vulkan use
+`PEN_COLD_START_FLAGS=--software scripts/cold-start.sh "$player" 180000 1`.
+
 ```sh
 pen-goose/out/pen patch old-player new-player --out update.patch
 pen-goose/out/pen apply update.patch installed-player
@@ -1163,6 +1184,13 @@ With no script or explicit frame limit, a headless replay exits at the end of th
 In the desktop player, press F11 to toggle borderless fullscreen. Hold Ctrl and Shift with P to pause or resume, period to step forward, comma to step back, R to replay the last five seconds, or B to write a bug report.
 
 A script can use `pause step=3 report=trace.penbug resume` to capture a precise boundary. A bare `report` uses the reports directory under `--data DIR` or the platform data directory. Each ustar file contains a session summary, renderer diagnostics, a quicksave and input since the checkpoint at or before the last 30 seconds. The headless host records its own diagnostics and leaves report retention to the caller.
+
+The native summary identifies the game, schema, frame and GPU adapter
+when available, with up to 30 recent frame timings. `log.txt` includes
+the latest 2,000 messages from the console, including compiler output
+from before the session opened. A console reply can shorten a very long
+diagnostic to fit one page. The report keeps the full text. Review
+command arguments, local paths and game output before sharing a report.
 
 Use `pen report trace.penbug --out unpacked` to inspect and extract it, or `pen run GAME --replay trace.penbug` to play its recording directly.
 

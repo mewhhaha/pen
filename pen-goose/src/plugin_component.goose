@@ -334,8 +334,7 @@ fn graph_host(graph: const PluginGraph&, store: wrt::Store&, inst: wcomp::Compon
     } else if id == GRAPH_GUEST {
         out = graph_guest(inst,graph.guest,deadline,args);
     } else if id == GRAPH_LOG {
-        write_stderr(wcomp::byte_contents(inst,args[1]));
-        write_stderr("\n");
+        plugin_message(wcomp::byte_contents(inst,args[1]),args[0].bits != 0);
     } else if id >= wwasi::P2_RANDOM_BYTES && id <= wwasi::P2_INSECURE_SEED {
         return wwasi::p2_random(store,inst,graph.bytes,graph.seed,id,args,out);
     } else { return graph_wasi_call(graph.io,inst,deadline,event,args,out); }

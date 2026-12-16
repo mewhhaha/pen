@@ -5,6 +5,7 @@ import cli;
 import version;
 import os;
 import commands;
+import bench;
 import worker_package;
 import options;
 import desktop;
@@ -50,7 +51,9 @@ fn main() {
             exit(if applied { 0 } else { 1 });
         }
     }
-    let status = cli_check(args(),"-","",1);
+    let argv = args();
+    let packets = argv.len > 1 && argv[1] == "packets";
+    let status = if packets { cli_check(argv,"packets","DIR",2) } else { cli_check(argv,"-","",1) };
     if status == CLI_INVALID { exit(1); }
     if status == CLI_VERSION {
         print("pen-goose ",PEN_VERSION," (Goose + wtime-aot)");
@@ -58,10 +61,16 @@ fn main() {
     }
     var opts = RunOpts {startup:startup_begin(),packaged:true,shipping:true};
     opts.game_dir.append("game");
-    var i: i64 = 1;
+    var i: i64 = if packets { 2 } else { 1 };
     while i < arg_count() {
         var flag: u8[>..] = [];
         arg(i,flag);
+        if packets && (flag.len == 0 || flag[0] != '-' || cli_option_name(flag) == "--out") {
+            if cli_option_name(flag) == "--out" { i += 1; }
+            if opts.packets_dir.len == 0 { arg(i,opts.packets_dir); }
+            i += 1;
+            continue;
+        }
         if flag[..] == "--window" { opts.headless = false; i += 1; continue; }
         if flag[..] == "--overlap" { opts.overlap = true; i += 1; continue; }
         if flag[..] == "--no-wasm-cache" { opts.no_wasm_cache = true; i += 1; continue; }
@@ -86,6 +95,7 @@ fn main() {
         if flag[..] == "--verbose" || flag[..] == "-v" { opts.verbose = true; i += 1; continue; }
         if flag[..] == "--help" || flag[..] == "-h" {
             print("Usage: ./pen --allow-files . -- [--frames N] [--size WxH] [--screenshot FILE] [--script STEPS] [--data DIR] [--history] [--gpu --frame-budget MS] [--trace FILE] [--record-input FILE | --replay FILE]");
+            print("  packets DIR                   Save the game's input, render packets and snapshot");
             print("  --game DIR                    Read a game bundle from DIR");
             print("  --assets DIR                  Use an alternate asset directory");
             print("  --scene FILE                  Read and edit this scene in place");
@@ -110,6 +120,12 @@ fn main() {
         i += consumed;
     }
     if !prepare_script(opts) { exit(1); }
+    if packets {
+        if opts.packets_dir.len == 0 { write_stderr("packets requires DIR\n"); exit(1); }
+        if !opts.size_set { opts.width = 1280; opts.height = 720; }
+        let timing = BenchOptions {};
+        exit(cmd_packets(opts,timing));
+    }
     if opts.headless && !opts.size_set { opts.width = 1920; opts.height = 1280; }
     // A standalone offscreen game with no GPU or movie has no device
     // exchanges. Specialize that loop without the desktop mixers or IO.

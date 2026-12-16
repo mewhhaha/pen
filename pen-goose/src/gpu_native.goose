@@ -1851,7 +1851,11 @@ fn gpu_adapter(d: GpuDevice&, output: u8[>..]&, hardware: bool) {
             let at = output.len;
             output.resize(at+info.device.length as i64,0);
             let _ = copy_pixels(output[at],info.device.data,info.device.length);
-            if !hardware { output.append(" (Vulkan)"); }
+            if !hardware {
+                if info.backendType == WGPUBackendType_Vulkan { output.append(" (Vulkan)"); }
+                else if info.backendType == WGPUBackendType_D3D12 { output.append(" (Dx12)"); }
+                else if info.backendType == WGPUBackendType_Metal { output.append(" (Metal)"); }
+            }
         }
         wgpuAdapterInfoFreeMembers(info);
     }
@@ -1865,7 +1869,7 @@ fn gpu_exchange(d: GpuDevice&, input: u8[>..]&, output: u8[>..]&) -> bool {
     if size == G_CHECK_WGSL { return device_check_wgsl(input); }
     if size >= G_CHECK_GTEX && size <= G_CHECK_SOUND { return device_check_payload(size,input); }
     if d.device == 0 && !gpu_device_open(d,size == G_QUERY_STARTUP) {
-        write_stderr("cannot open a Vulkan WebGPU adapter\n");
+        write_stderr("cannot open a WebGPU adapter\n");
         send_word(0);
         return false;
     }

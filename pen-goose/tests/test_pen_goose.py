@@ -28,7 +28,7 @@ from guest_probe import check_probe
 from report_cases import check_reports
 from semantic import check_semantic
 from system_trace import check_systems, check_system_pages
-from remote_tools import check_capture, check_development_history, check_overlay, check_remote
+from remote_tools import check_capture, check_compiler_log, check_development_history, check_overlay, check_remote
 from accessibility import check_tree
 from mesh import check_sparse_mesh
 from simd import check_simd
@@ -703,6 +703,7 @@ def main():
             check_netplay(PEN_GOOSE, bundle_dir, tmp)
             check_push(PEN_GOOSE, tmp)
             check_pushed_game(PEN_GOOSE, tmp, bundle_dir)
+            check_compiler_log(PEN_GOOSE, tmp)
             check_remote(PEN_GOOSE, tmp)
             check_development_history(PEN_GOOSE, tmp)
             check_capture(PEN_GOOSE, tmp)

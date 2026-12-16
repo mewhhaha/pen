@@ -23,6 +23,16 @@ exe=$1
 budget=$2
 runs=${3:-5}
 read -r -a flags <<< "${PEN_COLD_START_FLAGS:-}"
+# The packaged Goose player can run the simulation alone in headless mode.
+# A cold start measures a rendered frame, including device initialization.
+check_frame=0
+if [ -f "$(dirname "$exe")/pen-window-gpu" ]; then
+  check_frame=1
+  case " ${flags[*]} " in
+    *" --software "*|*" --gpu "*) ;;
+    *) flags+=(--gpu) ;;
+  esac
+fi
 out=${TMPDIR:-/tmp}/pen-cold-start
 rm -rf "$out"
 mkdir -p "$out"
@@ -44,6 +54,11 @@ start() {
     exit 1
   fi
   ended=$(date +%s%N)
+  if ((check_frame)) && ! grep -q '^startup: first complete frame at ' "$out/$name.log"; then
+    cat "$out/$name.log" >&2
+    say "FAILED: $exe did not finish drawing the first frame" >&2
+    exit 1
+  fi
   echo $(((ended - begun) / 1000000))
 }
 

@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 from test_pen_goose import PEN_GOOSE, check_guest_memory, ensure_rust_guest_bundle
+from player_packets import CAPTURE, compare_capture, packet_reference
 
 OUT = Path(PEN_GOOSE).parent
 ARM = OUT / "aarch64"
@@ -149,13 +150,18 @@ def desktop(tmp, bundle, runtime):
             assert actual == reference, (name, actual, reference)
         assert (dest / "window.png").read_bytes() == (dest / "offscreen.png").read_bytes()
         print("[PASS] ARM64 Vulkan window and offscreen replay")
+    packet_reference(PEN_GOOSE, bundle, tmp / "host-packets")
+    subprocess.run([dest / "play", "packets", *CAPTURE, tmp / "arm capture"],
+                   env=env, cwd=tmp, check=True, timeout=45)
+    compare_capture(tmp / "host-packets", tmp / "arm capture")
+    print("[PASS] ARM64 packaged capture from outside the game directory")
     if aot:
-        # Prove the player actually used the packaged guest library.
+        # A launcher started elsewhere must still use its packaged guest.
         (dest / "guest.so").unlink()
         failure = subprocess.run(
             [*play, "--headless", "--frames", "1"],
             env=env,
-            cwd=dest,
+            cwd=tmp,
             timeout=10,
             check=False,
             capture_output=True,

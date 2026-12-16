@@ -16,6 +16,7 @@ import tempfile
 import wave
 
 from services import kernel_context, make_guest, recorded_events
+from player_packets import CAPTURE, compare_capture, packet_reference
 
 TARGETS = {"windows": "x86_64-pc-windows-gnu", "macos-arm64": "aarch64-apple-darwin",
            "macos-x64": "x86_64-apple-darwin"}
@@ -153,6 +154,7 @@ def prepare(root, platform, gpu, aot, network):
 
         subprocess.run([pen, "run", "--headless", "--game", game, "--frames", "4", "--size", "160x128",
                         "--record-input", root / "linux.rec", "--screenshot", root / "linux.png"], check=True)
+        packet_reference(pen, game, root / "linux-packets")
     from portable_steam import prepare_steam
     prepare_steam(root, platform)
     audio_game(root, False)
@@ -192,7 +194,8 @@ def run(root, platform, gpu, aot, network, movie):
             assert exe.parent == root / "steam-player"
             device.update(mock)
         env.update(device)
-        if "--gpu" not in args:
+        capturing = args[0] == "packets"
+        if "--gpu" not in args and not capturing:
             args = ("--software", *args)
         if "--gpu" in args:
             env["PEN_GPU_SURFACE_LOG"] = "1"
@@ -216,6 +219,9 @@ def run(root, platform, gpu, aot, network, movie):
         if refuse:
             assert result.returncode and refuse in log and b"frames=" not in log, log
             return
+        if capturing:
+            assert result.returncode == 0 and b"wrote 4 frame packet pairs" in log, log
+            return
         restarting = mock and mock.get("PEN_TEST_RESTART")
         assert result.returncode == 0 and (b"frames=" in log) == (not restarting), log
         if "--gpu" in args:
@@ -232,6 +238,9 @@ def run(root, platform, gpu, aot, network, movie):
         return log
 
     size = ("--size", "160x128")
+    play("packets", *CAPTURE, "--out=packet pairs")
+    compare_capture(root / "linux-packets", cwd / "packet pairs")
+    print(f"[PASS] {platform} packaged input, output, schema and snapshot match Linux")
     play("--headless", "--size=160x128", "--frames=4", "--screenshot=off.png", "--record-input=off.rec")
     assert (cwd / "off.rec").read_bytes() == (root / "linux.rec").read_bytes()
     play("--window", *size, "--fps", "60", "--frames", "4", "--screenshot", "live.png",
@@ -240,7 +249,9 @@ def run(root, platform, gpu, aot, network, movie):
     for image in ("off.png", "live.png", "replay.png"):
         assert (cwd / image).read_bytes() == (root / "linux.png").read_bytes(), image
     if gpu:
-        play("--headless", "--gpu", *size, "--frames", "4", "--screenshot", "gpu.png", "--record-input", "gpu.rec")
+        rendered = play("--headless", "--gpu", *size, "--frames", "4", "--screenshot", "gpu.png", "--record-input", "gpu.rec")
+        if not wine:
+            assert (b" (Dx12)" if windows else b" (Metal)") in rendered, rendered
         play("--window", "--gpu", *size, "--fps", "60", "--frames", "4", "--screenshot", "device.png")
         assert (cwd / "gpu.rec").read_bytes() == (root / "linux.rec").read_bytes()
         assert (cwd / "gpu.png").read_bytes() == (cwd / "device.png").read_bytes()
@@ -284,11 +295,15 @@ def run(root, platform, gpu, aot, network, movie):
                 shutil.copyfile(file, exe.parent / file.name)
         kernel_args = ("--game", "../kernel-context", "--size", "80x64", "--data", "worker-data", "--mute")
         # Each isolated interpreter adds nine to the first value of its own slice.
+        # Wine can take more than a second to start the child processes.
+        # The result and replay must agree regardless of the arrival frame.
+        frames = "180" if wine else "60"
         for workers, expected in ((2, [42, 51, 55]), (3, [42, 51, 64])):
-            live = play("--window", *kernel_args, "--fps", "60", "--frames", "60",
+            live = play("--window", *kernel_args, "--fps", "60", "--frames", frames,
                         "--record-input", "workers.rec", workers=workers)
             events = [event for frame in recorded_events(cwd / "workers.rec")
                       for event in frame if event[0] in (13, 14)]
+            assert (13, 0, 0, 12, 16) in events, (workers, events, live)
             at = events.index((13, 0, 0, 12, 16))
             assert [v for row in events[at+1:] for v in row[2:]][13:16] == expected, events
         replay = play("--headless", *kernel_args, "--replay", "workers.rec")

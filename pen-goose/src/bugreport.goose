@@ -5,6 +5,11 @@ import os;
 import assets;
 import recording;
 import sha256;
+import dev_log;
+import game_identity;
+import json;
+import capture_paths;
+import report_queue;
 
 struct ReportEntry {
     offset: i64 = 0,
@@ -186,7 +191,21 @@ fn tar_member(out: u8[>..]&, name: const u8[:], data: const u8[:], mode: i64, ti
     return true;
 }
 
-fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&, tl: const Timeline&,
+fn report_title(dir: const u8[:], checkout: bool, out: u8[>..]&) {
+    var name: u8[>..] = [];
+    var metadata: u8[>..] = [];
+    var unused: u8[>..] = [];
+    if !game_identity(dir,checkout,name,metadata,unused) { out.append("Pen"); return; }
+    out.append(name);
+    var doc: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = json::parse(metadata,doc,decoded);
+    let title,ok = json::as_string(json::member(root,"title"));
+    if ok && title.len > 0 && title != name[..] { format(out," (",title,")"); }
+}
+
+fn write_report(path: const u8[:], dir: const u8[:], checkout: bool, metrics: const ReportTimings&,
+                messages: const DevLog&, game: const u8[:], hist: const RecordingData&, tl: const Timeline&,
                 state: const u8[:], base: i64, position: i64, rejected: i64, hash: u64,
                 headless: bool, gpu: bool) -> bool {
     if !ensure_directory(path_dir(path)) { return false; }
@@ -202,11 +221,21 @@ fn write_report(path: const u8[:], game: const u8[:], hist: const RecordingData&
     rec_encode_from(hist, first.frame_idx, position, tl.states_pool[first.state_start..first.state_start+first.state_len],
                     tl.histories[first.edits.start..first.edits.start+first.edits.len],rec);
     var summary: u8[>..] = [];
-    format(summary, "Pen Goose bug report, Unix time ", timestamp, "\ngame.wasm ");
+    report_title(dir,checkout,summary);
+    let utc = capture_stamp(timestamp*1000);
+    format(summary," bug report, ",utc[..4],"-",utc[4..6],"-",utc[6..8],"T",utc[9..11],":",utc[11..13],":",utc[13..15],"Z\ngame.wasm ");
     append_hex_u64(summary, game_hash);
-    format(summary, ", state schema ", hist.schema, ", at frame ", base+position,
-        "\nrecording.penrec: the last ", position - first.frame_idx, " frames\nstate.bin: the state at frame ", base+position, "\n");
+    var seconds: f64 = 0.0;
+    for i in first.frame_idx..position { seconds += hist.inputs_pool[hist.frames[i].input_start]; }
+    let tenths = (seconds*10.0+0.5) as! i64;
+    format(summary,", state schema ",hist.schema,", at frame ",base+position,
+        "\nrecording.penrec: the last ",position-first.frame_idx," frames (",tenths/10,".",tenths%10,
+        " s of game time) replay with pen --replay FILE\nstate.bin: the state at frame ",base+position,
+        "\nlog.txt: ",min(LOG_KEEP,messages.next)," messages and renderer diagnostics\n");
+    report_about(metrics,summary,true);
+    summary.push('\n');
     var log: u8[>..] = [];
+    log_recent(messages,log);
     format(log, if headless { "Headless " } else { "Windowed " }, if gpu { "WebGPU" } else { "software" },
            " renderer, rejected frames ", rejected, "\nLast render packet fnv1a=");
     append_hex_u64(log, hash);

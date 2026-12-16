@@ -14,7 +14,7 @@ import browser_hooks;
 import developer_tuning;
 import asset_data;
 import std;
-import build_report;
+import dev_log;
 import mods;
 import os;
 import json;
@@ -1020,7 +1020,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     services_init(svcs, assets_dir, opts.browser);
     svcs.reports_dir.append(metrics.dir);
     let measure_frames = metrics.dir.len > 0 || metrics.crashes.len > 0 || metrics.crash_at > 0;
-    if opts.gpu && measure_frames { let _ = g_adapter(metrics.adapter); }
+    // Keep recent frame times for a local report even in an unpackaged
+    // checkout. Queued performance reports still measure live play only.
+    let local_timings = !measure_frames && !opts.browser && !driven;
     svcs.urls = !opts.headless && !opts.browser && !driven;
     svcs.display = !opts.headless && !opts.browser && !driven && !recorded && !networking;
     var steam_app: u8[>..] = [];
@@ -1073,15 +1075,24 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var editor = DeveloperAssets {};
     var atlas = ToolAtlas {};
     var observations = Observations {};
-    var debug = RemoteHost {observations:observations,monitor:monitor,assets:editor,atlas:atlas,recording: recording_active,live_local: !recorded && !networking && !streaming};
+    var debug = RemoteHost {observations:observations,assets:editor,atlas:atlas,monitor:monitor,
+                            recording:recording_active,live_local:!recorded && !networking && !streaming,log:process_log};
     debug.record_path.append(opts.record_file);
     debug.keep = opts.history || !opts.headless || developing || recorded || script_history;
     var packet_trace = PacketTrace {};
     var fragments = PendingFrames {};
     if profile.active && !debugging { debug.numbers.resize(DEVTOOLS_FRAME_COUNT,0.0); }
+    log_build(debug,"dev tools",opts.tools_build);
+    log_build(debug,"game",opts.game_build);
+    if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     if debugging && !listening { remote_setup(debug,opts.width,opts.height,recording_active); }
     if listening && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
+    }
+    if opts.gpu && !opts.browser {
+        if !g_adapter(metrics.adapter) { return 1; }
+        if metrics.adapter.len > 0 { write_stderr(str("GPU: ",metrics.adapter,"\n")); }
+        if debugging { debug.adapter.append(metrics.adapter); }
     }
     if debugging {
         debug.project.append(target_dir);
@@ -1092,10 +1103,6 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if !read_exact(device,4) { return 1; }
             monitor.buffer = binary::u32le(device,0) as i64;
         }
-        if opts.gpu && !opts.browser && !g_adapter(debug.adapter) { return 1; }
-        log_build(debug,"dev tools",opts.tools_build);
-        log_build(debug,"game",opts.game_build);
-        if active.sess.restore_note.len > 0 { log_line(debug,0.0,active.sess.restore_note,false); }
     }
     // A replay file is a timeline with the cursor at the first input.
     // The same transport handles stepping, rewinding and playing on live.
@@ -1821,11 +1828,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     path.append(data_dir);
                     format(path, "/reports/report-", time_ns(), ".penbug");
                 }
-                if !write_report(path,active.bytes,history,tl,bytes,debug.base,remote_cursor(debug,history),
+                if metrics.system.len == 0 && !env("PEN_REPORT_SYSTEM",metrics.system) { metrics.system.append("linux"); }
+                if !write_report(path,target_dir,opts.checkout,metrics,debug.log,active.bytes,
+                                 history,tl,bytes,debug.base,remote_cursor(debug,history),
                                  rejected_frames,hash_published_frame(last_pkt,last_lay,active.scene),opts.headless,opts.gpu) {
                     write_stderr("error: could not write bug report\n"); return 1;
                 }
-                write_stderr(str("bug report written to ", path,"\n"));
+                let notice = str("bug report written to ",path);
+                write_stderr(str(notice,"\n"));
+                remote_log(debug,notice,false);
             } else if !write_file(sc.save_path, bytes) { write_stderr("error: save write failed\n"); return 1; }
         }
 
@@ -1949,7 +1960,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             pace_input(clock,input_pkt[0]);
             if before != 0 { timing.pacing = clock_ns()-before; }
         }
-        metrics.started = if measure_frames && (!sc.paused || sc.advancing) && !past { clock_ns() } else { 0 };
+        metrics.started = if local_timings || (measure_frames && (!sc.paused || sc.advancing) && !past) { clock_ns() } else { 0 };
         var picture_due = false;
         var thumbnail: i64 = -1;
         var lay = empty_layout();

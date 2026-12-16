@@ -2587,3 +2587,10 @@ and four 52-frame console recordings on Gdev `a23e70c4` and Wchair
 `b1cb8dbe`. Rebuild the launcher along with the host for plugin pipe
 sizing and SOURCE_DATE_EPOCH. Bounce passed scripts/reproducible.sh
 with native, guest AOT and browser exports.
+
+Linux CLI `7bb00c17` matched both Rust bug report snapshots and
+recordings at frame 8. Build the player together with its launcher.
+The shipped Bounce and Gdev launchers passed scripts/smoke.sh on
+NVIDIA and Mesa, including all 437 packet pairs per game. For a GPU
+package scripts/cold-start.sh now requires a complete rendered frame.
+Player `f74fefd2` exceeded the Linux size and loaded-host startup budgets.

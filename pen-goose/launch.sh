@@ -4,6 +4,8 @@
 # resolved the grant and sends a NUL-delimited argument vector, never shell text.
 set -euo pipefail
 dir="$(cd "$(dirname "$0")" && pwd)"
+export PEN_REPORT_SYSTEM="linux $HOSTTYPE"
+if [[ -r /proc/sys/kernel/osrelease ]]; then PEN_REPORT_SYSTEM+=", $(</proc/sys/kernel/osrelease)"; fi
 if [[ ${1:-} == web || ${1:-} == dev ]]; then
     "$dir/pen-bin" -- --check-arguments "$@"
 fi

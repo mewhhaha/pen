@@ -185,6 +185,29 @@ fn report_performance(t: const ReportTimings&) {
 // The shipping player has no console on some installations. Leave a local
 // diagnostic even if the package does not accept reports. Only the copy
 // intended for the developer needs permission from the player.
+// Only a local, explicitly requested bug report includes the command line.
+fn report_about(t: const ReportTimings&, text: u8[>..]&, command: bool) {
+    format(text,"pen ",PEN_VERSION);
+    let label = pen_build();
+    if label[0] == '1' { format(text," ",label[1..]); }
+    format(text," (Goose, wtime-aot)\nsystem: ",t.system);
+    if command {
+        text.append("\ncommand:");
+        for i in arg_count() {
+            text.push(' ');
+            arg(i,text);
+        }
+    }
+    format(text,"\nGPU: ",
+           if t.adapter.len > 0 { t.adapter[..] } else { "none opened" },"\n");
+    let retained = min(t.count,30);
+    format(text,"frames: ",t.count,"; the last ",retained," took (ms, oldest first):");
+    for i in retained {
+        let tenths = (t.recent[(t.count-retained+i)%30]+50)/100;
+        format(text," ",tenths/10,".",tenths%10);
+    }
+}
+
 fn report_stopped(t: const ReportTimings&, reason: const u8[:], diagnostic: bool) {
     let now = capture_stamp(time_ns()/1000000);
     let stamp = str(now[..8],"T",now[9..15],"Z");
@@ -195,17 +218,7 @@ fn report_stopped(t: const ReportTimings&, reason: const u8[:], diagnostic: bool
     var text: u8[>..] = [];
     format(text,t.name,if diagnostic { " crashed: " } else { " stopped: " },message[..first],
            "\non thread main, ",now[..4],"-",now[4..6],"-",now[6..8],"T",now[9..11],":",now[11..13],":",now[13..15],"Z\n");
-    format(text,"pen ",PEN_VERSION);
-    let label = pen_build();
-    if label[0] == '1' { format(text," ",label[1..]); }
-    format(text," (Goose, wtime-aot)\nsystem: ",t.system,"\nGPU: ",
-           if t.adapter.len > 0 { t.adapter[..] } else { "none opened" },"\n");
-    let retained = min(t.count,30);
-    format(text,"frames: ",t.count,"; the last ",retained," took (ms, oldest first):");
-    for i in retained {
-        let tenths = (t.recent[(t.count-retained+i)%30]+50)/100;
-        format(text," ",tenths/10,".",tenths%10);
-    }
+    report_about(t,text,false);
     format(text,"\n\nerror:\n",message,"\n");
     if !ensure_directory(t.crashes) || !write_file_atomic(file,text) {
         write_stderr("could not write local crash report\n"); return;

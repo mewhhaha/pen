@@ -264,14 +264,19 @@ def check_offscreen_overlap(tmp, pen, bundle, features, budget):
           (then (local.set $reply (i32.const 16384))))""")
     for failed in (2, 3):
         data = tmp / f"failure-{failed}"
+        # The device reports its adapter and its limits before the first
+        # submission. Keep those replies separate from the frame results.
+        adapter = b"Fake adapter (Vulkan)"
+        startup = words(len(adapter)) + adapter + words(0x04000000, budget)
         result = subprocess.run(
             [pen.with_name("pen-bin"), "--allow-env", "PEN_GPU_PIPE", "--allow-files", tmp, "--",
              "run", game, "--gpu", "--headless", "--no-settle", "--overlap", "--frames", "5",
              "--size", "160x120", "--data", data],
             env=dict(os.environ, PEN_GPU_PIPE="1"),
-            input=words(0x04000000, budget, *([1] * (failed - 1)), 0),
+            input=startup + words(*([1] * (failed - 1)), 0),
             capture_output=True, timeout=30,
         )
+        assert b"GPU: " + adapter in result.stderr, result.stderr
         assert result.returncode == 1 and f"submission failed for frame {failed}".encode() in result.stderr, result.stderr
         assert result.stdout.endswith(collect) and result.stdout.count(collect) == failed - 1
         saved = data / "preferences.json"

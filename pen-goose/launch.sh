@@ -470,8 +470,9 @@ run_cli() {
         field size
         [[ $size =~ ^[0-9]+$ ]] || exit 1
         # Drain the frame before writing, even if the child has exited.
-        head -c "$size" <&3 >"$work/data"
+        if ((size)); then head -c "$size" <&3 >"$work/data"; fi
         if [[ -z ${writers[id]:-} ]]; then reply 2
+        elif ((!size)); then reply 0
         elif timeout "$limit" cat "$work/data" >&"${writers[id]}"; then reply 0
         else reply 1; fi ;;
       read)

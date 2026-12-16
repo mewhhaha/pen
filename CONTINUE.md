@@ -2658,3 +2658,7 @@ packaged players `8f5a2824` (x86-64) and `ff4adf1d` (ARM64). Both
 passed the private bus test, including the first slider value after
 reconnection. The optimized Windows player `51ad4832` from the AccessKit
 checkpoint passed 11 package checks under Wine.
+
+Launcher `a475cfa9` and CLI `3fdc36d6` passed 177 headless and session
+checks. See the [guest comparison](pen-goose/QUALIFICATION.md#guest-and-plugin-comparison-on-16-december)
+for Gdev, Wchair and the plugin child input reproducer.

@@ -13,6 +13,25 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Guest and plugin comparison on 16 December
+
+With Linux CLI `3fdc36d6`, both the interpreter and the compiled guest
+worker matched Rust Pen `db6d9c5b` on isolated copies of both games.
+Every input and output packet, the schema and the final snapshot matched.
+
+| Game | Guest SHA-256 | Frames per mode |
+| --- | --- | ---: |
+| Gdev | `a78e12b1913d99ae2d4438c5cd3091169bc85beae8758d678cff60d1aff8796f` | 120 |
+| Wchair | `881cf540c1b183a9e6e200c02238b5aab56ba446cfa33051d8b581764cb0ae90` | 10 |
+
+A compiler plugin closed its child's input and sent an empty write.
+On the thirteenth repeated run the Linux launcher exited at `head -c 0`
+before replying. Launcher `a475cfa9` handled the same case in 120
+alternating interpreter and AOT runs. All 177 session and headless checks
+passed with WABT 1.0.42. The Nehalem and Haswell tests used a baseline
+Ubuntu loader and C library under QEMU. The mapped guest fixture also
+passed with WABT 1.0.34.
+
 ### Desktop accessibility
 
 Linux CLI `83b41465`, player `0a24371a` and AT-SPI device `8d08c3e1`

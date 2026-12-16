@@ -65,6 +65,18 @@ TLS library to avoid exhausting glibc's static TLS block when loading
 the driver repeatedly. All 68 native GPU checks passed with the revised
 shaders, Linux CLI `dd445c5f` and WebGPU device `d536e59d`.
 
+The subsequent ray shader shares the secondary traversal between
+ambient occlusion, reflections and diffuse bounce. It also shares
+visibility tests between the sun and local lights and samples the
+two probe cascades from one loop. FXC output fell from 211,296 to
+102,512 bytes. Combining the random seed multipliers in the first
+trial changed 3,747 half-float components on NVIDIA. Preserving each
+effect's original seed expression restored exact results. The three
+ray cases matched all 94,208 components of 23 textures on both NVIDIA
+and Mesa. All nine Windows ray and surface tests passed with vkd3d,
+and the 68 Goose GPU tests passed with Linux CLI `49c99e4f`. The WARP
+result is tracked separately on the PR.
+
 ### Squid plugin and starter
 
 The current Squid component (`2d2fbeb2`) used compiler `38bc50f2` built

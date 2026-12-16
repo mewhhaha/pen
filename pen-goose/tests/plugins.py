@@ -967,6 +967,12 @@ def check_plugins(pen, tmp):
     result = invoke()
     assert result.stderr.splitlines() == ["second", "first λ", "\0" * 5 + "�"], result
     assert "second" not in result.stdout and "first" not in result.stdout
+    drop = "local.get $network call $release-net"
+    compile_wat(wasi.replace(drop, f"{drop} {drop}"))
+    invoke(failure="[resource-drop]network")
+    compile_wat(wasi.replace("local.get $network i32.const 560", "call $in i32.const 560"))
+    invoke(failure="resolve-addresses")
+    print("[PASS] WASI denied TCP, UDP and name lookup, stale and wrong-kind network handles")
     compile_wat(wasi.replace("local.get $subscription call $release", "local.get $input call $close"))
     invoke(failure="[resource-drop]input-stream")
     compile_wat(wasi.replace("i64.const 3 i32.const 80 call $blocking-zero",

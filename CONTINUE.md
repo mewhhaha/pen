@@ -2386,3 +2386,11 @@ waiting player at the sixth frame reproduced the CI save failure.
 The page device, guest and player now check the shared state on every
 wake. Chromium kept the 6 MiB snapshot, paused and reloaded after the
 forced wakeup.
+
+## WASI compiler resources on PR #5
+
+CLI 7bdba5b8 returned the same restricted network handle and WASI
+errors as Rust 11402b7 in eight codegen runs. The test plugin ran both
+directly and with its environment supplied by a sibling component.
+Pen uses the Goose wtime socket types without invoking socket services.
+The bare reactor fixture also checks stale and wrong-kind handles.

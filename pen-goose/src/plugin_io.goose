@@ -8,6 +8,7 @@ import plugin_wasi;
 import wasi.context;
 import wasi.preview2;
 import wasi.fs_types;
+import wasi.net_types;
 import component.linker;
 import component.resource;
 import component.indirect;
@@ -48,11 +49,12 @@ fn graph_wasi_services(l: wcomp::ComponentLinker&, io: wwasi::Preview2&, bytes: 
        wwasi::add_poll(l,io,streams).kind != wcomp::ComponentErrorKind.None ||
        wwasi::add_stdio(l,io,streams,bytes,io.stream_error).kind != wcomp::ComponentErrorKind.None ||
        wwasi::add_filesystem(l,io).kind != wcomp::ComponentErrorKind.None ||
+       wwasi::add_sockets(l,io).kind != wcomp::ComponentErrorKind.None ||
        wwasi::add_exit(l,io).kind != wcomp::ComponentErrorKind.None { return false; }
     let env = wcomp::linker_instance(l,0,"wasi:cli/environment@0.2.0");
     io.cli.cwd = wwasi::unary_type(l,0x6b,wcomp::STRING);
     for &binding in l.resources {
-        if binding.id == io.input || binding.id == io.output || binding.id == io.pollable {
+        if binding.id == io.input || binding.id == io.output || binding.id == io.pollable || binding.id == io.net.network {
             binding.destructor = wcomp::ResourceDestructor {kind:wcomp::DestructorKind.Host,id:GRAPH_IO_DROP,..};
         }
     }
@@ -62,7 +64,7 @@ fn graph_wasi_services(l: wcomp::ComponentLinker&, io: wwasi::Preview2&, bytes: 
 fn graph_io_own(inst: wcomp::ComponentInstance&, out: wcomp::ComponentVal&, id: u32, own: i64,
                 kind: i64, wake: i64 = 0, parent: i64 = -1) -> wcomp::ComponentError {
     let slot = wasi_allocate(kind,wake,parent);
-    if slot < 0 { return wcomp::resource_error("too many stream or poll handles"); }
+    if slot < 0 { return wcomp::resource_error("too many WASI handles"); }
     let handle,e = wcomp::new_own(inst.resources,id,(slot+1) as u32);
     if e.kind != wcomp::ComponentErrorKind.None {
         let _ = wasi_release(slot);
@@ -117,7 +119,17 @@ fn graph_wasi_call(io: const wwasi::Preview2&, inst: wcomp::ComponentInstance&, 
                    out: wcomp::ComponentVal&) -> wcomp::ComponentError {
     let op = event.id;
     if op == GRAPH_IO_DROP {
-        if !wasi_release(wasi_index(event.destructor.rep)) { return wcomp::resource_error("stream still subscribed"); }
+        if !wasi_release(wasi_index(event.destructor.rep)) { return wcomp::resource_error("invalid or still subscribed WASI resource"); }
+    } else if op == wwasi::NET_INSTANCE {
+        return graph_io_own(inst,out,io.net.network,io.net.results[0],WASI_NETWORK);
+    } else if op == wwasi::TCP_CREATE || op == wwasi::UDP_CREATE || op == wwasi::NET_RESOLVE {
+        if op == wwasi::NET_RESOLVE {
+            let slot = graph_io_slot(inst,io.net.network,args[0]);
+            if slot < 0 || wasi.handles[slot].kind != WASI_NETWORK { return wcomp::resource_error("invalid network"); }
+        }
+        let code = if op == wwasi::NET_RESOLVE { WASI_RESOLVE_FAILED } else { WASI_NET_DENIED };
+        out = wcomp::variant_value(inst,io.net.results[op-wwasi::NET_INSTANCE],1,
+                                   wcomp::ComponentVal {ty:io.net.err,bits:code as u64,..});
     } else if op == wwasi::P2_ENV { out.ty = io.environment; }
     else if op == wwasi::P2_ARGS { out.ty = io.arguments; }
     else if op == GRAPH_CWD { out.ty = io.cli.cwd; }

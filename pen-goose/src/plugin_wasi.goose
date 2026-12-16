@@ -13,6 +13,10 @@ const WASI_IN: i64 = 1;
 const WASI_OUT: i64 = 2;
 const WASI_ERR: i64 = 3;
 const WASI_POLL: i64 = 4;
+const WASI_NETWORK: i64 = 5;
+// Discriminants of wasi:sockets/network.error-code.
+const WASI_NET_DENIED: u8 = 1;
+const WASI_RESOLVE_FAILED: u8 = 20;
 struct WasiHandle {
     kind: i64,
     wake: i64,
@@ -204,11 +208,42 @@ fn wasi_poll(vm: WasmVm&, m: const WasmModule&, name: const u8[:], a: const u64[
     return return_bytes(vm,m,at,ready,4);
 }
 
-fn wasi_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: const u8[:], a: const u64[:]) -> bool {
+// As in the restricted compiler context, a network resource carries
+// no permissions. No socket or name lookup reaches the OS.
+fn wasi_network(vm: WasmVm&, iface: const u8[:], name: const u8[:], a: const u64[:], encoding: u8) -> bool {
+    if iface == "wasi:sockets/instance-network" && name == "instance-network" && a.len == 0 {
+        return wasi_handle(vm,WASI_NETWORK);
+    }
+    if iface == "wasi:sockets/network" && a.len == 1 &&
+       (name == "[resource-drop]network" || name == "network_drop") {
+        let slot = wasi_index(a[0]);
+        return slot >= 0 && wasi.handles[slot].kind == WASI_NETWORK && wasi_release(slot);
+    }
+    var code = WASI_NET_DENIED;
+    if (iface == "wasi:sockets/tcp-create-socket" && name == "create-tcp-socket") ||
+       (iface == "wasi:sockets/udp-create-socket" && name == "create-udp-socket") {
+        if a.len != 2 || u32v(a[0]) > 1 { return false; }
+    } else if iface == "wasi:sockets/ip-name-lookup" && name == "resolve-addresses" && a.len == 4 {
+        let slot = wasi_index(a[0]);
+        if slot < 0 || wasi.handles[slot].kind != WASI_NETWORK { return false; }
+        let _,valid = read_string(vm.mem,u32v(a[1]) as i64,u32v(a[2]) as i64,encoding);
+        if !valid { return false; }
+        code = WASI_RESOLVE_FAILED;
+    } else { return false; }
+    // result<own<resource>, error-code> has a four-byte aligned payload.
+    let at = u32v(a[a.len-1]) as i64;
+    if at%4 != 0 || at+8 > vm.mem.len { return false; }
+    vm.mem[at] = 1;
+    vm.mem[at+4] = code;
+    return true;
+}
+
+fn wasi_import(vm: WasmVm&, m: const WasmModule&, ns: const u8[:], name: const u8[:], a: const u64[:], encoding: u8) -> bool {
     var end: i64 = 0;
     while end < ns.len && ns[end] != '@' { end += 1; }
     if !starts_with(ns[end..],"@0.2.") { return false; }
     let iface = ns[..end];
+    if starts_with(iface,"wasi:sockets/") { return wasi_network(vm,iface,name,a,encoding); }
     if iface == "wasi:io/streams" { return wasi_stream(vm,name,a); }
     if iface == "wasi:io/poll" { return wasi_poll(vm,m,name,a); }
     if a.len == 0 {

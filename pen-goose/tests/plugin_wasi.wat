@@ -2,6 +2,11 @@
 ;; generated. The input schema is ignored, but its storage remains live
 ;; across the host's nested allocations for random bytes and poll results.
 (module
+  (import "wasi:sockets/instance-network@0.2.12" "instance-network" (func $net (result i32)))
+  (import "wasi:sockets/network@0.2.12" "[resource-drop]network" (func $release-net (param i32)))
+  (import "wasi:sockets/ip-name-lookup@0.2.12" "resolve-addresses" (func $lookup (param i32 i32 i32 i32)))
+  (import "wasi:sockets/tcp-create-socket@0.2.12" "create-tcp-socket" (func $tcp (param i32 i32)))
+  (import "wasi:sockets/udp-create-socket@0.2.12" "create-udp-socket" (func $udp (param i32 i32)))
   (import "wasi:filesystem/preopens@0.2.12" "get-directories" (func $dirs (param i32)))
   (import "wasi:cli/stdin@0.2.12" "get-stdin" (func $in (result i32)))
   (import "wasi:cli/terminal-stdout@0.2.12" "get-terminal-stdout" (func $terminal (param i32)))
@@ -33,6 +38,11 @@
     global.get $next
     global.get $next local.get 3 i32.add i32.const 7 i32.add i32.const -8 i32.and global.set $next)
   (data (i32.const 544) "\f0\9f\92\0a")
+  (data (i32.const 560) "localhost")
+  (func $socket-error (param $code i32)
+    i32.const 80 i32.load8_u i32.const 1 i32.ne if unreachable end
+    i32.const 84 i32.load8_u local.get $code i32.ne if unreachable end
+    i32.const 80 i64.const -1 i64.store)
   (func $closed
     i32.const 80 i32.load8_u i32.const 1 i32.ne if unreachable end
     i32.const 88 i32.load8_u i32.const 1 i32.ne if unreachable end
@@ -42,6 +52,15 @@
   (func (export "pen:plugin/codegen@0.4.0#generate") (param i32 i32 i32 i32 i32 i32) (result i32)
     (local $a i32) (local $b i32) (local $start i64)
     (local $input i32) (local $subscription i32)
+    (local $network i32)
+    ;; Even localhost returns permanent-resolver-failure. Both address
+    ;; families return access-denied without constructing a host socket.
+    call $net local.set $network
+    local.get $network i32.const 560 i32.const 9 i32.const 80 call $lookup
+    i32.const 20 call $socket-error
+    i32.const 0 i32.const 80 call $tcp i32.const 1 call $socket-error
+    i32.const 1 i32.const 80 call $udp i32.const 1 call $socket-error
+    local.get $network call $release-net
     ;; No WASI directory grants or terminal, even with a checkout.
     i32.const 80 i64.const -1 i64.store
     i32.const 80 call $dirs

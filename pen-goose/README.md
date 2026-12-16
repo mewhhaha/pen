@@ -192,6 +192,12 @@ Conventional single-reactor components with direct imports or recognized forward
 
 The Goose host provides WASI Preview 2 clocks, timers, poll, randomness and standard streams to plugins. Standard input is closed. The argument list, environment and list of preopened directories are empty. A WASI library can enumerate its directories without receiving any checkout paths. Stream subscriptions must be released before their parent stream. Each complete stdout or stderr line goes to Pen’s log. The plugin timeout also bounds a wait for a timer. File and process access still use Pen’s explicit grants.
 
+A compiler may request a WASI network handle. Both a bare reactor and
+a composed plugin receive the same restricted resource. Creating a TCP
+or UDP socket returns `access-denied`. Resolving any name, including
+`localhost`, returns `permanent-resolver-failure`. These requests never
+open an OS socket or reach a resolver.
+
 ### Checkout tools
 
 Use `pen tool NAME -- ARGS...` to run a trusted checkout’s own command. For example, `pen tool ink --project ../ink -- pack /var/tmp/ink-dist` uses the manifest and binary selected by `tools.ink` in Ink’s `pen.json`. These external tools use Cargo with the checkout’s lockfile. They receive their original standard streams and arguments, `PEN_PROJECT` and `PEN_EXECUTABLE`. The Pen runtime and shipping players have no Cargo dependency.

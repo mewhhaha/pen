@@ -177,7 +177,7 @@ fn plugin_import(vm: WasmVm&, m: const WasmModule&, may_leave: bool = true) -> b
         let count = a.len;
         if count <= args.len {
             for i in count { args[i] = a[i]; }
-            if wasi_import(vm,m,ns,name,args[..count]) { return true; }
+            if wasi_import(vm,m,ns,name,args[..count],encoding) { return true; }
         }
         return plugin_error(str("failed or unsupported WASI call ",ns,".",name));
     }

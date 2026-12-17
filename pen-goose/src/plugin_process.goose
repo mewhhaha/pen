@@ -11,6 +11,11 @@ import text_util;
 import packed_program;
 import launcher;
 
+struct PluginChild {
+    alive: bool = true,
+    input_closed: bool = false,
+}
+
 // Per-invocation state for the checkout’s language plugin.
 root struct Compiler {
     enabled: bool = false,
@@ -20,7 +25,7 @@ root struct Compiler {
     last_build: BuildReport = BuildReport {},
     game_build: BuildReport = BuildReport {},
     tools_build: BuildReport = BuildReport {},
-    children: bool[>..] = [],
+    children: PluginChild[>..] = [],
     first_child: i64 = 0,
     squid_hints: bool = false,
     root_dir: u8[>..] = [],
@@ -86,17 +91,21 @@ fn spawn_program(name: const u8[:], vars: const u8[:], count: i64,
     let status = child_reply();
     if status < 0 { return false; }
     if status != 0 { format(err,"cannot start granted program ",program); return true; }
-    compiler.children.push(true);
+    compiler.children.push(PluginChild {});
     return true;
 }
 
 fn child_signal(id: i64, ms: i64, op: const u8[:]) {
-    if op == "drop" { compiler.children[id-1] = false; }
+    if op == "drop" { compiler.children[id-1].alive = false; }
+    if op == "close" { compiler.children[id-1].input_closed = true; }
     child_request(op,id,ms);
     flush_stdout();
 }
 
 fn child_send(id: i64, ms: i64, data: const u8[:]) -> i64 {
+    // Closing stdin leaves the handle usable for output and exit status.
+    // Reject even empty writes without sending data to a closed pipe.
+    if compiler.children[id-1].input_closed { return 2; }
     child_request("write",id,ms);
     pipe_field(str(data.len));
     if data.len > 0 { write_stdout(data); }

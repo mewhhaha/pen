@@ -360,9 +360,9 @@ fn reset_plugin_resources(timeout: i64) {
     // The launcher keeps exit statuses by id. Do not reuse ids across stores.
     while compiler.first_child < compiler.children.len {
         let i = compiler.first_child;
-        if compiler.children[i] {
+        if compiler.children[i].alive {
             child_request("drop",i+1,timeout*1000);
-            compiler.children[i] = false;
+            compiler.children[i].alive = false;
             flush_stdout();
         }
         compiler.first_child += 1;
@@ -601,7 +601,7 @@ fn compiler_import(encoding: u8, vm: WasmVm&, m: const WasmModule&, ns: const u8
         return true;
     }
     let id = u32v(a[0]) as i64;
-    if id == 0 || id > compiler.children.len || !compiler.children[id-1] {
+    if id == 0 || id > compiler.children.len || !compiler.children[id-1].alive {
         return plugin_error("invalid child handle");
     }
     let remaining = max((vm.deadline_ns-clock_ns()+999999)/1000000,1);

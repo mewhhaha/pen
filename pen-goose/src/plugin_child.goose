@@ -129,7 +129,7 @@ fn graph_child(t: const ChildTypes&, inst: wcomp::ComponentInstance&, deadline: 
         if e.kind != wcomp::ComponentErrorKind.None { return e; }
         id = rep as i64;
     }
-    if id <= 0 || id > compiler.children.len || !compiler.children[id-1] {
+    if id <= 0 || id > compiler.children.len || !compiler.children[id-1].alive {
         return wcomp::resource_error("invalid child handle");
     }
     let remaining = max((deadline-clock_ns()+999999)/1000000,1);

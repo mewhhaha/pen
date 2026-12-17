@@ -30,6 +30,11 @@ def executable(root, platform):
     return root / "export" / f"{NAME}.app" / "Contents" / "MacOS" / NAME
 
 
+def resources(root, platform):
+    binary = executable(root, platform)
+    return binary.parent if platform == "windows" else binary.parent.parent / "Resources"
+
+
 def audio_game(root, opus):
     game = root / ("opus" if opus else "voice")
     assets = game / "assets"
@@ -115,7 +120,7 @@ def prepare(root, platform, gpu, aot, network):
                 with tar.extractfile(entry) as stream:
                     assert hashlib.file_digest(stream, "sha256").hexdigest() == row["digest"]
         assert exe.read_bytes() == player.read_bytes()
-        dest = exe.parent if windows else exe.parent.parent / "Resources"
+        dest = resources(root, platform)
         assert (dest / "game/game.wasm").read_bytes() == (game / "game.wasm").read_bytes()
         for filename in ("LICENSE.SDL2", "LICENSE.OPUS", "LICENSE.ACCESSKIT"):
             assert (dest / filename).stat().st_size > 100
@@ -369,5 +374,6 @@ if __name__ == "__main__":
     if args.mode != "prepare":
         if args.cli:
             from portable_cli import run_cli
-            run_cli(args.root.resolve(), args.platform, executable)
+            root = args.root.resolve()
+            run_cli(root, args.platform, executable, resources(root, args.platform) / "game")
         run(args.root.resolve(), args.platform, args.gpu, args.aot, args.network, args.movie)

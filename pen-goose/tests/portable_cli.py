@@ -25,7 +25,7 @@ def prepare_cli(root, tools):
                               label=f"check example_{i}")
 
 
-def run_cli(root, platform, executable):
+def run_cli(root, platform, executable, source):
     win = platform == "windows"
     wine = win and sys.platform != "win32"
     tools = root / "developer tools"
@@ -43,9 +43,10 @@ def run_cli(root, platform, executable):
         assert (result.returncode != 0) == fail, (command, result.returncode, text)
         return text
 
-    with tempfile.TemporaryDirectory(prefix="local build ", dir=root) as work:
+    # CI extracts the fixtures inside the repository. Pen rejects exports
+    # into checkout sources, so give the developer a separate workspace.
+    with tempfile.TemporaryDirectory(prefix="local build ") as work:
         cwd = Path(work)
-        source = root / "export/game"
         # Discovery must stop at a drive root even if the native compiler
         # is missing. Scaffolding only needs the Wasm code generator.
         if not any((parent / "squid-lang").exists() for parent in cwd.parents):
@@ -126,7 +127,9 @@ def run_cli(root, platform, executable):
                     actual.update(block)
             assert actual.hexdigest() == digest
         device = tools / ("pen-window.exe" if win else "pen-window")
-        assert "incompatible Goose player" in invoke(*build, "--runtime", os.path.relpath(device, cwd), fail=True)
+        # The temporary workspace can be on a different Windows drive.
+        shutil.copy2(device, cwd / device.name)
+        assert "incompatible Goose player" in invoke(*build, "--runtime", device.name, fail=True)
         assert manifest.read_bytes() == original
         invoke(*args, "--aot", program=player)
         verify()

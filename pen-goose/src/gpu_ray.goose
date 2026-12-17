@@ -36,6 +36,7 @@ struct RayLighting {
     z: u32[2] = [0;2], normals: u32[2] = [0;2], motion: u32 = 0,
     reservoirs: Reservoirs = Reservoirs {},
     direct: bool = false, previous_direct: bool = false,
+    surfels: bool = false, neural_enabled: bool = false,
     use_neural: bool = false, neural: NeuralFilter = NeuralFilter {},
     filter: VarianceFilter = VarianceFilter {}, gloss: VarianceFilter = VarianceFilter {},
     shader: u32 = 0, side: i64 = 0,
@@ -140,7 +141,9 @@ fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
     let u = G_BIND_UNIFORM;
     let s = G_BIND_STORAGE;
     let z = G_BIND_DEPTH;
-    r.use_neural = g.neural_weights.len > 0 && neural_fits(w,h,g.storage_budget);
+    r.surfels = g.surfels;
+    r.neural_enabled = g.neural_enabled;
+    r.use_neural = g.neural_enabled && neural_fits(w,h,g.storage_budget);
     r.depth = g_texture(g,w,h,G_R32F,G_TEX_STORAGE|G_TEX_SAMPLE);
     r.normal = ray_image(g,w,h,false);
     r.diffuse = ray_image(g,w,h,false);

@@ -1066,6 +1066,23 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     svcs.clipboard = opts.clipboard && !opts.headless && !opts.browser;
     load_settings(svcs, data_dir);
     const if !WEB_GUEST {
+        if opts.gpu {
+            var raw: u8[>..] = [];
+            if env("PEN_RAY_PREFERENCES",raw) {
+                let base, ok = parse_i64_simple(raw);
+                if !ok || base < 0 || base > ENGINE_PREFERENCES-3 {
+                    write_stderr("PEN_RAY_PREFERENCES requires a game preference index from 0 to 61\n");
+                    return 1;
+                }
+                svcs.ray_base = base;
+                let surface = svcs.game_preferences.len > base && svcs.game_preferences[base] == 1.0;
+                let neural = svcs.game_preferences.len > base+1 && svcs.game_preferences[base+1] == 1.0;
+                let vulkan = ray_defaults(graphics,surface,neural);
+                svcs.ray_count = if vulkan { 2 } else { 1 };
+                svcs.ray_values = [if graphics.surfels { 1.0 } else { 0.0 },
+                                   if graphics.neural_enabled { 1.0 } else { 0.0 }];
+            }
+        }
         if svcs.display && !opts.size_set { restore_display(data_dir); }
         if !driven && !recorded && svcs.game_preferences.len == 0 {
             first_graphics_preset(svcs,assets_dir,opts.headless,opts.gpu);
@@ -2082,7 +2099,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if !watching && !past {
                     services_answer_frame<Page>(svcs, render_pkt, lay, active.cat);
                     let start = lay.preferences_start;
-                    if !keep_settings(svcs, data_dir, render_pkt[start..start+lay.preferences_lanes]) { return 1; }
+                    let values = render_pkt[start..start+lay.preferences_lanes];
+                    if !keep_settings(svcs, data_dir, values) { return 1; }
+                    const if !WEB_GUEST {
+                        let base = svcs.ray_base;
+                        if base >= 0 && values.len > base+1 {
+                            svcs.ray_values = [values[base],values[base+1]];
+                            ray_options(graphics,values[base] == 1.0,svcs.ray_count == 2 && values[base+1] == 1.0);
+                        }
+                    }
                     if !networking { kernel_submit(kh, active.code, active.bytes, k_code, k_vm, render_pkt, lay); }
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, input_pkt[0]);

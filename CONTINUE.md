@@ -2,6 +2,14 @@
 
 ## Current status
 
+Goose Pen 0.2.3 adds live lighting selection through the existing
+preference events. See [the Goose guide](pen-goose/README.md#experimental-lighting-on-native-wgpu).
+On a GeForce RTX 4080 SUPER with wgpu Vulkan, Wchair switched through
+all four Ultra lighting and denoising combinations in 775 frames with
+zero rejections. A fresh process restored both selections, then switched
+back with pointer clicks. The menu binding is opt-in. The browser and
+packet layout are unchanged.
+
 The v0.2.1 tag was withheld from publication after the guest growth
 test exposed insufficient room in the native host's allocation regions.
 The v0.2.2 host reserves 288 GiB of sparse virtual address space. The

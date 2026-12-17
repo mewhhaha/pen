@@ -814,6 +814,22 @@ to convert to sRGB before PNG readback.
 
 Both options use WGSL through wgpu-native. They are independent and off by default. Select Ultra ray tracing in the game to test either option.
 
+Games can bind both switches to the existing game preferences. For example, reserve indices 25 and 26 for the saved choices and leave index 27 free for a host event.
+
+```sh
+WGPU_BACKEND=vulkan PEN_RAY_PREFERENCES=25 pen run --gpu --project "$GAME"
+```
+
+With a base index of 25, Pen sends three preference events at startup and after reload.
+
+| Index | Meaning |
+| --- | --- |
+| 25 | 0 uses the regular lighting path, 1 selects Gaussian surfels |
+| 26 | 0 selects SVGF, 1 requests RayDenoiser |
+| 27 | Number of controls available, 1 for lighting or 2 for both. Treat an absent event as unavailable. |
+
+Choose a base between 0 and 61. Send both choices with the game’s other preferences when a setting changes. Only the two saved indices belong in the preference array. The capability event is input only. Pen applies changes from accepted frames and resets the affected render targets and lighting history. Explicit `PEN_SURFELS` and `PEN_RAYDENOISER` settings take priority over saved choices at launch. The game can change either during play. With the binding unset, Pen leaves all game preferences alone.
+
 ```sh
 PEN_SURFELS=1 pen run --gpu --project "$GAME"
 ```

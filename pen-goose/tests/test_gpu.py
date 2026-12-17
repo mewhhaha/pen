@@ -145,6 +145,36 @@ def draw_scene(game, *args):
     return run([PEN_GOOSE, "run", str(game), "--gpu", "--size", "320x240", *args])
 
 
+def check_ray_preferences(tmp):
+    # Reuse the same ray grid through two changes in cache storage layout.
+    # An existing profile can predate the two new settings.
+    from mesh import make_frames, ray_fixture
+
+    game = tmp / "ray-preferences"
+    frame, _, _ = ray_fixture(game, reservoirs=True)
+    data = game / "profile"
+    data.mkdir()
+    prefs = data / "preferences.json"
+    prefs.write_text("[0.25]")
+    frame[11] = 3
+    plain = frame + [0.25, 0, 0]
+    surface = frame + [0.25, 1, 0]
+    make_frames(game, plain, surface, plain, startup=plain)
+    recording = game / "switch.penrec"
+    env = dict(os.environ, PEN_RAY_PREFERENCES="1", PEN_RAYDENOISER="0")
+    env.pop("PEN_SURFELS", None)
+    args = [PEN_GOOSE, "run", game, "--gpu", "--headless", "--size", "160x120",
+            "--data", data, "--record-input", recording, "--shots", game]
+    result = subprocess.run([*args, "--script", "shot=a shot=b shot=c"], env=env,
+                            capture_output=True, text=True, check=True)
+    assert "Gaussian surface cache enabled" in result.stderr, result.stderr
+    assert "surfels=0 neural=0" in result.stderr, result.stderr
+    assert json.loads(prefs.read_text()) == [0.25, 0, 0]
+    events = {int(e[1]): e[2] for e in next(recorded_events(recording)) if e[0] == 10}
+    assert [events[i] for i in range(3)] == [0.25, 0, 0] and events[3] in (1, 2), events
+    print("[PASS] live ray preference changes, cache resize, preserved profile and capability event")
+
+
 def check_shadow_motion(tmp, hardware):
     expected = {}
     samples = []
@@ -538,6 +568,7 @@ if __name__ == "__main__":
         check_render_scale(tmp, draw_scene)
         check_shadow_motion(tmp, bool(features & 0x40000000))
         check_rays(tmp, draw_scene)
+        check_ray_preferences(tmp)
         check_indirect(tmp, draw_scene, PEN_GOOSE)
         check_particles(tmp, draw_scene)
         check_solids(tmp, draw_scene)

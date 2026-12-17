@@ -100,6 +100,10 @@ root struct HostServices {
     replay_preferences: bool = true,
     game_preferences: f32[>..] = [],
     graphics_preset: EventRecord[>..] = [],
+    // Opt-in pair of game preferences. The following input-only index
+    // reports the number of supported switches, even on a fresh profile.
+    ray_base: i64 = -1, ray_count: i64 = 0,
+    ray_values: f32[2] = [0.0,0.0],
     engine_dirty: bool = false,
     simulate: i64 = -1,
     actions_dirty: bool = false,
@@ -298,7 +302,14 @@ fn services_take_preferences(svcs: HostServices&, out: EventRecord[>..]&) {
     if svcs.replay_preferences {
         if svcs.game_preferences.len == 0 { out.append(svcs.graphics_preset); }
         for value, i in svcs.game_preferences {
+            if svcs.ray_base >= 0 && i >= svcs.ray_base && i <= svcs.ray_base+2 { continue; }
             out.push(ev_make(EV_PREFERENCE, i as f32, value, 0.0, 0.0));
+        }
+        if svcs.ray_base >= 0 {
+            for value, i in svcs.ray_values {
+                out.push(ev_make(EV_PREFERENCE,(svcs.ray_base+i) as f32,value,0.0,0.0));
+            }
+            out.push(ev_make(EV_PREFERENCE,(svcs.ray_base+2) as f32,svcs.ray_count as f32,0.0,0.0));
         }
         let values: f32[4] = [svcs.pref_color_filter as f32, svcs.pref_filter_strength,
                               svcs.pref_text_scale, if svcs.pref_reduced_motion { 1.0 } else { 0.0 }];

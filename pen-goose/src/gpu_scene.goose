@@ -376,14 +376,18 @@ fn scene_size(g: GpuFrame&, s: GpuScene&, p: const f32[:]) {
     let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
     let rw,rh = ray_grid(w,h,g.storage_budget,tier);
     let resize_rays = tier > 0 && s.tracing.w != 0 && (rw != s.tracing.w || rh != s.tracing.h);
+    // A cache mode change alters storage layouts. Discard the old targets
+    // and temporal history together, including after a trip through tier 0.
+    let switch_rays = s.tracing.w != 0 && (s.tracing.surfels != g.surfels ||
+                                             s.tracing.neural_enabled != g.neural_enabled);
     if g.flat_scene != 0 && (w != g.scene_w || h != g.scene_h) {
         g_drop_sprite_scene(g,g.flat_scene);
         g_words(g,[G_DROP,g.flat_scene]);
         g.unused_ids.push(g.flat_scene);
         g.flat_scene = 0;
     }
-    if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output || resize_rays) {
-        drop_targets(g,s,!change_depth && same_output && temporal_enabled(p));
+    if s.color != 0 && (w != g.scene_w || h != g.scene_h || change_pipelines || !same_output || resize_rays || switch_rays) {
+        drop_targets(g,s,!switch_rays && !change_depth && same_output && temporal_enabled(p));
     }
     // Mesh pipelines cache the format variant. Lines and particles
     // share a single set across views and must follow the active format.
@@ -1634,21 +1638,37 @@ fn mesh_overlay(g: GpuFrame&, s: const GpuScene&, p: const f32[:], lay: const Pa
     g_sprite_range(g,assets,p,lay,cursor,lay.sprites_count);
 }
 
+// These settings are native-only. Browser builds never embed the network.
+fn ray_options(g: GpuFrame&, surfels: bool, neural: bool) {
+    if g.ray_configured && g.surfels == surfels && g.neural_enabled == neural { return; }
+    g.ray_configured = true;
+    g.surfels = surfels;
+    g.neural_enabled = neural;
+    if neural && g.neural_weights.len == 0 { g.neural_weights.append(embed_file("neural_model.bin")); }
+    if g.target != 0 {
+        write_stderr(str("Pen: ray options, surfels=",if surfels { 1 } else { 0 },
+                         " neural=",if neural { 1 } else { 0 },"\n"));
+    }
+}
+
+fn ray_defaults(g: GpuFrame&, surfels: bool, neural: bool) -> bool {
+    var cache_mode: u8[>..] = [];
+    var denoiser: u8[>..] = [];
+    var backend: u8[>..] = [];
+    let vulkan = env("WGPU_BACKEND",backend) && backend[..] == "vulkan";
+    let surface = if env("PEN_SURFELS",cache_mode) { cache_mode[..] == "1" } else { surfels };
+    let filter = if env("PEN_RAYDENOISER",denoiser) { denoiser[..] == "1" } else { neural };
+    ray_options(g,surface,vulkan && filter);
+    return vulkan;
+}
+
 fn gpu_open_features(g: GpuFrame&, assets: AssetStore&) -> bool {
     send_word(WINDOW_GPU);
     send_word(G_QUERY_FEATURES);
     var answer: u8[>..] = [];
     if !read_exact(answer,8) { return false; }
     g.storage_budget = binary::u32le(answer,4);
-    // Keep the embedded network in the native device path, outside browser players.
-    var cache_mode: u8[>..] = [];
-    g.surfels = env("PEN_SURFELS",cache_mode) && cache_mode[..] == "1";
-    var denoiser: u8[>..] = [];
-    var backend: u8[>..] = [];
-    if env("PEN_RAYDENOISER",denoiser) && denoiser[..] == "1" &&
-       env("WGPU_BACKEND",backend) && backend[..] == "vulkan" {
-        if g.neural_weights.len == 0 { g.neural_weights.append(embed_file("neural_model.bin")); }
-    }
+    if !g.ray_configured { let _ = ray_defaults(g,false,false); }
     let features = binary::u32le(answer,0);
     g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
     g.clip_w = (features&G_FEATURE_CLIP_W) != 0;

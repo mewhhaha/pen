@@ -35,6 +35,9 @@
 //! - `inferenceBudget`: positive U32 work limit for module inference and
 //!   associated evidence, passed to `squidc --inference-budget`; absent uses
 //!   the compiler default.
+//! - `parallelDispatch` (default true): set false for hosts such as Goose Pen
+//!   0.2.x that only support the game exchange import. Requires a compiler
+//!   with `serve-project --no-parallel-dispatch`. Pure batches run locally.
 //! - `runtimeIndexChecks`: let the Wasm emitter check unproven indexed accesses
 //!   at runtime. Strict static proofs remain the default.
 //! - `storage`: optional object of `temporaryBytes`, `growerBytes`,

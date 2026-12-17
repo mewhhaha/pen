@@ -3,6 +3,7 @@ import std;
 import packets;
 import protocol;
 import gpu;
+import gpu_neural;
 import gpu_wire;
 import gpu_reservoir;
 import gpu_velocity;
@@ -35,6 +36,7 @@ struct RayLighting {
     z: u32[2] = [0;2], normals: u32[2] = [0;2], motion: u32 = 0,
     reservoirs: Reservoirs = Reservoirs {},
     direct: bool = false, previous_direct: bool = false,
+    use_neural: bool = false, neural: NeuralFilter = NeuralFilter {},
     filter: VarianceFilter = VarianceFilter {}, gloss: VarianceFilter = VarianceFilter {},
     shader: u32 = 0, side: i64 = 0,
     active: bool = false, remembered: bool = false, probes: bool = false,
@@ -138,6 +140,7 @@ fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
     let u = G_BIND_UNIFORM;
     let s = G_BIND_STORAGE;
     let z = G_BIND_DEPTH;
+    r.use_neural = g.neural_weights.len > 0 && neural_fits(w,h,g.storage_budget);
     r.depth = g_texture(g,w,h,G_R32F,G_TEX_STORAGE|G_TEX_SAMPLE);
     r.normal = ray_image(g,w,h,false);
     r.diffuse = ray_image(g,w,h,false);
@@ -197,6 +200,7 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
     if multi {
         var mask: u32 = if r.tier >= 2 && !r.probes { 3 } else { 1 };
         if r.direct { mask |= 4; }
+        if reuse && r.use_neural { mask = 1; }
         flags = mask << 4;
         if r.direct && !r.previous_direct { flags |= 4; }
         if reset { flags |= mask & 3; }
@@ -329,16 +333,22 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     r.occlusion = ao;
     let index = ray_filter(g,r.filter,r,true,!valid || cut,stable);
     var reflection = r.reflection;
-    if bounce {
+    let neural = reuse && r.use_neural;
+    if neural {
+        if r.neural.output == 0 { neural_init(g,r.neural,w,h); }
+        neural_run(g,r.neural,w,h,i,r.z,r.normals,r.motion,r.diffuse,r.reservoirs,
+                   !valid || cut || r.direct != r.previous_direct,probes,p[HDR_PROJECTION+5]);
+        reflection = r.neural.output;
+    } else if bounce {
         if r.gloss.temporal.pipeline == 0 { filter_init(g,r.gloss,r.shader,w,h,false); }
         let spec = ray_filter(g,r.gloss,r,false,!valid,stable);
         reflection = r.gloss.colors[spec];
     }
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;
     g_words(g,[G_UPLOAD,r.composite.uniform,0,32]);
-    g_floats(g,[data[19],if bounce { 1.0 } else { 0.0 },if bounce && !probes { 0.85 } else { 0.0 },
+    g_floats(g,[data[19],if bounce { 1.0 } else { 0.0 },if bounce && !probes && !neural { 0.85 } else { 0.0 },
                 if csm { 0.84 } else { 0.25 },if reuse && !probes { 1.0 } else { 0.0 },
-                if r.direct { 3.14159265 } else { 0.0 },1.0,0.0]);
+                if r.direct && !neural { 3.14159265 } else { 0.0 },1.0,0.0]);
     let direct = r.filter.direct[(index+1)%3];
     g_bind(g,r.composite.group,r.composite.layout,[depth,reflection,r.filter.bounce[index],r.filter.shadows[index],
                                                   r.composite.uniform,v.albedo,direct,v.depth]);

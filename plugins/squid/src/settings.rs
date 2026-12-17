@@ -45,6 +45,8 @@ pub struct Settings {
     pub inference_budget: Option<u32>,
     /// Check indexed accesses at runtime when static proofs are unavailable.
     pub runtime_index_checks: bool,
+    /// Whether the guest can import squid:par.dispatch for parallel batches.
+    pub parallel_dispatch: bool,
     /// Explicit scoped-storage budgets; absent fields use compiler defaults.
     pub storage: Option<Value>,
     /// The only compiler identity (64 lowercase hex digits) to accept.
@@ -172,7 +174,7 @@ impl Settings {
         let Value::Object(fields) = value else {
             return Err("the settings are not a JSON object".into());
         };
-        const KNOWN: [&str; 15] = [
+        const KNOWN: [&str; 16] = [
             "program",
             "imports",
             "std",
@@ -182,6 +184,7 @@ impl Settings {
             "semanticWorkers",
             "inferenceBudget",
             "runtimeIndexChecks",
+            "parallelDispatch",
             "storage",
             "expectedIdentity",
             "nativeAssets",
@@ -241,6 +244,11 @@ impl Settings {
             Some(Value::Bool(enabled)) => *enabled,
             Some(_) => return Err("the settings' `runtimeIndexChecks` is not a boolean".into()),
         };
+        let parallel_dispatch = match fields.get("parallelDispatch") {
+            None => true,
+            Some(Value::Bool(enabled)) => *enabled,
+            Some(_) => return Err("the settings' `parallelDispatch` is not a boolean".into()),
+        };
         let test_mode = match fields.get("testMode") {
             None => false,
             Some(Value::Bool(enabled)) => *enabled,
@@ -258,6 +266,7 @@ impl Settings {
             semantic_workers,
             inference_budget,
             runtime_index_checks,
+            parallel_dispatch,
             storage: storage(fields.get("storage"))?,
             expected_identity,
             native_assets: native_assets(fields.get("nativeAssets"), root)?,
@@ -270,7 +279,7 @@ impl Settings {
     /// Serializes a copy of these settings suitable for compiling a Stage-0
     /// generator module (keeps `program`, `imports`, `std`, `prelude`,
     /// `dependencies`, `codegenTier`, `semanticWorkers`, `inferenceBudget`,
-    /// `runtimeIndexChecks`, `storage`, `expectedIdentity`; enables `testMode` so Stage-0 `@panic`
+    /// `runtimeIndexChecks`, `parallelDispatch`, `storage`, `expectedIdentity`; enables `testMode` so Stage-0 `@panic`
     /// and array bounds traps carry full `squid:traps` v1 source spans; omits
     /// `nativeAssets`, `generators`, and `tests`).
     pub fn for_stage0_json(&self) -> String {
@@ -310,6 +319,9 @@ impl Settings {
         if self.runtime_index_checks {
             map.insert("runtimeIndexChecks".into(), Value::Bool(true));
         }
+        if !self.parallel_dispatch {
+            map.insert("parallelDispatch".into(), Value::Bool(false));
+        }
         if let Some(storage) = &self.storage {
             map.insert("storage".into(), storage.clone());
         }
@@ -322,6 +334,9 @@ impl Settings {
     /// The compiler's arguments.
     pub fn args(&self) -> Vec<String> {
         let mut args = vec!["serve-project".to_string()];
+        if !self.parallel_dispatch {
+            args.push("--no-parallel-dispatch".into());
+        }
         if self.runtime_index_checks {
             args.push("--runtime-index-checks".into());
         }
@@ -690,6 +705,15 @@ mod tests {
         for invalid in ["0", "-1", "1.5", "4294967296", "true"] {
             assert!(Settings::parse(&format!(r#"{{"inferenceBudget":{invalid}}}"#), "/project").is_err());
         }
+    }
+
+    #[test]
+    fn local_dispatch_is_preserved_for_generator_sessions() {
+        let local = Settings::parse(r#"{"parallelDispatch":false}"#, "/project").unwrap();
+        assert_eq!(local.args(), ["serve-project", "--no-parallel-dispatch"]);
+        let generator = Settings::parse(&local.for_stage0_json(), "/project").unwrap();
+        assert_eq!(generator.args(), ["serve-project", "--no-parallel-dispatch", "--test"]);
+        assert!(Settings::parse(r#"{"parallelDispatch":0}"#, "/project").is_err());
     }
 
     #[test]

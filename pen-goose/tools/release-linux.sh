@@ -56,9 +56,32 @@ pen="$work/extracted/pen"
 "$pen" codegen --project demo --check
 "$pen" check --project demo
 "$pen" test-squid --project demo
-"$pen" build --project demo --desktop --gpu --network --aot --out native
-./native/play --headless --frames 2 --data "$work/save"
-"$pen" build --project demo --web --out site
-test -s site/index.html
-test -s site/player.wasm
+# Check that the shipped plugin and pinned compiler can run pure sparks
+# on the Goose host without a squid:par.dispatch import.
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+
+path = Path("demo/pen.json")
+config = json.loads(path.read_text())
+config["compiler"]["settings"]["parallelDispatch"] = False
+path.write_text(json.dumps(config))
+PYTHON
+cat >> demo/tests/game.sq <<'SQUID'
+
+func square (x: U32) : U32 => return x * x
+
+io const test_local_sparks = func () =>
+  use a <~ square 3
+  use b <~ square 4
+  return check.report #[check.holds (a + b == 25)]
+SQUID
+"$pen" test-squid --project demo --aot 2>&1 | tee guest.log
+grep -q 'PASS test_local_sparks' guest.log
+"$pen" build --project demo --desktop --gpu --network --aot --out demo/dist/native
+./demo/dist/native/play --headless --frames 2 --data "$work/save"
+"$pen" build --project demo --web --out demo/dist/site
+cmp extracted/LICENSE-RayDenoiser demo/dist/native/LICENSE-RayDenoiser
+test -s demo/dist/site/index.html
+test -s demo/dist/site/player.wasm
 mv "$archive" "$archive.sha256" "$dest/"

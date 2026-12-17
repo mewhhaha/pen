@@ -1640,6 +1640,13 @@ fn gpu_open_features(g: GpuFrame&, assets: AssetStore&) -> bool {
     var answer: u8[>..] = [];
     if !read_exact(answer,8) { return false; }
     g.storage_budget = binary::u32le(answer,4);
+    // Keep the embedded network in the native device path, outside browser players.
+    var denoiser: u8[>..] = [];
+    var backend: u8[>..] = [];
+    if env("PEN_RAYDENOISER",denoiser) && denoiser[..] == "1" &&
+       env("WGPU_BACKEND",backend) && backend[..] == "vulkan" {
+        if g.neural_weights.len == 0 { g.neural_weights.append(embed_file("neural_model.bin")); }
+    }
     let features = binary::u32le(answer,0);
     g.multi_draw = (features&G_FEATURE_MULTI_DRAW) != 0;
     g.clip_w = (features&G_FEATURE_CLIP_W) != 0;

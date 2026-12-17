@@ -604,6 +604,10 @@ fn write_bundle(out: Package&, dir: const u8[:], checkout: bool,
             if !package_player(out,cli,"pen",size) { return false; }
         }
     }
+    if !out.loose {
+        let license = str(out.resources,"LICENSE-RayDenoiser");
+        if !package_member(out,license,embed_file("../LICENSE-RayDenoiser"),420) { return false; }
+    }
     if desktop && !cross {
         if !arm_devices && (!package_file(out,str(path_dir(exe),"/pen-access"),"pen-access",true) ||
                             !package_file(out,str(path_dir(exe),"/pen-window"),"pen-window",true)) { return false; }

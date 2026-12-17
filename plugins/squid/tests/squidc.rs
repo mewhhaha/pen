@@ -165,6 +165,29 @@ fn says_hello_opens_and_closes() {
 }
 
 #[test]
+fn local_sparks_do_not_import_host_dispatch_or_reuse_parallel_modules() {
+    if !present() {
+        return;
+    }
+    let source = "func square (x: U32) : U32 => return x * x\n\n\
+                  io const answer = func (x: U32) =>\n  use a <~ square x\n  use b <~ square (x + 1)\n  return a + b\n";
+    let project = Project::new(&[("main.sq", source)]);
+    let compile = |settings| {
+        let mut session = project.open(settings).unwrap();
+        let wasm = built(session.build(&[]));
+        let identity = session.identity().to_owned();
+        session.close().unwrap();
+        let import = b"\x09squid:par\x08dispatch";
+        (identity, wasm.windows(import.len()).any(|bytes| bytes == import))
+    };
+    let (parallel_id, imported) = compile(json!({ "std": std_root() }));
+    assert!(imported);
+    let (local_id, imported) = compile(json!({ "std": std_root(), "parallelDispatch": false }));
+    assert!(!imported);
+    assert_ne!(parallel_id, local_id);
+}
+
+#[test]
 fn builds_a_program() {
     if !present() {
         return;

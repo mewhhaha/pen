@@ -189,14 +189,16 @@ pen-goose/out/pen run --project demo --headless --frames 15 --shot cube.png
 
 With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then looks for `squid-lang` beside the project or its ancestors. It prefers `compiler-goose/build/squidc-goose` (`squidc-goose.exe` on Windows) and enables runtime index checks for that compiler. If only `generated/compiler/squidc.gz` is available it configures the packed compiler. For any language, the launcher can run a granted gzip-compressed compiler. Goose checks the gzip member and reuses the decompressed bytes in a private directory for that invocation.
 
+For Squid projects that use `use … <~`, set `"parallelDispatch": false` under `compiler.settings` in `pen.json`. The plugin passes `--no-parallel-dispatch` to the project server. Pure batches and sparks then run locally without importing `squid:par.dispatch`, which the Goose host does not provide. Omitting the setting keeps the default compiler behavior. Use the compiler revision below or a newer compiler supporting that flag.
+
 Squid revision `0aed3090` rejects Windows drive paths in its native asset reader. For that revision, apply [the compiler path fix](../plugins/squid/compiler-goose-windows.patch) in a separate Squid checkout before building the Windows compiler. From the Pen repository root, `git -C ../squid-lang apply --check "$PWD/plugins/squid/compiler-goose-windows.patch"` checks whether the patch fits. Remove `--check` to apply it. Point `plugins.squid.run.squidc` in an existing project's `pen.json` at that compiler. The Wasm plugin and Pen runtime need no changes for this fix.
 
-Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid revision `50d74c64`](https://github.com/mewhhaha/squid-lang/commit/50d74c644a8fb381934a3d79b01775632956ef02) and `goosew` v2026.6-2. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
+Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid revision `6fdb171d`](https://github.com/mewhhaha/squid-lang/commit/6fdb171d4662bb1c3915569a7d3650c6eb77cb3c) and `goosew` v2026.6-2. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
 
 ```sh
 work=$(mktemp -d /var/tmp/pen-starter.XXXXXX)
 mkdir "$work/squid" "$work/plugins"
-git -C ../squid-lang archive 50d74c644a8fb381934a3d79b01775632956ef02 | tar -xf - -C "$work/squid"
+git -C ../squid-lang archive 6fdb171d4662bb1c3915569a7d3650c6eb77cb3c | tar -xf - -C "$work/squid"
 (cd "$work/squid" && sh compiler-goose/build.sh --release)
 CARGO_TARGET_DIR="$work/target" just plugins
 cp "$work/target/wasm32-wasip2/release/pen_plugin_squid.wasm" "$work/plugins/squid.wasm"
@@ -807,6 +809,21 @@ headroom and reference white when available. Without HDR support, the
 window stays in SDR. Scripts, screenshots and video recording select SDR
 at startup. Pictures requested during HDR play use Pen's display decoder
 to convert to sRGB before PNG readback.
+
+To try experimental neural denoising with Ultra ray tracing on Vulkan, run
+
+```sh
+WGPU_BACKEND=vulkan PEN_RAYDENOISER=1 pen run --gpu --project "$GAME"
+```
+
+The startup log reports `RayDenoiser: Vulkan net8rq, 16 layers` when the filter starts. Leave `PEN_RAYDENOISER` unset to use SVGF. Pen falls back to SVGF above 2.2 million padded ray pixels or the storage binding limit. The neural filter can cost up to 161 bytes per padded ray pixel in additional GPU storage. In one 720p cistern test on a GeForce RTX 4080 SUPER it reduced residual light after a lamp switched off and added about 5 ms to median frame time. Other adapters remain untested.
+
+The [Goose implementation](src/gpu_neural.goose) combines direct, indirect and reflected light. It uses fixed exposure, estimated reflectance, specular hit distance and Pen’s depth and motion history. Shadows and ambient occlusion keep their existing filters. Pen’s upscaler is unchanged. The [packed model](src/neural_model.bin) ships with the native runtime. See [RayEngine and Open Image Denoise attribution](LICENSE-RayDenoiser). To regenerate or verify the model from the pinned upstream weights, run these commands from the Pen repository root.
+
+```sh
+python3 pen-goose/tools/raydenoiser/model.py
+WGPU_BACKEND_TYPE=Vulkan uv run --no-project --with numpy --with wgpu==0.33.0 python pen-goose/tools/raydenoiser/verify.py
+```
 
 Goose selects the shared Pen hardware traversal shader for shadows,
 reflections, ReSTIR and DDGI when supported. Newly visible catalog meshes

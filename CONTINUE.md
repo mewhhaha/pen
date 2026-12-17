@@ -2,6 +2,14 @@
 
 ## Current status
 
+Goose Pen 0.2.1 adds local Squid spark execution via the plugin and an
+opt-in Vulkan RayDenoiser path. See [the Goose guide](pen-goose/README.md)
+for compiler pairing, model provenance and verification. The local Linux
+archive passed the starter, native and web exports and all 85 Wchair
+tests. On a GeForce RTX 4080 SUPER, two 909-frame 720p cistern runs with
+the filter off and on both ended at guest hash `83d30f215927fb45` with
+zero rejected frames. Other devices remain unverified.
+
 HDR review captures (15 December 2026) reproduced a short readback
 row on a 1920-wide RGBA16F frame. The GPU now converts HDR copies to
 8-bit sRGB before PNG readback. The headless RTX 4080 SUPER test covers

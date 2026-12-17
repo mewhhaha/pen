@@ -56,7 +56,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: mewhhaha/squid-lang
-          ref: 50d74c644a8fb381934a3d79b01775632956ef02
+          ref: 6fdb171d4662bb1c3915569a7d3650c6eb77cb3c
           path: .release-squid
           persist-credentials: false
       - name: Test the extracted archive with a fresh Squid game

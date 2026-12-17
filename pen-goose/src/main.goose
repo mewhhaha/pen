@@ -354,6 +354,8 @@ fn cli_main() -> i64 {
         write_stdout(embed_file("../LICENSE-meshopt-rs"));
         write_stdout("\nwtime\n");
         write_stdout(embed_file("../LICENSE-wtime"));
+        write_stdout("\n");
+        write_stdout(embed_file("../LICENSE-RayDenoiser"));
         return 0;
     }
     if str_eq(first, "--version") || str_eq(first, "-V") {

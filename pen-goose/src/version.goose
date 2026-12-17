@@ -1,1 +1,1 @@
-const PEN_VERSION: const u8[:] = "0.1.8";
+const PEN_VERSION: const u8[:] = "0.2.0";

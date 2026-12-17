@@ -410,6 +410,12 @@ batch CPU time fell 14% and guest CPU time fell 21%. Both games matched
 main's 724-frame packet traces. Mean frame time was flat in five matched
 rounds per resolution. See the [timings and controls](pen-goose/QUALIFICATION.md#batch-preparation-and-x64-arithmetic-on-17-december).
 
+The Goose 0.2.0 candidate isolates checkout data by `game.name` and
+leaves ambiguous legacy saves alone. The Linux release now packages
+the Goose CLI, player, guest compiler and browser hosts alongside the
+Squid Wasm plugin. The extracted archive test uses Squid `50d74c64`.
+See [Linux tools archive](pen-goose/README.md#linux-tools-archive).
+
 Build and exercise the standalone headless CLI with `just test-pen-goose`.
 The [Goose notes](pen-goose/README.md) cover the toolchain and service limits.
 The live service fixture drives a two-chunk context upload and a batch in

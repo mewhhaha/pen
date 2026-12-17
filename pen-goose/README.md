@@ -2,6 +2,22 @@
 
 A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol v2 state machine, headless 2D/3D software renderer, asset/glTF/recording/codegen toolchain, and CLI in plain upstream [Goose](https://github.com/aardappel/goose), compiled with **`goosew`** ([`mewhhaha/goose-to-wasm`](https://github.com/mewhhaha/goose-to-wasm)) and **`wtime-aot`** ([`mewhhaha/wtime`](https://github.com/mewhhaha/wtime)). The Linux CLI and player are static ELF executables. The CLI and player also build for Windows and macOS. The optional desktop device and web host use the platform dependencies below.
 
+## Linux tools archive
+
+Extract the entire `pen-tools-VERSION-ubuntu-24.04-x86_64.tar.gz` archive
+and add its directory to `PATH`. Keep the launcher, CLI, player, helpers,
+compiler directories, `browser/` and `plugins/` together. The archive
+includes the Squid Wasm plugin. For Squid source projects, also provide
+a [compatible Squid checkout](#language-plugins). A prebuilt game needs
+no language compiler.
+
+The [Linux release workflow](../.github/workflows/release-tools.yml)
+tests the extracted archive on packaging changes. It creates a new
+Squid game, checks bindings, runs the guest tests and builds native and
+web exports. Only a matching version tag or a manual run for that tag
+can publish the tested archive and its SHA-256 checksum. The version
+comes from [the Goose CLI](src/version.goose).
+
 ## Compilation pipeline
 
 ```text
@@ -508,6 +524,13 @@ environment grants. Each mod has a 64 MiB linear memory limit and
 a 100 ms execution deadline. Packaged players support one mod.
 
 ## Comparing saves and replays
+
+By default, the data directory for a checkout uses `game.name` from
+`pen.json`. Exports use `name` from `game.json`. An explicit `--data DIR`
+overrides both. Older builds could put saves for unrelated checkouts in
+the same `pen` directory under the platform data root. Those files stay
+in place. Copy a previous quicksave to the game’s directory only after
+confirming which game it belongs to.
 
 For a prebuilt game, `--assets DIR` replaces its asset root and `--scene FILE` selects an initial scene. A scene save requested by the game updates that file. Quicksaves still use `--data`. Replays use their recorded initial state.
 

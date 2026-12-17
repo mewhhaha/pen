@@ -1,6 +1,7 @@
 """Scene editing through numeric session packets, without a language plugin."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -111,8 +112,46 @@ def read_slot(path):
     return struct.unpack(f"<{count}f", raw[-count*4:])
 
 
+def check_save_identity(tmp, pen):
+    # Both games use the same schema and are launched from ".". The second
+    # step writes a different value so resuming another game's save is visible.
+    data = tmp / "game-data"
+    env = dict(os.environ, XDG_DATA_HOME=str(data))
+    command = [Path(pen).resolve(), "run", "--game", ".", "--headless", "--frames", "1"]
+
+    def launch(game, *args):
+        subprocess.run([*command, *args], cwd=game, env=env, check=True, capture_output=True)
+
+    for name, value in (("alpha", 45), ("beta", 46)):
+        game = tmp / ("checkout-" + name)
+        editor(game, [(value, "save"), (99, "save")])
+        runtime = game / ".pen/runtime"
+        runtime.mkdir(parents=True)
+        (game / "src").mkdir()
+        (game / "game.wasm").rename(runtime / "game.wasm")
+        (game / "game.json").unlink()
+        (game / "assets").rename(game / "src/assets")
+        (game / "pen.json").write_text(json.dumps({"game": {"name": name}}))
+        launch(game)
+        assert read_slot(data / name / "quicksave.bin")[1] == value
+
+    launch(tmp / "checkout-alpha")
+    assert read_slot(data / "alpha/quicksave.bin")[1] == 99
+    assert read_slot(data / "beta/quicksave.bin")[1] == 46
+    assert not (data / "pen/quicksave.bin").exists()
+    launch(tmp / "checkout-alpha", "--data", data / "override")
+    assert read_slot(data / "override/quicksave.bin")[1] == 45
+
+    bundle = tmp / "exported"
+    editor(bundle, [(77, "save")])
+    launch(bundle)
+    assert read_slot(data / "editor/quicksave.bin")[1] == 77
+    print("[PASS] same-schema checkout saves, resume, explicit data and exported identity")
+
+
 def check_edits(tmp, run, pen):
     tmp = Path(tmp)
+    check_save_identity(tmp, pen)
     game = tmp / "editor"
     base = [pen, "run", str(game), "--size", "320x240"]
     # The scene override is both the initial scene and the write target.

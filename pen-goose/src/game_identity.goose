@@ -57,6 +57,18 @@ fn report_config_ok(raw: const u8[:]) -> bool {
     return false;
 }
 
+// A bundle exposes the game object at the root. A checkout keeps it
+// under "game" beside the private compiler and plugin configuration.
+fn read_game_name(game: json::Node?, name: u8[>..]&) -> bool {
+    let key = json::member(game,"name");
+    if key {
+        let v,ok = json::as_string(key);
+        if !ok || !valid_game_name(v) { return false; }
+        name.append(v);
+    }
+    return true;
+}
+
 fn game_identity(dir: const u8[:], checkout: bool, name: u8[>..]&, metadata: u8[>..]&, reports: u8[>..]&) -> bool {
     var manifest: u8[>..] = [];
     let bundled = !checkout && file_exists(str(dir,"/game.json"));
@@ -71,14 +83,10 @@ fn game_identity(dir: const u8[:], checkout: bool, name: u8[>..]&, metadata: u8[
     var game .= json::member(root,"game");
     if bundled { game .= root; }
     if game && !json_is_obj(game) { return false; }
-    let key = json::member(game,"name");
+    if !read_game_name(game,name) { return false; }
+    if name.len == 0 { default_game_name(dir,name); }
     let title = json::member(game,"title");
     let players = json::member(game,"players");
-    if key {
-        let v,ok = json::as_string(key);
-        if !ok || !valid_game_name(v) { return false; }
-        name.append(v);
-    } else { default_game_name(dir,name); }
     let heading,valid = json::as_string(title);
     let count,whole = json::as_i64(players);
     if title && !valid || players && (!whole || count < 1 || count > 32) { return false; }

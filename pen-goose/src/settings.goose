@@ -2,6 +2,7 @@
 // may change them. Recorded input already contains preference events.
 import std;
 import engine;
+import game_identity;
 import os;
 import json;
 import math_ext;
@@ -31,30 +32,26 @@ fn data_directory(out: u8[>..]&) {
     }
 }
 
-fn settings_directory(game: const u8[:], out: u8[>..]&) {
-    data_directory(out);
-    out.push('/');
-    var path: u8[>..] = [];
+fn settings_directory(dir: const u8[:], checkout: bool, out: u8[>..]&) {
+    var name: u8[>..] = [];
     var raw: u8[>..] = [];
-    path_join(game, "game.json", path);
-    if !read_file(path, raw) {
-        path_join(game, "pen.json", path);
-        let _ = read_file(path, raw);
-    }
-    var doc: json::Node[>..] = [];
-    var dec: u8[>..] = [];
-    let root, err = json::parse(raw, doc, dec);
-    if err.len == 0 && root {
-        let name, ok = json::as_string(json::member(root, "name"));
-        if ok && name.len > 0 && name != "." && name != ".." {
-            var valid = true;
-            for c in name { if c == '/' || c == '\\' || c == 0 { valid = false; } }
-            if valid { out.append(name); return; }
+    let bundled = !checkout && read_file(str(dir,"/game.json"),raw);
+    if bundled || read_file(str(dir,"/pen.json"),raw) {
+        var doc: json::Node[>..] = [];
+        var dec: u8[>..] = [];
+        let root,err = json::parse(raw,doc,dec);
+        if err.len == 0 && root {
+            var game .= json::member(root,"game");
+            if bundled { game .= root; }
+            let _ = read_game_name(game,name);
         }
     }
-    let stem = path_stem(game);
-    if stem.len > 0 && stem != "." && stem != ".." { out.append(stem); }
-    else { out.append("pen"); }
+    // Resolve "." before choosing a fallback. Never import a shared
+    // quicksave here, as it may belong to a different checkout.
+    if name.len == 0 { default_game_name(dir,name); }
+    data_directory(out);
+    out.push('/');
+    out.append(name);
 }
 
 fn filter_name(i: i64) -> const u8[:] {

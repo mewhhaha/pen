@@ -608,7 +608,7 @@ fn drive_view<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&
        opts.spectator.len == 0 && !driven {
         var path: u8[>..] = [];
         if opts.data_dir.len > 0 { path.append(opts.data_dir); }
-        else { settings_directory(opts.game_dir,path); }
+        else { settings_directory(opts.game_dir,false,path); }
         report_open(metrics,opts.game_dir,path,opts.shipping);
     }
     let status = play_session<Display,Advance,Page>(opts,monitor,driven,session_a,metrics,
@@ -725,7 +725,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
 
     var data_dir: u8[>..] = [];
     if opts.data_dir.len > 0 { data_dir.append(opts.data_dir); }
-    else { settings_directory(target_dir, data_dir); }
+    else { settings_directory(target_dir, opts.checkout, data_dir); }
     var quicksave: u8[>..] = [];
     var edited: u8[>..] = [];
     path_join(data_dir, "quicksave.bin", quicksave);

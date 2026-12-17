@@ -399,13 +399,15 @@ def check_player(tmp, bundle):
     dest.mkdir()
     run([PEN_GOOSE, "build", "--game", str(project), "--out", str(archive)])
     with tarfile.open(archive) as package:
-        expected = {"pen", "game/game.json", "game/game.wasm", "game/text.json", "game/assets/scenes.json",
-                    "game/presets.json",
+        expected = {"pen", "LICENSE-RayDenoiser", "game/game.json", "game/game.wasm", "game/text.json",
+                    "game/assets/scenes.json", "game/presets.json",
                     "game/locales/sv.json", "game/locales/pt-BR.json", "game/locales/index.json"}
         assert json.load(package.extractfile("game/locales/index.json")) == ["pt-BR", "sv"]
         expected.update("game/assets/" + f.relative_to(assets).as_posix()
                         for f in assets.rglob("*") if f.is_file())
-        assert set(package.getnames()) == expected
+        assert set(package.getnames()) == expected, set(package.getnames()) ^ expected
+        notice = Path(PEN_GOOSE_DIR) / "LICENSE-RayDenoiser"
+        assert package.extractfile(notice.name).read() == notice.read_bytes()
         assert package.getmember("pen").mode == 0o755
         package.extractall(dest, filter="data")
     # Failure after a batch is written must preserve the previous archive.

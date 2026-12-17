@@ -1,30 +1,121 @@
 --- a/src/aot/x64_vreg.goose
 +++ b/src/aot/x64_vreg.goose
-@@ -5500,4 +5500,28 @@
+@@ -4341,4 +4341,110 @@
+ // Try to emit one instruction (or fused pair) via the virtual operand stack.
+ // Returns (handled, next_ip_after). If handled == false, caller must flush & run legacy path.
++// Read a scalar without copying a pinned local into a temporary GPR.
++// Local slots hold eight bytes. MOVSS/MOVSD memory loads clear upper bits.
++fn vs_fp_input(a: X64Asm&, vs: X64VState&, offsets: const i32[:], v: VVal, wide: bool, x: u8) {
++    if v.kind == VK_LOCAL && vs.local_reg[v.local_idx] < 0 &&
++       vs_gpcache_find(vs,v.local_idx) < 0 && vs_gpconst_find(vs,v.local_idx) < 0 {
++        x64_sse_op_rm(a,if wide { 0xF2 } else { 0xF3 },0x10,x,RBP,vs_local_disp(offsets,v.local_idx));
++        return;
++    }
++    let r,owned = vs_vval_to_readonly(a,vs,offsets,v,wide);
++    if wide { x64_movq_xmm_gpr(a,x,r); }
++    else { x64_movd_xmm_gpr(a,x,r); }
++    if owned { vs_free_reg(vs,r); }
++}
++
++fn vs_fp_store(a: X64Asm&, vs: X64VState&, offsets: const i32[:], idx: u32, x: u8, wide: bool) {
++    if vs.stack.len > 0 { vs_detach_local(a,vs,offsets,idx); }
++    vs_gpcache_kill_local(vs,idx);
++    vs_bound_kill(vs,idx);
++    let dst = vs.local_reg[idx];
++    if dst < 0 { x64_sse_op_rm(a,0x66,0xD6,x,RBP,vs_local_disp(offsets,idx)); }
++    else if wide { x64_movq_gpr_xmm(a,dst as! u8,x); }
++    else { x64_movd_gpr_xmm(a,dst as! u8,x); }
++}
++
++fn vs_scalar_math(a: X64Asm&, vs: X64VState&, m: const wdec::Module&, ip: i64,
++                  end: i64, offsets: const i32[:]) -> i64 {
++    let op = m.insns[ip].opcode;
++    let wide = op >= 0xA0;
++    let base: u32 = if wide { 0xA0 } else { 0x92 };
++    let codes: u8[4] = [0x58,0x5C,0x59,0x5E];
++    var x = vs_alloc_xmm(a,vs,offsets);
++    var y = vs_alloc_xmm(a,vs,offsets,vs_reg_bit(x));
++    let right = vs_pop_raw(a,vs,offsets);
++    vs_fp_input(a,vs,offsets,right,wide,y);
++    let left = vs_pop_raw(a,vs,offsets);
++    vs_fp_input(a,vs,offsets,left,wide,x);
++    x64_sse_op(a,if wide { 0xF2 } else { 0xF3 },codes[op-base],x,y);
++    // Extend a floating expression without routing intermediates through
++    // integer registers. Never look beyond the current instruction region.
++    var next = ip+1;
++    while next < end {
++        let ins = m.insns[next];
++        var math = next;
++        var keep_left = false;
++        var keep_right = false;
++        if ins.opcode == 0x21 {
++            // set t; get a; get b; op, with at least one read of t.
++            if next+3 >= end || m.insns[next+1].opcode != 0x20 || m.insns[next+2].opcode != 0x20 { break; }
++            keep_left = m.insns[next+1].a == ins.a;
++            keep_right = m.insns[next+2].a == ins.a;
++            if !keep_left && !keep_right { break; }
++            math += 3;
++        } else if ins.opcode == 0x20 || ins.opcode == (if wide { 0x44 } else { 0x43 }) {
++            keep_left = true;
++            math += 1;
++        } else { keep_right = true; }
++        if math >= end { break; }
++        let op2 = m.insns[math].opcode;
++        if op2 < base || op2 > base+3 { break; }
++        if ins.opcode == 0x21 && !vs.local_forward[ins.a] {
++            vs_fp_store(a,vs,offsets,ins.a,x,wide);
++        }
++        if keep_left {
++            if !keep_right {
++                let rhs = m.insns[math-1];
++                var value = VVal { kind: VK_IMM, is64: wide, imm: if wide { rhs.u64_val } else { rhs.a as u64 }, .. };
++                if rhs.opcode == 0x20 { value = vs_scalar_local_vval(vs,rhs.a); }
++                vs_fp_input(a,vs,offsets,value,wide,y);
++            }
++            x64_sse_op(a,if wide { 0xF2 } else { 0xF3 },codes[op2-base],x,if keep_right { x } else { y });
++        } else {
++            let lhs = if math == next { vs_pop_raw(a,vs,offsets) } else { vs_scalar_local_vval(vs,m.insns[math-2].a) };
++            vs_fp_input(a,vs,offsets,lhs,wide,y);
++            x64_sse_op(a,if wide { 0xF2 } else { 0xF3 },codes[op2-base],y,x);
++            let swap = x;
++            x = y;
++            y = swap;
++        }
++        next = math+1;
++    }
++    vs_free_xmm(vs,y);
++    let dst = vs_alloc_reg(a,vs,offsets);
++    if wide { x64_movq_gpr_xmm(a,dst,x); }
++    else { x64_movd_gpr_xmm(a,dst,x); }
++    // local.tee t, const k, get t, get t, eq, select replaces NaNs
++    // with k. Preserve the unmodified local for later reads.
++    if next+5 < end && m.insns[next].opcode == 0x22 &&
++       m.insns[next+1].opcode == (if wide { 0x44 } else { 0x43 }) &&
++       m.insns[next+2].opcode == 0x20 && m.insns[next+2].a == m.insns[next].a &&
++       m.insns[next+3].opcode == 0x20 && m.insns[next+3].a == m.insns[next].a &&
++       m.insns[next+4].opcode == (if wide { 0x61 } else { 0x5B }) &&
++       m.insns[next+5].opcode == 0x1B {
++        vs_fp_store(a,vs,offsets,m.insns[next].a,x,wide);
++        let k = m.insns[next+1];
++        let r = vs_alloc_reg(a,vs,offsets,vs_reg_bit(dst));
++        x64_mov_ri_opt(a,wide,r,if wide { k.u64_val } else { k.a as u64 });
++        if wide { x64_ucomisd(a,x,x); } else { x64_ucomiss(a,x,x); }
++        x64_cmovcc(a,wide,CC_P,dst,r);
++        vs_free_reg(vs,r);
++        next += 6;
++    }
++    vs_free_xmm(vs,x);
++    vs.stack.push(VVal { kind: VK_REG, reg: dst, is64: wide, .. });
++    return next;
++}
++
+ fn vs_step(
+     a: X64Asm&,
+@@ -5500,4 +5606,8 @@
      }
 
-+    // Keep unrelated Wasm operands live across scalar floating arithmetic.
-+    // Use the ordinary scratch allocator so v128 operands can coexist.
 +    if (op >= 0x92 && op <= 0x95) || (op >= 0xA0 && op <= 0xA3) {
-+        let wide = op >= 0xA0;
-+        let kind = if wide { op - 0xA0 } else { op - 0x92 };
-+        let codes: u8[4] = [0x58,0x5C,0x59,0x5E];
-+        let right = vs_pop_writable(a,vs,offsets,wide);
-+        let y = vs_alloc_xmm(a,vs,offsets);
-+        if wide { x64_movq_xmm_gpr(a,y,right); }
-+        else { x64_movd_xmm_gpr(a,y,right); }
-+        vs_free_reg(vs,right);
-+        let left = vs_pop_writable(a,vs,offsets,wide);
-+        let x = vs_alloc_xmm(a,vs,offsets,vs_reg_bit(y));
-+        if wide { x64_movq_xmm_gpr(a,x,left); }
-+        else { x64_movd_xmm_gpr(a,x,left); }
-+        x64_sse_op(a,if wide { 0xF2 } else { 0xF3 },codes[kind],x,y);
-+        if wide { x64_movq_gpr_xmm(a,left,x); }
-+        else { x64_movd_gpr_xmm(a,left,x); }
-+        vs_free_xmm(vs,x);
-+        vs_free_xmm(vs,y);
-+        vs.stack.push(VVal { kind: VK_REG, reg: left, is64: wide, .. });
-+        return true, ip + 1;
++        return true, vs_scalar_math(a,vs,m,ip,ins_end,offsets);
 +    }
 +
      // integer binary ops (0x6A..0x78, 0x7C..0x8A)

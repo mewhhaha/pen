@@ -26,6 +26,9 @@ const CLUSTER_SLOT: i64 = 2*CLUSTER_CAMERA*4;
 const CLUSTER_LANES: i64 = CLUSTER_PAGE*2*CLUSTER_CAMERA;
 
 struct ClusterSlot {
+    // A slot can change owners. Only the exact model determines its inverse.
+    model: f32[16] = [0.0;16],
+    inverse: Mat4 = Mat4 { m: [0.0;16] },
     params: u32 = 0, group: u32 = 0, draws: u32 = 0, stats: u32 = 0,
     selected: u32 = 0, capacity: u32 = 0, descriptors: u32 = 0,
     deferred: u32 = 0, retry_group: u32 = 0,
@@ -182,20 +185,25 @@ fn cluster_prepare<Prepare,Flush>(g: GpuFrame&, pass: ClusterPass&, z: const Dep
             meshes[draw.mesh].clusters[kind] = mesh;
         }
         if pass.used == pass.slots.len { pass.slots.push(ClusterSlot {}); }
-        var slot = pass.slots[pass.used];
+        let slot .= pass.slots[pass.used];
+        let fresh = slot.params == 0;
         let row = pass.used%CLUSTER_PAGE;
-        if slot.params == 0 {
+        if fresh {
             slot.params = if row == 0 { g_buffer(g,CLUSTER_PAGE*CLUSTER_SLOT,G_BUF_UNIFORM) }
                           else { pass.slots[pass.used-row].params };
         }
         let offset = row*CLUSTER_SLOT;
         cluster_bind(g,slot,mesh,pass.layout[kind],kind,if z.ready { z.image } else { g.white },offset as u32);
-        pass.slots[pass.used] = slot;
         pass.used += 1;
 
         var values: f32[CLUSTER_PARAMS] = [0.0;CLUSTER_PARAMS];
-        let model = mat4_from_f32(uniforms,(draw.offset as i64)/4);
-        let inv = mat4_inverse(model);
+        let at = (draw.offset as i64)/4;
+        let model = mat4_from_f32(uniforms,at);
+        if fresh || !same_lanes(slot.model,uniforms[at..at+16]) {
+            slot.model[..].copy_from(uniforms[at..at+16]);
+            slot.inverse = mat4_inverse(model);
+        }
+        let inv .= slot.inverse;
         let m = model.m;
         let det = m[0]*(m[5]*m[10]-m[6]*m[9])-m[4]*(m[1]*m[10]-m[2]*m[9])+m[8]*(m[1]*m[6]-m[2]*m[5]);
         write_matrix(values,0,model);

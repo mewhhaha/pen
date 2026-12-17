@@ -154,8 +154,25 @@ def check_scalar_arithmetic(compiler, root, padding):
         checks = "\n".join(f"i32x4.extract_lane 0 i32.const {i+7} i32.ne if unreachable end"
                            for i in reversed(range(6)))
         wat = f"""(module {"(func)" * 15}
-          (func $probe (param {scalar} {scalar} i32) (result i32)
+          (func $probe (param {scalar} {scalar} i32) (result i32) (local $t {scalar})
             {live}
+            ;; Keep the old value of t below an expression that overwrites it.
+            local.get 0 local.tee $t drop
+            local.get $t
+            {scalar}.const 0 {scalar}.const 0 {scalar}.div local.tee $t
+            {scalar}.const -13 local.get $t local.get $t {scalar}.eq select
+            {scalar}.const -13 {scalar}.ne if unreachable end
+            local.get 0 {scalar}.ne if unreachable end
+            local.get $t local.get $t {scalar}.eq if unreachable end
+            ;; Ordered results retain the sign of zero.
+            {scalar}.const -0 local.get 0 {scalar}.mul local.tee $t
+            {scalar}.const 1 local.get $t local.get $t {scalar}.eq select
+            {bits}.reinterpret_{scalar} {bits}.const 0 {bits}.ge_s if unreachable end
+            ;; Feed results into both operand positions. Read t again afterward.
+            {scalar}.const 24
+            local.get 0 local.get 1 {scalar}.sub local.set $t
+            local.get 0 local.get $t {scalar}.sub {scalar}.const 2 {scalar}.mul
+            {scalar}.div local.get $t {scalar}.add {scalar}.const 7 {scalar}.ne if unreachable end
             local.get 0 local.get 1 {scalar}.sub
             local.get 0 local.get 1 {scalar}.add {scalar}.mul
             local.get 1 {scalar}.div {scalar}.const 9 {scalar}.ne if unreachable end

@@ -129,6 +129,7 @@ root struct GpuScene {
     cull_params: u8[>..] = [],
     cull_batches: u8[>..] = [],
     cull_commands: u8[>..] = [],
+    cull_order: i64[>..] = [],
     cull_fixed: f32[>..] = [],
     cull_input: f32[>..] = [],
     scene_layout: u32 = 0,
@@ -219,7 +220,6 @@ root struct GpuScene {
     pipelines: dictionary<u64,u32> = dictionary<u64,u32> {},
     draws: MeshDraw[>..] = [],
     main_order: i64[>..] = [],
-    ordered: MeshDraw[>..] = [],
     uniforms: f32[>..] = [],
     uniform_gap: i64 = 0,
     uniform_keys: UniformKey[>..] = [],
@@ -698,6 +698,7 @@ fn mesh_reset(g: GpuFrame&, s: GpuScene&, materials: i64) {
     s.ranges.clear();
     s.placements.clear();
     s.cull = CullPass {};
+    s.cull_order.clear();
     s.scene_group = 0;
     s.temporal = TemporalView {};
     s.opaque = OpaqueScene {};
@@ -1141,9 +1142,24 @@ fn mesh_order(s: GpuScene&) {
             break;
         }
     }
-    s.ordered.clear();
-    for index in s.main_order { s.ordered.push(s.draws[index]); }
-    copy_from(s.draws[..],s.ordered[..]);
+    // Apply each permutation cycle in place, moving each draw at most
+    // once. Negative indices mark visited slots until the next scan.
+    for start in n {
+        if s.main_order[start] < 0 || s.main_order[start] == start { continue; }
+        let first = s.draws[start];
+        var at = start;
+        loop {
+            let source = s.main_order[at];
+            s.main_order[at] = -1-source;
+            if source == start { break; }
+            s.draws[at] = s.draws[source];
+            at = source;
+        }
+        s.draws[at] = first;
+    }
+    for &index in s.main_order {
+        if index < 0 { index = -1-index; }
+    }
 }
 
 fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, p: const f32[:],
@@ -1985,7 +2001,7 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             capture = s.reflections.memory.slots[s.reflections.memory.current].packet;
         }
         cull_dispatch<Flush>(g,s.cull,s.pyramid,assets,original,lay,faces,capture,s.draws[..s.main_count],s.meshes,s.uniforms,
-                      s.cull_params,s.cull_batches,s.cull_commands,s.cull_fixed,s.cull_input);
+                      s.cull_params,s.cull_batches,s.cull_commands,s.cull_fixed,s.cull_input,s.cull_order);
         instance_plan<Flush>(g,s.instance_buffer,s.ranges,s.placements,s.draws[..s.main_count],
                              s.uniforms,original,lay,faces,s.cull.cascades,capture,fixed);
         g_stamp(g,G_CULL_MS);

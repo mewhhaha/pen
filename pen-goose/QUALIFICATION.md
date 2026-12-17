@@ -106,15 +106,88 @@ The final Goose and main pictures still differ. The mean absolute
 channel difference on the traced runs was 0.328 on Wchair and 0.00012
 on Gdev on a 0–255 scale.
 
-The next small experiment is to reuse batch plans when mesh membership
-and detail levels stay fixed. Preparation took 0.717 ms versus 0.086 ms
-on main. This would add invalidation checks and only the work on the
-critical path can reduce frame time. A larger compiler project would
-keep floating-point values in SIMD registers across instructions,
-reducing transfers between register classes. It needs spill, call and
-control-flow tests. The 0.685 ms guest CPU difference above bounds the
-opportunity to match that control. Neither estimate is a measured
-frame-time saving.
+### Batch preparation and x64 arithmetic on 17 December
+
+This comparison starts at `0b556ba` (the combined build above). The
+renderer-only CLI was `bd15f197`. The updated CLI `ca51db52` and player
+`12113693` used the Goose wtime compiler `c78536f2` from the same
+`160d9317` sources with the revised scalar patch. GPU device `719873ff`
+matched the previous device up to its 64-byte build stamp. The AOT
+worker stayed at `ca26d3e1`. The game, main revision, script, display
+size and frame window are the same as above.
+
+In an instrumented run, 783 of 852 draws per frame on average had the
+same model matrix in the same slot. The renderer reuses cluster inverse
+matrices on exact matches. It checks eligibility and sort order before
+reusing the culling permutation and reorders main draws in place. It
+still computes visibility for each view.
+
+Of 31,371 scalar floating-point additions, subtractions, multiplications
+and divisions in Wchair's Wasm, 13,630 were immediately followed by a
+NaN check and selection. Those are static counts. The x64 compiler now
+keeps arithmetic chains in XMM registers, loads uncached locals directly
+and emits a conditional move for that check. The original local remains
+available even when the selection replaces a NaN.
+
+| CPU time per frame in ms | Previous | Renderer only | Combined |
+| --- | ---: | ---: | ---: |
+| Batch preparation, median of four run medians | 1.160 | 1.018 | 0.996 |
+| Guest step, median of six run means | 1.237 | — | 0.971 |
+
+These profiling runs on a busy machine used a process CPU clock for the CLI's batch
+boundaries and the AOT worker's guest calls. Each series alternated
+the order of builds. Every pair improved. Batch CPU time fell 14% and
+guest CPU time fell 21%. The v0.10.0 control in the same worker took
+0.498 ms. The two processes can run concurrently, so adding their
+savings would overstate the frame-time effect.
+
+A repeat under lighter load using the same number of runs put batch
+CPU time at 0.717, 0.631 and 0.606 ms respectively. Guest CPU time
+fell from 0.745 to 0.580 ms, versus 0.296 ms for v0.10.0.
+
+With ordinary clocks, the first ten 720p rounds missed the earlier
+CPU availability thresholds. Median frame times on that busy machine
+were 5.406 ms before, 6.183 ms with only the renderer changes, 5.593 ms
+combined and 4.713 ms on main. In four saturated 360p rounds the
+previous and combined builds took 14.036 and 15.678 ms respectively.
+
+We repeated the comparison once CPU load dropped, reversing build
+order on alternate rounds. Five of eight rounds at 720p and all five
+at 360p met the 40% idle and 3% pressure criteria for every build. The
+table shows the median of each run statistic from those matched rounds.
+
+| Resolution and build | Frame median ms | Mean ms | p95 ms | Batch median ms |
+| --- | ---: | ---: | ---: | ---: |
+| 720p previous | 3.552 | 3.473 | 4.450 | 0.710 |
+| 720p renderer only | 3.418 | 3.472 | 4.544 | 0.622 |
+| 720p combined | 3.516 | 3.472 | 4.609 | 0.610 |
+| 720p main | 3.109 | 3.277 | 4.925 | 0.085 |
+| 360p previous | 2.199 | 2.399 | 3.620 | 0.699 |
+| 360p combined | 2.230 | 2.399 | 3.440 | 0.603 |
+| 360p main | 2.364 | 2.414 | 2.900 | 0.081 |
+
+Batch preparation was faster, but the combined build's frame median
+improved in only two of the five 720p pairs. Mean frame time barely
+moved at either size. The 720p median was 13.1% higher than main's.
+Goose was already ahead on the 360p median and remained behind on p95.
+
+Two separate 720p GPU timestamp runs averaged 3.476 and 3.501 ms
+before, 3.468 and 3.465 ms after, and 3.417 ms on main in both runs.
+GPU work alone occupies nearly the entire 720p frame interval. It
+overlaps CPU work, which helps explain the small change in throughput.
+
+Wchair and Gdev matched main's recordings and packet traces for all 724
+frames each. Wchair's final RGB capture differed from the previous Goose
+build by at most two levels per channel. The mean absolute channel
+difference against main was 0.326 on Wchair and 0.00012 on Gdev.
+
+A smaller next experiment is to count cluster parameter changes by
+view and skip unchanged writes. Its benefit depends on camera motion
+and is bounded by the preparation work above. A larger compiler change
+would keep more floating-point locals in XMM registers across branches.
+It needs liveness analysis at joins and spill handling across calls.
+The guest CPU gap to v0.10.0 was 0.284 ms in the repeat. Only the
+part on the frame's critical path can reduce elapsed time.
 
 ### Camera precision on 17 December
 

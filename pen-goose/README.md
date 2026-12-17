@@ -27,10 +27,12 @@ locals across branches after local coalescing. It also keeps the
 16-byte operand width for SIMD `drop` and `select` when validating
 functions in parallel. [The rounding patch](platform/wtime-round.patch)
 tells the register allocator which scalar values to save while rounding
-SIMD lanes. [The scalar patch](platform/wtime-scalar.patch) keeps live
-operands in registers during x64 scalar floating-point addition,
-subtraction, multiplication and division. The patches apply to a private
-copy of wtime's Goose sources.
+SIMD lanes. [The scalar patch](platform/wtime-scalar.patch) keeps x64
+floating-point results in XMM registers through consecutive additions,
+subtractions, multiplications and divisions. It recognizes a NaN check
+that selects a constant while preserving the original local for later
+reads. These optimizations stop at control-flow boundaries. The patches
+apply to a private copy of wtime's Goose sources.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
@@ -715,6 +717,10 @@ The camera, shadow layers and reflection captures share one buffer for
 CPU-selected instances. The depth and color passes use the same camera
 range. For compute culling, retained instances occupy the front of the
 input buffer so adding immediate geometry leaves their slots intact.
+The renderer reuses the previous sort order after checking the number
+of eligible draws, their indices and their current sort keys. It also
+reuses a cluster's inverse transform when the model matrix matches bit
+for bit. Visibility and camera parameters are recomputed each frame.
 The renderer compares 80-byte rows, merges gaps of up to four rows and
 skips unchanged ranges. `PEN_FRAME_TIMES=1` reports the number of bytes
 written and the number of writes after `uploads` for each frame.

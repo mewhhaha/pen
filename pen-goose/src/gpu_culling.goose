@@ -119,27 +119,45 @@ fn capture_box(p: const f32[:], capture: i64) -> Mat4 {
     return box;
 }
 
+fn cull_before(a: const MeshDraw&, b: const MeshDraw&) -> bool {
+    if a.gpu_resident != b.gpu_resident { return a.gpu_resident; }
+    if a.batch_material != b.batch_material { return a.batch_material < b.batch_material; }
+    if a.mesh != b.mesh { return a.mesh < b.mesh; }
+    return a.offset < b.offset;
+}
+
+// The cached permutation has unique indices. Equal cardinality and
+// current membership prove coverage. Check the sort keys in one pass
+// so animated transforms can reuse the order without caching visibility.
+fn cull_order_valid(draws: const MeshDraw[:], order: const i64[:], count: i64) -> bool {
+    if order.len != count { return false; }
+    for i,k in order {
+        if i >= draws.len || draws[i].batch == 0 || !(draws[i].radius >= 0.0) { return false; }
+        if k > 0 && cull_before(draws[i],draws[order[k-1]]) { return false; }
+    }
+    return true;
+}
+
 fn cull_dispatch<Flush>(g: GpuFrame&, pass: CullPass&, z: const DepthPyramid&, assets: const AssetStore&, p: const f32[:],
                  lay: const PacketLayout&, local: const LightFace[:], capture: i64, draws: MeshDraw[:],
                  meshes: const MeshBuffers[:], uniforms: const f32[:],
                  view_cache: u8[>..]&, batch_cache: u8[>..]&, command_cache: u8[>..]&,
-                 fixed_cache: f32[>..]&, input_cache: f32[>..]&) {
+                 fixed_cache: f32[>..]&, input_cache: f32[>..]&, order: i64[>..]&) {
     pass.cascades = if p[HDR_SHADOW_TEXELS] > 0.0 { p[HDR_CASCADE_COUNT] as! i64 } else { 0 };
     pass.capture = 1+pass.cascades+local.len;
     if draws.len < INSTANCE_THRESHOLD { return; }
-    var order: i64[>..] = [];
-    for draw,i in draws {
-        if draw.batch != 0 && draw.radius >= 0.0 { order.push(i); }
+    var eligible: i64 = 0;
+    for draw in draws {
+        if draw.batch != 0 && draw.radius >= 0.0 { eligible += 1; }
     }
-    if order.len < INSTANCE_THRESHOLD { return; }
-    sort(order) { i,j =>
-        let a .= draws[i];
-        let b .= draws[j];
-        if a.gpu_resident != b.gpu_resident { a.gpu_resident }
-        else if a.batch_material != b.batch_material { a.batch_material < b.batch_material }
-        else if a.mesh != b.mesh { a.mesh < b.mesh }
-        else { a.offset < b.offset }
-    };
+    if eligible < INSTANCE_THRESHOLD { return; }
+    if !cull_order_valid(draws,order,eligible) {
+        order.clear();
+        for draw,i in draws {
+            if draw.batch != 0 && draw.radius >= 0.0 { order.push(i); }
+        }
+        sort(order) { i,j => cull_before(draws[i],draws[j]) };
+    }
     // A single enclosing box selects instances for all six faces.
     let views = pass.capture+(if capture >= 0 { 1 } else { 0 });
     let all = ((1 as u32) << (views as u32))-1;

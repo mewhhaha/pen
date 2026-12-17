@@ -404,11 +404,11 @@ attempt. ABI 8 and session protocol 2 are unchanged.
 
 ## Goose host on PR #5
 
-On 17 December, Linux x64 CLI `d4dcc6e5` used the patched Goose wtime
-compiler `b744619e` from `160d9317`. Wchair's matched 720p median improved
-from 3.759 to 3.444 ms versus 3.207 ms on main `5b4a771`. Both games
-matched main's 724-frame packet traces. See the [timings, controls and
-remaining gaps](pen-goose/QUALIFICATION.md#wchair-frame-time-on-17-december).
+On 17 December, x64 CLI `ca51db52` used the patched Goose wtime
+compiler `c78536f2` from `160d9317`. Compared with `0b556ba`, Wchair
+batch CPU time fell 14% and guest CPU time fell 21%. Both games matched
+main's 724-frame packet traces. Mean frame time was flat in five matched
+rounds per resolution. See the [timings and controls](pen-goose/QUALIFICATION.md#batch-preparation-and-x64-arithmetic-on-17-december).
 
 Build and exercise the standalone headless CLI with `just test-pen-goose`.
 The [Goose notes](pen-goose/README.md) cover the toolchain and service limits.

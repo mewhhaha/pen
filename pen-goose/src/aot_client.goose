@@ -1,6 +1,6 @@
 // The compiler runs outside the game loop. Each guest has its own request
-// pipe. Replies share stdin with the device because the player issues one
-// synchronous request at a time and always consumes the complete reply.
+// pipe. Replies share stdin with the device so a pending guest response
+// must be consumed before collecting a submission or uploading assets.
 import std;
 import binary;
 import os;
@@ -322,11 +322,45 @@ fn aot_publish(c: PenSession&, digest: const u8[:]) {
 }
 
 fn aot_exchange(c: PenSession&, m: const WasmModule&, vm: WasmVm&, request: const f32[:], stop: bool) -> bool {
+    return aot_send(c,request) && aot_receive(c,m,vm,stop,true);
+}
+
+// A single request can overlap in-memory GPU work. Its reply must be
+// read before any upload, including a flush halfway through an asset.
+struct AotFrame {
+    session: PenSession&,
+    code: WasmModule&,
+    vm: WasmVm&,
+    timed: bool,
+    start: i64 = 0,
+    waiting: bool = true,
+    ready: bool = false,
+}
+
+fn aot_dispatch(frame: AotFrame&) -> bool {
+    if frame.timed { frame.start = clock_ns(); }
+    if !aot_send(frame.session,frame.session.req_buf) { return false; }
+    frame.session.queued_frame = true;
+    return true;
+}
+
+fn aot_drain(frame: AotFrame?) -> bool {
+    guard frame else { return true; }
+    if frame.waiting {
+        frame.waiting = false;
+        let received = aot_receive(frame.session,frame.code,frame.vm,false,true);
+        frame.ready = received;
+        if frame.start != 0 { frame.session.queued_ns = clock_ns()-frame.start; }
+    }
+    return frame.ready;
+}
+
+fn aot_send(c: PenSession&, request: const f32[:]) -> bool {
     c.aot_bytes.clear();
     binary::write_u32le(c.aot_bytes,request.len as! u32);
     c.aot_bytes.append(bytes_of(request));
     if !write_file(c.aot_pipe,c.aot_bytes) { c.err.append("guest worker write failed"); return false; }
-    return aot_receive(c,m,vm,stop,true);
+    return true;
 }
 
 // Markers suspend the same invocation as ordinary guest responses.

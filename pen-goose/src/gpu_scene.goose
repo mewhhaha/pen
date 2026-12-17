@@ -31,6 +31,7 @@ import gpu_detail;
 import gpu_clusters;
 import mesh_runtime;
 import preload;
+import aot_client;
 import frame_profile;
 import gpu_lines;
 import gpu_outline;
@@ -220,6 +221,7 @@ root struct GpuScene {
     main_order: i64[>..] = [],
     ordered: MeshDraw[>..] = [],
     uniforms: f32[>..] = [],
+    uniform_gap: i64 = 0,
     uniform_keys: UniformKey[>..] = [],
     material_draw: i64[>..] = [],
     dirty_start: i64 = 0,
@@ -956,7 +958,7 @@ fn same_model(a: const f64[16]&, b: const f64[16]&) -> bool {
 
 fn mesh_row(g: GpuFrame&, s: GpuScene&, mat: i64, m: const MaterialRec&, model: const Mat4&,
             params: const f32[:], extra: const f32[:]) {
-    let i = s.draws.len;
+    let i = s.draws.len+s.uniform_gap;
     let at = i*DRAW_STRIDE;
     let revision = s.materials[mat].revision;
     let values = if params.len == 4 { params } else { m.parameters[..] };
@@ -1003,7 +1005,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
         draw.mesh = mesh;
         draw.vertex = s.meshes[mesh].vertex;
         draw.count = assets.meshes[mesh].idx_count as u32;
-        draw.offset = (s.draws.len*DRAW_STRIDE*4) as u32;
+        draw.offset = ((s.draws.len+s.uniform_gap)*DRAW_STRIDE*4) as u32;
         mesh_row(g,s,mat,m,model,params,extra);
         s.draws.push(draw);
         return true;
@@ -1046,7 +1048,7 @@ fn mesh_add<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetSt
         depth = mesh_pipeline(g,s,shader,skinned,persistent,false,-1,true,0,false);
     }
     let batchable = reuse && !translucent && g.programs[m.shader_id].stages.instanced;
-    let at = s.draws.len*DRAW_STRIDE;
+    let at = (s.draws.len+s.uniform_gap)*DRAW_STRIDE;
     if reuse { s.material_draw[mat] = s.draws.len; }
     mesh_row(g,s,mat,m,model,params,extra);
     s.draws.push(MeshDraw { source: source, count: assets.meshes[mesh].idx_count as u32,
@@ -1158,7 +1160,14 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         s.meshes.resize(assets.meshes.len,MeshBuffers {});
         s.solid_revision = assets.solid_revision;
     }
-    let n = lay.draws_count+retained.order.len+lay.inset_draws_count+assets.solid_materials.len;
+    // A variable number of immediate draws can precede a large retained
+    // table. Leave a small gap so the table and subsequent draws keep
+    // their uniform offsets when only the prefix changes.
+    let used = lay.draws_count+retained.order.len+lay.inset_draws_count+assets.solid_materials.len;
+    let padding = (64-lay.retained_after%64)%64;
+    let gap: i64 = if retained.order.len >= 64 && used+padding <= 2*MAX_DRAWS+MAX_INSTANCES { padding } else { 0 };
+    let n = used+gap;
+    s.uniform_gap = 0;
     if n > 2*MAX_DRAWS+MAX_INSTANCES { return false; }
     if n > s.draws_capacity {
         var capacity: i64 = 64;
@@ -1166,6 +1175,8 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
         s.draws_capacity = min(capacity,2*MAX_DRAWS+MAX_INSTANCES);
         if s.draws_buffer == 0 { s.draws_buffer = g_id(g); }
         g_words(g,[G_BUFFER,s.draws_buffer,(s.draws_capacity*DRAW_STRIDE*4) as u32,G_BUF_UNIFORM]);
+        s.uniform_keys.clear();
+        s.uniforms.clear();
         // A group retains the old allocation until it is replaced.
         for &binding in s.materials { binding.field = 0xffffffff; }
     }
@@ -1190,6 +1201,7 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     s.next_source = 0;
     for i in lay.draws_count+1 {
         if i == lay.retained_after {
+            s.uniform_gap = gap;
             for id in retained.order {
                 let obj .= retained.slots[id];
                 let end: i64 = if obj.override_params { 4 } else { 0 };
@@ -1265,10 +1277,26 @@ fn mesh_prepare<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: Ass
     return true;
 }
 
-fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&) {
+// Vertex and index bindings persist within a render pass. Consecutive
+// copies often change only the material offset or the joint palette.
+struct MeshBinding {
+    mesh: i64 = -1,
+    vertex: u32 = 0,
+    offset: u32 = 0,
+}
+
+fn mesh_series(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&, bound: MeshBinding&) {
+    let repeat = bound.mesh == draw.mesh && bound.vertex == draw.vertex && bound.offset == draw.vertex_offset;
+    bound = MeshBinding {draw.mesh,draw.vertex,draw.vertex_offset};
+    mesh_indexed(g,mesh,draw,repeat);
+}
+
+fn mesh_indexed(g: GpuFrame&, mesh: const MeshBuffers&, draw: const MeshDraw&, repeat: bool = false) {
     let size = mesh.vertices*((MESH_STRIDE*4) as u32);
-    g_words(g,[G_VERTEX,0,draw.vertex,draw.vertex_offset,size,G_VERTEX,1,mesh.vertex,size,size,
-               G_INDEX,2,mesh.index,0,mesh.indices*4]);
+    if !repeat {
+        g_words(g,[G_VERTEX,0,draw.vertex,draw.vertex_offset,size,G_VERTEX,1,mesh.vertex,size,size,
+                   G_INDEX,2,mesh.index,0,mesh.indices*4]);
+    }
     if draw.skin_group != 0 {
         g_words(g,[G_SET_GROUP,3,draw.skin_group,0,G_VERTEX,2,mesh.skin,0,mesh.vertices*24]);
     } else if mesh.instances != 0 {
@@ -1293,6 +1321,7 @@ fn depth_pass(g: GpuFrame&, s: GpuScene&, layer: const DepthLayer&, view: i64) {
     if visible >= 16 { g_words(g,[G_SHADOW_PASS,(2*view+s.skin.slot) as u32]); }
     else { g_words(g,[G_BEGIN]); }
     g_words(g,[0,layer.view,2,0x3f800000,0]);
+    var bound = MeshBinding {};
     var pipeline: u32 = 0;
     for draw,i in s.draws[0..s.main_count] {
         let r = ranges[i];
@@ -1303,9 +1332,10 @@ fn depth_pass(g: GpuFrame&, s: GpuScene&, layer: const DepthLayer&, view: i64) {
             g_words(g,[G_SET_PIPELINE,pipeline,G_SET_GROUP,0,layer.camera,0,G_SET_GROUP,2,s.empty_lights,0]);
         }
         g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
+        if draw.gpu_batch || r.count != 0 { bound.mesh = -1; }
         if draw.gpu_batch { cull_draw(g,s.cull,s.meshes[draw.mesh],draw,view); }
         else if r.count != 0 { instance_draw(g,s.meshes[draw.mesh],draw,buffer,r); }
-        else { mesh_indexed(g,s.meshes[draw.mesh],draw); }
+        else { mesh_series(g,s.meshes[draw.mesh],draw,bound); }
     }
     g_words(g,[G_END]);
 }
@@ -1513,6 +1543,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         }
         if pass > 0 { group = s.opaque.scene_group; }
         var pipeline: u32 = 0;
+        var bound = MeshBinding {};
         var illumination = s.lights_group;
         if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.tracing.reservoirs.area_group; }
         for draw,i in s.draws[0..s.main_count] {
@@ -1530,6 +1561,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             }
             g_words(g,[G_SET_GROUP,1,s.materials[draw.material].group,1,draw.offset]);
             let mesh .= s.meshes[draw.mesh];
+            if draw.gpu_batch || r.count != 0 || draw.indirect != 0 { bound.mesh = -1; }
             if draw.gpu_batch {
                 g.stats.calls += draw.gpu_levels;
                 g.stats.instanced += draw.gpu_levels;
@@ -1558,7 +1590,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                     }
                     g.stats.triangles += ((draw.count as i64)/3)*copies;
                 }
-                mesh_indexed(g,mesh,draw);
+                mesh_series(g,mesh,draw,bound);
             }
         }
         if pass == 2 { particle_draw(g,s.particles,trails); }
@@ -1619,7 +1651,7 @@ fn gpu_open_features(g: GpuFrame&, assets: AssetStore&) -> bool {
 
 fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&, cat: const Catalog&,
                p: const f32[:], lay: const PacketLayout&, retained: const RetainedScene&,
-               viewport_w: i64, viewport_h: i64, pixels: u8[>..]&) -> bool {
+               viewport_w: i64, viewport_h: i64, pixels: u8[>..]&, flight: AotFrame? = null) -> bool {
     // Resolution changes use the previous frame's GPU timestamps.
     if (g.timing.budget > 0.0 || g.trial || g.preview || g.history_only || g.timing.active != g.timing.enabled) &&
        !gpu_collect(g) { return false; }
@@ -1630,20 +1662,27 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
     if live_loads {
         if g.loads.active {
             for id in assets.recent_meshes { remember_load(g.loads,id); }
-            if !advance_preload(g.loads,cat,assets,dir) { return false; }
         }
         assets.recent_meshes.clear();
     }
     g.native_bundles = !g.trial && !g.preview;
     g.timing.active = g.timing.enabled && !g.trial && !g.history_only;
     if g.timing.active { gpu_resolution(g.timing); }
+    // A loose mesh cache miss can otherwise issue a synchronous baking
+    // request outside a chunk. Use the same local baker in this case.
+    let native = assets.native_meshes;
+    if flight {
+        if !aot_dispatch(flight) { return false; }
+        assets.native_meshes = false;
+    }
     let ok = gpu_record_native(g,s,dir,assets,p,lay,retained,width,height) { commands =>
         // The first upload starts the next submission. Drain the previous
         // reply before any chunk, including a mid-frame asset upload.
-        if gpu_collect(commands) { g_chunk(commands,true); }
+        if aot_drain(flight) && gpu_collect(commands) { g_chunk(commands,true); }
         else { commands.bytes.clear(); }
     };
-    if !gpu_collect(g) { return false; }
+    assets.native_meshes = native;
+    if !aot_drain(flight) || !gpu_collect(g) { return false; }
     if !ok {
         // An empty final chunk cancels a partially prepared upload. Drain
         // its acknowledgement before a live session retries on this pipe.
@@ -1658,6 +1697,9 @@ fn gpu_present(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: AssetStore&
         g.stats.instance_upload = s.cull.transforms;
     }
     if g.stats.boundaries[0] != 0 { g.stats.boundaries[5] = clock_ns(); }
+    // Preload uses the same reply pipe as the queued submission. Only
+    // ask between submissions, never between chunks of a frame.
+    if live_loads && g.loads.active && !g.streaming && !advance_preload(g.loads,cat,assets,dir) { return false; }
     if !g_finish(g,width,height,pixels) { return false; }
     if live_loads && !g.loads.initialized { start_preload(g.loads,cat,assets); }
     return g.pending_frame != 0 || gpu_metrics(g,g.stats);

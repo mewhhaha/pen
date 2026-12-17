@@ -349,6 +349,29 @@ fn overlap_safe(sc: const ScriptRunner&, kh: const KernelHost&, past: bool, repl
     return true;
 }
 
+// Only fixed headless ticks with a known empty input can run early.
+// Checkpoints, timeline edits, service replies and script actions keep
+// their original ordering. The caller has already checked overlap_safe.
+fn fixed_picture(game: LiveGame&, graphics: GpuFrame&, scene: GpuScene&, assets: AssetStore&,
+                 dir: const u8[:], packet: const f32[:], lay: const PacketLayout&, pixels: u8[>..]&,
+                 width: i64, height: i64, dt: f64, timed: bool) -> bool {
+    prepare_frame_assets(dir,game.cat,assets,packet,lay,game.scene,true);
+    var events: EventRecord[>..] = [];
+    var state: f32[>..] = [];
+    var input: f32[>..] = [];
+    if !encode_input_frame(dt,width,height,events,state,input) { return false; }
+    let c .= game.sess;
+    c.req_buf.clear();
+    c.req_buf.push(1.0);
+    c.req_buf.push(OP_FRAME as f32);
+    c.req_buf.append(input);
+    var flight = AotFrame {session:c,code:game.code,vm:game.vm,timed:timed};
+    let ok = gpu_present(graphics,scene,dir,assets,game.cat,packet,lay,game.scene,width,height,pixels,flight);
+    if !flight.ready && c.err.len > 0 { write_stderr(str("error: frame ",c.err,"\n")); }
+    else if !ok && !graphics.submission_failed { write_stderr("error: WebGPU frame failed\n"); }
+    return ok;
+}
+
 fn read_picture(graphics: GpuFrame&, fb: Framebuffer&, svcs: const HostServices&) -> bool {
     if !gpu_collect(graphics) || !g_read_target(graphics,fb.rgba) {
         write_stderr("error: could not read WebGPU picture\n");
@@ -1986,6 +2009,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 timing.sent = clock_ns();
                 if timing.start == 0 { timing.start = timing.sent; }
                 timing.received = timing.sent;
+                timing.queued_ns = active.sess.queued_ns;
             }
             if !session_request_at(active.sess,active.code,active.vm,OP_FRAME,input_pkt,render_pkt,timing.received) {
                 if !developing || !active.sess.timed_out || tl.moments.len == 0 {
@@ -2021,8 +2045,17 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         graphics.timing.skip_pixels = true;
                         graphics.timing.submission = profile.log && timing.checked != 0;
                         if more { graphics.queue_frame = frames_run+1; }
-                        if !render_picture<Display>(fb,render_pkt,lay,asset_store,active.scene,svcs,assets_dir,
-                                                     graphics,gpu_scene,replacement,events,active.cat) { return 1; }
+                        let idle = sc.release_tag == 0 && (sc.pos >= sc.steps.len || sc.steps[sc.pos].kind == STEP_WAIT);
+                        let next_checkpoint = keep_inputs && (history.frames.len+1)%MOMENT_INTERVAL == 0;
+                        let profiling_end = profile.wanted >= 0 && frames_run+1 >= profile.warmup+profile.wanted;
+                        if more && idle && !next_checkpoint && !sc.has_report && !paced && !profiling_end && profile.trace.len == 0 &&
+                           active.sess.aot_slot > 0 && !active.sess.systems.active && pm.entries.len == 0 &&
+                           !kh.enabled && lay.services_count == 0 && svcs.workshop_pending == 0 && !svcs.replay_preferences &&
+                           !startup_loading && !opening_assets && render_pkt[HDR_LOADING] == 0.0 {
+                            if !fixed_picture(active,graphics,gpu_scene,asset_store,assets_dir,render_pkt,lay,fb.rgba,
+                                              replacement.width,replacement.height,1.0/opts.fps,timing.sent != 0) { return 1; }
+                        } else if !render_picture<Display>(fb,render_pkt,lay,asset_store,active.scene,svcs,assets_dir,
+                                                            graphics,gpu_scene,replacement,events,active.cat) { return 1; }
                         graphics.timing.skip_pixels = false;
                         graphics.timing.submission = false;
                         fb.rgba.clear();

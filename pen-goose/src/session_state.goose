@@ -8,6 +8,9 @@ root struct PenSession {
     web_shift: i64 = 0,
     web_compiled: bool = false,
     aot_slot: i64 = 0,
+    // A completed fixed-step exchange awaiting its normal publication point.
+    queued_frame: bool = false,
+    queued_ns: i64 = 0,
     aot_pipe: u8[>..] = [],
     aot_bytes: u8[>..] = [],
     aot_fresh: bool = true,

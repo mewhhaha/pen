@@ -309,7 +309,10 @@ def check_offscreen_overlap(tmp, pen, bundle, features, budget):
         else:
             assert json.loads(saved.read_text()) == [123]
 
-    for mode in ("serial", "overlap", "replay"):
+    modes = ["serial", "overlap", "replay"]
+    if pen.with_name("pen-guest").is_file():
+        modes.append("aot")
+    for mode in modes:
         dest = tmp / mode
         dest.mkdir()
         cmd = [pen, "run", bundle, "--gpu", "--headless", "--no-settle", "--size", "160x120",
@@ -317,6 +320,8 @@ def check_offscreen_overlap(tmp, pen, bundle, features, budget):
                "--record-input", dest / "session.penrec", "--trace", dest / "session.trace"]
         if mode != "serial":
             cmd.append("--overlap")
+        if mode == "aot":
+            cmd.append("--aot")
         if mode == "replay":
             cmd.extend(["--replay", tmp / "overlap/session.penrec"])
         else:
@@ -326,13 +331,18 @@ def check_offscreen_overlap(tmp, pen, bundle, features, budget):
                                 env=dict(os.environ, PEN_GPU_SURFACE_LOG="1", PEN_FRAME_TIMES="1",
                                          PEN_GPU_TIMES="1"))
         count = re.search(r"queued=(\d+)", result.stderr)
-        assert count and (int(count[1]) > 0) == (mode == "overlap"), result.stderr
+        assert count and (int(count[1]) > 0) == (mode in ("overlap", "aot")), result.stderr
+        if mode == "aot":
+            spans = re.findall(r"^frame \d+: guest ([\d.]+) wait ([\d.]+)", result.stderr, re.M)
+            assert any(float(guest) > float(wait) for guest, wait in spans), result.stderr
         times = [int(n) for n in re.findall(r"^gpu at (\d+):", result.stderr, re.M)]
         frames = int(re.search(r"frames=(\d+)", result.stdout)[1])
         assert len(times) >= frames > 0 and times == list(range(1, len(times) + 1)), times
     for name in ("before.png", "rewound.png", "quick", "last.png", "session.trace", "session.penrec"):
         reference = (tmp / "serial" / name).read_bytes()
-        assert reference == (tmp / "overlap" / name).read_bytes(), name
+        for mode in ("overlap", "aot"):
+            if mode in modes:
+                assert reference == (tmp / mode / name).read_bytes(), (mode, name)
         if name in ("last.png", "session.penrec"):
             assert reference == (tmp / "replay" / name).read_bytes(), name
     print("[PASS] deferred GPU success and failure, timed headless overlap, saves, rewind and replay")

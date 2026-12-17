@@ -34,7 +34,7 @@ if [[ ${2:-} == --sources ]]; then
     printf '%s\n' "$sources/src"
     exit 0
 fi
-patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch")
+patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch" "$here/platform/wtime-scalar.patch")
 if [[ ${2:-} == --portable || ${2:-} == --stage-portable ]]; then
     # Extend only the portable compiler's C emitter. Native ELF and
     # Linux guest builds use the ordinary rewrite/goose backend.

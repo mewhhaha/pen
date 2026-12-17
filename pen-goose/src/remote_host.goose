@@ -124,6 +124,7 @@ fn remote_setup(h: RemoteHost&,width: i64,height: i64,recording: bool) {
 // Wall clock intervals for one completed game tick. The browser waits
 // before polling input, so that wait precedes the measured turn.
 struct FrameClock {
+    queued_ns: i64 = 0,
     start: i64 = 0,
     sent: i64 = 0,
     received: i64 = 0,
@@ -150,8 +151,9 @@ fn remote_completed(h: RemoteHost&, t: const FrameClock&, poll: i64) {
     let available = max(0.0,draw-t.acquire-t.repaint);
     let present = if t.show == 0 { 0.0 } else { min(available,(t.end-t.show)/1000000.0) };
     let other = max(0.0,total-wait-decode-validate-available-pace-t.acquire);
-    // Session exchange is synchronous even when the display overlaps.
-    h.numbers[DEVTOOLS_FRAME_GUEST] = wait as f32;
+    // The queued span includes concurrent preparation up to the reply
+    // read. Only the exposed wait contributes to this frame's total.
+    h.numbers[DEVTOOLS_FRAME_GUEST] = (wait+t.queued_ns/1000000.0) as! f32;
     h.numbers[DEVTOOLS_FRAME_WAIT] = wait as f32;
     h.numbers[DEVTOOLS_FRAME_DECODE] = decode as f32;
     h.numbers[DEVTOOLS_FRAME_VALIDATE] = validate as f32;

@@ -27,7 +27,10 @@ locals across branches after local coalescing. It also keeps the
 16-byte operand width for SIMD `drop` and `select` when validating
 functions in parallel. [The rounding patch](platform/wtime-round.patch)
 tells the register allocator which scalar values to save while rounding
-SIMD lanes. Both patches apply in the temporary wtime source directory.
+SIMD lanes. [The scalar patch](platform/wtime-scalar.patch) keeps live
+operands in registers during x64 scalar floating-point addition,
+subtraction, multiplication and division. The patches apply to a private
+copy of wtime's Goose sources.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
@@ -917,15 +920,23 @@ Use `pen desktop GAME --gpu --overlap` or `./play --gpu --overlap` for live play
 With `--headless --gpu --overlap`, the native player draws each tick,
 including during scripted play. The device holds one submission result
 while the host simulates the next frame and prepares its GPU commands.
-The host checks the previous result before sending the first command
-chunk, accepting the packet or writing settings. Adaptive resolution
+On fixed headless ticks with no new input, the AOT worker can also run
+the following guest step during command preparation. This requires a
+known empty input, an ordinary step or scripted wait, and no pending
+checkpoint, service replies, mods or kernel work. The host drains the
+guest reply before any device traffic. It compares the full request
+with the next tick’s input and consumes the copied reply exactly once.
+The host checks the previous submission before sending the first
+command chunk, accepting the packet or writing settings. Adaptive resolution
 needs the previous frame’s timings and waits before choosing the scale.
 Screenshots, saves, timeline changes and kernel requests also synchronize
 the two sides. Replay, debugging, movies
 and network sessions use the ordinary schedule. With
 `PEN_GPU_SURFACE_LOG=1`, `queued` counts deferred submissions and
 `readbacks` counts copies of pixels to the CPU. Frame timings include
-the wait for a previous submission in rendering time. Each submission
+the wait for a previous submission in rendering time. For a queued tick,
+`guest` includes concurrent work through the reply read. Only `wait` is
+exposed on that tick. Each submission
 line carries the frame number it describes.
 
 On a Linux GPU window, `pen-window-gpu` attaches a `WGPUSurface` directly to the SDL2 X11 or Wayland window and blits finished textures directly to the swapchain without CPU readback, preserving the logical aspect ratio and letterboxing. Live play, windowed replays, development sessions, and scripted frames between captures all present directly from GPU memory. Captures, recordings, color filters and GPU timing still read back only the frames that need CPU pixels. When the Vulkan driver cannot present to the window surface (for example, software lavapipe without DRI3, or with `PEN_GPU_SURFACE=0`), the device falls back automatically to headless WebGPU readback and SDL2 upload.

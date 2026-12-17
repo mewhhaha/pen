@@ -351,14 +351,28 @@ fn session_request_at(
         sess.err.append("session is not active");
         return false;
     }
-    sess.req_buf.clear();
-    sess.req_buf.push(if sess.published { 1.0 } else { 0.0 });
-    sess.req_buf.push(op as f32);
-    sess.req_buf.append(payload);
-    sess.published = false;
-
     sess.timed_out = false;
-    let exchanged = session_exchange(sess,m,vm,op);
+    var exchanged = false;
+    if sess.queued_frame {
+        // The request and its response are both owned by this session.
+        // Never retry an already executed step on a scheduling error.
+        sess.queued_frame = false;
+        sess.queued_ns = 0;
+        if !sess.published || op != OP_FRAME || bytes_of(sess.req_buf[2..]) != bytes_of(payload) {
+            sess.alive = false;
+            sess.err.append("unexpected input after queued frame");
+            return false;
+        }
+        sess.published = false;
+        exchanged = valid_response(sess,op);
+    } else {
+        sess.req_buf.clear();
+        sess.req_buf.push(if sess.published { 1.0 } else { 0.0 });
+        sess.req_buf.push(op as f32);
+        sess.req_buf.append(payload);
+        sess.published = false;
+        exchanged = session_exchange(sess,m,vm,op);
+    }
     if received != 0 { received = clock_ns(); }
     // The guest runs a single entry call suspended across all frame exchanges.
     if !sess.alive {

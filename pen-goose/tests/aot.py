@@ -143,6 +143,37 @@ def check_simd_widths(compiler, root, padding):
     print("[PASS] standalone SIMD drop and select in small and parallel x64 builds")
 
 
+def check_scalar_arithmetic(compiler, root, padding):
+    """Preserve live SIMD operands across nested scalar ops, including spills."""
+    if platform.machine() not in ("x86_64", "amd64"):
+        return
+    module = root / "arithmetic.wasm"
+    binary = root / "arithmetic"
+    for scalar, bits in (("f32", "i32"), ("f64", "i64")):
+        live = "\n".join(f"local.get 2 i32x4.splat v128.const i32x4 {i} 0 0 0 i32x4.add" for i in range(6))
+        checks = "\n".join(f"i32x4.extract_lane 0 i32.const {i+7} i32.ne if unreachable end"
+                           for i in reversed(range(6)))
+        wat = f"""(module {"(func)" * 15}
+          (func $probe (param {scalar} {scalar} i32) (result i32)
+            {live}
+            local.get 0 local.get 1 {scalar}.sub
+            local.get 0 local.get 1 {scalar}.add {scalar}.mul
+            local.get 1 {scalar}.div {scalar}.const 9 {scalar}.ne if unreachable end
+            {checks}
+            {scalar}.const -0 local.get 0 {scalar}.mul {bits}.reinterpret_{scalar}
+            {bits}.const 0 {bits}.ge_s)
+          (func (export "_start") (result i32)
+            {scalar}.const 6 {scalar}.const 3 i32.const 7 call $probe))"""
+        subprocess.run(["wat2wasm", "-", "-o", module], input=wat, text=True, check=True)
+        raw = module.read_bytes()
+        for suffix in (b"", padding):
+            module.write_bytes(raw + suffix)
+            subprocess.run([compiler, module, "--backend", "x64", "-o", binary], check=True, timeout=30)
+            binary.chmod(0o700)
+            subprocess.run([binary], check=True, timeout=5)
+    print("[PASS] nested x64 f32/f64 arithmetic, signed zero and six live vectors")
+
+
 def check_simd_rounding(compiler, root):
     """Keep scalar arguments live across the lane rounding used by Gdev's camera."""
     if platform.machine() not in ("x86_64", "amd64"):
@@ -233,6 +264,7 @@ def check_game_aot(pen, bundle, tmp):
     tool = env.get("WTIME_AOT_BIN") or str(Path(pen).with_name("test-compiler").resolve())
     check_simd_widths(tool, root, padding)
     check_simd_rounding(tool, root)
+    check_scalar_arithmetic(tool, root, padding)
     (large / "game.wasm").write_bytes(original + padding)
     invoke(pen, "run", large, "--aot", "--frames", "2")
     entries = set(store.iterdir())

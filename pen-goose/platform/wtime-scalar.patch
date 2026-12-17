@@ -1,0 +1,31 @@
+--- a/src/aot/x64_vreg.goose
++++ b/src/aot/x64_vreg.goose
+@@ -5500,4 +5500,28 @@
+     }
+
++    // Keep unrelated Wasm operands live across scalar floating arithmetic.
++    // Use the ordinary scratch allocator so v128 operands can coexist.
++    if (op >= 0x92 && op <= 0x95) || (op >= 0xA0 && op <= 0xA3) {
++        let wide = op >= 0xA0;
++        let kind = if wide { op - 0xA0 } else { op - 0x92 };
++        let codes: u8[4] = [0x58,0x5C,0x59,0x5E];
++        let right = vs_pop_writable(a,vs,offsets,wide);
++        let y = vs_alloc_xmm(a,vs,offsets);
++        if wide { x64_movq_xmm_gpr(a,y,right); }
++        else { x64_movd_xmm_gpr(a,y,right); }
++        vs_free_reg(vs,right);
++        let left = vs_pop_writable(a,vs,offsets,wide);
++        let x = vs_alloc_xmm(a,vs,offsets,vs_reg_bit(y));
++        if wide { x64_movq_xmm_gpr(a,x,left); }
++        else { x64_movd_xmm_gpr(a,x,left); }
++        x64_sse_op(a,if wide { 0xF2 } else { 0xF3 },codes[kind],x,y);
++        if wide { x64_movq_gpr_xmm(a,left,x); }
++        else { x64_movd_gpr_xmm(a,left,x); }
++        vs_free_xmm(vs,x);
++        vs_free_xmm(vs,y);
++        vs.stack.push(VVal { kind: VK_REG, reg: left, is64: wide, .. });
++        return true, ip + 1;
++    }
++
+     // integer binary ops (0x6A..0x78, 0x7C..0x8A)
+     if (op >= 0x6A && op <= 0x78) || (op >= 0x7C && op <= 0x8A) {

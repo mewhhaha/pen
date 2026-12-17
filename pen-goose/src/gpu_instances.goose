@@ -37,14 +37,18 @@ struct CpuPlacement {
 
 fn cpu_order(draws: const MeshDraw[:], retained: i64, count: i64, order: CpuPlacement[>..]&) -> i64 {
     var packet: i64[>..] = [];
-    packet.resize(draws.len,0);
-    for draw,i in draws { packet[(draw.offset as i64)/(4*DRAW_STRIDE)] = i; }
+    packet.resize(draws.len,-1);
+    for draw,i in draws {
+        if draw.source >= packet.len { packet.resize(draw.source+1,-1); }
+        packet[draw.source] = i;
+    }
     var shared = dictionary<u64,i64> {};
     var sizes: i64[>..] = [];
     // The retained table assigns batch IDs first. The members of each
     // batch still appear in packet order, including immediate prefixes.
     for pass in (if count > 0 { 2 } else { 1 }) {
         for i in packet {
+            if i < 0 { continue; }
             let d .= draws[i];
             if d.batch == 0 || d.gpu_batch { continue; }
             if count > 0 && (d.source >= retained && d.source < retained+count) != (pass == 0) { continue; }
@@ -108,26 +112,48 @@ fn instance_plan<Flush>(g: GpuFrame&, buffer: InstanceBuffer&, ranges: InstanceR
     var order: CpuPlacement[>..] = [];
     let singles = cpu_order(draws,lay.retained_after,retained_count,order);
     var data: f32[>..] = [];
-    for part in 2 {
-        let slots = if part == 0 { order[..singles] } else { order[singles..] };
+    // A singleton has the same transform in every view. Share its slot,
+    // even when a different subset of the views can see it this frame.
+    for entry in order[..singles] {
+        let start = (entry.offset as i64)/4;
+        let offset = (4*data.len) as u32;
+        data.append(uniforms[start..start+16]);
+        data.append(uniforms[start+40..start+44]);
         for view in planes.len {
-            var head: i64 = -1;
-            var batch: i64 = -1;
-            var level: u32 = 0;
-            for entry in slots {
-                let at = view*n+entry.index;
-                if ranges[at].skip { continue; }
-                if entry.batch != batch || entry.level != level {
-                    batch = entry.batch;
-                    level = entry.level;
-                    head = at;
-                    ranges[head].offset = (4*data.len) as u32;
-                } else { ranges[at].skip = true; }
-                ranges[head].count += 1;
-                let start = (entry.offset as i64)/4;
-                data.append(uniforms[start..start+16]);
-                data.append(uniforms[start+40..start+44]);
+            let at = view*n+entry.index;
+            ranges[at].offset = offset;
+            ranges[at].count = 1;
+        }
+    }
+
+    // Compact the visible members within each batch. Reserve its maximum
+    // extent so culling one member cannot invalidate unrelated shadow
+    // bundles. Keep densely packed ranges for scenes with large fan-out.
+    let groups = order[singles..];
+    let stable = groups.len*planes.len <= 65536;
+    for view in planes.len {
+        var head: i64 = -1;
+        var batch: i64 = -1;
+        var level: u32 = 0;
+        var first: i64 = 0;
+        for entry,i in groups {
+            if entry.batch != batch || entry.level != level {
+                batch = entry.batch;
+                level = entry.level;
+                first = i;
+                head = -1;
             }
+            let at = view*n+entry.index;
+            if ranges[at].skip { continue; }
+            if head < 0 {
+                head = at;
+                if stable { data.resize((singles+view*groups.len+first)*20,0.0); }
+                ranges[head].offset = (4*data.len) as u32;
+            } else { ranges[at].skip = true; }
+            ranges[head].count += 1;
+            let start = (entry.offset as i64)/4;
+            data.append(uniforms[start..start+16]);
+            data.append(uniforms[start+40..start+44]);
         }
     }
     if data.len == 0 { previous.clear(); return; }

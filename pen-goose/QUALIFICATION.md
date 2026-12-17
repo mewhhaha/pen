@@ -13,6 +13,109 @@ rows, sprites, replay and moving shadows. Gdev and Wchair matched the
 184-frame Rust recordings and packet traces in both scRGB and HDR10.
 A physical HDR monitor remains unverified.
 
+### Wchair frame time on 17 December
+
+The 1280 × 720 comparison used a headless RTX 4080 SUPER and Wchair
+`881cf540`. Rust main `5b4a771` used release CLI `f0a6b901` and the
+pinned wtime-aot v0.10.0. The Goose baseline was `240b546` (CLI
+`62325d8e`). The updated Linux CLI was `d4dcc6e5`, with device `de731b03`
+and worker `ca26d3e1`. Both Goose builds used wtime's `rewrite/goose`
+at `160d9317` with Pen's patches. The updated x64 compiler ELF was
+`b744619e`. The two GPU helpers matched byte for byte before their
+build stamps.
+
+Run with separate data directories, warm AOT caches, `PEN_FRAME_TIMES=1`,
+`PEN_STEAM=0`, `PEN_KERNELS=0`, `--headless --overlap --size 1280x720`,
+`--record-input` and a final `--screenshot`. Use `run --gpu --aot` on
+Goose. The same script drove both hosts.
+
+```
+wait=30 move=640,360 down=W wait=60 down=A wait=30 up=A wait=12 up=W glide=800,460,40 wait=547
+```
+
+Each run played 724 frames. Frame statistics cover frames 11–723 to
+exclude startup and the final readback. The first four interleaved runs
+per build gave median frame times of 3.741 ms before, 3.471 ms after
+and 3.168 ms on main. Background compilation sometimes saturated the CPU.
+
+We reversed the order of the four builds each round in a second test.
+Before the repeat we set a minimum of 40% CPU idle time and a maximum
+of 3% Linux CPU pressure (time with at least one task waiting for CPU)
+per run. Five of ten rounds met both conditions for every build. The
+table shows the median of each statistic from those five matched rounds.
+The shadow-only build was `c6390287`.
+
+| 1280 × 720 | Median ms | Mean ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| Goose before | 3.759 | 4.199 | 6.560 |
+| Stable shadow slots only | 3.620 | 3.955 | 5.911 |
+| Goose combined | 3.444 | 3.516 | 5.418 |
+| Rust main | 3.207 | 3.251 | 4.234 |
+
+The combined build improved the mean in all five rounds. The median
+fell 8.4% and p95 fell 17.4%. Median frame time was still 7.4% above
+main. Across all ten rounds including busy runs, median frame times
+were 4.258, 4.079, 3.509 and 3.242 ms in table order.
+
+The following measurements isolate different costs. Their savings overlap.
+
+- In 946 shadow passes only the instance buffer offsets changed. Sharing
+  singleton transforms across views and reserving room per batch cut
+  recorded shadow draws from 267,077 to 125,791 out of 872,401. Reuse
+  rose from 69.39% to 85.58%. Main excludes instanced casters from its
+  bundles, so its reuse percentage has a different denominator.
+  Stable slots alone reduced median encode time from 1.013 to 0.809 ms
+  and increased batch preparation from 0.690 to 0.775 ms. The frame
+  median improved in only two of the five pairs.
+- A preload request shared a reply pipe with the previous submission.
+  Collecting that submission first let the CPU prepare the picture
+  during the wait. In two early comparisons, median frame time on
+  frames 11–95 went from 4.23 and 4.36 ms with stable slots alone to
+  3.24 and 3.07 ms with deferred preload.
+- Aligning large retained tables to 64 rows cut frames rewriting more
+  than 450 uniforms from 23 to one. With repeated vertex and index
+  bindings also removed, a command trace averaged 476,216 bytes per
+  frame across all stages, down from 562,872.
+- In three runs with a process CPU clock in the guest worker, keeping
+  live operands in registers across scalar floating-point arithmetic
+  reduced mean CPU time per step from 1.306 to 1.165 ms (median of run
+  means). Startup and checkpoint calls are excluded. Using v0.10.0 in
+  the same worker as a control took 0.479 and 0.481 ms. That control
+  is separate from the shipped Goose compiler.
+- With the fixed-step AOT pipeline, 646 of 713 frames spent less than
+  0.05 ms waiting for the guest in the first four runs (median count).
+  The previous frame now includes the cost of draining the reply before
+  device traffic. At 640 × 360 the two median frame times went from
+  3.45 and 3.30 ms without guest overlap to 3.15 and 2.71 ms with it.
+  The corresponding 720p runs improved p95 but showed no median gain
+  from overlap alone. The encode timer includes waiting for the guest
+  and the prior device response in this mode.
+
+Two separate timestamp runs put mean GPU execution at 3.505 and 3.515 ms
+before the changes and 3.496 and 3.486 ms afterward. Main took 3.41 and
+3.44 ms. GPU time increases around frame 410 in all three builds. Avoid
+inferring a GPU speedup from the overall median. Compiling the host
+with `-O2` and running `wasm-opt -O2` made the 360p trial slower, so the
+host keeps `-O1`.
+
+Wchair and Gdev (`a78e12b1`) matched main's recordings and packet traces
+for all 724 frames per game. Across the four initial Wchair runs, the
+last RGB picture differed from a baseline Goose picture by at most
+two levels per channel, within the variation between baseline runs.
+The final Goose and main pictures still differ. The mean absolute
+channel difference on the traced runs was 0.328 on Wchair and 0.00012
+on Gdev on a 0–255 scale.
+
+The next small experiment is to reuse batch plans when mesh membership
+and detail levels stay fixed. Preparation took 0.717 ms versus 0.086 ms
+on main. This would add invalidation checks and only the work on the
+critical path can reduce frame time. A larger compiler project would
+keep floating-point values in SIMD registers across instructions,
+reducing transfers between register classes. It needs spill, call and
+control-flow tests. The 0.685 ms guest CPU difference above bounds the
+opportunity to match that control. Neither estimate is a measured
+frame-time saving.
+
 ### Camera precision on 17 December
 
 Rust Pen `c9b3b5e5` and Goose `31aa24bc` came from `6041313`.

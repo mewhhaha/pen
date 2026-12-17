@@ -16,6 +16,15 @@ tests. On a GeForce RTX 4080 SUPER, two 909-frame 720p cistern runs with
 the filter off and on both ended at guest hash `83d30f215927fb45` with
 zero rejected frames. Other devices remain unverified.
 
+The optional `PEN_SURFELS=1` path uses WGSL via wgpu-native. It switches
+Ultra from dynamic probes to traced indirect lighting and a Gaussian
+surface cache. The GPU suite passed 67 checks. The standalone
+`pen-goose/tests/surface_cache.py` verified blending, plane and backface
+rejection and reset. In a separate pair of 909-frame runs on the same
+GPU and scene, both modes retained the guest hash above. Median frame
+time during Ultra (frames 695–873) rose from 21.3 ms with probes to
+32.9 ms with traced GI and the Gaussian cache. Keep this opt-in.
+
 HDR review captures (15 December 2026) reproduced a short readback
 row on a 1920-wide RGBA16F frame. The GPU now converts HDR copies to
 8-bit sRGB before PNG readback. The headless RTX 4080 SUPER test covers

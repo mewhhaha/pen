@@ -1641,6 +1641,8 @@ fn gpu_open_features(g: GpuFrame&, assets: AssetStore&) -> bool {
     if !read_exact(answer,8) { return false; }
     g.storage_budget = binary::u32le(answer,4);
     // Keep the embedded network in the native device path, outside browser players.
+    var cache_mode: u8[>..] = [];
+    g.surfels = env("PEN_SURFELS",cache_mode) && cache_mode[..] == "1";
     var denoiser: u8[>..] = [];
     var backend: u8[>..] = [];
     if env("PEN_RAYDENOISER",denoiser) && denoiser[..] == "1" &&
@@ -2023,7 +2025,7 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
         if (p[HDR_QUALITY_DDGI] > 0.0 || p[HDR_QUALITY_RAY_TRACING] > 0.0) && !g.loading_assets {
             let ready = ray_prepare<Flush>(g,s.rays,s.objects,edits,assets,s.draws[..s.main_count],
                                            s.uniforms,s.uniform_keys,lay.retained_after,fixed,s.tree_rows,s.instance_rows);
-            live_probes = ready && p[HDR_QUALITY_DDGI] > 0.0;
+            live_probes = ready && use_indirect_probes(g,p);
             s.tracing.active = ready && p[HDR_QUALITY_RAY_TRACING] > 0.0;
         }
         if !s.tracing.active { s.tracing.remembered = false; }

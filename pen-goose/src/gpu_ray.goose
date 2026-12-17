@@ -112,7 +112,7 @@ fn ray_shader(g: GpuFrame&) -> u32 {
     var code: u8[>..] = [];
     code.append(traversal_source(g.ray_query));
     code.append("\n");
-    code.append(cache[..find(cache,"// __SHARC_MUTABLE__")]);
+    code.append(cache[..find(cache,"// __SHARC_LOOKUP__")]);
     code.append(embed_file("sharc_read.wgsl"));
     traversal_shader(code,source,g.ray_query);
     return g_shader(g,code);
@@ -239,6 +239,11 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
     return hist;
 }
 
+// Surface reuse replaces dynamic diffuse probes only at the Ultra tier.
+fn use_indirect_probes(g: const GpuFrame&, p: const f32[:]) -> bool {
+    return p[HDR_QUALITY_DDGI] > 0.0 && !(g.surfels && p[HDR_QUALITY_RAY_TRACING] >= 3.0);
+}
+
 fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const VelocityPass&, velocity: u32,
              p: const f32[:], lay: const PacketLayout&, offset: const f32[:], frame: u32,
              probe_data: u32, depth: u32, color: u32, samples: u32) {
@@ -246,7 +251,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     if r.w == 0 { ray_init(g,r,tier); }
     let w = r.w;
     let h = r.h;
-    let probes = p[HDR_QUALITY_DDGI] > 0.0;
+    let probes = use_indirect_probes(g,p);
     let ao = p[HDR_QUALITY_OCCLUSION] > 0.0;
     let view = mat4_from_f32(p,HDR_VIEW);
     let projection = mat4_from_f32(p,HDR_PROJECTION);
@@ -298,7 +303,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     var values = r.empty_cache;
     var params = r.cache_params;
     if reuse && !probes {
-        cache_prepare(g,r.reservoirs.cache,data[16..19],frame,!r.remembered);
+        cache_prepare(g,r.reservoirs.cache,data[16..19],frame,!r.remembered || (g.surfels && !valid));
         keys = r.reservoirs.cache.keys;
         values = r.reservoirs.cache.values;
         params = r.reservoirs.cache.params;

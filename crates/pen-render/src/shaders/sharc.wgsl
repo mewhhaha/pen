@@ -52,11 +52,7 @@ fn sharc_hash_cell(cell: vec3u, level: u32, face: u32, seed: u32) -> u32 {
     return sharc_hash_mix(z ^ (level * 6u + face));
 }
 
-fn sharc_hash_key(pos: vec3f, nrm: vec3f, u: SharcUniform) -> SharcKey {
-    let level = sharc_level(pos, u);
-    let safe_cell = clamp(floor(pos / sharc_voxel_size(level, u)), vec3f(-1e8), vec3f(1e8));
-    let cell = bitcast<vec3u>(vec3i(safe_cell));
-    let face = sharc_normal_face(nrm);
+fn sharc_cell_key(cell: vec3u, level: u32, face: u32, u: SharcUniform) -> SharcKey {
     let home = sharc_hash_cell(cell, level, face, 0x9e3779b9u) & (u.counts.x - 1u);
     let fingerprint = sharc_hash_cell(cell, level, face, 0x85ebca6bu);
     let second = sharc_hash_cell(cell.yzx, level, face, 0xc2b2ae35u);
@@ -64,24 +60,67 @@ fn sharc_hash_key(pos: vec3f, nrm: vec3f, u: SharcUniform) -> SharcKey {
     return SharcKey(home, (fingerprint & ~7u) | (face + 1u), max(second, 1u));
 }
 
+fn sharc_hash_key(pos: vec3f, nrm: vec3f, u: SharcUniform) -> SharcKey {
+    let level = sharc_level(pos, u);
+    let safe_cell = clamp(floor(pos / sharc_voxel_size(level, u)), vec3f(-1e8), vec3f(1e8));
+    let cell = bitcast<vec3u>(vec3i(safe_cell));
+    let face = sharc_normal_face(nrm);
+    return sharc_cell_key(cell, level, face, u);
+}
+
 // __SHARC_MUTABLE__
-// RGB is resolved radiance. Alpha is age plus one, with zero for a cache miss.
-// Consumers can query and deposit in the same dispatch: resolved storage is
-// read-only until the later resolve pass.
-fn sharc_query(pos: vec3f, nrm: vec3f) -> vec4f {
-    if (sharc_u.counts.z == 0u) {
-        return vec4f(0.0);
+// Surface mode estimates one oriented Gaussian per occupied cell and face.
+// Neighbors share a tangent plane only when the normals and depth agree.
+fn sharc_surface(pos: vec3f, nrm: vec3f) -> vec4f {
+    let level = sharc_level(pos, sharc_u);
+    let face = sharc_normal_face(nrm);
+    let p = clamp(pos / sharc_voxel_size(level, sharc_u), vec3f(-1e8), vec3f(1e8));
+    let cell = vec3i(floor(p));
+    let side = select(vec3i(-1), vec3i(1), fract(p) >= vec3f(0.5));
+    let axis = face >> 1u;
+    var dx = vec3i(0);
+    var dy = vec3i(0);
+    dx[(axis+1u)%3u] = side[(axis+1u)%3u];
+    dy[(axis+2u)%3u] = side[(axis+2u)%3u];
+    var sum = vec4f(0.0);
+    for (var k = 0i; k < 4; k++) {
+        let q = cell + (k & 1)*dx + (k >> 1u)*dy;
+        let slot = sharc_lookup(sharc_cell_key(bitcast<vec3u>(q),level,face,sharc_u));
+        if (slot == sharc_u.counts.x) { continue; }
+        let light = sharc_resolved[slot];
+        if (light.w < 0.5) { continue; }
+        let geom = sharc_resolved[sharc_u.counts.x + slot];
+        let normal = normalize(unpack4x8unorm(u32(geom.w)).xyz*2.0-1.0);
+        let agreement = dot(normal,nrm);
+        if (agreement < 0.8) { continue; }
+        let delta = p - vec3f(q) - geom.xyz;
+        let h = dot(delta,normal);
+        let weight = exp(-1.6*dot(delta,delta) - 48.0*h*h - 8.0*(1.0-agreement));
+        sum += weight * vec4f(light.rgb,1.0);
     }
-    let key = sharc_hash_key(pos, nrm, sharc_u);
+    if (sum.w < 0.01) { return vec4f(0.0); }
+    return vec4f(sum.rgb/max(sum.w,0.12),1.0);
+}
+
+fn sharc_query(pos: vec3f, nrm: vec3f) -> vec4f {
+    if (sharc_u.counts.z == 0u) { return vec4f(0.0); }
+    if (sharc_u.counts.w != 0u) { return sharc_surface(pos,nrm); }
+    let slot = sharc_lookup(sharc_hash_key(pos,nrm,sharc_u));
+    if (slot == sharc_u.counts.x) { return vec4f(0.0); }
+    return sharc_resolved[slot];
+}
+
+// __SHARC_LOOKUP__
+fn sharc_lookup(key: SharcKey) -> u32 {
     let mask = sharc_u.counts.x - 1u;
     for (var probe = 0u; probe < min(SHARC_PROBE_STEPS, sharc_u.counts.x); probe += 1u) {
         let slot = (key.home + probe) & mask;
         if (atomicLoad(&sharc_keys[slot * 2u]) == key.tag
             && atomicLoad(&sharc_keys[slot * 2u + 1u]) == key.fingerprint) {
-            return sharc_resolved[slot];
+            return slot;
         }
     }
-    return vec4f(0.0);
+    return sharc_u.counts.x;
 }
 
 fn sharc_finite_nonnegative(v: f32, limit: f32) -> f32 {
@@ -152,6 +191,16 @@ fn sharc_accumulate(pos: vec3f, nrm: vec3f, radiance: vec3f) {
     if (ticket >= SHARC_MAX_SAMPLES) {
         return;
     }
+    if (sharc_u.counts.w != 0u) {
+        // Each atomic sums two byte lanes. At most 256*255 fits in 16 bits.
+        let voxel = sharc_voxel_size(sharc_level(pos,sharc_u),sharc_u);
+        let offset = vec3u(round(fract(pos/voxel)*255.0));
+        let normal = vec3u(round(saturate(nrm*0.5+0.5)*255.0));
+        let geom = sharc_u.counts.x*4u + slot*3u;
+        for (var i = 0u; i < 3u; i++) {
+            atomicAdd(&sharc_accum[geom+i], offset[i] | (normal[i]<<16u));
+        }
+    }
     let fixed = vec3u(safe_rad * sharc_u.params.y);
     atomicAdd(&sharc_accum[base], fixed.x);
     atomicAdd(&sharc_accum[base + 1u], fixed.y);
@@ -185,7 +234,24 @@ fn sharc_resolve(@builtin(global_invocation_id) id: vec3u) {
         let count = atomicExchange(&sharc_accum[base + 3u], 0u);
         let accepted = min(count, SHARC_MAX_SAMPLES);
         let avg = vec3f(f32(r), f32(g), f32(b)) / (sharc_u.params.y * f32(accepted));
-        let filtered = select(avg, mix(prev.rgb, avg, sharc_u.params.x), prev.a > 0.5);
+        var reuse = prev.a > 0.5;
+        if (sharc_u.counts.w != 0u) {
+            let geom = sharc_u.counts.x*4u + slot*3u;
+            var sums = vec3u(0);
+            for (var i = 0u; i < 3u; i++) {
+                sums[i] = atomicExchange(&sharc_accum[geom+i],0u);
+            }
+            let scale = 1.0/(255.0*f32(accepted));
+            let offset = vec3f(sums & vec3u(65535))*scale;
+            let n = normalize(vec3f(sums >> vec3u(16))*scale*2.0-1.0);
+            let dest = sharc_u.counts.x+slot;
+            let old = sharc_resolved[dest];
+            let old_n = normalize(unpack4x8unorm(u32(old.w)).xyz*2.0-1.0);
+            reuse = reuse && dot(old_n,n) > 0.9 && abs(dot(offset-old.xyz,n)) < 0.15;
+            let packed = pack4x8unorm(vec4f(n*0.5+0.5,0.0));
+            sharc_resolved[dest] = vec4f(offset,f32(packed));
+        }
+        let filtered = select(avg, mix(prev.rgb, avg, sharc_u.params.x), reuse);
         sharc_resolved[slot] = vec4f(filtered, 1.0);
     } else if (prev.a > 0.5) {
         let age = prev.a + 1.0;
@@ -207,6 +273,12 @@ fn sharc_clear(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let base = slot * 4u;
+    if (sharc_u.counts.w != 0u) {
+        for (var i = 0u; i < 3u; i++) {
+            atomicStore(&sharc_accum[sharc_u.counts.x*4u+slot*3u+i],0u);
+        }
+        sharc_resolved[sharc_u.counts.x+slot] = vec4f(0.0);
+    }
     sharc_clear_key(slot);
     atomicStore(&sharc_accum[base], 0u);
     atomicStore(&sharc_accum[base + 1u], 0u);

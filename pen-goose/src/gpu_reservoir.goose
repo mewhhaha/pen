@@ -1,6 +1,7 @@
 // ReSTIR DI, GI and specular reuse. Sparse layouts keep the portable
 // passes within eight storage buffers per compute stage.
 import std;
+import os;
 import gpu;
 import gpu_wire;
 import ray_scene;
@@ -64,6 +65,7 @@ fn sample_run(g: GpuFrame&, pass: const ReservoirPass&, ids: const u32[:], x: u3
 fn cache_prepare(g: GpuFrame&, c: RadianceCache&, eye: const f32[:], frame: u32, reset: bool) {
     let first = c.params == 0;
     if first {
+        if g.surfels { write_stderr("Pen: Gaussian surface cache enabled (131072 entries)\n"); }
         let source = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
         let shader = g_shader(g,source);
         let u = G_BIND_UNIFORM;
@@ -72,8 +74,8 @@ fn cache_prepare(g: GpuFrame&, c: RadianceCache&, eye: const f32[:], frame: u32,
         let kinds = [u,m,m,m];
         c.params = g_buffer(g,64,G_BUF_UNIFORM);
         c.keys = g_buffer(g,131072*8,G_BUF_STORAGE);
-        c.accum = g_buffer(g,131072*16,G_BUF_STORAGE);
-        c.values = g_buffer(g,131072*16,G_BUF_STORAGE);
+        c.accum = g_buffer(g,if g.surfels { 131072*28 } else { 131072*16 },G_BUF_STORAGE);
+        c.values = g_buffer(g,if g.surfels { 131072*32 } else { 131072*16 },G_BUF_STORAGE);
         c.clear = sample_pass(g,shader,"sharc_clear",kinds,[0,1,2,3]);
         c.resolve = sample_pass(g,shader,"sharc_resolve",kinds,[0,1,2,3]);
         // Split the cache query from GI tracing so that the software
@@ -88,7 +90,7 @@ fn cache_prepare(g: GpuFrame&, c: RadianceCache&, eye: const f32[:], frame: u32,
     }
     g_words(g,[G_UPLOAD,c.params,0,64]);
     g_floats(g,[eye[0],eye[1],eye[2],0.25,0.15,1024.0,64.0,frame as f32]);
-    g_words(g,[131072,120,1,0,0,0,0,0]);
+    g_words(g,[131072,120,1,if g.surfels { 1 } else { 0 },0,0,0,0]);
     let ids = [c.params,c.keys,c.accum,c.values];
     if first || reset { sample_run(g,c.clear,ids,2048,1); }
     else { sample_run(g,c.resolve,ids,2048,1); }
@@ -118,7 +120,7 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, direct: bool, in
         code.append("\n");
         traversal_shader(code,source,g.ray_query);
         code.append("\n");
-        code.append(cache[..find(cache,"// __SHARC_MUTABLE__")]);
+        code.append(cache[..find(cache,"// __SHARC_LOOKUP__")]);
         code.append(embed_file("sharc_read.wgsl"));
         code.append(embed_file("../../crates/pen-render/src/shaders/restir_specular.wgsl"));
         r.shader = g_shader(g,code);

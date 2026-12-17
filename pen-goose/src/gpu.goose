@@ -152,6 +152,7 @@ root struct GpuFrame {
     clip_w: bool = false,
     ray_query: bool = false,
     storage_budget: u32 = G_STORAGE_BUDGET,
+    surfels: bool = false,
     neural_weights: u8[>..] = [],
     report_visibility: bool = false,
     timing: GpuTiming = GpuTiming {},

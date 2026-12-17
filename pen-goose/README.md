@@ -810,6 +810,22 @@ window stays in SDR. Scripts, screenshots and video recording select SDR
 at startup. Pictures requested during HDR play use Pen's display decoder
 to convert to sRGB before PNG readback.
 
+### Experimental lighting on native wgpu
+
+Both options use WGSL through wgpu-native. They are independent and off by default. Select Ultra ray tracing in the game to test either option.
+
+```sh
+PEN_SURFELS=1 pen run --gpu --project "$GAME"
+```
+
+This replaces the dynamic diffuse probes at Ultra with ReSTIR GI and a Gaussian surface cache. The approach draws on [QuasiRay’s use of oriented surface samples](https://github.com/jordan-gibbs/QuasiRay/blob/94582fd62344d703ed4ee0f9f5121d5d60608202/docs/rendering.md). Pen estimates the position and normal of each patch from ray hits at runtime. It blends up to four nearby patches, weighting their light by distance and surface alignment. It uses Pen’s existing mesh traversal and requires no asset conversion.
+
+Look for `Gaussian surface cache enabled` in the log. Surface data adds 3.5 MiB to the ordinary 131,072-entry cache. Rendering indirect rays instead of using probes can substantially increase frame time. To check blending and rejection on a Vulkan device, run this from the repository root.
+
+```sh
+WGPU_BACKEND_TYPE=Vulkan uv run --no-project --with wgpu==0.33.0 python pen-goose/tests/surface_cache.py
+```
+
 To try experimental neural denoising with Ultra ray tracing on Vulkan, run
 
 ```sh

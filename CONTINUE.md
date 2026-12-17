@@ -2,7 +2,13 @@
 
 ## Current status
 
-Goose Pen 0.2.1 adds local Squid spark execution via the plugin and an
+The v0.2.1 tag was withheld from publication after the guest growth
+test exposed insufficient room in the native host's allocation regions.
+The v0.2.2 host reserves 288 GiB of sparse virtual address space. The
+extracted Linux CLI and player now retain guest data up to 256 MiB and
+reject the next page. The release workflow checks both executables.
+
+Goose Pen 0.2.2 adds local Squid spark execution via the plugin and an
 opt-in Vulkan RayDenoiser path. See [the Goose guide](pen-goose/README.md)
 for compiler pairing, model provenance and verification. The local Linux
 archive passed the starter, native and web exports and all 85 Wchair

@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - name: Install build dependencies
         run: |
-          bash scripts/ci-ubuntu.sh clang libsdl2-2.0-0 libopusfile0 libvulkan1
+          bash scripts/ci-ubuntu.sh clang wabt libsdl2-2.0-0 libopusfile0 libvulkan1
           rustup toolchain install --profile minimal
           rustup target add wasm32-wasip2
       - uses: mlugg/setup-zig@v2

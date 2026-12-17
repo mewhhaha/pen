@@ -95,7 +95,7 @@ fi
 # goosew divides the memory64 address space between the program's data
 # regions. Leave room for a 256 MiB guest in a single region even in the
 # full CLI. The native hosts back only the pages that are touched.
-if [[ $entry == main || $entry == player ]]; then max_pages=4194304; fi
+if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 
 # Linux benefits from Goose inlining. For Windows the C backend and
 # Zig can optimize a smaller module much more effectively. Avoid full
@@ -195,7 +195,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.

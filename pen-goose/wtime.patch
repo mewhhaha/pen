@@ -136,8 +136,33 @@
          let shift = mem.page_size_log2;
          limit = if mem.index_type == wtype::IndexType.I64 {
 -            if library { 1 << 44 } else { 1 << 36 }
-+            // Match the x64 standalone ceiling for bounded memory64 modules.
-+            if library { 1 << 44 } else if mem.limits.has_max { 1 << 38 } else { 1 << 36 }
++            // Allow the native 288 GiB reservation for bounded memory64 modules.
++            if library { 1 << 44 } else if mem.limits.has_max { 288 << 30 } else { 1 << 36 }
          } else if shift == 0 { 0xffffffff } else { 4294967296 };
          if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
          if mem.limits.min > (limit>>shift) { return false; }
+--- a/src/aot/x64_parallel.goose
++++ b/src/aot/x64_parallel.goose
+@@ -436,5 +436,5 @@
+         if m_out.memories[0].limits.has_max {
+             mp = m_out.memories[0].limits.max;
+-            let cap = (if sparse_host { 549755813888 as u64 } else { 274877906944 as u64 }) >> sh;
++            let cap = (if sparse_host { 549755813888 as u64 } else { (288 as u64) << 30 }) >> sh;
+             if mp > cap { mp = cap; }
+         }
+--- a/src/aot/x64_codegen.goose
++++ b/src/aot/x64_codegen.goose
+@@ -2283,5 +2283,5 @@
+             if m.memories[0].limits.has_max {
+                 max_pages = m.memories[0].limits.max;
+-                let cap = (if private_host { 549755813888 as u64 } else { 274877906944 as u64 })>>shift;
++                let cap = (if private_host { 549755813888 as u64 } else { (288 as u64) << 30 })>>shift;
+                 if max_pages > cap { max_pages = cap; }
+             }
+@@ -2694,5 +2694,5 @@
+         if m.memories[0].limits.has_max {
+             mp = m.memories[0].limits.max;
+-            let cap = (if sparse_host { 549755813888 as u64 } else { 274877906944 as u64 }) >> sh;
++            let cap = (if sparse_host { 549755813888 as u64 } else { (288 as u64) << 30 }) >> sh;
+             if mp > cap { mp = cap; }
+         }

@@ -52,7 +52,7 @@ apply to a private copy of wtime's Goose sources.
 
 [The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
 
-The native CLI and player reserve 256 GiB of **virtual address space**.
+The native CLI and player reserve 288 GiB of **virtual address space**.
 Goose partitions this range between allocation regions, including the
 interpreter's linear memory. Only touched pages need physical backing.
 The same build patch lets bounded AArch64 programs request the x64 range.

@@ -7,6 +7,7 @@ squid=$(realpath "${2:?expected a Squid checkout}")
 mkdir -p "${3:?expected an output directory}"
 dest=$(realpath "$3")
 cd "$(dirname "$0")/../.."
+tests="$PWD/pen-goose/tests"
 out=pen-goose/out
 reported=$("$out/pen" --version)
 [[ $reported =~ ^pen-goose\ ([0-9]+\.[0-9]+\.[0-9]+)\ \(Goose\ \+\ wtime-aot\)$ ]] || {
@@ -52,6 +53,14 @@ unset XDG_CACHE_HOME XDG_DATA_HOME
 export HOME="$work/home" PEN_STEAM=0
 pen="$work/extracted/pen"
 [[ $("$pen" --version) == "$reported" ]]
+# Confirm both shipped interpreters can reach the advertised guest limit.
+PYTHONPATH="$tests" python3 - <<'PYTHON'
+from pathlib import Path
+from test_pen_goose import check_guest_memory
+
+bundle = Path.cwd() / "extracted"
+check_guest_memory(Path.cwd(), bundle / "pen-bin", bundle / "player-bin")
+PYTHON
 "$pen" new demo --squid "$squid"
 "$pen" codegen --project demo --check
 "$pen" check --project demo

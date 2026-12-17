@@ -153,7 +153,7 @@ fn setting_key(file: const u8[:]) -> u8[>..] {
 
 // A stale choice (for example after unplugging a monitor) leaves the new
 // window at its default size. Only an explicit game request writes it back.
-fn restore_display(dir: const u8[:]) {
+fn restore_display(dir: const u8[:], s: HostServices&) {
     var path: u8[>..] = [];
     var raw: u8[>..] = [];
     path_join(dir,"display.json",path);
@@ -173,7 +173,9 @@ fn restore_display(dir: const u8[:]) {
     }
     if field || values[0] > 2 { return; }
     var ignored: f32[>..] = [];
-    let _,_ = window_display(true,WindowChoice {mode: values[0], width: values[1], height: values[2]},ignored);
+    let choice = WindowChoice {mode: values[0], width: values[1], height: values[2]};
+    let status,_ = window_display(true,choice,ignored);
+    if status == SERVICE_STATUS_OK { s.display_choice = choice; }
 }
 
 fn load_settings(s: HostServices&, dir: const u8[:]) {

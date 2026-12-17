@@ -451,7 +451,25 @@ fn window_run<OnEvent>(defer_renderer: bool) {
         if kind == WINDOW_POLL {
             ime.renderer = surf.renderer;
             let requested = request_audio(demand,audio_id,samples,header>>16);
-            if !poll_input(w,h,controllers,mouse,touches,ime,steam,workshop,requested,adapter,tree) { send_word(WINDOW_CLOSE); }
+            if !poll_input(surf.w,surf.h,controllers,mouse,touches,ime,steam,workshop,requested,adapter,tree) { send_word(WINDOW_CLOSE); }
+        } else if kind == WINDOW_RESIZE {
+            if !read_exact(bytes,8) { break; }
+            let width = integer(bytes,0);
+            let height = integer(bytes,4);
+            if width < 1 || height < 1 || width > 8192 || height > 8192 { break; }
+            if surf.renderer != 0 {
+                let texture = SDL_CreateTexture(surf.renderer,0x16762004,1,width,height);
+                if texture == 0 { device_error("SDL_CreateTexture"); }
+                if SDL_RenderSetLogicalSize(surf.renderer,width,height) != 0 { device_error("SDL_RenderSetLogicalSize"); }
+                SDL_DestroyTexture(surf.texture);
+                surf.texture = texture;
+            }
+            surf.w = width;
+            surf.h = height;
+            ime.w = width;
+            ime.h = height;
+            uploaded = false;
+            locate_field(ime);
         } else if kind == WINDOW_ACCESS_TREE {
             if adapter.adapter == 0 || !read_exact(bytes,4) { break; }
             let size = binary::u32le(bytes,0);
@@ -514,7 +532,7 @@ fn window_run<OnEvent>(defer_renderer: bool) {
         } else if kind == WINDOW_SHOW || kind == WINDOW_SHOW_LOCAL {
             let local = kind == WINDOW_SHOW_LOCAL;
             if !local {
-                if !read_exact(picture,(w as i64)*h*4) { break; }
+                if !read_exact(picture,(surf.w as i64)*surf.h*4) { break; }
             } else if !uploaded { break; }
             uploaded = false;
             let frames = (header>>16) as i64;
@@ -526,7 +544,7 @@ fn window_run<OnEvent>(defer_renderer: bool) {
             if !OnEvent(ev,bytes,surf,picture) {
                 ensure_sdl_surface(surf);
                 if !local {
-                    if SDL_UpdateTexture(surf.texture,0,picture[0],w*4) != 0 { device_error("SDL_UpdateTexture"); }
+                    if SDL_UpdateTexture(surf.texture,0,picture[0],surf.w*4) != 0 { device_error("SDL_UpdateTexture"); }
                 }
                 if SDL_RenderClear(surf.renderer) != 0 { device_error("SDL_RenderClear"); }
                 if SDL_RenderCopy(surf.renderer,surf.texture,0,0) != 0 { device_error("SDL_RenderCopy"); }

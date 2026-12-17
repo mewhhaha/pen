@@ -986,7 +986,10 @@ compositor controls the display and fullscreen uses its desktop size.
 
 A successful change saves `[mode,width,height]` in `display.json` in
 the game data directory. An explicit `--size` overrides that choice on
-launch. Resizing keeps the logical game viewport and input mapping.
+launch. The next frame after Apply uses the chosen resolution for
+rendering and input. A restored choice takes effect on the first frame.
+Dragging a window edge only scales the presentation. Movie capture
+keeps the original frame size for the duration of the recording.
 Replays use the recorded service replies and leave display settings alone.
 
 Desktop sessions use real elapsed time. `--fps 30` fixes the simulation step and paces playback against accumulated deadlines. Replays use recorded intervals. Headless runs and movie captures default to 60 fps. A pause excludes time spent waiting, and a single step on the real clock advances by 1/60 s.

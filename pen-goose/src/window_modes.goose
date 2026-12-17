@@ -1,5 +1,5 @@
-// Physical SDL2 window modes. Keep the game viewport and recording size
-// independent of presentation, just as when the player drags a window edge.
+// SDL2 window modes. The host synchronizes the logical size at the next
+// frame boundary. Ordinary window drags only change presentation.
 import std;
 import os;
 import binary;
@@ -148,6 +148,7 @@ fn display_modes(window: u64, fallback: const DesktopFallback&, display: i32, de
 
 fn apply_display(window: u64, fallback: DesktopFallback&, display: i32, desktop: SdlDisplayMode, exclusive: bool,
                  mode: u32, w: i32, h: i32) -> bool {
+    if w < 1 || h < 1 || w > 8192 || h > 8192 { return false; }
     if mode < 2 {
         if w < 320 || h < 240 || w > desktop.width || h > desktop.height { return false; }
         if !leave_fullscreen(window,fallback) { return false; }

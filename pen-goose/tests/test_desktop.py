@@ -394,14 +394,19 @@ def check_display(tmp, gpu=False):
                 (4, [2, 640, 480, 0]), query, (4, [0, 400, 300, 0]), query,
                 (4, [1, 480, 360, 0]), (4, [0, 319, 240, 0]), (4, [0, 400.5, 300, 0]), query]
 
-    def play(ops, *extra):
+    def play(ops, *extra, expected=(480, 360)):
+        from PIL import Image
+        shot = game / "viewport.png"
         requests = [(n, 3, op, args, []) for n, (op, args) in enumerate(ops, 1)]
         make_guest(game, requests, second_frame="(local.set $reply (i32.const 16384))")
         flags = ["--gpu", "--overlap"] if gpu else []
         cmd = [PEN_GOOSE, "desktop", game, *flags, "--data", settings.parent, "--mute",
-               "--frames", "2", "--record-input", rec, "--trace", trace, *extra]
+               "--frames", "2", "--shot", shot, "--record-input", rec, "--trace", trace, *extra]
         run = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         assert run.returncode == 0 and "rejected=0" in run.stderr, run.stderr
+        with Image.open(shot) as image:
+            assert image.size == expected, (image.size, expected)
+        shot.unlink()
         replies = [e for e in list(recorded_events(rec))[1] if e[0] in (13, 14)]
         answers = {}
         for kind, a, b, c, d in replies:
@@ -431,7 +436,7 @@ def check_display(tmp, gpu=False):
     assert trace.read_bytes() == replay.read_bytes()
     restored = play([query])[1]
     assert restored[1] == 1 and restored[3][0] == (480, 360, 0), restored
-    sized = play([query], "--size", "400x320")[1]
+    sized = play([query], "--size", "400x320", expected=(400, 320))[1]
     assert sized[1] == 0 and sized[3][0] == (400, 320, 0), sized
     assert settings.stat().st_mtime_ns == saved
     print("[PASS] display modes, rejected sizes, saved choice, explicit size and replay", "GPU" if gpu else "SDL")

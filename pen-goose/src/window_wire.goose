@@ -13,7 +13,7 @@ import packets;
 const WINDOW_ACCESS_ACTION: i64 = -2;
 const WINDOW_ACCESS_TREE: u32 = 26;
 const WINDOW_POLL: u32 = 1;
-// Local browser call carrying the new backing size in the display frame.
+// Browser backing size, or two u32 dimensions before the next native poll.
 const WINDOW_RESIZE: u32 = 23;
 const WINDOW_SHOW: u32 = 2;
 // Host-only display request. The device sees a normal picture with silence.

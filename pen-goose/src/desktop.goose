@@ -36,6 +36,7 @@ fn start_window(opts: const RunOpts&) -> i64 {
 }
 
 root struct WindowIO {
+    width: i64 = 0, height: i64 = 0,
     poll: u32 = WINDOW_POLL,
     requested: u32 = 0,
     field: TextField = TextField {},
@@ -113,8 +114,16 @@ fn native_display(io: WindowIO&, opts: const RunOpts&, mix: Mixer&, offline: Mix
         return movie_frame(capture,offline,opts.movie_dir,opts.width,opts.height,opts.fps,opts.mute,
                            !opts.headless || opts.gpu || opts.audio_pipe,rgba,assets,catalog,packet,layout);
     }
+    if kind == WINDOW_RESIZE {
+        io.width = graphics.width as i64;
+        io.height = graphics.height as i64;
+        send_word(WINDOW_RESIZE);
+        send_word(graphics.width);
+        send_word(graphics.height);
+        return true;
+    }
     if kind == WINDOW_GPU {
-        return gpu_present(graphics,renderer,assets,store,catalog,packet,layout,retained,opts.width,opts.height,rgba);
+        return gpu_present(graphics,renderer,assets,store,catalog,packet,layout,retained,io.width,io.height,rgba);
     }
     if opts.headless { return true; }
     if kind == WINDOW_SHOW || kind == WINDOW_PAUSED {
@@ -138,7 +147,7 @@ fn present_game(opts: const RunOpts&, view: Presentation?) -> i64 {
     var mix = Mixer {};
     var offline = Mixer {};
     var capture = Movie {};
-    var io = WindowIO {};
+    var io = WindowIO {width: opts.width, height: opts.height};
     // The device sees the first poll before it can measure an interval.
     // Include the length of a fixed tick so a slow run starts with enough audio.
     if opts.steady_fps || opts.movie_dir.len > 0 {

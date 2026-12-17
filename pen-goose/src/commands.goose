@@ -1083,7 +1083,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                                    if graphics.neural_enabled { 1.0 } else { 0.0 }];
             }
         }
-        if svcs.display && !opts.size_set { restore_display(data_dir); }
+        if svcs.display && !opts.size_set { restore_display(data_dir,svcs); }
         if !driven && !recorded && svcs.game_preferences.len == 0 {
             first_graphics_preset(svcs,assets_dir,opts.headless,opts.gpu);
         }
@@ -1336,6 +1336,28 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if !draw_history<Display>(fb,last_pkt,last_lay,asset_store,active,assets_dir,graphics,gpu_scene,events) { return 1; }
         }
         pending_history = false;
+        // The applying frame was encoded at the previous resolution. Switch
+        // the input grid, device and render targets together on the next tick.
+        // Movie encoders need a fixed frame size for the entire recording.
+        const if !WEB_GUEST {
+            let w = svcs.display_choice.width as i64;
+            let h = svcs.display_choice.height as i64;
+            if svcs.display && !making_movie && w > 0 && h > 0 &&
+               (w != replacement.width || h != replacement.height) {
+                if opts.gpu && !gpu_collect(graphics) { return 1; }
+                var view = GpuFrame {width: w as u32, height: h as u32};
+                if !Display(WINDOW_RESIZE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
+                            view,gpu_scene,asset_store,active.scene) { return 1; }
+                replacement.width = w;
+                replacement.height = h;
+                if opts.gpu { reload_picture(graphics,gpu_scene,active.cat,last_pkt,last_lay,true); }
+                pictured = false;
+                if debug.numbers.len > 0 {
+                    debug.numbers[DEVTOOLS_FRAME_WIDTH] = w as f32;
+                    debug.numbers[DEVTOOLS_FRAME_HEIGHT] = h as f32;
+                }
+            }
+        }
         if prefetched {
             prefetched = false;
             if closed { break; }
@@ -2353,7 +2375,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // close still lets this tick finish before leaving the loop.
             let overlap = opts.overlap && more && !exit_requested &&
                 overlap_safe(sc,kh,past,replacement.changed,last_pkt,last_lay);
-            if overlap && live_window && presenting {
+            let choice = svcs.display_choice;
+            let resizing = choice.width != 0 && (choice.width as i64 != replacement.width ||
+                                                 choice.height as i64 != replacement.height);
+            if overlap && live_window && presenting && !resizing {
                 prefetched = true;
                 events.clear();
                 closed = !Display(WINDOW_POLL,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,

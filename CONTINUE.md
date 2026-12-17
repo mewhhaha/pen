@@ -2,6 +2,12 @@
 
 ## Current status
 
+Goose Pen 0.2.4 synchronizes the desktop viewport, input and render
+targets when a display choice succeeds or is restored. In Wchair under
+Xvfb with wgpu Vulkan, the screenshots and recorded input changed from
+1280×720 to 1600×900 after Apply and restarted at 1600×900. The SDL and
+GPU display tests cover restore, explicit size, invalid requests and replay.
+
 Goose Pen 0.2.3 adds live lighting selection through the existing
 preference events. See [the Goose guide](pen-goose/README.md#experimental-lighting-on-native-wgpu).
 On a GeForce RTX 4080 SUPER with wgpu Vulkan, Wchair switched through

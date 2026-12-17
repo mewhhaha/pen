@@ -26,9 +26,9 @@ rayon = "1"
 pen-runtime.workspace = true
 wasmtime.workspace = true
 # Reads which globals a module exports (images); wasmtime's own version.
-wasmparser = { version = "0.258", default-features = false, features = ["std"], optional = true }
+wasmparser = { version = "0.261", default-features = false, features = ["std"], optional = true }
 
-wasm-encoder = { version = "0.258", features = ["wasmparser"], optional = true }
+wasm-encoder = { version = "0.261", features = ["wasmparser"], optional = true }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 

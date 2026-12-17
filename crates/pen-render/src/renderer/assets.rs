@@ -1098,7 +1098,9 @@ mod shadow_tests {
             shader(state, shader_slot).made.get(&(4, DepthMode::ForwardZ)).is_some_and(|made| made.instanced.is_some())
         });
         assert!(state.ensure_variants(shader_slot, 4, Variants::INSTANCED));
-        pump(&mut state, |state| shader(state, shader_slot).made[&(4, DepthMode::ForwardZ)].opaque.is_some());
+        // The inset and opaque variants compile independently. Either one
+        // can finish last on a cold driver cache.
+        pump(&mut state, |state| shader(state, shader_slot).settled(4, DepthMode::ForwardZ));
         assert_eq!(
             shader(&state, shader_slot).made[&(4, DepthMode::ForwardZ)].variants(),
             Variants::OPAQUE | Variants::INSTANCED | Variants::INSET

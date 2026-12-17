@@ -43,9 +43,15 @@ self.addEventListener('fetch', event => {
   event.respondWith(answer(event, path));
 });
 
+// The manifest stores decoded filenames. Keep reserved characters in each
+// segment literal when converting a name back to a cache or network URL.
+function fileURL(path) {
+  return new URL(path.split('/').map(encodeURIComponent).join('/'), scope);
+}
+
 async function answer(event, path) {
   const cache = await caches.open(cacheName);
-  const key = new URL(path, scope).href;
+  const key = fileURL(path).href;
   let response = await cache.match(key);
   if (!response) {
     response = await download(path);
@@ -81,14 +87,14 @@ async function download(path) {
     }
     if (response) return response;
   }
-  return fetch(new URL(path, scope), { cache: 'no-cache' });
+  return fetch(fileURL(path), { cache: 'no-cache' });
 }
 
 // The file from its Brotli copy, if the host decoded that as it served it.
 // Returns `null` on network failure (retryable), `undefined` if host did not
 // serve a Brotli-encoded 200 response.
 async function brotli(path) {
-  const response = await fetch(new URL(`${path}.br`, scope), { cache: 'no-cache' }).catch(() => null);
+  const response = await fetch(fileURL(path + '.br'), { cache: 'no-cache' }).catch(() => null);
   if (response === null) return null;
   if (response.status !== 200 || !/\bbr\b/.test(response.headers.get('content-encoding') ?? '')) return undefined;
   // The browser has decoded it: it goes on as the file itself.

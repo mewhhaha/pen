@@ -227,7 +227,7 @@ const execute = func (access: own Access) -> operation -> payload -> (outgoing: 
     4 => do:
       access.world := restore payload
       outgoing := program.append (save access.world) self
-    _ => panic "scenes are not supported"
+    _ => @panic "scenes are not supported"
   return (access, outgoing)
 
 const run = func host =>

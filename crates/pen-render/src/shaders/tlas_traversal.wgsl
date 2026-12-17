@@ -154,6 +154,14 @@ fn tlas_ray_tri_watertight_verts(origin: vec3f, rs: TlasRayShear, v0: vec3f, v1:
   return vec3f(t_scaled * inv_det, v_e * inv_det, w_e * inv_det);
 }
 
+// Rays run sequentially within an invocation. Keep one set of traversal
+// stacks per invocation so FXC can reuse them when it inlines every trace.
+// Each traversal starts with empty stacks and writes before popping a slot.
+var<private> tlas_stack: array<u32, 24>;
+var<private> tlas_stack_t: array<f32, 24>;
+var<private> blas_stack: array<u32, 28>;
+var<private> blas_stack_t: array<f32, 28>;
+
 fn trace_tlas_any_hit(
   origin: vec3f,
   dir: vec3f,
@@ -173,9 +181,7 @@ fn trace_tlas_any_hit(
     return false;
   }
 
-  var tlas_stack: array<u32, 24>;
   var t_sp: i32 = -1;
-  var blas_stack: array<u32, 28>;
   var cur_tn = 0u;
 
   loop {
@@ -325,13 +331,8 @@ fn trace_tlas(
   var best_tri = 0u;
   var best_inst = 0u;
 
-  var tlas_stack: array<u32, 24>;
-  var tlas_stack_t: array<f32, 24>;
   var t_sp: i32 = -1;
   var cur_tn = 0u;
-
-  var blas_stack: array<u32, 28>;
-  var blas_stack_t: array<f32, 28>;
 
   loop {
     let tn = tlas_nodes[cur_tn];

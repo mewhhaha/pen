@@ -150,7 +150,8 @@ fn hiz_occluded(world_center: vec3f, world_radius: f32, rev_z: bool) -> bool {
   let rect = (max_uv - min_uv) * base_dims;
   let span = max(rect.x, rect.y);
   let mip = min(u32(ceil(log2(max(span, 1.0)))), mips - 1u);
-  let dims = vec2i(textureDimensions(hiz_tex, i32(mip)));
+  // Mip selection varies per lane. Derive the size locally as in cull.wgsl.
+  let dims = max(vec2i(base_dims) >> vec2u(mip), vec2i(1));
   let p0 = clamp(vec2i(floor(min_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
   let p1 = clamp(vec2i(floor(max_uv * vec2f(dims))), vec2i(0), dims - vec2i(1));
   let span_x = p1.x - p0.x;

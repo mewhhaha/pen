@@ -543,7 +543,16 @@ fn clustered_area_lights_surface(
         } else if (lobe == 2u) {
           xf = coat_xf;
         }
-        forms[lobe] += area_eval_quad(xf * q0, xf * q1, xf * q2, xf * q3);
+        // FXC tries to unroll the whole light loop for an indexed vector
+        // write. Keep one polygon evaluation and write a named component.
+        let form = area_eval_quad(xf * q0, xf * q1, xf * q2, xf * q3);
+        if (lobe == 0u) {
+          forms.x += form;
+        } else if (lobe == 1u) {
+          forms.y += form;
+        } else {
+          forms.z += form;
+        }
       }
     }
     let diff_form = forms.x;

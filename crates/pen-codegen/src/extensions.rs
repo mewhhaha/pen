@@ -340,7 +340,7 @@ pub fn emit(declarations: &Declarations, header: &[String]) -> String {
             out.push(format!("      return ${} {{ {} }}", event.name, fields.join(", ")));
         }
     }
-    out.push("    _ => panic \"unknown game event\"".to_owned());
+    out.push("    _ => @panic \"unknown game event\"".to_owned());
     out.push(String::new());
     out.extend(comment("The input packet, as protocol.decode_input_into reads it, with the game's own events."));
     out.extend(

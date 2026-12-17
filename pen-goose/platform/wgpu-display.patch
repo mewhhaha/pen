@@ -1,0 +1,608 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3e218bb..08adeaf 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -68,12 +68,12 @@ dependencies = [
+  "rustc-hash 2.1.2",
+  "shlex",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+ [[package]]
+ name = "bit-set"
+-version = "0.9.1"
++version = "0.10.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "34ddef2995421ab6a5c779542c81ee77c115206f4ad9d5a8e05f4ff49716a3dd"
++checksum = "09ec2f926cc3060f09db9ebc5b52823d85268d24bb917e472c0c4bea35780a7d"
+ dependencies = [
+  "bit-vec",
+@@ -127,5 +127,5 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -147,7 +147,7 @@ checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+ [[package]]
+ name = "cfg_aliases"
+-version = "0.2.1"
++version = "0.2.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
++checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+ [[package]]
+@@ -311,24 +311,4 @@ dependencies = [
+ ]
+
+-[[package]]
+-name = "gpu-descriptor"
+-version = "0.3.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b89c83349105e3732062a895becfc71a8f921bb71ecbbdd8ff99263e3b53a0ca"
+-dependencies = [
+- "bitflags",
+- "gpu-descriptor-types",
+- "hashbrown 0.15.5",
+-]
+-
+-[[package]]
+-name = "gpu-descriptor-types"
+-version = "0.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fdf242682df893b86f33a73828fb09ca4b2d3bb6cc95249707fc684d27484b91"
+-dependencies = [
+- "bitflags",
+-]
+-
+ [[package]]
+ name = "half"
+@@ -362,6 +342,4 @@ dependencies = [
+  "equivalent",
+  "foldhash 0.2.0",
+- "serde",
+- "serde_core",
+ ]
+
+@@ -371,10 +349,9 @@ version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+-
+-[[package]]
+-name = "hexf-parse"
+-version = "0.2.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
++dependencies = [
++ "foldhash 0.2.0",
++ "serde",
++ "serde_core",
++]
+
+ [[package]]
+@@ -424,12 +401,12 @@ checksum = "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264"
+ dependencies = [
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+ [[package]]
+ name = "js-sys"
+-version = "0.3.102"
++version = "0.3.107"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "03d04c30968dffe80775bd4d7fb676131cd04a1fb46d2686dbffbaec2d9dfd31"
++checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+ dependencies = [
+  "cfg-if",
+@@ -528,7 +505,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+ [[package]]
+ name = "naga"
+-version = "29.0.3"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0dd91265cc2454558f659b3b4b9640f0ddb8cc6521277f166b8a8c181c898079"
++checksum = "a616d2fb8c89516ac2723a581f69d6c18576046bed761bd6b305e5618e6ae130"
+ dependencies = [
+  "arrayvec",
+@@ -539,9 +516,9 @@ dependencies = [
+  "codespan-reporting",
+  "half",
+- "hashbrown 0.16.1",
+- "hexf-parse",
++ "hashbrown 0.17.1",
+  "indexmap",
+  "libm",
+  "log",
++ "naga-types",
+  "num-traits",
+  "once_cell",
+@@ -555,4 +532,17 @@ dependencies = [
+ ]
+
++[[package]]
++name = "naga-types"
++version = "30.0.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
++dependencies = [
++ "hashbrown 0.17.1",
++ "indexmap",
++ "rustc-hash 1.1.0",
++ "serde",
++ "thiserror",
++]
++
+ [[package]]
+ name = "ndk-sys"
+@@ -604,4 +594,16 @@ dependencies = [
+ ]
+
++[[package]]
++name = "objc2-core-graphics"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
++dependencies = [
++ "dispatch2",
++ "objc2",
++ "objc2-core-foundation",
++ "objc2-io-surface",
++]
++
+ [[package]]
+ name = "objc2-encode"
+@@ -621,4 +623,15 @@ dependencies = [
+ ]
+
++[[package]]
++name = "objc2-io-surface"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
++dependencies = [
++ "bitflags",
++ "objc2",
++ "objc2-core-foundation",
++]
++
+ [[package]]
+ name = "objc2-metal"
+@@ -642,4 +655,5 @@ dependencies = [
+  "objc2",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
+  "objc2-foundation",
+  "objc2-metal",
+@@ -735,5 +749,5 @@ checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+ dependencies = [
+  "proc-macro2",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -881,5 +895,5 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -923,4 +937,10 @@ dependencies = [
+ ]
+
++[[package]]
++name = "static_assertions"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
++
+ [[package]]
+ name = "syn"
+@@ -934,4 +954,15 @@ dependencies = [
+ ]
+
++[[package]]
++name = "syn"
++version = "3.0.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
+ [[package]]
+ name = "thiserror"
+@@ -951,5 +982,5 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -980,10 +1011,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+ [[package]]
+ name = "wasm-bindgen"
+-version = "0.2.125"
++version = "0.2.130"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ddb3f79143bced6de84270411622a2699cee572fc0875aeaf1e7867cf9fca1a"
++checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+ dependencies = [
+  "cfg-if",
+- "once_cell",
+  "rustversion",
+  "wasm-bindgen-macro",
+@@ -993,7 +1023,7 @@ dependencies = [
+ [[package]]
+ name = "wasm-bindgen-macro"
+-version = "0.2.125"
++version = "0.2.130"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4e21a184b13fb19e157296e2c46056aec9092264fab83e4ba59e68c61b323c3d"
++checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+ dependencies = [
+  "quote",
+@@ -1003,12 +1033,12 @@ dependencies = [
+ [[package]]
+ name = "wasm-bindgen-macro-support"
+-version = "0.2.125"
++version = "0.2.130"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fecefd9c35bd935a20fc3fc344b5f29138961e4f47fb03297d88f2587afb5ebd"
++checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+ dependencies = [
+  "bumpalo",
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 3.0.10",
+  "wasm-bindgen-shared",
+ ]
+@@ -1016,7 +1046,7 @@ dependencies = [
+ [[package]]
+ name = "wasm-bindgen-shared"
+-version = "0.2.125"
++version = "0.2.130"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "23939e44bb9a5d7576fa2b563dc2e136628f1224e88a8deed09e04858b77871f"
++checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+ dependencies = [
+  "unicode-ident",
+@@ -1037,7 +1067,7 @@ dependencies = [
+ [[package]]
+ name = "web-sys"
+-version = "0.3.102"
++version = "0.3.107"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a6430a72df5eb332242960fe84b3002a241163998241eb596d4f739b9757061d"
++checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+ dependencies = [
+  "js-sys",
+@@ -1047,7 +1077,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core"
+-version = "29.0.3"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "02da3ad1b568337f25513b317870960ef87073ea0945502e44b864b67a8c77b7"
++checksum = "14c018fce9b6270aa203c2fdd56f3cce996713534bd757e4ea58c8560b121f14"
+ dependencies = [
+  "arrayvec",
+@@ -1058,9 +1088,10 @@ dependencies = [
+  "cfg_aliases",
+  "document-features",
+- "hashbrown 0.16.1",
++ "hashbrown 0.17.1",
+  "indexmap",
+  "log",
+  "macro_rules_attribute",
+  "naga",
++ "naga-types",
+  "once_cell",
+  "parking_lot",
+@@ -1081,7 +1112,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-apple"
+-version = "29.0.3"
++version = "30.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "62e51b5447e144b3dbba4feb01f80f4fa21696fa0cd99afb2c3df1affd6fdb28"
++checksum = "7d3f2f24aee039ffe9ef527300daf6b7428c58edeefdaa1700f4fa0fd754df16"
+ dependencies = [
+  "wgpu-hal",
+@@ -1090,7 +1121,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-emscripten"
+-version = "29.0.3"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3487cd6293a963bc5c0c0396f6a2192043c50003c07f4efdccbad3d90ec9d819"
++checksum = "d98b86cf4abf524a902dd35f18ca6a3f08fc2ae9847c8f10b48e30491b1f0b86"
+ dependencies = [
+  "wgpu-hal",
+@@ -1099,7 +1130,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-core-deps-windows-linux-android"
+-version = "29.0.3"
++version = "30.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1bfb01076d0aa08b0ba9bd741e178b5cc440f5abe99d9581323a4c8b5d1a1916"
++checksum = "1331b08fa2362c5d454eccc4448e6e4f01eccfea569a00e310adbfc4415f2bdc"
+ dependencies = [
+  "wgpu-hal",
+@@ -1108,7 +1139,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-hal"
+-version = "29.0.3"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "31f8e1a9e7a8512f276f7c62e018c7fa8d60954303fed2e5750114332049193f"
++checksum = "b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58"
+ dependencies = [
+  "android_system_properties",
+@@ -1124,6 +1155,5 @@ dependencies = [
+  "glutin_wgl_sys",
+  "gpu-allocator",
+- "gpu-descriptor",
+- "hashbrown 0.16.1",
++ "hashbrown 0.17.1",
+  "js-sys",
+  "khronos-egl",
+@@ -1132,7 +1162,9 @@ dependencies = [
+  "log",
+  "naga",
++ "naga-types",
+  "ndk-sys",
+  "objc2",
+  "objc2-core-foundation",
++ "objc2-core-graphics",
+  "objc2-foundation",
+  "objc2-metal",
+@@ -1147,4 +1179,5 @@ dependencies = [
+  "renderdoc-sys",
+  "smallvec",
++ "static_assertions",
+  "thiserror",
+  "wasm-bindgen",
+@@ -1160,7 +1193,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-naga-bridge"
+-version = "29.0.3"
++version = "30.0.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "59c654c483f058800972c3645e95388a7eca31bf9fe1933bc20e036588a0be02"
++checksum = "44a62ead68aad7cd40ac9e2cd2b8ec64f32dfbad2765f429b9fb74b8b735869f"
+ dependencies = [
+  "naga",
+@@ -1189,7 +1222,7 @@ dependencies = [
+ [[package]]
+ name = "wgpu-types"
+-version = "29.0.3"
++version = "30.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a9bcc31518a0e9735aefebedb5f7a9ef3ed1c42549c9f4c882fa9060ceaac639"
++checksum = "99dad6f1fbdbbdb4c278a6508b059d44688f5cebddf78d005a46a31340269286"
+ dependencies = [
+  "bitflags",
+@@ -1197,6 +1230,8 @@ dependencies = [
+  "js-sys",
+  "log",
++ "naga-types",
+  "raw-window-handle",
+  "serde",
++ "static_assertions",
+  "web-sys",
+ ]
+@@ -1255,5 +1290,5 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -1266,5 +1301,5 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+
+@@ -1335,4 +1370,4 @@ dependencies = [
+  "proc-macro2",
+  "quote",
+- "syn",
++ "syn 2.0.118",
+ ]
+diff --git a/Cargo.toml b/Cargo.toml
+index dde9a8c..c6c85c1 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -25,17 +25,17 @@ resolver = "2"
+ [workspace.dependencies.wgc]
+ package = "wgpu-core"
+-version = "29.0.1"
++version = "=30.0.1"
+
+ [workspace.dependencies.wgt]
+ package = "wgpu-types"
+-version = "29.0.1"
++version = "=30.0.1"
+
+ [workspace.dependencies.hal]
+ package = "wgpu-hal"
+-version = "29.0.1"
++version = "=30.0.1"
+
+ [workspace.dependencies.naga]
+ package = "naga"
+-version = "29.0.1"
++version = "=30.0.1"
+
+ [lib]
+diff --git a/src/conv.rs b/src/conv.rs
+index daf2063..a2043cd 100644
+--- a/src/conv.rs
++++ b/src/conv.rs
+@@ -1949,4 +1949,5 @@ pub fn map_surface_configuration(
+ ) -> wgt::SurfaceConfiguration<Vec<wgt::TextureFormat>> {
+     wgt::SurfaceConfiguration {
++        color_space: wgt::SurfaceColorSpace::Auto,
+         usage: map_texture_usage_flags(config.usage as native::WGPUTextureUsage),
+         format: map_texture_format(config.format)
+@@ -2035,4 +2036,5 @@ pub fn map_shader_runtime_checks(
+ ) -> wgt::ShaderRuntimeChecks {
+     wgt::ShaderRuntimeChecks {
++        int_div_checks: true,
+         bounds_checks: (value & native::WGPUShaderRuntimeChecks_BoundsChecks) != 0,
+         force_loop_bounding: (value & native::WGPUShaderRuntimeChecks_ForceLoopBounding) != 0,
+diff --git a/src/lib.rs b/src/lib.rs
+index ecd7f22..bf2b094 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1260,6 +1260,6 @@ pub unsafe extern "C" fn wgpuCommandEncoderBeginRenderPass(
+                 .collect(),
+         ),
+-        depth_stencil_attachment: depth_stencil_attachment.as_ref(),
+-        timestamp_writes: timestamp_writes.as_ref(),
++        depth_stencil_attachment,
++        timestamp_writes,
+         occlusion_query_set: descriptor.occlusionQuerySet.as_ref().map(|v| v.id),
+         multiview_mask: None,
+@@ -2218,13 +2218,12 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderBundleEncoder(
+     };
+
+-    match wgc::command::RenderBundleEncoder::new(&desc, device_id) {
+-        Ok(encoder) => Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
+-            context: context.clone(),
+-            encoder: Box::into_raw(Box::new(Some(Box::into_raw(Box::new(encoder))))),
+-        })),
+-        Err(cause) => {
+-            handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
+-        }
++    let (encoder, error) = context.device_create_render_bundle_encoder(device_id, &desc);
++    if let Some(cause) = error {
++        handle_error_fatal(cause, "wgpuDeviceCreateRenderBundleEncoder");
+     }
++    Arc::into_raw(Arc::new(WGPURenderBundleEncoderImpl {
++        context: context.clone(),
++        encoder: Box::into_raw(Box::new(Some(Box::into_raw(encoder)))),
++    }))
+ }
+
+@@ -2293,4 +2292,5 @@ pub unsafe extern "C" fn wgpuDeviceCreateRenderPipeline(
+                         ),
+                     })
++                    .map(Some)
+                     .collect(),
+             ),
+@@ -2886,4 +2886,5 @@ pub unsafe extern "C" fn wgpuInstanceRequestAdapter(
+         Some(options) => (
+             wgt::RequestAdapterOptions {
++                apply_limit_buckets: false,
+                 power_preference: match options.powerPreference {
+                     native::WGPUPowerPreference_LowPower => wgt::PowerPreference::LowPower,
+@@ -2975,5 +2976,5 @@ pub unsafe extern "C" fn wgpuInstanceEnumerateAdapters(
+     };
+
+-    let result = context.enumerate_adapters(inputs);
++    let result = context.enumerate_adapters(inputs, false);
+     let count = result.len();
+
+@@ -3321,5 +3322,5 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderFinish(
+     let encoder = bundle.encoder.as_mut().expect("invalid render bundle");
+     let encoder = encoder.take().expect("invalid render bundle");
+-    let encoder = Box::from_raw(encoder);
++    let mut encoder = Box::from_raw(encoder);
+
+     let desc = match descriptor {
+@@ -3330,5 +3331,5 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderFinish(
+     };
+
+-    let (render_bundle_id, error) = context.render_bundle_encoder_finish(*encoder, &desc, None);
++    let (render_bundle_id, error) = context.render_bundle_encoder_finish(&mut encoder, &desc, None);
+     if let Some(cause) = error {
+         handle_error_fatal(cause, "wgpuRenderBundleEncoderFinish");
+@@ -3470,5 +3471,5 @@ pub unsafe extern "C" fn wgpuRenderBundleEncoderSetVertexBuffer(
+         encoder,
+         slot,
+-        buffer_id,
++        Some(buffer_id),
+         offset,
+         match size {
+@@ -3923,5 +3924,5 @@ pub unsafe extern "C" fn wgpuRenderPassEncoderSetVertexBuffer(
+         encoder,
+         slot,
+-        buffer_id,
++        Some(buffer_id),
+         offset,
+         match size {
+@@ -4060,8 +4061,45 @@ pub unsafe extern "C" fn wgpuShaderModuleRelease(shader_module: native::WGPUShad
+ // Surface methods
+
++#[repr(C)]
++pub struct DisplayCapabilities {
++    rgba16float: u32,
++    rgb10a2: u32,
++    headroom: f32,
++    white_nits: f32,
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtSurfaceDisplayCapabilities(
++    surface: &WGPUSurfaceImpl,
++    adapter: &WGPUAdapterImpl,
++    output: &mut DisplayCapabilities,
++) -> bool {
++    let context = &adapter.context;
++    let Ok(caps) = context.surface_get_capabilities(surface.id, adapter.id) else {
++        return false;
++    };
++    let info = context.surface_display_hdr_info(surface.id, adapter.id);
++    *output = DisplayCapabilities {
++        rgba16float: caps.color_spaces(wgt::TextureFormat::Rgba16Float).bits(),
++        rgb10a2: caps.color_spaces(wgt::TextureFormat::Rgb10a2Unorm).bits(),
++        headroom: info.tone_map_headroom().unwrap_or_default(),
++        white_nits: info.luminance.and_then(|v| v.sdr_white_nits).unwrap_or_default(),
++    };
++    true
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn wgpuSurfaceConfigure(
+     surface: native::WGPUSurface,
+     config: Option<&native::WGPUSurfaceConfiguration>,
++) {
++    wgpuExtSurfaceConfigureColorSpace(surface, config, 0)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn wgpuExtSurfaceConfigureColorSpace(
++    surface: native::WGPUSurface,
++    config: Option<&native::WGPUSurfaceConfiguration>,
++    color_space: u32,
+ ) {
+     let surface = surface.as_ref().expect("invalid surface");
+@@ -4073,9 +4111,15 @@ pub unsafe extern "C" fn wgpuSurfaceConfigure(
+     let context = &device.context;
+
+-    let surface_config = follow_chain!(map_surface_configuration(
++    let mut surface_config = follow_chain!(map_surface_configuration(
+         (config),
+         WGPUSType_SurfaceConfigurationExtras => native::WGPUSurfaceConfigurationExtras
+     ));
+
++    surface_config.color_space = match color_space {
++        1 => wgt::SurfaceColorSpace::ExtendedSrgb,
++        2 => wgt::SurfaceColorSpace::ExtendedSrgbLinear,
++        3 => wgt::SurfaceColorSpace::Bt2100Pq,
++        _ => wgt::SurfaceColorSpace::Auto,
++    };
+     match context.surface_configure(surface.id, device.id, &surface_config) {
+         Some(cause) => handle_error_fatal(cause, "wgpuSurfaceConfigure"),

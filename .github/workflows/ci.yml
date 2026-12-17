@@ -28,6 +28,138 @@ env:
   MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
 
 jobs:
+  goose:
+    name: Goose headless host (goosew and wtime-aot)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Example guest and service fixtures
+        run: |
+          bash scripts/ci-ubuntu.sh wabt at-spi2-core dbus-daemon libglib2.0-bin gir1.2-atspi-2.0 python3-gi \
+            libsdl2-2.0-0 libopusfile0 ffmpeg xvfb xauth xdotool python3-pil libvulkan1 mesa-vulkan-drivers
+          rustup toolchain install --profile minimal
+          rustup target add wasm32-unknown-unknown
+      - name: Binaryen for shipping builds
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=binaryen-version_$BINARYEN_VERSION-x86_64-linux.tar.gz
+          curl -fsSLO "https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VERSION/$archive"
+          echo "$BINARYEN_SHA256  $archive" | sha256sum -c
+          tar -xzf "$archive"
+          echo "$RUNNER_TEMP/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: QEMU for x86-64 package tests
+        # Ubuntu 24.04's QEMU 8.2 cannot emulate the player's openat2 calls.
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=qemu-user-static-11.1.4-1-x86_64.pkg.tar.zst
+          curl -fsSLO --retry 3 "https://archive.archlinux.org/packages/q/qemu-user-static/$archive"
+          echo "ca3960899834df9a04dce1771ed49de4683568b84f85e4ad6813b0c1561ce030  $archive" | sha256sum -c
+          tar --zstd -xf "$archive" usr/bin/qemu-x86_64-static
+      - name: Build with the pinned Linux releases and test
+        run: |
+          bash pen-goose/build.sh --desktop --guest-aot --gpu --http
+          bash pen-goose/build.sh --session
+          bash pen-goose/build.sh --web
+          QEMU_X86_64="$RUNNER_TEMP/usr/bin/qemu-x86_64-static" python3 pen-goose/tests/test_pen_goose.py --sessions
+          /usr/bin/python3 pen-goose/tests/test_atspi.py
+          /usr/bin/python3 pen-goose/tests/test_desktop.py
+          /usr/bin/python3 pen-goose/tests/test_gpu.py
+          /usr/bin/python3 pen-goose/tests/test_desktop.py --gpu
+      - name: Compare the bundled Rust host contract with the schema generator
+        run: |
+          reference=$(mktemp -d "$RUNNER_TEMP/pen-protocol-XXXXXXXX")
+          cargo run --locked -q -p pen-codegen -- --project "$reference" --rust "$reference/packets.rs"
+          pen-goose/out/pen codegen --rust "$reference/packets.rs" --check
+      - name: Test the static browser player with Chromium and SwiftShader
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pen-web" --ignore-scripts --no-audit --no-fund playwright-core@1.63.0
+          client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
+          node "$client/cli.js" install --only-shell chromium
+          PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
+      - name: Cross-build the native CLI and game packages with the Goose wtime compiler
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: |
+          for target in windows macos-arm64 macos-x64; do
+            # Exercise the shipping Windows player and the Intel player
+            # under Rosetta. Keep the quicker build on native Apple Silicon.
+            flags=(--cli --desktop --gpu --guest-aot --network)
+            if [[ "$target" == macos-arm64 ]]; then flags+=(--baseline); fi
+            bash pen-goose/build.sh "--$target" "${flags[@]}"
+            python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --cli --gpu --aot --network
+            tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
+          done
+          bash scripts/size-budget.sh pen-goose/out/player-bin 19 pen-goose/out/windows/player.exe 15
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        with:
+          name: goose-players
+          path: ${{ runner.temp }}/player-*.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  goose-players:
+    name: Goose CLI and packaged player on ${{ matrix.os }}
+    needs: goose
+    if: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: goose-players
+          path: players
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Install FFmpeg for the recording checks
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/movie tools"
+          python3 -m pip install --no-deps --only-binary=:all: --require-hashes --target "$tools" -r pen-goose/tests/ffmpeg.txt
+          exe=ffmpeg
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=ffmpeg.exe; fi
+          cp "$tools/imageio_ffmpeg/binaries/"ffmpeg-* "$tools/$exe"
+          chmod +x "$tools/$exe"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Compile a checkout, run guest tests, export locally and compare with Linux
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            targets=(windows)
+          else
+            targets=(macos-arm64)
+            if arch -x86_64 /usr/bin/true; then targets+=(macos-x64); fi
+          fi
+          for target in "${targets[@]}"; do
+            mkdir "$target"
+            tar -xzf "players/player-$target.tar.gz" -C "$target"
+            flags=(--cli --aot --network --movie)
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              export WGPU_BACKEND=dx12 PEN_TEST_WINDOWS_UIA=1
+              flags+=(--gpu)
+            elif system_profiler SPDisplaysDataType | grep -q 'Metal Support'; then
+              flags+=(--gpu)
+            fi
+            python3 -u pen-goose/tests/test_portable.py run "$target" "$target" "${flags[@]}"
+          done
+
   linux:
     name: Linux build, clippy and tests
     runs-on: ubuntu-24.04
@@ -42,8 +174,7 @@ jobs:
         # for libopus, lavapipe for the GPU tests, ffmpeg for the recording
         # tests.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          bash scripts/ci-ubuntu.sh \
             pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev mesa-vulkan-drivers ffmpeg
       - name: Rust (rust-toolchain.toml)
         run: |
@@ -142,8 +273,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: System libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev
+          bash scripts/ci-ubuntu.sh pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev
       - name: Rust (rust-toolchain.toml)
         run: |
           rustup toolchain install --profile minimal
@@ -154,7 +284,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just,cargo-zigbuild
+      # opusic-sys caches absolute CMake toolchain paths inside the
+      # versioned cargo-zigbuild wrapper directory.
+      - id: zigbuild
+        run: echo "version=$(cargo-zigbuild --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: player-zig-${{ env.ZIG_VERSION }}-${{ steps.zigbuild.outputs.version }}
       - name: Linux player runtime, glibc 2.28
         # `just player` also checks the newest glibc symbol it needs.
         run: just player
@@ -169,7 +305,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           if [ -n "$WINDOWS_CERTIFICATE" ]; then
-            sudo apt-get install -y --no-install-recommends osslsigncode
+            bash scripts/ci-ubuntu.sh osslsigncode
           fi
           scripts/sign-windows.sh target/x86_64-pc-windows-gnu/dist/player/pen.exe
       - name: Player size budgets
@@ -215,9 +351,22 @@ jobs:
         run: |
           cp "$(find target/release/build -path '*/steamworks-sys-*/out/steam_api64.dll' | head -n 1)" target/release/
           target/release/pen.exe --version
-      - name: Runtime, protocol and renderer tests on WARP
+      - name: Install DXC for the WARP renderer tests
+        # FXC produced large lighting and traversal shaders that stalled
+        # this job for hours on the Windows software driver.
         run: |
-          cargo test --release -p pen-runtime -p pen-protocol -p pen-render -- --test-threads=1
+          cd "$RUNNER_TEMP"
+          archive=dxc_2026_11_26.zip
+          curl -fsSLO --retry 3 "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/$archive"
+          echo "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113  $archive" | sha256sum -c
+          python3 -m zipfile -e "$archive" dxc
+          test -f dxc/bin/x64/dxcompiler.dll
+          echo "$RUNNER_TEMP/dxc/bin/x64" >> "$GITHUB_PATH"
+      - name: Runtime, protocol and renderer tests on WARP
+        env:
+          WGPU_DX12_COMPILER: dxc
+        run: |
+          cargo test --release -p pen-runtime -p pen-protocol -p pen-render -- --test-threads=1 --nocapture
           cargo test --release -p pen --no-default-features --features steam -- app_bundle project::
 
   android:
@@ -278,8 +427,7 @@ jobs:
           path: ink
       - name: System libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          bash scripts/ci-ubuntu.sh \
             pkg-config cmake clang ninja-build libasound2-dev libdbus-1-dev libudev-dev mesa-vulkan-drivers ffmpeg
       - name: Rust (rust-toolchain.toml)
         run: rustup toolchain install --profile minimal
@@ -414,8 +562,7 @@ jobs:
       - name: System libraries
         # pen's own, and lavapipe for the Linux package's smoke.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libdbus-1-dev mesa-vulkan-drivers
+          bash scripts/ci-ubuntu.sh libasound2-dev libdbus-1-dev mesa-vulkan-drivers
       - uses: actions/download-artifact@v8
         with:
           name: player-runtimes

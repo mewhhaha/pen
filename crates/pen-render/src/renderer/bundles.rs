@@ -140,7 +140,7 @@ impl Cache {
                 cached.draws.extend(draws.cloned());
                 cached.bundle = None;
             } else {
-                let count = self.visible.len() as u32;
+                let count = u32::try_from(self.visible.len()).expect("bounded shadow draw count");
                 if cached.bundle.is_some() {
                     self.reused += count;
                 } else {

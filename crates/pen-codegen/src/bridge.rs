@@ -26,7 +26,7 @@ fn scalar(field: &serde_json::Value, at: &str) -> String {
                 .join(", ")
         ),
         "lanes" => format!("vec4_at packet ({at})"),
-        "optional" => format!("if packet[{at}] == 4.0 then $Some (vec4_at packet ({at} + 1)) else $Nothing"),
+        "optional" => format!("if packet[{at}] == 4.0 then $Just (vec4_at packet ({at} + 1)) else $Nothing"),
         "tail" => format!(
             "array.generate (F32.to_u32 packet[{at}]) (func i => vec4_at packet (extra_start context at + i * 4))"
         ),

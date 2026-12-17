@@ -14,7 +14,7 @@ pen-runtime.workspace = true
 # Components and Cranelift to compile them: plugins are a development tool,
 # in the builds that compile (pen's `plugins` feature).
 wasmtime = { workspace = true, features = ["component-model", "cranelift"] }
-wasmtime-wasi = { version = "49", default-features = false, features = ["p2"] }
+wasmtime-wasi = { version = "50.0.4", default-features = false, features = ["p2"] }
 # A plugin's standard output and error, as streams of wasmtime-wasi's: what
 # their writes carry, and the trait of its asynchronous streams.
 bytes = "1"
@@ -28,4 +28,4 @@ sha2 = "0.10"
 
 [dev-dependencies]
 # Components built in tests, to be refused for their API version.
-wasm-encoder = "0.258"
+wasm-encoder = "0.261"

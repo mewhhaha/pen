@@ -14,7 +14,7 @@
 //   deferred PBR floor decal, courtyard reverb zone, and ambient DSP synth pad.
 import * as array from "std/array"
 import * as kernel from "std/kernel"
-import { Vec2, Vec3 } from "std/vector"
+import { Vec2, Vec3, Vec4 } from "std/vector"
 import * as camera from "ink/camera"
 import * as color from "ink/color"
 import * as editor from "ink/editor/scene"
@@ -173,7 +173,7 @@ func build_initial_nodes () : #[scene_graph.Node] =>
 
 func create () : World =>
   let ed = editor.new_state ()
-  ed.selected_id := $Some 2
+  ed.selected_id := $Just 2
   return $World {
     yaw: 0.45,
     pitch: (-0.34),
@@ -311,16 +311,16 @@ func apply_event (world: own World) -> (event: events.Event) : World =>
         world.nodes := next_nodes
         if ok:
           world.spawn_seq := world.spawn_seq + 1
-          world.editor_state.selected_id := $Some new_id
+          world.editor_state.selected_id := $Just new_id
           world.chime_pending := true
       if code == keys.d and not world.editor_state.playing:
-        if let $Some sel_id = world.editor_state.selected_id:
+        if let $Just sel_id = world.editor_state.selected_id:
           if sel_id != 1:
             let (dup_id, next_hist, next_nodes) = editor.duplicate_node sel_id (math.vec3 1.25 0.0 0.0) world.history world.nodes
             world.history := next_hist
             world.nodes := next_nodes
-            if let $Some nid = dup_id:
-              world.editor_state.selected_id := $Some nid
+            if let $Just nid = dup_id:
+              world.editor_state.selected_id := $Just nid
               world.chime_pending := true
       if code == keys.f and not world.editor_state.playing:
         let tpl: #[scene_graph.Node] = #[
@@ -344,18 +344,18 @@ func apply_event (world: own World) -> (event: events.Event) : World =>
         let (pf_id, next_hist, next_nodes) = editor.spawn_prefab (&tpl[0..2]) pf_pose (&ovs[0..1]) world.history world.nodes
         world.history := next_hist
         world.nodes := next_nodes
-        if let $Some root_id = pf_id:
+        if let $Just root_id = pf_id:
           world.spawn_seq := world.spawn_seq + 1
-          world.editor_state.selected_id := $Some root_id
+          world.editor_state.selected_id := $Just root_id
           world.chime_pending := true
       if (code == keys.delete or code == keys.backspace) and not world.editor_state.playing:
-        if let $Some sel_id = world.editor_state.selected_id:
+        if let $Just sel_id = world.editor_state.selected_id:
           if sel_id != 1:
             let (deleted, next_hist, next_nodes) = editor.delete_node sel_id world.history world.nodes
             world.history := next_hist
             world.nodes := next_nodes
             if deleted:
-              world.editor_state.selected_id := if world.nodes.length > 1 then $Some world.nodes[1].id else $Nothing
+              world.editor_state.selected_id := if world.nodes.length > 1 then $Just world.nodes[1].id else $Nothing
               world.chime_pending := true
       if code == keys.s and not world.editor_state.playing:
         world.scene_save_pending := true
@@ -379,34 +379,34 @@ func apply_event (world: own World) -> (event: events.Event) : World =>
         if x >= 10.0 and x <= 148.0 and y >= 68.0:
           let row = F32.to_u32 ((y - 68.0) / 22.0)
           if row < world.nodes.length and row < 10:
-            world.editor_state.selected_id := $Some world.nodes[row].id
+            world.editor_state.selected_id := $Just world.nodes[row].id
             world.chime_pending := true
             picked_sidebar := true
         if not picked_sidebar:
-          if let $Some ray = screen_ray world x y:
+          if let $Just ray = screen_ray world x y:
             let resolved = scene_graph.resolve (&world.nodes[0..world.nodes.length])
             let started_drag = false
-            if let $Some sel_id = world.editor_state.selected_id:
-              if let $Some wi = editor.find_world_index (&resolved[0..resolved.length]) sel_id:
+            if let $Just sel_id = world.editor_state.selected_id:
+              if let $Just wi = editor.find_world_index (&resolved[0..resolved.length]) sel_id:
                 let axes = editor.gizmo_axes_world world.editor_state.space resolved[wi].world
                 let axis = editor.pick_gizmo_axis ray resolved[wi].world.position axes gizmo_handle_len gizmo_pick_radius
                 if axis != editor.axis_none:
-                  if let $Some ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
+                  if let $Just ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
                     let parent_world = Maybe.unwrap_or transform.identity3 (scene_graph.parent_world_of (&world.nodes[0..world.nodes.length]) (&resolved[0..resolved.length]) ni)
                     world.editor_state := editor.begin_drag world.editor_state axis ray resolved[wi].world.position axes world.nodes[ni].local parent_world
                     started_drag := world.editor_state.active_axis != editor.axis_none
             if not started_drag:
               let picked = editor.pick_node ray (&resolved[0..resolved.length]) 1.0
               world.editor_state.selected_id := picked
-              if let $Some _ = picked:
+              if let $Just _ = picked:
                 world.chime_pending := true
     $events.PointerMove { x, y } => do:
       world.pointer_x := x
       world.pointer_y := y
       if not world.editor_state.playing and world.editor_state.active_axis != editor.axis_none:
-        if let $Some ray = screen_ray world x y:
-          if let $Some sel_id = world.editor_state.selected_id:
-            if let $Some ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
+        if let $Just ray = screen_ray world x y:
+          if let $Just sel_id = world.editor_state.selected_id:
+            if let $Just ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
               let next_pose = editor.solve_drag world.editor_state ray
               let node = world.nodes[ni]
               node.local := next_pose
@@ -415,8 +415,8 @@ func apply_event (world: own World) -> (event: events.Event) : World =>
       world.pointer_x := x
       world.pointer_y := y
       if button == 0 and world.editor_state.active_axis != editor.axis_none:
-        if let $Some sel_id = world.editor_state.selected_id:
-          if let $Some ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
+        if let $Just sel_id = world.editor_state.selected_id:
+          if let $Just ni = editor.find_node_index (&world.nodes[0..world.nodes.length]) sel_id:
             let cmd = $editor.SetPose {
               node_id: sel_id,
               before: world.editor_state.drag_start_pose,
@@ -462,12 +462,12 @@ func step (world: own World) -> (dt: F32) -> (width: F32) -> (height: F32) -> (i
     let stepped = sequencer.advance player clamped_dt
     world.play_time := stepped.player.time
     let hover_y = sequencer.sample_scalar (&crystal_hover_track[0..3]) world.play_time
-    if let $Some ci = editor.find_node_index (&world.nodes[0..world.nodes.length]) 3:
+    if let $Just ci = editor.find_node_index (&world.nodes[0..world.nodes.length]) 3:
       let cnode = world.nodes[ci]
       cnode.local.position := math.vec3 cnode.local.position.x hover_y cnode.local.position.z
       cnode.local.rotation := math.Quat.yaw (world.play_time * 1.5707963)
       world.nodes[ci] := cnode
-    if let $Some bi = editor.find_node_index (&world.nodes[0..world.nodes.length]) 4:
+    if let $Just bi = editor.find_node_index (&world.nodes[0..world.nodes.length]) 4:
       let bnode = world.nodes[bi]
       let ang = world.play_time * 1.5707963
       bnode.local.position := math.vec3 ((-2.7) * cos ang) (1.35 + 0.35 * sin (ang * 2.0)) ((-1.3) + 1.6 * sin ang)
@@ -490,7 +490,7 @@ func gizmo_style () : editor.GizmoStyle => $editor.GizmoStyle {
   handle_length: gizmo_handle_len,
 }
 
-func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: Vec4) -> (radius: F32) -> (border: F32) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   frame.sprites := @storage.push self ($render.Sprite {
     x, y, width: w, height: h,
     u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0,
@@ -500,7 +500,7 @@ func push_panel (x: F32) -> (y: F32) -> (w: F32) -> (h: F32) -> (col: math.Vec4)
   })
   return frame
 
-func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   if code < 32 or code >= 96:
     return frame
   let idx = code - 32
@@ -518,7 +518,7 @@ func push_glyph (code: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: mat
   })
   return frame
 
-func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   let cx = x
   for i in 0 .. codes.length:
     let c = codes[i]
@@ -527,7 +527,7 @@ func push_text (codes: &[U32]) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: 
     cx := self + 6.5 * scale
   return frame
 
-func push_u32_label (val: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: math.Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
+func push_u32_label (val: U32) -> (x: F32) -> (y: F32) -> (scale: F32) -> (col: Vec4) -> (frame: own render.FrameAccess) : render.FrameAccess =>
   let d1 = (val / 10) % 10
   let d0 = val % 10
   frame := push_glyph (48 + d1) x y scale col self
@@ -620,7 +620,7 @@ func emit_hud_sprites (world: World) -> (resolved: &[scene_graph.WorldNode]) -> 
     for row in 0 .. shown:
       let n = world.nodes[row]
       let is_sel = case world.editor_state.selected_id of
-        $Some sid => sid == n.id
+        $Just sid => sid == n.id
         $Nothing => false
       let ry = 68.0 + U32.to_f32 row * 22.0
       let rcol = if is_sel then math.vec4 0.85 0.62 0.14 0.88 else math.vec4 0.12 0.16 0.24 0.68
@@ -669,7 +669,7 @@ func emit_ui_tree (world: World) -> (ui_labels: own #[U32]) -> (ui_nodes: own #[
   for row in 0 .. shown:
     let n = world.nodes[row]
     let is_sel = case world.editor_state.selected_id of
-      $Some sid => sid == n.id
+      $Just sid => sid == n.id
       $Nothing => false
     let item = $tree.Node {
       id: 201 + row, parent: 200, role: vocab.role_listitem,
@@ -919,7 +919,7 @@ func populate_frame (world: World) -> (frame: own render.FrameAccess) -> (audio:
 // Serializes the full editor/world state for quicksaves, hot-reload, and `pen packets`.
 func save (world: World) : #[F32] =>
   let sel = case world.editor_state.selected_id of
-    $Some id => U32.to_f32 id
+    $Just id => U32.to_f32 id
     $Nothing => 0.0
   let out: #[F32] = #[
     world.yaw,
@@ -983,7 +983,7 @@ func restore (lanes_in: &[F32]) : World =>
   base.night_lights := lanes_in[14] >= 0.5
   base.spawn_seq := F32.to_u32 (max 0.0 lanes_in[15])
   let sel_raw = F32.to_u32 (max 0.0 lanes_in[16])
-  base.editor_state.selected_id := if sel_raw == 0 then $Nothing else $Some sel_raw
+  base.editor_state.selected_id := if sel_raw == 0 then $Nothing else $Just sel_raw
   base.editor_state.mode := F32.to_u32 (max 0.0 lanes_in[17]) % 3
   base.editor_state.playing := lanes_in[18] >= 0.5
   base.terrain_height_sum := lanes_in[19]
@@ -1219,12 +1219,12 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       access.packet_events := next_pe
       access.events := next_ev
       // Deliver `request == 0` multi-core kernel events and apply preferences before stepping.
-      let ev_copy: #[events.Event] = copy access.events
+      let ev_copy: #[events.Event] = @copy access.events
       access.kernels := kernel_transport.receive_events self (&ev_copy[0..ev_copy.length])
       for ev in ev_copy:
         access.preferences := preferences.receive self ev
       let w = unpack_world access.world_scalars[0] access.world_nodes access.world_history access.world_pie
-      if let $Some ans = kernel_kits.find_answer_for access.kernels terrain_kernel access.terrain_hash:
+      if let $Just ans = kernel_kits.find_answer_for access.kernels terrain_kernel access.terrain_hash:
         let vals = kernel_transport.batch_values access.kernels ans
         let sum = 0.0
         for i in 0 .. ans.item_count:
@@ -1288,8 +1288,8 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       let encoded = editor.encode_scene (&access.world_nodes[0..access.world_nodes.length])
       outgoing := program.append encoded self
     6 => do:
-      if let $Some loaded = editor.decode_scene payload:
-        let next_sel = if loaded.length > 1 then $Some loaded[1].id else if loaded.length > 0 then $Some loaded[0].id else $Nothing
+      if let $Just loaded = editor.decode_scene payload:
+        let next_sel = if loaded.length > 1 then $Just loaded[1].id else if loaded.length > 0 then $Just loaded[0].id else $Nothing
         access.world_nodes := copy_nodes_into self (&loaded[0..loaded.length])
         access.world_history := @storage.truncate self 0
         access.world_pie := @storage.truncate self 0
@@ -1303,7 +1303,7 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
         access.world_scalars[0] := s
       let encoded = editor.encode_scene (&access.world_nodes[0..access.world_nodes.length])
       outgoing := program.append encoded self
-    _ => panic "unexpected session op"
+    _ => @panic "unexpected session op"
   return (access, outgoing)
 
 func run (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> host =>

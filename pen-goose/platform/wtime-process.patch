@@ -1,0 +1,252 @@
+--- a/src/wtime_aot.goose
++++ b/src/wtime_aot.goose
+@@ -229,5 +229,5 @@
+             if !env("WTIME_C_STAGE",dir) || dir.len==0 { fail_aot(1,"missing C staging directory"); }
+         } else { dir.append(out_path); }
+-        ce=waot::compile_c99(m,dir,guards,spectre);
++        ce=waot::compile_c99(m,dir,guards,spectre,!cdylib,!cdylib && options.c_opt=='2');
+         if !wtype::err_is_ok(ce) {
+             if is_build {
+@@ -460,5 +460,5 @@
+         read_module(input_path,native,is_build,launcher,raw);
+         waot::check_time(options,start,input_path);
+-        if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
++        if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
+         if options.generate != 0 {
+             var pgo = waot::Pgo {};
+@@ -520,5 +520,5 @@
+     read_module(input_path,native,is_build,launcher,raw);
+     waot::check_time(options,start,input_path);
+-    if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
++    if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
+     if is_build {
+         run_with_cache(options, argv, start, backend, native, launcher, input_path, cpu, c_opt, init_export, profile, raw, profile_data, &pgo);
+--- a/src/aot/c_codegen.goose
++++ b/src/aot/c_codegen.goose
+@@ -15,4 +15,5 @@
+ let C_TYPES = embed_file("templates/c_types.in");
+ let C_EXPORTS = embed_file("templates/c_exports.in");
++let C_PROCESS = embed_file("templates/c_process.in");
+
+ fn c_string(out: u8[>..]&, bytes: const u8[:]) {
+@@ -86,5 +87,5 @@
+ }
+
+-fn c_metadata(m: const wdec::Module&, roles: const u8[:], slots: const u32[:], rt: u8[>..]&, out: u8[>..]&) -> bool {
++fn c_metadata(m: const wdec::Module&, process: bool, roles: const u8[:], slots: const u32[:], rt: u8[>..]&, out: u8[>..]&) -> bool {
+     rt.append("#include \"types.h\"\nstatic const char *const messages[]={\n");
+     for message in LIBRARY_TRAPS { format(rt,"    \"",message,"\",\n"); }
+@@ -110,4 +111,11 @@
+         let ft=m.subtypes[imp.type_idx];
+         let token=ft.len1>0 && m.val_types[ft.start1].kind==wtype::ValKind.Ref;
++        if process {
++            if (module!="goose" && module!="env") || ft.len1>5 || ft.len2>1 { return false; }
++            format(out,"uint8_t f",i,"(Ctx *ctx,V *a) { return wt_import(ctx,ctx->mem[0].base,ctx->mem[0].len,");
++            c_string(out,field);
++            format(out,",",field.len,",a,",ft.len1,"); }\n");
++            continue;
++        }
+         if callback_mismatch(m,imp,false).len!=0 { return false; }
+         let narrow=ft.len2>0 && library_narrow(m.val_types[ft.start2].kind);
+@@ -157,5 +165,5 @@
+ fn c_error(msg: const u8[:]) -> wtype::Error { return wtype::err_new(wtype::ErrorKind.Link,msg); }
+
+-fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool) -> wtype::Error {
++fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool, process: bool, scalar: bool) -> wtype::Error {
+     if m.imports.len!=(m.imported_funcs as i64) { return c_error("unsupported non-function import"); }
+     if m.memories.len>0 && (m.memories[0].shared || m.memories[0].page_size_log2!=16) {
+@@ -207,4 +215,5 @@
+     let use_guard_pages = guards && !mem0_is64 && !spectre && m.memories.len > 0;
+     if spectre { header.append("#define WT_SPECTRE_MITIGATIONS 1\n"); }
++    if process { header.append("#define WT_PROCESS 1\n"); }
+     if use_guard_pages { header.append("#define WT_GUARD_PAGES 1\n"); }
+     format(header, "#define WT_MEM0_MIN_BYTES ", mem0_min_bytes, "ULL\n");
+@@ -222,11 +231,37 @@
+     types.append("#endif\n");
+     code.append("#include \"types.h\"\n");
+-    if !c_metadata(m,roles,slots,rt,code) { return c_error("unsupported C import signature"); }
++    if !c_metadata(m,process,roles,slots,rt,code) { return c_error("unsupported C import signature"); }
+     if !c_initialization(m,rt,code) { return c_error("unsupported C constant expression"); }
+-    rt.append(C_EXPORTS);
++    if process {
++        if m.memories.len!=1 || !mem0_is64 || maximum>4194304 { return c_error("expected bounded memory64 program"); }
++        var start=false;
++        var reserve=false;
++        for ex in m.exports {
++            if ex.kind!=wtype::ExternalKind.Func { continue; }
++            let name=wdec::mod_slice(m,ex.name);
++            let idx,_=wdec::mod_func_type_idx(m,ex.index);
++            let ft=m.subtypes[idx];
++            if name=="_start" && ft.len1==0 && ft.len2==0 {
++                format(rt,"#define WT_START f",ex.index,"\n");
++                start=true;
++            }
++            if name=="goose.reserve" && ft.len1==2 && ft.len2==1 &&
++                m.val_types[ft.start1].kind==wtype::ValKind.I64 && m.val_types[ft.start1+1].kind==wtype::ValKind.I64 &&
++                m.val_types[ft.start2].kind==wtype::ValKind.I64 {
++                format(rt,"#define WT_RESERVE f",ex.index,"\n");
++                reserve=true;
++            }
++        }
++        if !start || !reserve { return c_error("missing bundled-host entry points"); }
++        rt.append(C_PROCESS);
++    } else { rt.append(C_EXPORTS); }
+     if !make_dir(dir) { return c_error("failed to create C output directory"); }
+     for i in m.bodies.len {
+         var frame: u8[>..]=[];
+-        let e=c_function(m,i,roles,spectre,code,chunks,frame);
++        // The large player functions use scalar locals to avoid emitting
++        // a stack update for every operand. Guest libraries keep wtime's
++        // normal size cutoff for splitting very large functions.
++        let e=if scalar { c_function_ssa(m,i,roles,spectre,code) }
++              else { c_function(m,i,roles,spectre,code,chunks,frame) };
+         if !wtype::err_is_ok(e) { return e; }
+         if frame.len>0 {
+--- a/src/aot/c_functions.goose
++++ b/src/aot/c_functions.goose
+@@ -433,4 +433,13 @@
+         b.st_c[lhs] = nc;
+         b.st_m[lhs] = nm;
++        return true;
++    }
++    if (op>=0x8b && op<=0x91) || (op>=0x99 && op<=0x9f) || op==0x98 || op==0xa6 {
++        if op==0x98 || op==0xa6 {
++            let _, _ = c_ssa_b_pop(st,b);
++            c_copy_sign(out,op,str("su",st.len-1),str("su",st.len));
++        } else { c_float_unary(out,op,str("su",st.len-1)); }
++        b.st_c[st.len-1] = -1;
++        b.st_m[st.len-1] = -1;
+         return true;
+     }
+--- a/src/aot/c_ops.goose
++++ b/src/aot/c_ops.goose
+@@ -50,4 +50,19 @@
+ // Operands are normalized when produced. Keep all integer arithmetic
+ // unsigned except signed comparisons, shifts, and checked division.
++fn c_float_unary(out: u8[>..]&, op: u16, slot: const u8[:]) {
++    let n=if op>=0x99 { op-0x99 } else { op-0x8b };
++    let wide=op>=0x99;
++    if n==0 { format(out,"    ",slot,"&=",if wide { "0x7fffffffffffffffULL" } else { "0x7fffffffu" },";\n"); }
++    else if n==1 { format(out,"    ",slot,"^=",if wide { "0x8000000000000000ULL" } else { "0x80000000u" },";\n"); }
++    else {
++        let ops: const u8[:][5]=["ceil","floor","trunc","nearbyint","sqrt"];
++        let w=if wide { "64" } else { "32" };
++        format(out,"    ",slot,"=bits",w,"(",ops[n-2],if wide { "" } else { "f" },"(wt_f",w,"_bits(",slot,")));\n");
++    }
++}
++fn c_copy_sign(out: u8[>..]&, op: u16, lhs: const u8[:], rhs: const u8[:]) {
++    let bit=if op==0xa6 { "0x8000000000000000ULL" } else { "0x80000000u" };
++    format(out,"    ",lhs,"=(",lhs,"&~",bit,")|(",rhs,"&",bit,");\n");
++}
+ fn c_numeric(out: u8[>..]&, op: u16) -> bool {
+     if op == 0x45 || op == 0x50 { out.append("    s[sp-1].u=!s[sp-1].u;\n"); return true; }
+@@ -91,4 +106,13 @@
+             format(out,"    s[sp-1].u=",narrow,"(a",ops[kind],"b);\n");
+         }
++        return true;
++    }
++    if (op>=0x8b && op<=0x91) || (op>=0x99 && op<=0x9f) {
++        c_float_unary(out,op,"s[sp-1].u");
++        return true;
++    }
++    if op==0x98 || op==0xa6 {
++        out.append("    --sp;\n");
++        c_copy_sign(out,op,"s[sp-1].u","s[sp].u");
+         return true;
+     }
+--- a/src/aot/templates/c_header.in
++++ b/src/aot/templates/c_header.in
+@@ -8,6 +8,8 @@
+ #include <stdlib.h>
+ #include <string.h>
++#ifndef WT_PROCESS
+ #include <pthread.h>
+ #include <sys/mman.h>
++#endif
+ #include <math.h>
+
+--- a/src/aot/templates/c_types.in
++++ b/src/aot/templates/c_types.in
+@@ -24,7 +24,10 @@
+ PRIVATE uint8_t host_call(Ctx *,uint32_t,uint64_t,uint64_t,V *,int,int);
+
++#ifdef WT_PROCESS
++extern uint8_t wt_import(Ctx *, uint8_t *, size_t, const char *, size_t, V *, size_t);
++#endif
+ static inline uint64_t grow(Ctx *ctx, uint64_t extra) {
+     uint64_t old = ctx->mem[0].len >> 16;
+     if (extra > ctx->max_pages-old) return UINT64_MAX;
+ #ifdef WT_GUARD_ACTIVE
+     if (extra && mprotect(ctx->mem[0].base + ctx->mem[0].len, (size_t)(extra << 16), PROT_READ | PROT_WRITE) != 0)
+--- /dev/null
++++ b/src/aot/templates/c_process.in
+@@ -0,0 +1,69 @@
++/* Process entry for a memory64 bundled-host program. */
++#include <stdio.h>
++#ifdef _WIN32
++#include <windows.h>
++#include <fcntl.h>
++#include <io.h>
++#else
++#include <sys/mman.h>
++#endif
++extern void goose_init(int,char **);
++extern void goose_exit(void);
++#ifdef _WIN32
++/* The process contains one Wasm instance. Goose regions can be far
++   apart. Match mmap's sparse backing without charging Windows for
++   every untouched page between them on each memory.grow. */
++static volatile Memory *linear;
++static LONG CALLBACK demand_page(EXCEPTION_POINTERS *fault) {
++    const EXCEPTION_RECORD *r = fault->ExceptionRecord;
++    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
++        r->ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
++    uintptr_t addr = r->ExceptionInformation[1];
++    if (addr - (uintptr_t)linear->base >= linear->len) return EXCEPTION_CONTINUE_SEARCH;
++    MEMORY_BASIC_INFORMATION info;
++    void *page = (void *)(addr & ~(uintptr_t)65535);
++    if (!VirtualQuery(page,&info,sizeof(info)) || info.State != MEM_RESERVE ||
++        info.AllocationBase != linear->base) return EXCEPTION_CONTINUE_SEARCH;
++    return VirtualAlloc(page,65536,MEM_COMMIT,PAGE_READWRITE)
++        ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
++}
++#endif
++void wt_load(void *dst, const void *src, size_t n) { memcpy(dst,src,n); }
++void wt_store(void *dst, const void *src, size_t n) { memcpy(dst,src,n); }
++uint64_t wt_length(Ctx *ctx) { return ctx->mem[0].len; }
++uint64_t wt_reserve(Ctx *ctx, uint64_t array, uint64_t length) {
++    V a[2] = {{.u=array}, {.u=length}};
++    return WT_RESERVE(ctx,a) ? UINT64_MAX : a[0].u;
++}
++int main(int argc, char **argv) {
++#ifdef _WIN32
++    _setmode(0,_O_BINARY); _setmode(1,_O_BINARY);
++    uint8_t *base=VirtualAlloc(NULL,MAX_PAGES << 16,MEM_RESERVE,PAGE_READWRITE);
++    if (!base) return 1;
++#else
++    uint8_t *base=mmap(NULL,MAX_PAGES << 16,PROT_READ|PROT_WRITE,MAP_ANON|MAP_PRIVATE,-1,0);
++    if (base==MAP_FAILED) return 1;
++#endif
++    Ctx ctx = {0};
++    V a = {0};
++    ctx.floor = (uintptr_t)&ctx - (60U << 20);
++    ctx.mem[0].base = base;
++    ctx.max_pages = MAX_PAGES;
++    if (grow(&ctx,MIN_PAGES) != 0) return 1;
++#ifdef _WIN32
++    linear = &ctx.mem[0];
++    void *pager = AddVectoredExceptionHandler(1,demand_page);
++    if (!pager) return 1;
++#endif
++    goose_init(argc,argv);
++    uint8_t trap = initialize(&ctx,&a);
++    if (!trap) trap=WT_START(&ctx,&a);
++    if (trap) fprintf(stderr,"wtime process trap %u\n",trap);
++    goose_exit();
++#ifdef _WIN32
++    RemoveVectoredExceptionHandler(pager);
++    VirtualFree(base,0,MEM_RELEASE);
++#endif
++    return trap ? 1 : 0;
++}
++const void *host_address(const void *src) { return src; }

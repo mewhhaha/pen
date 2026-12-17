@@ -168,9 +168,9 @@ mod tests {
     fn packet_contract_layout() {
         let model = model::build(schema()).unwrap();
         assert_eq!(model.magic, 0x474446);
-        // The 180 lanes before the exposure and the grade, their 36, volumetrics' 16, bone_matrices & morph_weights counts,
-        // plus motion_blur (3), dof (4), motion_count (1), quality.ssgi (1), ribbon_count (1), reverb (2), and haptic_count (1).
-        assert_eq!(model.header_lanes, 250);
+        // The 250 lanes through haptic_count, two audio counts, five grade
+        // settings, five quality settings and four more section counts.
+        assert_eq!(model.header_lanes, 266);
         assert_eq!(model.event_lanes(), 5);
         assert_eq!(model.section("draws").fixed.as_ref().unwrap().lanes, 24);
         assert_eq!(model.section("insets").fixed.as_ref().unwrap().lanes, 48);
@@ -188,8 +188,14 @@ mod tests {
         assert_eq!(model.section("lights").fixed.as_ref().unwrap().lanes, 14);
         // A sun shadow map's window, its texel and where its slice ends.
         assert_eq!(model.section("cascades").fixed.as_ref().unwrap().lanes, 18);
-        assert_eq!(model.section("listener").fixed.as_ref().unwrap().lanes, 9);
-        assert_eq!(model.section("panners").fixed.as_ref().unwrap().lanes, 16);
+        assert_eq!(model.section("listener").fixed.as_ref().unwrap().lanes, 12);
+        assert_eq!(model.section("panners").fixed.as_ref().unwrap().lanes, 22);
+        assert_eq!(model.section("reverb_zones").fixed.as_ref().unwrap().lanes, 12);
+        assert_eq!(model.section("synths").fixed.as_ref().unwrap().lanes, 16);
+        assert_eq!(model.section("area_lights").fixed.as_ref().unwrap().lanes, 19);
+        assert_eq!(model.section("pbr_decals").fixed.as_ref().unwrap().lanes, 26);
+        assert_eq!(model.section("camera_targets").fixed.as_ref().unwrap().lanes, 40);
+        assert_eq!(model.section("video_streams").fixed.as_ref().unwrap().lanes, 5);
     }
 
     #[test]

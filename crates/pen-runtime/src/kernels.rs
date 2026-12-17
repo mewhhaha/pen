@@ -541,12 +541,12 @@ impl KernelCore {
             return Err(ERR_INVALID_REQUEST);
         }
         let mut words = row.words.to_vec();
-        for edit in patch[4..].chunks_exact(2) {
-            let at = whole(edit[0]).ok_or(ERR_INVALID_REQUEST)? as usize;
-            if !edit[1].is_finite() {
+        for &[index, value] in patch[4..].as_chunks::<2>().0 {
+            let at = whole(index).ok_or(ERR_INVALID_REQUEST)? as usize;
+            if !value.is_finite() {
                 return Err(ERR_INVALID_REQUEST);
             }
-            *words.get_mut(at).ok_or(ERR_INVALID_REQUEST)? = edit[1].to_bits();
+            *words.get_mut(at).ok_or(ERR_INVALID_REQUEST)? = value.to_bits();
         }
         Ok(words)
     }
@@ -933,11 +933,11 @@ mod revisions {
                 b: seq,
                 c: 0.,
                 d: 0.,
-                value_count: values.len() as u32,
+                value_count: u32::try_from(values.len()).unwrap(),
                 values,
             };
             core.submit(&[request], |_| unreachable!());
-            core.ready_replies.pop().unwrap().values[1] as u32
+            whole(core.ready_replies.pop().unwrap().values[1]).unwrap()
         };
         let mut patch = pack_u64(base).to_vec();
         patch.extend([1., 4.]);

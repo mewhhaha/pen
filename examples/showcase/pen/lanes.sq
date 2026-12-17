@@ -7,7 +7,7 @@ const max_integer = 16777215
 func require (condition: Bool) =>
   if condition:
     return ()
-  return panic "invalid Pen numeric packet"
+  return @panic "invalid Pen numeric packet"
 
 func finite values => require (array.all is_finite values)
 

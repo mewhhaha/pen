@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pen</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101417; }
+  body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+  canvas { touch-action: none; display: block; width: min(100vw, 150dvh); height: auto; outline: none; }
+  button, output { position: absolute; }
+  button { display: flex; align-items: center; gap: .75rem; background: #e1fa98; color: #141d1b;
+    border: 0; border-radius: 2rem; padding: 1rem 1.65rem; cursor: pointer; font: 650 1.15rem system-ui; }
+  button:hover { background: #efffc7; }
+  button:focus-visible { outline: 3px solid white; outline-offset: 6px; }
+  output { max-width: 34em; line-height: 1.5; padding: 2rem; white-space: pre-wrap; pointer-events: none; }
+  #transfers { position: fixed; bottom: 1rem; display: grid; gap: .5rem; }
+  #transfers nav:not([hidden]) { display: flex; gap: 1rem; padding: .8rem 1rem;
+    background: #101417; border: 1px solid #53605e; border-radius: .75rem; }
+  #transfers a { color: #e1fa98; }
+  #transfers button { position: static; background: transparent; padding: 0; color: white; font: inherit; }
+  #transfers button:hover { text-decoration: underline; }
+  [hidden] { display: none; }
+</style>
+<canvas tabindex="0" width="960" height="640" aria-label="Game"></canvas>
+<button disabled><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M1 0L16 9 1 18Z"/></svg>Play</button>
+<output id="status"></output>
+<div id="transfers">
+<nav id="recording" aria-label="Input recording" hidden>
+  <a download>Download recording</a><a target="_blank" rel="noopener">Replay link</a>
+</nav>
+<nav id="save" aria-label="Game state" hidden><a download>Download save</a></nav>
+<nav id="shot" aria-label="Screenshot" hidden><a download>Download screenshot</a></nav>
+</div>
+<input type="file" id="import" accept=".save,.bin,.penrec" hidden>
+<script type="module">
+// Only an exported site owns a worker. Load the adapter after activation
+// so its imports and the initial navigation are available offline too.
+async function enableOffline() {
+  if (!document.documentElement.hasAttribute('data-export') || !navigator.serviceWorker) return;
+  const workers = navigator.serviceWorker;
+  const controlled = !!workers.controller;
+  await workers.register('./service-worker.js');
+  if (controlled) return;
+  if (!workers.controller) {
+    await new Promise(resolve => workers.addEventListener('controllerchange', resolve, { once: true }));
+  }
+  await (await fetch('./index.html')).arrayBuffer();
+}
+await Promise.race([
+  enableOffline().catch(error => console.warn('Offline play unavailable', error)),
+  new Promise(resolve => setTimeout(resolve, 3000)),
+]);
+const {needsIsolation} = await import('./device.js');
+// The exported service worker adds isolation headers on navigation.
+// Try once after activation, including on static hosts without headers.
+if (needsIsolation && !crossOriginIsolated && navigator.serviceWorker?.controller &&
+    document.documentElement.hasAttribute('data-export')) {
+  const key = location.pathname + ':pen.isolating';
+  try {
+    if (!sessionStorage.getItem(key)) {
+      sessionStorage.setItem(key, '1');
+      location.reload();
+      await new Promise(() => {});
+    }
+  } catch { /* The loader explains missing isolation if storage is blocked. */ }
+}
+const {play} = await import('./player.js');
+const qualify = new URLSearchParams(location.search).has('qualify');
+const button = document.querySelector('button');
+const canvas = document.querySelector('canvas');
+const message = document.querySelector('output');
+
+button.disabled = false;
+button.addEventListener('click', async () => {
+  button.hidden = true;
+  try {
+    await play(canvas, {...window.penOptions, qualify}, message);
+    button.hidden = false;
+  } catch (error) {
+    console.error(error);
+  }
+
+});
+if (qualify) button.click();
+</script>
+</html>

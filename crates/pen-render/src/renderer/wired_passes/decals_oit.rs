@@ -298,7 +298,7 @@ impl State {
             }
             let code = sh.code.clone();
             let stage = if skinned { Stage::Skinned } else { Stage::Plain };
-            let Some(oit_wgsl) = crate::oit::derive_oit_wgsl(&code) else {
+            let Some(oit_wgsl) = crate::oit::derive_oit_wgsl(&code, self.device.adapter_info().backend) else {
                 self.wired.oit_pipelines.insert(key, None);
                 out.push(None);
                 continue;

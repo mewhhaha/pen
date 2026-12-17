@@ -1,0 +1,212 @@
+--- a/src/aot/c_codegen.goose
++++ b/src/aot/c_codegen.goose
+@@ -179,6 +179,13 @@
+         return c_error("unsupported C table layout");
+     }
+-    // Tables without initializers or users need no emitted storage.
+-    for t in m.tables { if t.has_init { return c_error("unsupported C table initializer"); } }
++    // Table zero is the immutable function table. Extra uninitialized
++    // tables hold references private to this instance.
++    var refs: u64 = 0;
++    for t,i in m.tables {
++        if t.has_init { return c_error("unsupported C table initializer"); }
++        if i==0 { continue; }
++        if t.ty.limits.min > 1048576-refs { return c_error("C reference tables too large"); }
++        refs += t.ty.limits.min;
++    }
+     for el in m.elements {
+         if el.mode!=wdec::SegmentModeKind.Active { continue; }
+@@ -225,5 +232,5 @@
+     }
+     format(types,"#ifndef WT_TYPES_H\n#define WT_TYPES_H\n#include \"wtime_aot_rt.h\"\n#define NM ",if m.memories.len>0 { m.memories.len } else { 1 },
+-        "\n#define NG ",m.globals.len,"\n#define ND ",m.data.len,"\n#define NTABLE ",size,"\n#define NIMP ",m.imported_funcs,
++        "\n#define NREFS ",refs,"\n#define NG ",m.globals.len,"\n#define ND ",m.data.len,"\n#define NTABLE ",size,"\n#define NIMP ",m.imported_funcs,
+         "\n#define MIN_PAGES ",minimum,"ULL\n#define MAX_PAGES ",maximum,"ULL\n");
+     types.append(C_TYPES);
+--- a/src/aot/c_functions.goose
++++ b/src/aot/c_functions.goose
+@@ -342,4 +342,9 @@
+
+ fn c_ssa_numeric(out: u8[>..]&, op: u16, st: u8[>..]&, b: CSsaBounds&, max_u: i64&) -> bool {
++    if ((op>=0xa8 && op<=0xab) || (op>=0xae && op<=0xb1) || (op>=0xfc00 && op<=0xfc07)) {
++        b.st_c[st.len-1] = -1;
++        b.st_m[st.len-1] = -1;
++        return c_truncate(out,op,str("su",st.len-1));
++    }
+     if op == 0x45 || op == 0x50 {
+         let dst = st.len - 1;
+@@ -944,4 +949,10 @@
+             if is_v { format(code, "    ctx->globals[", ins.a, "].v=sv", src, ";\n"); }
+             else { format(code, "    ctx->globals[", ins.a, "].u=su", src, ";\n"); }
++        } else if op == 0x26 && ins.a != 0 {
++            let count = m.tables[ins.a].ty.limits.min;
++            let _, _ = c_ssa_b_pop(st,b);
++            let _, _ = c_ssa_b_pop(st,b);
++            format(code,"    a=su",st.len,"; if (WT_UNLIKELY(a>=",count,"ULL)) return 3;\n",
++                "    WT_SPEC_BARRIER(); ",c_reference(m,ins.a),"=su",st.len+1,";\n");
+         } else if op == 0x25 || op == 0xfc10 {
+             let count = m.tables[ins.a].ty.limits.min;
+@@ -956,5 +967,5 @@
+                 b.st_m[dst] = -1;
+                 format(code, "    a=su", dst, "; if (WT_UNLIKELY(a>=", count, "ULL)) return 3;\n",
+-                    "    WT_SPEC_BARRIER(); su", dst, "=", if ins.a == 0 { "slots[a].ref" } else { "0" }, ";\n");
++                    "    WT_SPEC_BARRIER(); su", dst, "=", c_reference(m,ins.a), ";\n");
+             }
+         } else if (op >= 0x28 && op <= 0x3e) || op == 0xfd00 || op == 0xfd0b || (op >= 0xfd54 && op <= 0xfd5b) {
+@@ -1337,7 +1348,7 @@
+         // Only split straight-line spans. Branches and their target labels
+         // stay together. The helper shares the live locals and operand stack.
+-        if body.insns_len>=3000 && op>=0x1a && op!=0x25 && op!=0xfc10 {
++        if body.insns_len>=3000 && op>=0x1a && op!=0x25 && op!=0x26 && op!=0xfc10 {
+             var end=ip;
+-            while end<last && end-ip<384 && m.insns[end].opcode>=0x1a && m.insns[end].opcode!=0x25 && m.insns[end].opcode!=0xfc10 { end+=1; }
++            while end<last && end-ip<384 && m.insns[end].opcode>=0x1a && m.insns[end].opcode!=0x25 && m.insns[end].opcode!=0x26 && m.insns[end].opcode!=0xfc10 { end+=1; }
+             if end-ip>=128 {
+                 if sub==0 {
+@@ -1400,12 +1411,13 @@
+         } else if op==0x0f { code.append("    goto done;\n"); }
+         else if op==0x10 || (op==0x11 && ins.b==0) { c_call(code,m,ins); }
+-        else if op==0x25 || op==0xfc10 {
++        else if op==0x25 || (op==0x26 && ins.a!=0) || op==0xfc10 {
+             let count=m.tables[ins.a].ty.limits.min;
+             if op==0xfc10 { format(code,"    s[sp++].u=",count,"ULL;\n"); }
+-            else {
+-                // Initializers of extra tables and every table mutation are
+-                // rejected. Only table zero can contain non-null entries.
++            else if op==0x26 {
++                format(code,"    sp-=2; a=s[sp].u; if (a>=",count,"ULL) return 3;\n",
++                    "    WT_SPEC_BARRIER(); ",c_reference(m,ins.a),"=s[sp+1].u;\n");
++            } else {
+                 format(code,"    a=s[sp-1].u; if (a>=",count,"ULL) return 3;\n",
+-                    "    WT_SPEC_BARRIER(); s[sp-1].u=",if ins.a==0 { "slots[a].ref" } else { "0" },";\n");
++                    "    WT_SPEC_BARRIER(); s[sp-1].u=",c_reference(m,ins.a),";\n");
+             }
+         }
+--- a/src/aot/c_ops.goose
++++ b/src/aot/c_ops.goose
+@@ -65,5 +65,38 @@
+     format(out,"    ",lhs,"=(",lhs,"&~",bit,")|(",rhs,"&",bit,");\n");
+ }
++fn c_reference(m: const wdec::Module&, table: u32) -> u8[>..] {
++    if table==0 { return str("slots[a].ref"); }
++    var start: u64=0;
++    for i in 1..table as i64 { start+=m.tables[i].ty.limits.min; }
++    return str("ctx->refs[",start,"+a]");
++}
++
++// Check bounds before converting. An out-of-range C integer conversion
++// is undefined even when the Wasm opcode asks for saturation.
++fn c_truncate(out: u8[>..]&, op: u16, dst: const u8[:]) -> bool {
++    let saturate = op>=0xfc00 && op<=0xfc07;
++    if !saturate && !(op>=0xa8 && op<=0xab) && !(op>=0xae && op<=0xb1) { return false; }
++    let kind=if saturate { op-0xfc00 } else if op>=0xae { op-0xae+4 } else { op-0xa8 };
++    let w=if (kind&4)!=0 { "64" } else { "32" };
++    let f=if (kind&2)!=0 { "64" } else { "32" };
++    let sign=(kind&1)==0;
++    let prefix=if sign { "INT" } else { "UINT" };
++    let limit=if sign { if w=="32" { "0x1p31" } else { "0x1p63" } }
++              else { if w=="32" { "0x1p32" } else { "0x1p64" } };
++    let low=if sign { str("-",limit) } else { str("0") };
++    format(out,"    { double x=trunc(wt_f",f,"_bits(",dst,"));\n");
++    if saturate {
++        format(out,"      if (isnan(x)) ",dst,"=0; else if (x<",low,") ",dst,"=",
++            if sign { str("(uint",w,"_t)INT",w,"_MIN") } else { str("0") },
++            "; else if (x>=",limit,") ",dst,"=",prefix,w,"_MAX; else ");
++    } else {
++        format(out,"      if (isnan(x)) return 7; if (x<",low," || x>=",limit,") return 6; ");
++    }
++    format(out,dst,"=(uint",w,"_t)",if sign { str("(int",w,"_t)") } else { str("") },"x; }\n");
++    return true;
++}
++
+ fn c_numeric(out: u8[>..]&, op: u16) -> bool {
++    if c_truncate(out,op,"s[sp-1].u") { return true; }
+     if op == 0x45 || op == 0x50 { out.append("    s[sp-1].u=!s[sp-1].u;\n"); return true; }
+     if op >= 0x46 && op <= 0x66 {
+--- a/src/aot/templates/c_exports.in
++++ b/src/aot/templates/c_exports.in
+@@ -31,4 +31,13 @@
+         return tls_stack_floor > budget ? tls_stack_floor : budget;
+     }
++#if defined(_WIN32)
++    ULONG_PTR low, high;
++    GetCurrentThreadStackLimits(&low,&high);
++    size_t size = high - low;
++#elif defined(__APPLE__)
++    uintptr_t high = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
++    size_t size = pthread_get_stacksize_np(pthread_self());
++    uintptr_t low = high - size;
++#else
+     pthread_attr_t attr;
+     void *addr;
+@@ -40,4 +49,5 @@
+     uintptr_t low = (uintptr_t)addr;
+     uintptr_t high = low + (uintptr_t)size;
++#endif
+     uintptr_t floor = low + (size < 262144 ? size/2 : 131072);
+     if (high > low && sp >= low && sp < high) {
+@@ -188,5 +198,9 @@
+     scrub_bytes(ctx->mem[0].base,ctx->mem[0].len);
+ #endif
++#ifdef _WIN32
++    VirtualFree(ctx->mem[0].base,0,MEM_RELEASE);
++#else
+     munmap(ctx->mem[0].base,allocation(ctx));
++#endif
+     release_context(ctx);
+ }
+@@ -203,5 +217,11 @@
+     ctx->user=user;
+     size_t bytes=allocation(ctx);
+-#ifdef WT_GUARD_ACTIVE
++#ifdef _WIN32
++    uint8_t *base=VirtualAlloc(NULL,bytes,MEM_RESERVE,PAGE_READWRITE);
++    if (!base) { release_context(ctx); status(12,trap); return NULL; }
++    if (MIN_PAGES && !VirtualAlloc(base,MIN_PAGES<<16,MEM_COMMIT,PAGE_READWRITE)) {
++        VirtualFree(base,0,MEM_RELEASE); release_context(ctx); status(12,trap); return NULL;
++    }
++#elif defined(WT_GUARD_ACTIVE)
+     size_t init_bytes=(size_t)(MIN_PAGES<<16);
+     int mflags=MAP_PRIVATE|MAP_ANONYMOUS;
+--- a/src/aot/templates/c_header.in
++++ b/src/aot/templates/c_header.in
+@@ -8,5 +8,8 @@
+ #include <stdlib.h>
+ #include <string.h>
+-#ifndef WT_PROCESS
++#if defined(_WIN32) && !defined(WT_PROCESS)
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#elif !defined(WT_PROCESS)
+ #include <pthread.h>
+ #include <sys/mman.h>
+@@ -14,5 +17,9 @@
+ #include <math.h>
+
++#ifdef _WIN32
++#define PUBLIC __declspec(dllexport)
++#else
+ #define PUBLIC __attribute__((visibility("default")))
++#endif
+ #define PRIVATE __attribute__((visibility("hidden")))
+ #define NOINLINE __attribute__((noinline))
+--- a/src/aot/templates/c_types.in
++++ b/src/aot/templates/c_types.in
+@@ -6,4 +6,7 @@
+     unsigned depth;
+     Memory mem[NM];
++#if NREFS
++    uint64_t refs[NREFS];
++#endif
+     V globals[NG+1];
+     size_t sizes[ND+1];
+@@ -30,5 +33,8 @@
+     uint64_t old = ctx->mem[0].len >> 16;
+     if (extra > ctx->max_pages-old) return UINT64_MAX;
+-#ifdef WT_GUARD_ACTIVE
++#if defined(_WIN32) && !defined(WT_PROCESS)
++    if (extra && !VirtualAlloc(ctx->mem[0].base + ctx->mem[0].len, extra << 16, MEM_COMMIT, PAGE_READWRITE))
++        return UINT64_MAX;
++#elif defined(WT_GUARD_ACTIVE)
+     if (extra && mprotect(ctx->mem[0].base + ctx->mem[0].len, (size_t)(extra << 16), PROT_READ | PROT_WRITE) != 0)
+         return UINT64_MAX;

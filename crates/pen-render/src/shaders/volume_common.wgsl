@@ -10,8 +10,8 @@ struct Volume {
   projection: vec4f,
   // x, y, z: froxels across, down and slices deep; w: how far ahead the grid reaches.
   grid: vec4f,
-  // x: the slicing's knee, y: ln(1 + reach / knee); z: 1 when the history is
-  // good to read, w: its share of the blend.
+  // x: the slicing's knee, y: ln(1 + reach / knee). History mode z is
+  // 0 for none, 1 for reprojection, 2 for the same grid. w is its blend weight.
   slicing: vec4f,
   // This frame's sample offsets within a froxel, -0.5 to 0.5, and its number.
   jitter: vec4f,

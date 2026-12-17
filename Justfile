@@ -262,8 +262,14 @@ packets: export
   for path in dist/packets-run/output/*.f32; do name=$(basename "$path" .f32); cp "$path" "dist/packets/${name#0}.f32"; done
   rm -rf dist/packets-run
 
-sync-protocol:
-  cargo run --release -q -p pen-codegen -- --project {{gdev}} --rust crates/pen-protocol/src/packets.rs
+sync-protocol target="rust":
+  #!/usr/bin/env bash
+  set -euo pipefail
+  case {{quote(target)}} in
+    rust) cargo run --release -q -p pen-codegen -- --project {{quote(gdev)}} --rust crates/pen-protocol/src/packets.rs ;;
+    goose) bash pen-goose/build.sh --sync-protocol ;;
+    *) echo "expected rust or goose" >&2; exit 2 ;;
+  esac
 
 # Includes the full Squid suite, not only smoke fixtures.
 test: check visual determinism squid-tests conformance
@@ -468,3 +474,17 @@ examples:
 # The docs as a site, in docs/book.
 docs:
   mdbook build docs
+
+# Build the Goose rewrite of Pen using goosew (Direct Wasm64) and wtime-aot.
+pen-goose *args:
+  bash pen-goose/build.sh {{args}}
+
+# Build and run the end-to-end verification suite for pen-goose.
+test-pen-goose: pen-goose
+  bash pen-goose/build.sh --session
+  python3 pen-goose/tests/test_pen_goose.py --sessions
+
+# Check the cross-built player and packaged launcher under QEMU user emulation.
+test-pen-goose-aarch64: pen-goose
+  bash pen-goose/build.sh --aarch64
+  python3 pen-goose/tests/test_aarch64.py

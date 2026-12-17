@@ -270,7 +270,7 @@ impl Timing {
     fn dispatch(&self, overhead: Duration, threads: usize) -> bool {
         // Even perfect load balancing can save only (N - 1) / N of
         // serial work. Do not start replicas unless that pays for dispatch.
-        let saving = self.serial - self.serial / threads as u32;
+        let saving = self.serial - self.serial / u32::try_from(threads).expect("pool capped at 32 threads");
         self.confirmed && saving > overhead && self.cooldown == 0 && self.runs < 31
     }
 
@@ -461,12 +461,13 @@ impl Transfers {
             }
             results.push(pair[0]..pair[1]);
         }
-        let mut inputs = vec![base..end];
+        let mut inputs = Vec::new();
         if spans == u32::MAX as usize {
-            inputs[0] = 0..bytes.len();
+            inputs.push(0..bytes.len());
         } else if spans > 32 {
             return None;
         } else {
+            inputs.push(base..end);
             for _ in 0..spans {
                 let capture = base.checked_add(word(cursor)?)?;
                 let step = word(cursor + 4)?;

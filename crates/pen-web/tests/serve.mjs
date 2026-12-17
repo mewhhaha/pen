@@ -11,7 +11,7 @@
 // away. As a command:
 //   node serve.mjs DIR PORT [--isolated] [--encoded]
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +20,14 @@ const types = {
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.wgsl': 'text/plain',
   '.md': 'text/markdown', '.txt': 'text/plain',
 };
+
+// Serve a standalone web host's modules alongside the test's own
+// game and assets. Both the JS glue and its workers can import siblings.
+export async function hostFiles(host) {
+  const modules = (await readdir(host)).filter(name => name.endsWith('.js') ||
+    name === 'pen_web_bg.wasm' || name === 'player.wasm');
+  return Object.fromEntries(modules.map(name => ['/' + name, join(host, name)]));
+}
 
 export function serve(directory, { port = 0, isolated = false, encoded = false, files = {} } = {}) {
   const requests = [];

@@ -195,13 +195,19 @@ pub mod types {
     }
     /// What the game runs on, answered as text: the operating system (linux, windows, macos,
     /// web), the player's locale (a BCP 47 tag, en-US), and the device (value 1 on a Steam
-    /// Deck, with its name as text).
+    /// Deck, with its name as text). Native window display operations follow. Query returns the
+    /// mode (0 windowed, 1 undecorated window, 2 fullscreen), then width, height and zero
+    /// followed by triples of available pixel sizes and fullscreen support. Apply takes mode,
+    /// width and height in a, b and c. Unsupported exclusive sizes fail without changing the
+    /// window.
     pub mod platform_op {
         pub const OS: u32 = 0;
         pub const LOCALE: u32 = 1;
         pub const DEVICE: u32 = 2;
+        pub const DISPLAY_QUERY: u32 = 3;
+        pub const DISPLAY_APPLY: u32 = 4;
         /// The names of the codes, by code.
-        pub const NAMES: [&str; 3] = ["os", "locale", "device"];
+        pub const NAMES: [&str; 5] = ["os", "locale", "device", "display_query", "display_apply"];
     }
     /// The shortest 4-connected path over a grid of `a` columns and `b` rows whose cells are
     /// the request's values (0 open, anything else blocked), from cell `c` to cell `d` (row *

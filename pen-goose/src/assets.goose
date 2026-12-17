@@ -1,0 +1,378 @@
+// Asset loader (catalog.json, mesh JSON, material JSON, pen.json/game.json).
+import geometry;
+import recipe_wire;
+import gpu_wire;
+import solids;
+import material_checks;
+import asset_data;
+import std;
+import os;
+import json;
+import protocol;
+import text_util;
+import texture;
+import texture_formats;
+import math_ext;
+
+// Canonical paths use forward slashes. Preserve the separator at a drive
+// root, since "C:" on its own means the drive's current directory.
+fn path_root(p: const u8[:]) -> i64 {
+    if p.len == 0 { return 0; }
+    if p[0] == '/' { return 1; }
+    if p.len < 3 || p[1] != ':' || p[2] != '/' ||
+       !((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) { return 0; }
+    var name: u8[>..] = [];
+    return if env("PEN_REPORT_SYSTEM",name) && starts_with(name,"windows ") { 3 } else { 0 };
+}
+
+fn ensure_directory(path: const u8[:]) -> bool {
+    if path.len == 0 || path == "." || path == "/" { return true; }
+    if make_dir(path) { return true; }
+    // A package can have access to its own subtree without permission to
+    // inspect or create the directories above it. Start at the nearest
+    // existing parent, including when several components are missing.
+    var start = path.len;
+    while start > 0 {
+        start -= 1;
+        if path[start] == '/' && start > 0 && is_dir(path[..start]) { break; }
+    }
+    for i in start+1..path.len {
+        if path[i] == '/' && path[i-1] != '/' && !make_dir(path[..i]) { return false; }
+    }
+    return make_dir(path);
+}
+
+fn path_join(a: const u8[:], b: const u8[:], out: u8[>..]&) {
+    out.clear();
+    if a.len == 0 {
+        out.append(b);
+        return;
+    }
+    out.append(a);
+    if a[a.len - 1] != '/' && b.len > 0 && b[0] != '/' {
+        out.push('/');
+    }
+    out.append(b);
+}
+
+fn path_dir(p: const u8[:]) -> const u8[:] {
+    var i = p.len - 1;
+    while i >= 0 {
+        if p[i] == '/' {
+            if i == 0 { return "/"; }
+            if i == 2 && path_root(p) == 3 { return p[..3]; }
+            return p[0..i];
+        }
+        i -= 1;
+    }
+    return ".";
+}
+
+fn path_stem(p: const u8[:]) -> const u8[:] {
+    var start: i64 = 0;
+    for i in p.len {
+        if p[i] == '/' { start = i + 1; }
+    }
+    var end = p.len;
+    var j = p.len - 1;
+    while j > start {
+        if p[j] == '.' { end = j; break; }
+        j -= 1;
+    }
+    return p[start..end];
+}
+
+fn json_read_f32_array(n: const json::Node&, out: f32[>..]&) -> bool {
+    if !json_is_arr(n) { return false; }
+    var cur .= n.first;
+    while cur {
+        let v, ok = json::as_f64(cur);
+        if !ok { return false; }
+        out.push(v as! f32);
+        cur .= cur.next;
+    }
+    return true;
+}
+
+fn ensure_mesh_loaded(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&, mesh_idx: i64) {
+    if mesh_idx < 0 || mesh_idx >= store.meshes.len { return; }
+    if store.meshes[mesh_idx].attempted { return; }
+    store.meshes[mesh_idx].attempted = true;
+
+    let mpath = catalog_str(cat, cat.meshes[mesh_idx]);
+    var pbuf: u8[>..] = [];
+    path_join(assets_dir, mpath, pbuf);
+    var raw: u8[>..] = [];
+    if !read_file(pbuf, raw) { return; }
+
+    // Lazily loaded catalog meshes must precede the transient brush data.
+    if store.solid_source.len > 0 { clear_solids(store); }
+    if store.native_meshes && raw.len >= 8192 && raw.len <= G_CHUNK &&
+       request_mesh(raw,store,mesh_idx) {
+        if raw.len >= G_PRELOAD_MIN { store.recent_meshes.push(mesh_idx as u32); }
+        return;
+    }
+    read_mesh(raw,store,mesh_idx);
+}
+
+fn material_dependencies(store: AssetStore&, obj: json::Node?, mat: MaterialRec&) {
+    if !obj || !json_is_obj(obj) { return; }
+    var field = obj.first;
+    while field {
+        let key = field.key;
+        let name, ok = json::as_string(field);
+        if ok && name.len > 0 && (key == "shader" || key == "texture" ||
+           (key.len >= 7 && key[key.len-7..key.len] == "Texture")) {
+            var id = store.dependencies.len;
+            for span,i in store.dependencies {
+                if str_eq(store.dependency_names[span.start..span.start+span.len], name) { id = i; break; }
+            }
+            if id == store.dependencies.len {
+                store.dependencies.push(StrSpan { start: store.dependency_names.len, len: name.len });
+                store.dependency_names.append(name);
+                store.textures.push(TextureInfo {});
+            }
+            if key == "shader" { mat.shader_id = id; }
+            if key == "texture" { mat.texture_id = id; }
+            if key == "normalTexture" { mat.normal_id = id; }
+            if key == "ormTexture" { mat.tile_sources[0] = id; }
+            if key == "emissiveTexture" { mat.tile_sources[2] = id; }
+            if key == "layerTexture" { mat.tile_sources[4] = id; }
+            if key == "clearcoatTexture" { mat.tile_sources[6] = id; }
+            if key == "clearcoatRoughnessTexture" { mat.tile_sources[7] = id; }
+            if key == "clearcoatNormalTexture" { mat.tile_sources[8] = id; }
+            if key == "sheenColorTexture" { mat.tile_sources[10] = id; }
+            if key == "sheenRoughnessTexture" { mat.tile_sources[11] = id; }
+            if key == "anisotropyTexture" { mat.tile_sources[12] = id; }
+            if key == "transmissionTexture" { mat.tile_sources[14] = id; }
+            if key == "thicknessTexture" { mat.tile_sources[15] = id; }
+            if key == "specularColorTexture" { mat.tile_sources[16] = id; }
+            if key == "specularTexture" { mat.tile_sources[17] = id; }
+            if key == "iridescenceTexture" { mat.tile_sources[18] = id; }
+            if key == "lightmapTexture" { mat.tile_sources[20] = id; }
+            if key == "lightmapDirTexture" { mat.tile_sources[22] = id; }
+        }
+        field .= field.next;
+    }
+}
+
+fn dependency_bytes(dir: const u8[:], store: const AssetStore&, id: i64, families: u32, data: u8[>..]&) -> bool {
+    if id < 0 || id >= store.dependencies.len { return false; }
+    let span = store.dependencies[id];
+    let name = store.dependency_names[span.start..span.start+span.len];
+    if !safe_relative(name) { return false; }
+    var path: u8[>..] = [];
+    path_join(dir,name,path);
+    if ktx_base(name) {
+        for family,i in KTX_FAMILIES {
+            if family != 0 && (families & family) == 0 { continue; }
+            let candidate = str(path[..path.len-5],KTX_SUFFIX[i]);
+            if file_exists(candidate) { return read_file(candidate,data); }
+        }
+    }
+    return read_file(path,data);
+}
+
+fn ensure_texture_loaded(dir: const u8[:], store: AssetStore&, id: i64) {
+    if id < 0 || id >= store.textures.len || store.textures[id].attempted { return; }
+    var data: u8[>..] = [];
+    if dependency_bytes(dir,store,id,0,data) {
+        store.textures[id] = load_texture(data,store.pixels,0);
+    } else {
+        store.textures[id].attempted = true;
+    }
+}
+
+// The software fallback supports the standard texture, signed distance
+// and rounded fill shaders. A full WGSL backend can use the same asset IDs.
+fn prepare_sprite(dir: const u8[:], store: AssetStore&, id: i64) {
+    if id < 0 || id >= store.materials.len || store.materials[id].sprite_checked { return; }
+    var m = store.materials[id];
+    m.sprite_checked = true;
+    ensure_texture_loaded(dir,store,m.texture_id);
+    var shader: u8[>..] = [];
+    if dependency_bytes(dir,store,m.shader_id,0,shader) {
+        m.distance_field = m.texture_id >= 0 && find(shader,"fwidth") >= 0 && find(shader,"smoothstep") >= 0;
+        m.rounded = m.texture_id < 0 && find(shader,"abs(") >= 0 && find(shader,"length(") >= 0;
+        m.premultiply = find(shader,".rgb * coverage") >= 0;
+    }
+    store.materials[id] = m;
+}
+
+fn material_num(obj: json::Node?, key: const u8[:], default_value: f32) -> f32 {
+    let n,ok = json::as_f64(json::member(obj,key));
+    return if ok { n as! f32 } else { default_value };
+}
+
+fn material_flag(obj: json::Node?, key: const u8[:], default_value: bool) -> bool {
+    let b,ok = json::as_bool(json::member(obj,key));
+    return if ok { b } else { default_value };
+}
+
+fn material_values(obj: json::Node?, key: const u8[:], dest: f32[:]) {
+    let arr = json::member(obj,key);
+    if !arr || !json_is_arr(arr) { return; }
+    var item .= arr.first;
+    var i: i64 = 0;
+    while item && i < dest.len {
+        let v,ok = json::as_f64(item);
+        if ok { dest[i] = v as! f32; }
+        i += 1;
+        item .= item.next;
+    }
+}
+
+// Five surface vectors and four texture/iridescence vectors follow the
+// per-draw parameters and extra values in the mesh shader uniform.
+fn material_properties(obj: json::Node?, cat: const Catalog&, m: MaterialRec&) {
+    m.raytrace = material_flag(obj,"raytrace",true);
+    material_values(obj,"bounceColor",m.bounce);
+    m.shadow = material_flag(obj,"shadow",true);
+    m.blend = material_flag(obj,"blend",false);
+    m.overlay = material_flag(obj,"overlay",false);
+    if material_flag(obj,"aberration",false) { m.marks |= 1; }
+    if material_flag(obj,"decals",false) { m.marks |= 2; }
+    if material_flag(obj,"subsurface",false) { m.marks |= 4; }
+    m.scene_filter = material_flag(obj,"scene_filter",false);
+    let encoding,encoded = json::as_string(json::member(obj,"atlasEncoding"));
+    m.indexed = encoded && encoding == "indexed-oct";
+    m.cutoff = material_num(obj,"alphaCutoff",0.0);
+    let values = json::member(obj,"instanceParameters");
+    m.parameterized = values && json_is_arr(values);
+    material_values(obj,"instanceParameters",m.parameters);
+    let source,ok = json::as_string(json::member(obj,"fieldSource"));
+    if ok {
+        for span,i in cat.materials {
+            if source == catalog_str(cat,span) { m.field_source = i; break; }
+        }
+    }
+    let uv = json::member(obj,"uvTransform");
+    if uv {
+        material_values(uv,"offset",m.maps[0..2]);
+        material_values(uv,"scale",m.maps[2..4]);
+        let rotation = material_num(uv,"rotation",0.0);
+        m.maps[4] = cos_pure(rotation) as! f32;
+        m.maps[5] = sin_pure(rotation) as! f32;
+    }
+    let s = json::member(obj,"surface");
+    if !s { return; }
+    m.surface[0] = material_num(s,"clearcoat",0.0);
+    m.surface[1] = material_num(s,"clearcoatRoughness",0.0);
+    m.surface[2] = material_num(s,"sheenRoughness",0.0);
+    m.surface[3] = material_num(s,"anisotropy",0.0);
+    material_values(s,"sheenColor",m.surface[4..7]);
+    m.surface[7] = material_num(s,"anisotropyRotation",0.0);
+    m.surface[8] = material_num(s,"transmission",0.0);
+    m.surface[9] = material_num(s,"ior",1.5);
+    m.surface[10] = material_num(s,"thickness",0.0);
+    m.surface[11] = material_num(s,"attenuationDistance",0.0);
+    material_values(s,"attenuationColor",m.surface[12..15]);
+    m.surface[15] = material_num(s,"specular",1.0);
+    material_values(s,"specularColor",m.surface[16..19]);
+    m.surface[19] = material_num(s,"emissiveStrength",1.0);
+    m.maps[12] = material_num(s,"iridescence",0.0);
+    m.maps[13] = material_num(s,"iridescenceIor",1.3);
+    m.maps[14] = material_num(s,"iridescenceThicknessMin",100.0);
+    m.maps[15] = material_num(s,"iridescenceThicknessMax",400.0);
+}
+
+fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&) {
+    store.recent_meshes.clear();
+    store.native_meshes = false;
+    reset_geometry(store,cat.meshes.len);
+    store.materials.clear();
+    store.dependency_names.clear();
+    store.dependencies.clear();
+    store.textures.clear();
+    store.pixels.clear();
+
+    var pbuf: u8[>..] = [];
+    // Load lightweight material JSONs upfront
+    for msp in cat.materials {
+        let mpath = catalog_str(cat, msp);
+        path_join(assets_dir, mpath, pbuf);
+        var mat = MaterialRec { r: 0.8, g: 0.8, b: 0.8, a: 1.0, lit: true, loaded: false };
+        var raw: u8[>..] = [];
+        if read_file(pbuf, raw) {
+            var doc: json::Node[>..] = [];
+            var dec: u8[>..] = [];
+            let root, err = json::parse(raw, doc, dec);
+            var why: u8[>..] = [];
+            // Keep the catalog slot for failed materials, but never schedule
+            // their dependencies or announce those as completed loads.
+            if err.len == 0 && root && inspect_material(root,why) {
+                mat.loaded = true;
+                material_properties(root,cat,mat);
+                material_dependencies(store, root, mat);
+                material_dependencies(store, json::member(root, "surface"), mat);
+                var color: f32[4] = [0.0;4];
+                material_values(root,"color",color);
+                mat.r = color[0];
+                mat.g = color[1];
+                mat.b = color[2];
+                mat.a = color[3];
+                let lighting,_ = json::as_string(json::member(root,"lighting"));
+                mat.lit = lighting == "lit";
+            }
+        }
+        store.materials.push(mat);
+    }
+}
+
+// Resolves a game directory (--game DIR or --project DIR) into wasm_path, assets_dir, scene_path.
+fn resolve_game_paths(
+    dir: const u8[:],
+    wasm_out: u8[>..]&,
+    assets_out: u8[>..]&,
+    scene_out: u8[>..]&,
+    err_out: u8[>..]&,
+    checkout: bool,
+) -> bool {
+    wasm_out.clear();
+    assets_out.clear();
+    scene_out.clear();
+
+    var cand: u8[>..] = [];
+    // Prebuilt bundle layout: DIR/game.wasm + DIR/assets/catalog.json
+    path_join(dir, "game.wasm", cand);
+    if !checkout && file_exists(cand) {
+        wasm_out.append(cand);
+        path_join(dir, "assets", assets_out);
+        if !is_dir(assets_out) {
+            path_join(dir, "src/assets", assets_out);
+        }
+        path_join(dir, "main.scene", scene_out);
+        return true;
+    }
+
+    // Checkout layout: DIR/.pen/runtime/game.wasm + DIR/src/assets/catalog.json
+    path_join(dir, ".pen/runtime/game.wasm", cand);
+    if file_exists(cand) {
+        wasm_out.append(cand);
+        path_join(dir, "src/assets", assets_out);
+        path_join(dir, "src/main.scene", scene_out);
+        return true;
+    }
+
+    // Direct .wasm file passed as path
+    if file_exists(dir) && ends_with(dir, ".wasm") {
+        wasm_out.append(dir);
+        let parent = path_dir(dir);
+        if ends_with(parent,"/.pen/runtime") || parent == ".pen/runtime" {
+            let base = path_dir(path_dir(parent));
+            path_join(base,"src/assets",assets_out);
+            path_join(base,"src/main.scene",scene_out);
+            return true;
+        }
+        path_join(parent, "assets", assets_out);
+        if !is_dir(assets_out) {
+            path_join(parent, "src/assets", assets_out);
+        }
+        path_join(parent, "main.scene", scene_out);
+        return true;
+    }
+
+    err_out.append("cannot find game.wasm under ");
+    err_out.append(dir);
+    return false;
+}

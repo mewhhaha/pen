@@ -167,18 +167,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
     /// The checkout's own tables (`../gdev`): nothing a translator must fix,
-    /// and every glyph they need, shaped, in the font its `src/font.sq`
+    /// and every glyph they need, shaped, in the font its `src/ui/font.sq`
     /// says it has.
     #[test]
     fn the_games_tables_have_no_errors_and_the_font_has_their_glyphs() {
         let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../gdev");
-        let Ok(font) = std::fs::read_to_string(checkout.join("src/font.sq")) else {
+        let Ok(font) = std::fs::read_to_string(checkout.join("src/ui/font.sq")) else {
             crate::fixtures::missing("no ../gdev checkout");
             return;
         };
         let mut covered: std::collections::HashSet<char> = (32u8..127).map(char::from).collect();
         for line in font.lines() {
-            if let Some((code, _)) = line.trim().split_once(" => $metrics.Glyph")
+            if let Some(entry) = line.trim().strip_prefix("$metrics.Entry {code: ")
+                && let Some((code, _)) = entry.split_once(',')
                 && let Some(character) = code.parse::<u32>().ok().and_then(char::from_u32)
             {
                 covered.insert(character);

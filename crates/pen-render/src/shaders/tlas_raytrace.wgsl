@@ -232,15 +232,17 @@ fn rt_ddgi_cascade(cascade_idx: u32, world: vec3f, normal: vec3f) -> vec4f {
 
 fn rt_sample_ddgi(world: vec3f, normal: vec3f) -> vec4f {
   let count = u32(clamp(round(ddgi_packed[0u].x), 0.0, 2.0));
-  if (count == 0u) {
-    return vec4f(0.0);
+  var result = vec4f(0.0);
+  for (var i = 0u; i < count; i++) {
+    let value = rt_ddgi_cascade(i, world, normal);
+    if (i == 0u) {
+      result = value;
+      if (value.a >= 0.999) { break; }
+    } else {
+      result = vec4f(mix(value.rgb, result.rgb, result.a), max(result.a, value.a));
+    }
   }
-  let c0 = rt_ddgi_cascade(0u, world, normal);
-  if (count == 1u || c0.a >= 0.999) {
-    return c0;
-  }
-  let c1 = rt_ddgi_cascade(1u, world, normal);
-  return vec4f(mix(c1.rgb, c0.rgb, c0.a), max(c0.a, c1.a));
+  return result;
 }
 
 fn shade_hit(
@@ -254,67 +256,47 @@ fn shade_hit(
   let diffuse_albedo = hit.albedo * (1.0 - hit.metallic);
   var rad = hit.emissive;
 
-  // 1. Direct sun + TLAS shadow ray.
-  let ndl = max(0.0, dot(hit.world_normal, sun_dir));
-  if (ndl > 0.0) {
-    let blocked = trace_tlas_any_hit(
-      hit_pos + hit.world_normal * bias,
-      sun_dir,
-      1e-4,
-      u.sky_horizon.a,
-      mask,
-      u.counts.x,
-      u.counts.y,
-      u.counts.z,
-    );
-    if (!blocked) {
-      rad += (diffuse_albedo / PI) * sun_color * ndl;
+  // Visit the sun first, then each local light. Sharing the visibility
+  // query avoids another copy of both BVH traversals in the shader.
+  for (var li = 0u; li <= u.extra_counts.x; li++) {
+    var dir = sun_dir;
+    var reach = u.sky_horizon.a;
+    var color = sun_color;
+    var atten = 1.0;
+    if (li > 0u) {
+      let lt = local_lights[li - 1u];
+      let to_light = lt.position_range.xyz - hit_pos;
+      let radius = lt.position_range.w;
+      let dist2 = dot(to_light, to_light);
+      if (dist2 <= 1e-8 || dist2 >= radius * radius) {
+        continue;
+      }
+      let dist = sqrt(dist2);
+      dir = to_light / dist;
+      reach = max(dist - 0.03, 2e-3);
+      color = lt.color_outer_cos.rgb;
+      let ratio = dist / radius;
+      let r2 = ratio * ratio;
+      let win = clamp(1.0 - r2 * r2, 0.0, 1.0);
+      atten = (win * win) / (dist2 + 1.0);
+      if (lt.color_outer_cos.w > -0.999) {
+        let cone = dot(-dir, lt.direction_inner_cos.xyz);
+        atten *= smoothstep(lt.color_outer_cos.w, max(lt.direction_inner_cos.w, lt.color_outer_cos.w + 1e-4), cone);
+      }
     }
-  }
-
-  // 2. Dynamic point, spot, and area lights with TLAS shadows.
-  let n_lights = u.extra_counts.x;
-  for (var li = 0u; li < n_lights; li++) {
-    let lt = local_lights[li];
-    let to_light = lt.position_range.xyz - hit_pos;
-    let reach = lt.position_range.w;
-    let dist2 = dot(to_light, to_light);
-    if (dist2 <= 1e-8 || dist2 >= reach * reach) {
-      continue;
-    }
-    let dist = sqrt(dist2);
-    let ldir = to_light / dist;
-    let l_ndl = max(0.0, dot(hit.world_normal, ldir));
-    if (l_ndl <= 0.0) {
-      continue;
-    }
-    let ratio = dist / reach;
-    let r2 = ratio * ratio;
-    let win = clamp(1.0 - r2 * r2, 0.0, 1.0);
-    var atten = (win * win) / (dist2 + 1.0);
-    if (lt.color_outer_cos.w > -0.999) {
-      let cone = dot(-ldir, lt.direction_inner_cos.xyz);
-      atten *= smoothstep(lt.color_outer_cos.w, max(lt.direction_inner_cos.w, lt.color_outer_cos.w + 1e-4), cone);
-    }
-    if (atten <= 1e-5) {
+    let ndl = max(0.0, dot(hit.world_normal, dir));
+    if (ndl <= 0.0 || atten <= 1e-5) {
       continue;
     }
     let blocked = trace_tlas_any_hit(
-      hit_pos + hit.world_normal * bias,
-      ldir,
-      1e-4,
-      max(dist - 0.03, 2e-3),
-      mask,
-      u.counts.x,
-      u.counts.y,
-      u.counts.z,
+      hit_pos + hit.world_normal * bias, dir, 1e-4, reach, mask, u.counts.x, u.counts.y, u.counts.z,
     );
     if (!blocked) {
-      rad += (diffuse_albedo / PI) * lt.color_outer_cos.rgb * (atten * l_ndl);
+      rad += (diffuse_albedo / PI) * color * (atten * ndl);
     }
   }
 
-  // 3. Multi-bounce indirect diffuse at hit point: DDGI where covered, else unbounded SHaRC cache, else sky ambient.
+  // Multi-bounce indirect diffuse at hit point: DDGI where covered, else unbounded SHaRC cache, else sky ambient.
   var ddgi = vec4f(0.0);
   if ((u.extra_counts.w & 2u) != 0u) {
     ddgi = rt_sample_ddgi(hit_pos, hit.world_normal);
@@ -524,7 +506,7 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
   let sun_radius = max(u.sun_dir_and_radius.w, 0.0);
   let sun_color = u.sun_color_and_rough.rgb;
 
-  // 1. Ray-traced soft sun shadows.
+  // Ray-traced soft sun shadows.
   let sh_samples = clamp(u32(round(u.samples_seed.x)), 1u, 8u);
   let sun_basis = basis_from_normal(sun_dir);
   var sun_vis = 0.0;
@@ -545,73 +527,90 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
     sun_vis /= f32(sh_samples);
   }
 
-  // 2. Cosine-weighted RTAO.
+  // The backend inlines traversal and hit lighting. Use one call site for
+  // all secondary rays, preserving the per-effect seeds and sample order.
   let ao_samples = clamp(u32(round(u.samples_seed.y)), 0u, 16u);
   let ao_radius = max(u.sky_zenith.a, 0.05);
+  let roughness = select(clamp(u.sun_color_and_rough.a, 0.0, 1.0), mat_roughness, use_mat_gbuf);
+  let specular = select(refl_samples, 0u, use_mat_gbuf && roughness > 0.75);
+  let gi_start = ao_samples + specular;
   let n_basis = basis_from_normal(n);
-  var ao_vis = 1.0;
+  let v_local = transpose(n_basis) * view_dir;
+  var open = 0.0;
   var dist_sum = 0.0;
-  if (ao_samples > 0u) {
-    var open = 0.0;
-    for (var s = 0u; s < ao_samples; s++) {
-      let rnd = hash23(vec3f(vec2f(id.xy) + vec2f(19.1, 7.3), u.samples_seed.w * 17.3 + f32(s) * 11.1));
-      let phi = 2.0 * PI * ((f32(s) + rnd.x) / f32(ao_samples));
+  var refl_acc = vec3f(0.0);
+  var refl_dist = 0.0;
+  var refl_valid = 0.0;
+  var refl_hits = 0.0;
+  var gi_acc = vec3f(0.0);
+  for (var i = 0u; i < gi_start + gi_samples; i++) {
+    let ao = i < ao_samples;
+    let gi = i >= gi_start;
+    var dir: vec3f;
+    if (ao || gi) {
+      // Cosine-weighted hemisphere for ambient visibility and diffuse bounce.
+      // Keep each seed expression intact. Selecting the multipliers before
+      // the hash changes rounding on some drivers and redirects rays.
+      var rnd: vec2f;
+      var phi: f32;
+      if (ao) {
+        rnd = hash23(vec3f(vec2f(id.xy) + vec2f(19.1, 7.3), u.samples_seed.w * 17.3 + f32(i) * 11.1));
+        phi = 2.0 * PI * ((f32(i) + rnd.x) / f32(ao_samples));
+      } else {
+        let s = i - gi_start;
+        rnd = hash23(vec3f(vec2f(id.xy) + vec2f(73.3, 29.9), u.samples_seed.w * 31.7 + f32(s) * 13.3));
+        phi = 2.0 * PI * ((f32(s) + rnd.x) / f32(gi_samples));
+      }
       let cos_t = sqrt(clamp(1.0 - rnd.y, 0.0, 1.0));
       let sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
-      let d_ray = normalize(n_basis * vec3f(cos(phi) * sin_t, sin(phi) * sin_t, cos_t));
-      let h = trace_tlas(ray_origin, d_ray, 1e-4, ao_radius, mask, false, u.counts.x, u.counts.y, u.counts.z);
-      if (!h.hit) {
-        open += 1.0;
-        dist_sum += 1.0;
-      } else {
-        let frac = clamp(h.t / ao_radius, 0.0, 1.0);
-        open += smoothstep(0.0, 1.0, frac);
-        dist_sum += frac;
+      dir = normalize(n_basis * vec3f(cos(phi) * sin_t, sin(phi) * sin_t, cos_t));
+    } else {
+      var half_vector = n;
+      if (roughness >= 0.02) {
+        let s = i - ao_samples;
+        let rnd = hash23(vec3f(vec2f(id.xy) + vec2f(41.7, 3.1), u.samples_seed.w * 23.1 + f32(s) * 7.9));
+        half_vector = normalize(n_basis * sample_ggx_vndf(v_local, roughness, rnd));
+      }
+      dir = reflect(-view_dir, half_vector);
+      if (dot(dir, n) <= 0.0) {
+        continue;
       }
     }
+
+    let reach = select(max_dist, ao_radius, ao);
+    let h = trace_tlas(ray_origin, dir, 1e-4, reach, mask, false, u.counts.x, u.counts.y, u.counts.z);
+    if (ao) {
+      let frac = select(1.0, clamp(h.t / ao_radius, 0.0, 1.0), h.hit);
+      open += smoothstep(0.0, 1.0, frac);
+      dist_sum += frac;
+      continue;
+    }
+    var radiance = vec3f(0.0);
+    if (h.hit) {
+      radiance = shade_hit(ray_origin + dir * h.t, h, sun_dir, sun_color, bias, mask);
+    } else if (!use_mat_gbuf) {
+      // Forward PBR already supplies the open sky contribution.
+      radiance = eval_sky(dir);
+    }
+    if (gi) {
+      gi_acc += radiance;
+    } else {
+      refl_acc += radiance;
+      refl_dist += select(max_dist, h.t, h.hit);
+      refl_hits += select(0.0, 1.0, h.hit);
+      refl_valid += 1.0;
+    }
+  }
+
+  var ao_vis = 1.0;
+  if (ao_samples > 0u) {
     ao_vis = clamp(open / f32(ao_samples), 0.0, 1.0);
     dist_sum /= f32(ao_samples);
   }
-  // 3. Heitz VNDF GGX Specular Ray-Traced Reflections with matte roughness cutoff (> 0.75)
-  //    and energy-conserving local-hit coverage for sky IBL attenuation.
-  let roughness = select(clamp(u.sun_color_and_rough.a, 0.0, 1.0), mat_roughness, use_mat_gbuf);
-  let skip_matte = use_mat_gbuf && (roughness > 0.75);
-  var refl_acc = vec3f(0.0);
-  var refl_dist = max_dist;
-  var refl_valid = 0.0;
-  var refl_hits = 0.0;
   var refl_occlude = 0.0;
-  if (refl_samples > 0u && !skip_matte) {
-    refl_dist = 0.0;
-    let v_local = transpose(n_basis) * view_dir;
-    for (var s = 0u; s < refl_samples; s++) {
-      var r_dir: vec3f;
-      if (roughness < 0.02) {
-        r_dir = reflect(-view_dir, n);
-      } else {
-        let rnd = hash23(vec3f(vec2f(id.xy) + vec2f(41.7, 3.1), u.samples_seed.w * 23.1 + f32(s) * 7.9));
-        let h_local = sample_ggx_vndf(v_local, roughness, rnd);
-        let h_world = normalize(n_basis * h_local);
-        r_dir = reflect(-view_dir, h_world);
-      }
-      if (dot(r_dir, n) <= 0.0) {
-        continue;
-      }
-      let h = trace_tlas(ray_origin, r_dir, 1e-4, max_dist, mask, false, u.counts.x, u.counts.y, u.counts.z);
-      if (h.hit) {
-        let hp = ray_origin + r_dir * h.t;
-        refl_acc += shade_hit(hp, h, sun_dir, sun_color, bias, mask);
-        refl_dist += h.t;
-        refl_hits += 1.0;
-      } else if (!use_mat_gbuf) {
-        refl_acc += eval_sky(r_dir);
-        refl_dist += max_dist;
-      } else {
-        // Forward PBR (`surface_sky`) already supplies sky IBL reflection; add local RT hits only.
-        refl_dist += max_dist;
-      }
-      refl_valid += 1.0;
-    }
+  if (specular == 0u) {
+    refl_dist = max_dist;
+  } else {
     if (refl_valid > 0.0) {
       refl_acc /= refl_valid;
       refl_dist /= refl_valid;
@@ -640,26 +639,9 @@ fn trace_scene(@builtin(global_invocation_id) id: vec3u) {
   textureStore(out_shadow_ao, px, sao_out);
   textureStore(out_reflection, px, vec4f(refl_acc, refl_dist));
 
-  // 4. 1-Bounce Cosine-Weighted Diffuse GI (skipped when DDGI supplies multi-bounce diffuse in-shader).
-  var gi_acc = vec3f(0.0);
+  // Scale the diffuse bounce after averaging the valid samples.
   if (gi_samples > 0u) {
-    for (var s = 0u; s < gi_samples; s++) {
-      let rnd = hash23(vec3f(vec2f(id.xy) + vec2f(73.3, 29.9), u.samples_seed.w * 31.7 + f32(s) * 13.3));
-      let phi = 2.0 * PI * ((f32(s) + rnd.x) / f32(gi_samples));
-      let cos_t = sqrt(clamp(1.0 - rnd.y, 0.0, 1.0));
-      let sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
-      let d_ray = normalize(n_basis * vec3f(cos(phi) * sin_t, sin(phi) * sin_t, cos_t));
-      let h = trace_tlas(ray_origin, d_ray, 1e-4, max_dist, mask, false, u.counts.x, u.counts.y, u.counts.z);
-      if (h.hit) {
-        let hp = ray_origin + d_ray * h.t;
-        gi_acc += shade_hit(hp, h, sun_dir, sun_color, bias, mask);
-      } else if (!use_mat_gbuf) {
-        gi_acc += eval_sky(d_ray);
-      }
-      // When compositing additively onto forward PBR (`use_mat_gbuf`), forward sky ambient
-      // already supplies open-sky irradiance (attenuated by RTAO); add local bounce hits only.
-    }
-    // Cosine-weighted hemisphere PDF = cos(theta)/PI; multiplying by PI cancels 1/PI.
+    // The cosine-weighted hemisphere PDF cancels the Lambertian weight.
     gi_acc = (gi_acc / f32(gi_samples)) * max(u.bias_and_refl.z, 0.0);
     if (use_mat_gbuf && has_mat_hit) {
       gi_acc *= mat_albedo * (1.0 - mat_metallic);

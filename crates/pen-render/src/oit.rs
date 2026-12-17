@@ -67,7 +67,7 @@ pub fn oit_color_targets() -> [Option<wgpu::ColorTargetState>; 2] {
 
 /// Derives a WBOIT-compatible WGSL module with `@fragment fn fragment_oit(...) -> OitOutput`
 /// from any standard Pen mesh shader declaring `@fragment fn fragment(...) -> @location(0) vec4f`.
-pub fn derive_oit_wgsl(code: &str) -> Option<String> {
+pub fn derive_oit_wgsl(code: &str, backend: wgpu::Backend) -> Option<String> {
     if code.contains("fn fragment_oit") {
         return Some(code.to_owned());
     }
@@ -254,10 +254,17 @@ pub fn derive_oit_wgsl(code: &str) -> Option<String> {
     out.push_str(&wrapper_params.join(", "));
     out.push_str(") -> OitOutput {\n  let _pen_oit_c = _pen_oit_inner(");
     out.push_str(&call_args.join(", "));
-    // @builtin(position).w is 1/clip.w = 1/view_z for both Forward-Z and Reversed-Z perspective cameras.
-    out.push_str(");\n  let _pen_oit_z = clamp(1.0 / max(");
-    out.push_str(&w_expr);
-    out.push_str(", 5e-3), 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
+    // Naga 30 maps position to SV_Position without inverting w. D3D12
+    // pixel shaders receive clip.w directly. WGSL uses its reciprocal.
+    out.push_str(");\n  let _pen_oit_z = clamp(");
+    if backend == wgpu::Backend::Dx12 {
+        out.push_str(&w_expr);
+    } else {
+        out.push_str("1.0 / max(");
+        out.push_str(&w_expr);
+        out.push_str(", 5e-3)");
+    }
+    out.push_str(", 0.1, 200.0);\n  return oit_pack(_pen_oit_c.rgb, _pen_oit_c.a, _pen_oit_z);\n}\n");
     Some(out)
 }
 
@@ -683,7 +690,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   return vec4f(i.uv, 0.0, 0.5);
 }
 "#;
-        let derived = derive_oit_wgsl(with_struct).expect("struct fragment must derive OIT");
+        let derived = derive_oit_wgsl(with_struct, wgpu::Backend::Vulkan).expect("struct fragment must derive OIT");
         assert!(derived.contains("fn _pen_oit_inner(i: Out) -> vec4f"));
         assert!(derived.contains("@fragment fn fragment_oit(i: Out) -> OitOutput"));
         assert!(derived.contains("i.pos.w"));
@@ -694,7 +701,7 @@ struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   return vec4f(uv, 1.0, 0.5);
 }
 "#;
-        let derived2 = derive_oit_wgsl(without_pos).expect("direct fragment must derive OIT");
+        let derived2 = derive_oit_wgsl(without_pos, wgpu::Backend::Dx12).expect("direct fragment must derive OIT");
         assert!(derived2.contains("fn _pen_oit_inner(uv: vec2f) -> vec4f"));
         assert!(derived2.contains("@builtin(position) _pen_oit_pos: vec4f"));
         assert!(derived2.contains("_pen_oit_pos.w"));

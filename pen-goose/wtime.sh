@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Build the Goose compiler from mewhhaha/wtime's rewrite/goose branch.
+# The temporary bootstrap and the final compiler use the same Goose source.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+rev=160d93173f8b5067013de6901a7e3cde5453629e
+goosew=$(realpath "$1")
+root="$here/toolchain"
+mkdir -p "$root"
+case $(uname -sm) in
+  'Linux x86_64') backend=x64 ;;
+  'Linux aarch64') backend=aarch64 ;;
+  *) echo "pen-goose: building wtime requires a Linux x64 or ARM64 host" >&2; exit 1 ;;
+esac
+# Serialize first use across the CLI, player and protocol generator builds.
+exec 9>"$root/wtime.lock"
+flock 9
+tmp=$(mktemp -d "$root/.wtime-XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+sources="$root/wtime-src-$rev"
+if [[ ! -d $sources ]]; then
+    # Export only committed files, even when the sibling tree has local edits.
+    source_dir=${WTIME_REPO:-"$HOME/src/wtime"}
+    if ! git -C "$source_dir" cat-file -e "$rev^{commit}" 2>/dev/null; then
+        source_dir="$tmp/repo"
+        git init -q "$source_dir"
+        git -C "$source_dir" fetch -q --depth=1 https://github.com/mewhhaha/wtime.git "$rev" >&2
+    fi
+    mkdir "$tmp/archive"
+    git -C "$source_dir" archive "$rev" src scripts/build.py scripts/wtime-aot.sh | tar xf - -C "$tmp/archive"
+    mv "$tmp/archive" "$sources"
+fi
+if [[ ${2:-} == --sources ]]; then
+    printf '%s\n' "$sources/src"
+    exit 0
+fi
+patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch" "$here/platform/wtime-scalar.patch")
+if [[ ${2:-} == --portable || ${2:-} == --stage-portable ]]; then
+    # Extend only the portable compiler's C emitter. Native ELF and
+    # Linux guest builds use the ordinary rewrite/goose backend.
+    patches+=("$here/platform/wtime-process.patch" "$here/platform/wtime-guest.patch")
+fi
+stage_sources() {
+    # Never patch the cached checkout. Both the cross-compiler and
+    # the native CLI emitter use this same private copy of wtime.
+    mkdir "$1"
+    cp -R "$sources/." "$1"
+    local file
+    for file in "${patches[@]}"; do
+        patch -s -d "$1" -p1 --fuzz=0 <"$file" >&2
+    done
+}
+if [[ ${2:-} == --stage-portable ]]; then
+    stage_sources "${3:?missing private staging directory}"
+    exit 0
+fi
+key=$({
+    printf '%s\n' "$backend"
+    sha256sum <"$goosew"
+    sha256sum <"$here/wtime.sh"
+    for file in "${patches[@]}"; do sha256sum <"$file"; done
+} | sha256sum)
+dest="$root/wtime-$rev-${key%% *}"
+if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then
+    echo "pen-goose: bootstrapping wtime rewrite/goose at $rev" >&2
+    stage_sources "$tmp/src"
+    # Reuse wtime's staging of embedded number and process support. The
+    # native bootstrap only compiles wtime-aot.wasm, never Pen or a guest.
+    (
+        cd "$tmp/src/scripts"
+        python3 -B - "$goosew" "$tmp/bootstrap.c" <<'PYTHON'
+import build, sys
+build.build_goose(sys.argv[1], "src/wtime_aot.goose", [
+    "--target", "c", "-O0", "--stack-reserve", "32G", "-o", sys.argv[2],
+])
+PYTHON
+    ) >&2
+    cc -O0 "$tmp/bootstrap.c" -lm -pthread -o "$tmp/bootstrap" >&2
+    python3 -B "$tmp/src/scripts/build.py" --target wtime-aot --backend "$backend" \
+        --goosew "$goosew" --wtime-aot "$tmp/bootstrap" >&2
+    mkdir -p "$dest"
+    # The x64 build emits a parallel compiler alongside its bootstrap.
+    # Publish just the selected binary so the guest cache hashes what runs.
+    compiler="$tmp/src/build/wtime-aot"
+    if [[ -x $compiler.host.elf ]]; then
+        mv "$compiler.host.elf" "$dest/wtime-aot.elf"
+    else
+        mv "$compiler.elf" "$dest/wtime-aot.elf"
+    fi
+    mv "$compiler" "$dest/wtime-aot"
+fi
+printf '%s\n' "$dest/wtime-aot"

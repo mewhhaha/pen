@@ -23,10 +23,14 @@ out=$2
 expected=${3:-}
 steps="$(cd "$(dirname "$0")/.." && pwd)/tests/conformance.steps"
 frames=${PEN_SMOKE_FRAMES:-30}
-software=--software
-if [ "${PEN_SMOKE_GPU:-0}" = 1 ]; then software=; fi
-
 directory=$(dirname "$exe")
+adapter=()
+if [ "${PEN_SMOKE_GPU:-0}" != 1 ]; then
+  adapter=(--software)
+elif [ -f "$directory/pen-window-gpu" ] || [ -f "$directory/pen-window-gpu.exe" ]; then
+  # The packaged Goose player selects its WebGPU device explicitly offscreen.
+  adapter=(--gpu)
+fi
 game=$directory/game
 [ -f "$game/game.wasm" ] || game=$directory/../Resources/game
 if [ ! -f "$game/game.wasm" ]; then
@@ -35,6 +39,10 @@ if [ ! -f "$game/game.wasm" ]; then
 fi
 rm -rf "$out"
 mkdir -p "$out"
+# A packaged launcher can start in its installation directory. Give it
+# absolute paths for its own game and the caller's captured files.
+game=$(cd "$game" && pwd)
+out=$(cd "$out" && pwd)
 
 # Says how it went, in a CI run's summary too.
 say() {
@@ -49,8 +57,7 @@ fail() {
   exit 1
 }
 
-# shellcheck disable=SC2086 # $software is one word or none
-"$exe" --headless $software --mute --frames "$frames" --size 960x640 \
+"$exe" --headless "${adapter[@]}" --mute --frames "$frames" --size 960x640 \
   --data "$out/data" --screenshot "$out/frame.png" --trace "$out/run.trace" > "$out/run.log" 2>&1 ||
   fail "$exe did not play $frames frames" "$out/run.log"
 cat "$out/run.log"

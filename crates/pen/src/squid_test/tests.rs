@@ -479,7 +479,7 @@ test "btst fail":
     return ())
 
 test expect_trap "panics":
-  panic "expected"
+  @panic "expected"
 
 test expect_trap "div zero":
   let zero = #[0]
@@ -492,7 +492,7 @@ test expect_trap "returns u32" => 42
     std::fs::write(
         root.join("tests/mixed.sq"),
         r#"test "mixed check" => true
-test expect_trap "mixed trap" => panic "expected"
+test expect_trap "mixed trap" => @panic "expected"
 
 io test_legacy () => #[1.0, 0.0]
 io trap_legacy (): U32 => @panic "legacy panic"
@@ -817,7 +817,7 @@ fn runs_real_trap_provenance_tests() {
     std::fs::create_dir_all(root.join("tests")).unwrap();
     let config = serde_json::json!({
         "plugins": { "squid": { "wasm": component, "read": [&std], "run": { "squidc": compiler } } },
-        "compiler": { "plugin": "squid", "settings": { "std": std, "testMode": false, "tests": {
+        "compiler": { "plugin": "squid", "settings": { "std": std, "testMode": false, "runtimeIndexChecks": true, "tests": {
             "entry": "tests/.fixture.sq", "files": ["tests/scalar_panic.sq", "tests/bounds.sq"]
         } } }
     });
@@ -825,10 +825,10 @@ fn runs_real_trap_provenance_tests() {
     std::fs::write(
         root.join("tests/scalar_panic.sq"),
         r#"test "unexpected scalar panic":
-  panic "audit: lost receipt"
+  @panic "audit: lost receipt"
 
 test expect_trap "expected scalar panic":
-  panic "expected scalar"
+  @panic "expected scalar"
 
 io trap_legacy (): U32 => @panic "legacy scalar"
 "#,
@@ -836,13 +836,14 @@ io trap_legacy (): U32 => @panic "legacy scalar"
     .unwrap();
     std::fs::write(
         root.join("tests/bounds.sq"),
-        r#"test "unexpected bounds":
-  let xs = #[10, 20]
-  let _ = xs[5]
+        r#"func read (xs: #[U32]) -> (index: U32): U32 =>
+  return xs[index]
+
+test "unexpected bounds":
+  let _ = read #[10, 20] 5
 
 test expect_trap "expected bounds":
-  let xs = #[10]
-  let _ = xs[3]
+  let _ = read #[10] 3
 "#,
     )
     .unwrap();
@@ -889,7 +890,7 @@ test expect_trap "expected bounds":
         "{lines}"
     );
     assert!(lines.contains("index out of bounds"), "{lines}");
-    assert!(lines.contains("at tests/bounds.sq:3:11"), "{lines}");
+    assert!(lines.contains("at tests/bounds.sq:5:11"), "{lines}");
 
     // Overlay diagnostic on a rejected test file names the test file on BOTH header and `in <basename>` lines.
     let mut rejected_test = scalar_checks.test.clone();

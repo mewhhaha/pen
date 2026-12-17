@@ -4,14 +4,14 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { launch, hide, without } from './launch.mjs';
-import { serve } from './serve.mjs';
+import { hostFiles, serve } from './serve.mjs';
 
 const fixtures = resolve(process.env.PEN_SEMANTIC_FIXTURES || 'target/semantic-inspection');
 const host = resolve(process.env.PEN_WEB_HOST || 'crates/pen-web/pkg');
 const expected = JSON.parse(await readFile(join(fixtures, 'native.json')));
 const op = JSON.parse(await readFile(join(fixtures, 'operations.json')));
 const id = { kind: 'Hauler', words: [7, 4294967295, 2, 0] };
-const files = Object.fromEntries(['pen_web.js', 'pen_web_bg.wasm', 'guest.js'].map(name => [`/${name}`, join(host, name)]));
+const files = await hostFiles(host);
 const server = await serve(fixtures, { isolated: true, files });
 const browser = await launch();
 const results = [];

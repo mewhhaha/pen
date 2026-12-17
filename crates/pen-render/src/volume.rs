@@ -451,12 +451,12 @@ impl Volumetrics {
             let fog = &frame.fog;
             data[32..36].copy_from_slice(&[projection[0], projection[5], projection[8], projection[9]]);
             data[36..40].copy_from_slice(&[tier.width as f32, tier.height as f32, tier.slices as f32, distance]);
-            data[40..44].copy_from_slice(&[
-                crate::matrix::narrow(knee),
-                crate::matrix::narrow(span),
-                if good { 1.0 } else { 0.0 },
-                HISTORY,
-            ]);
+            let history = match before {
+                None => 0.0,
+                Some(last) if last.view_projection == view_projection => 2.0,
+                Some(_) => 1.0,
+            };
+            data[40..44].copy_from_slice(&[crate::matrix::narrow(knee), crate::matrix::narrow(span), history, HISTORY]);
             data[44..48].copy_from_slice(&[jitter[0], jitter[1], jitter[2], (self.frames % 4096) as f32]);
             let count = frame.fog_volumes.len().min(MAX_LOCAL);
             data[56..60].copy_from_slice(&[fog.noise, fog.noise_scale, octaves, count as f32]);

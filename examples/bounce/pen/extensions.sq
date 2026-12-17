@@ -32,7 +32,7 @@ func decode_event values => func (start: U32) =>
     1 =>
       use lanes.require (lanes_after[2] == 0.0)
       return $Kick { x: lanes_after[0], z: lanes_after[1] }
-    _ => panic "unknown game event"
+    _ => @panic "unknown game event"
 
 // The input packet, as protocol.decode_input_into reads it, with the game's own
 // events.

@@ -197,6 +197,7 @@ fn naga_validates_all_standalone_and_pbr_shaders() {
         })
         .expect("standard_pbr.wgsl must preprocess");
     validate("standard_pbr.wgsl", &standard_pbr);
-    let oit_pbr = crate::oit::derive_oit_wgsl(&standard_pbr).expect("standard_pbr.wgsl must derive OIT");
+    let oit_pbr = crate::oit::derive_oit_wgsl(&standard_pbr, wgpu::Backend::BrowserWebGpu)
+        .expect("standard_pbr.wgsl must derive OIT");
     validate("standard_pbr.wgsl(oit)", &oit_pbr);
 }

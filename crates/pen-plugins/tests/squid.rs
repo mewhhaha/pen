@@ -1,5 +1,5 @@
 //! The Squid compiler plugin (plugins/squid) hosted for real: pen.json grants it
-//! squid-lang's packaged squidc, which it starts through the host's process
+//! squid-lang's locally built squidc, which it starts through the host's process
 //! interface and drives over `serve-project`, and it lays out a checkout's
 //! tests. Skipped without the plugin's component (`just plugins`), or, where
 //! they compile, the sibling squid_lang checkout.
@@ -33,7 +33,7 @@ fn parts() -> Option<(PathBuf, PathBuf, PathBuf)> {
     let squid_lang = repository().join("../squid-lang").canonicalize().ok()?;
     let compiler = std::env::var_os("SQUID_TEST_COMPILER")
         .map(PathBuf::from)
-        .unwrap_or_else(|| squid_lang.join("generated/compiler/squidc.gz"));
+        .unwrap_or_else(|| squid_lang.join("compiler-goose/build/squidc-goose"));
     let std = squid_lang.join("std");
     (compiler.is_file() && std.is_dir()).then_some((component, compiler, std))
 }

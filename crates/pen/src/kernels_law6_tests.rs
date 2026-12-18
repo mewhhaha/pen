@@ -165,7 +165,7 @@ func fresh_world () =>
   let f = host.frame_owners ()
   let control = app.control ()
   let wall = app.wall ()
-  let clk = #[clock.clock]
+  let clk = clock.clock
   let prefs = #[default_prefs]
   let requests = persist.requests ()
   let response: #[F32] = #[]
@@ -269,8 +269,8 @@ func encode_state_fn access -> (dst: own #[F32]): #[F32] =>
   // Save Schema 26 payload: canonical sim + clock + services (NEVER kernel_transport or prewarm_entries!)
   for i in 0 .. access.sim.length:
     dst := @storage.push self access.sim[i]
-  dst := @storage.push self (U32.to_f32 access.clock[0].tick)
-  dst := @storage.push self access.clock[0].remainder
+  dst := @storage.push self (U32.to_f32 access.clock.tick)
+  dst := @storage.push self access.clock.remainder
   let svc_lanes = services.encode access.services
   dst := @storage.push self (U32.to_f32 svc_lanes.length)
   for v in svc_lanes:
@@ -283,7 +283,7 @@ func decode_state_fn (own access) -> (values: #[F32]) =>
   if values.length >= 12:
     for i in 0 .. 9:
       access.sim[i] := values[i]
-    access.clock[0] := $clock.Clock {{ tick: F32.to_u32 values[9], remainder: values[10] }}
+    access.clock := $clock.Clock {{ tick: F32.to_u32 values[9], remainder: values[10] }}
     let svc_len = F32.to_u32 values[11]
     if 12 + svc_len <= values.length:
       let slice = array.slice 12 svc_len values

@@ -399,6 +399,11 @@ impl App {
         window.set_visible(true);
         // A recording's frames keep its size, however the window turns out.
         let pinned = pending.size.filter(|_| pending.options.record.is_some());
+        let display = services::display::Display::new(
+            window.clone(),
+            pending.paths.preferences.with_file_name("display.json"),
+            pending.size.is_none(),
+        );
         let mut gpu = Gpu::windowed(
             Box::new(event_loop.owned_display_handle()),
             window.clone(),
@@ -426,6 +431,7 @@ impl App {
             gpu,
             Some(&window),
         )?;
+        session.services.register(Box::new(display));
         session.set_worker_module(pending.worker_engine, pending.worker_module, pending.worker_deadlines);
         session.playback(pending.playback, Some(&window))?;
         if let Some(size) = pinned {

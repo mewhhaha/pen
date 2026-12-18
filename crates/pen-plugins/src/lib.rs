@@ -8,7 +8,7 @@
 //! ```json
 //! {
 //!   "plugins": {
-//!     "squid": { "read": ["../squid-lang/std"], "run": { "squidc": "../squid-lang/generated/compiler/squidc.gz" } }
+//!     "squid": { "read": ["../squid-lang/std"], "run": { "squidc": "../squid-lang/compiler-goose/build/squidc-goose" } }
 //!   },
 //!   "compiler": { "plugin": "squid", "settings": { "imports": { "gdev/": "packages/" } } }
 //! }

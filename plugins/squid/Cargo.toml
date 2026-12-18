@@ -19,4 +19,3 @@ wit-bindgen = { workspace = true }
 
 [dev-dependencies]
 # Unpacks squid-lang's packaged compiler for the tests.
-flate2 = "1"

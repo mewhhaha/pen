@@ -3,7 +3,7 @@
 This makes a game, plays it, changes it, tests it and packages it. It takes
 pen built from this repository (`just install` puts it on your `PATH` as
 `pen`) and a Squid checkout, squid-lang, with its compiler built
-(`generated/compiler/squidc.gz`); games are written in Squid, and pen compiles
+(`compiler-goose/build/squidc-goose`); games are written in Squid, and pen compiles
 them through its Squid plugin. Nothing here needs gdev or Ink.
 
 ## Make it

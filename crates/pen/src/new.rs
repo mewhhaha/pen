@@ -25,9 +25,9 @@ const FILES: [(&str, &str); 9] = [
 ];
 
 /// Whether `directory` is a Squid checkout a game can build with: its
-/// standard library and its packed compiler.
+/// standard library and its locally built compiler.
 fn is_squid(directory: &Path) -> bool {
-    directory.join("std/prelude.sq").is_file() && directory.join("generated/compiler/squidc.gz").is_file()
+    directory.join("std/prelude.sq").is_file() && directory.join("compiler-goose/build/squidc-goose").is_file()
 }
 
 /// The Squid checkout a game at `root` builds with: `given`, else
@@ -38,7 +38,7 @@ fn find_squid(root: &Path, given: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(given) = given.or_else(|| std::env::var_os("PEN_SQUID").map(PathBuf::from)) {
         ensure!(
             is_squid(&given),
-            "{} is not a Squid checkout with std/prelude.sq and generated/compiler/squidc.gz",
+            "{} is not a Squid checkout with std/prelude.sq and compiler-goose/build/squidc-goose",
             given.display()
         );
         return absolute(&given);
@@ -114,7 +114,7 @@ fn config(identity: &Identity, squid: &str) -> String {
         name = text(&identity.name),
         title = text(&identity.title),
         std = text(&format!("{squid}/std")),
-        squidc = text(&format!("{squid}/generated/compiler/squidc.gz")),
+        squidc = text(&format!("{squid}/compiler-goose/build/squidc-goose")),
     )
 }
 
@@ -161,9 +161,9 @@ mod tests {
     fn fake_squid(at: &Path) -> PathBuf {
         let squid = at.join("squid-lang");
         std::fs::create_dir_all(squid.join("std")).unwrap();
-        std::fs::create_dir_all(squid.join("generated/compiler")).unwrap();
+        std::fs::create_dir_all(squid.join("compiler-goose/build")).unwrap();
         std::fs::write(squid.join("std/prelude.sq"), "").unwrap();
-        std::fs::write(squid.join("generated/compiler/squidc.gz"), "").unwrap();
+        std::fs::write(squid.join("compiler-goose/build/squidc-goose"), "").unwrap();
         squid
     }
 
@@ -187,7 +187,7 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(root.join("pen.json")).unwrap()).unwrap();
         assert_eq!(config["compiler"]["settings"]["std"], "../squid-lang/std");
-        assert_eq!(config["plugins"]["squid"]["run"]["squidc"], "../squid-lang/generated/compiler/squidc.gz");
+        assert_eq!(config["plugins"]["squid"]["run"]["squidc"], "../squid-lang/compiler-goose/build/squidc-goose");
         for (path, _) in FILES {
             assert!(root.join(path).is_file(), "{path}");
         }

@@ -47,6 +47,17 @@ extended sRGB, scRGB, HDR10 and padded rows. The local release host
 including local display and migration edits) passed Wchair review playback
 at 1920 × 1080. Gdev's generated `pen/protocol.sq` still reports stale.
 
+Native display checks on KDE Wayland (14 December 2026) reproduced a
+1280 × 720 frame after applying 1920 × 1080 in Wchair. The window can
+resize synchronously without a winit resize event. The session now
+reconciles the surface before encoding input. Restore waits for a mapped
+monitor and Wayland fullscreen uses the compositor's desktop mode.
+The local release host (SHA-256
+`74c42331ed83a4895ba7d9a9864174baa38b00ec52268c63b4a1b0062e7357d1`)
+captured 1920 × 1080 after applying and on restart, then 2540 × 1400
+fullscreen and 1280 × 720 after returning to windowed mode. Verified
+the Display hover and calibration clicks in the captured frames.
+
 Regenerate `protocol_render.sq` together with the Ink adapter update.
 UI, services, buses and probes project by index. The UI text writer
 appends directly to the destination. The header and UI rows use grouped

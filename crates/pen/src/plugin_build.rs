@@ -411,7 +411,7 @@ fn build_headline_and_fix(
                 && trimmed_line.contains('|')
                 && !trimmed_line.contains("is data")
             {
-                "Sum types require `is data` and `$`-prefixed constructors: `type Opt is data = $Some U32 | $Nothing`."
+                "Sum types require `is data` and `$`-prefixed constructors: `type Opt is data = $Just U32 | $Nothing`."
                     .to_owned()
             } else if trimmed_line.contains("&&") || trimmed_line.contains("||") {
                 "Squid uses `and`, `or`, and `not` (not `&&`, `||`, `!`) for boolean operators.".to_owned()
@@ -451,7 +451,7 @@ fn build_headline_and_fix(
                 return (diagnostic.message.clone(), label, Some(fix));
             }
             let fix = match snippet {
-                "None" => "Squid's prelude option uses `$Nothing` and `$Some x` (not `None`/`Some`).",
+                "None" | "Some" => "Squid's prelude option uses `$Nothing` and `$Just x` (not `None`/`Some`).",
                 "String" | "str" => "Squid represents strings as byte arrays (`#[U8]` / `Array U8`).",
                 _ => "Check spelling, prefix data constructors with `$`, or import the defining module.",
             };
@@ -594,6 +594,14 @@ fn build_headline_and_fix(
                 "Align the expression type with the declared annotation or expected parameter type."
             };
             (diagnostic.message.clone(), "type mismatch here".to_owned(), Some(fix.to_owned()))
+        }
+        "MISSING_ASSOCIATED" => {
+            let exp = details.and_then(|v| v.get("explanation"));
+            let headline = match exp {
+                Some(e) => format!("{} ({})", diagnostic.message, e),
+                None => diagnostic.message.clone(),
+            };
+            (headline, "missing associated".to_owned(), None)
         }
         "ASSET_IMPORT" => (
             diagnostic.message.clone(),

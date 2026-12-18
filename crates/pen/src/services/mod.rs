@@ -32,6 +32,7 @@
 use crate::input::Input;
 
 pub mod clipboard;
+pub mod display;
 pub mod locale;
 pub mod platform;
 pub mod steam;

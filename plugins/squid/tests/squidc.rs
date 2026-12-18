@@ -1,11 +1,6 @@
 //! The client against a real Squid compiler: SQUID_TEST_COMPILER when set,
-//! else squid-lang's packaged one (the sibling checkout's
-//! `generated/compiler/squidc.gz`, unpacked into pen's temporary directory),
-//! with squid-lang's standard library. The packaged compiler is Linux's.
+//! otherwise the locally built compiler in the sibling Squid checkout.
 #![cfg(unix)]
-use std::hash::{DefaultHasher, Hasher};
-use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -31,31 +26,13 @@ fn temporary() -> PathBuf {
     directory
 }
 
-/// The compiler the tests run. The packaged one is unpacked once per
-/// version, named as pen's sweep of its temporary directory expects, and
-/// kept fresh while it is used.
+/// The compiler the tests run.
 fn compiler() -> &'static Path {
     static COMPILER: OnceLock<PathBuf> = OnceLock::new();
     COMPILER.get_or_init(|| {
-        if let Some(compiler) = std::env::var_os("SQUID_TEST_COMPILER") {
-            return PathBuf::from(compiler);
-        }
-        let packed =
-            std::fs::read(sibling("squid-lang/generated/compiler/squidc.gz")).expect("squid-lang's packaged compiler");
-        let mut hasher = DefaultHasher::new();
-        hasher.write(&packed);
-        let path = temporary().join(format!("squidc-pen-plugin-squid-{:016x}", hasher.finish()));
-        if let Ok(file) = std::fs::File::open(&path) {
-            let _ = file.set_modified(std::time::SystemTime::now());
-            return path;
-        }
-        let mut unpacked = Vec::new();
-        flate2::read::GzDecoder::new(&packed[..]).read_to_end(&mut unpacked).unwrap();
-        let partial = path.with_extension(format!("{}.partial", std::process::id()));
-        std::fs::write(&partial, unpacked).unwrap();
-        std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::rename(&partial, &path).unwrap();
-        path
+        std::env::var_os("SQUID_TEST_COMPILER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| sibling("squid-lang/compiler-goose/build/squidc-goose"))
     })
 }
 
@@ -63,9 +40,7 @@ fn compiler() -> &'static Path {
 /// sibling checkout (CI's Linux job has none) a test skips, saying why; with
 /// PEN_REQUIRE_FIXTURES=1 (CI's game job, which checks squid-lang out) it fails.
 fn present() -> bool {
-    let compiler = std::env::var_os("SQUID_TEST_COMPILER").is_some()
-        || sibling("squid-lang/generated/compiler/squidc.gz").is_file();
-    if compiler && sibling("squid-lang/std").is_dir() {
+    if compiler().is_file() && sibling("squid-lang/std").is_dir() {
         return true;
     }
     let required = std::env::var_os("PEN_REQUIRE_FIXTURES").is_some_and(|value| !value.is_empty() && value != "0");

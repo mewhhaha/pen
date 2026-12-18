@@ -46,6 +46,8 @@ pub struct Input {
     pending: Vec<GameEvent>,
     pointer: (f32, f32),
     locked: bool,
+    confined: bool,
+    released: bool,
     modifiers: ModifiersState,
     hotkeys: Vec<Hotkey>,
     /// Hotkeys held down, whose release the game must not see either.
@@ -138,6 +140,11 @@ impl Input {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(code) = event.physical_key {
                     let pressed = event.state == ElementState::Pressed;
+                    if code == KeyCode::Escape && pressed && Self::confine_enabled() {
+                        self.release_cursor(window);
+                        self.released = true;
+                        self.pending.push(GameEvent::FocusLost);
+                    }
                     let chord = self.modifiers.control_key()
                         && self.modifiers.shift_key()
                         && !self.modifiers.alt_key()
@@ -200,6 +207,7 @@ impl Input {
                     text::commit(typed, &mut self.pending);
                 }
             }
+            WindowEvent::Focused(true) | WindowEvent::CursorEntered { .. } => self.confine(window),
             WindowEvent::CursorMoved { position, .. } => {
                 // While locked, motion comes from raw device deltas instead.
                 if !self.locked {
@@ -213,6 +221,8 @@ impl Input {
                 let button = button_number(*button);
                 match state {
                     ElementState::Pressed => {
+                        self.released = false;
+                        self.confine(window);
                         if button == 2 {
                             self.lock(window, true);
                         }
@@ -221,6 +231,7 @@ impl Input {
                     ElementState::Released => {
                         if button == 2 {
                             self.lock(window, false);
+                            self.confine(window);
                         }
                         self.pending.push(GameEvent::PointerUp { button, x, y });
                     }
@@ -238,7 +249,7 @@ impl Input {
                 self.pending.push(GameEvent::Wheel { x, y, delta });
             }
             WindowEvent::Focused(false) => {
-                self.lock(window, false);
+                self.release_cursor(window);
                 self.touches.cancel(&mut self.pending);
                 self.pending.push(GameEvent::FocusLost);
             }
@@ -330,19 +341,39 @@ impl Input {
         }
     }
 
+    // Opt-in confinement keeps absolute pointer controls inside the play
+    // area. Right-drag still uses the normal relative-motion path.
+    fn confine_enabled() -> bool {
+        std::env::var_os("PEN_CONFINE_CURSOR").is_some_and(|value| value == "1")
+    }
+
+    fn confine(&mut self, window: &Window) {
+        if !self.locked && !self.confined && !self.released && window.has_focus() && Self::confine_enabled() {
+            self.confined = window.set_cursor_grab(CursorGrabMode::Confined).is_ok();
+        }
+    }
+
+    fn release_cursor(&mut self, window: &Window) {
+        if self.confined || self.locked {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            self.confined = false;
+            self.locked = false;
+        }
+    }
+
     fn lock(&mut self, window: &Window, lock: bool) {
         if lock == self.locked {
             return;
         }
         if lock {
+            self.release_cursor(window);
             // Not every platform can lock; motion then comes from positions.
             self.locked = window
                 .set_cursor_grab(CursorGrabMode::Locked)
                 .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined))
                 .is_ok();
         } else {
-            let _ = window.set_cursor_grab(CursorGrabMode::None);
-            self.locked = false;
+            self.release_cursor(window);
         }
     }
 

@@ -1746,7 +1746,8 @@ impl Session {
     /// valid frame visible and the development watcher running until a fix.
     fn reject_frame(&mut self, window: Option<&Window>, planned: Planned, error: anyhow::Error) -> Result<bool> {
         self.fence_kernels();
-        if !self.options.dev || !error.is::<InvalidFrame>() {
+        let trapped = error.is::<wasmtime::Trap>() || error.is::<Unresponsive>();
+        if !self.options.dev || !(trapped || error.is::<InvalidFrame>()) {
             return Err(error);
         }
         let was_playing = self.transport.reject();
@@ -1754,9 +1755,16 @@ impl Session {
         self.timings = None;
         self.input.discard();
         self.input.enqueue(GameEvent::FocusLost);
-        // A program stopped at its deadline is gone: a new one restores the last frame's state.
-        if error.is::<Unresponsive>() {
-            self.transport.restore_at(self.timeline.position());
+        // A trap killed the guest, so a reload cannot ask it for a snapshot.
+        // Recover the last completed position before polling builds again.
+        // Exclude the failed input, and keep the already presented picture.
+        if trapped {
+            let position = self.timeline.position();
+            let last = self.last.take();
+            if let Err(recovery) = self.rewind(window, position) {
+                devlog::error(Source::Game, format!("dev: could not recover frame {position}: {recovery:#}"));
+            }
+            self.last = last;
         }
         devlog::error(
             Source::Game,
@@ -1809,6 +1817,16 @@ impl Session {
         }
         self.input.poll_gamepads();
         self.services.frame(&mut self.input);
+        // A synchronous request_inner_size (notably on Wayland) can change
+        // the drawable without a Resized event. Reconcile before encoding
+        // input so hit testing and rendering share the new pixel grid.
+        // Compare the surface, since recordings keep a separate frame size.
+        if let (Some(window), Some((_, config))) = (window, &self.gpu.surface) {
+            let size = window.inner_size();
+            if (size.width, size.height) != (config.width, config.height) {
+                self.gpu.resize(size.width, size.height);
+            }
+        }
         bindings::keep(&self.actions, &self.paths.bindings);
         if self.live() {
             for event in self.held.drain(..) {

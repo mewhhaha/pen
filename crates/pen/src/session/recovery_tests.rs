@@ -122,7 +122,7 @@ fn guest_bytes_with_restore_fault(
             RESTORE,
             [
                 request(12),
-                integer(42),
+                integer(41), // The initial history moment precedes the first live input.
                 vec![0x48, 0x04, 0x40, 0x00, 0x0b],
                 store(16, request(12)),
                 store(24, integer(i32::from(restore_fault))),
@@ -150,7 +150,7 @@ fn guest_bytes_with_restore_fault(
     main.extend(store(20, integer(GOOD)));
     let mut failure = Vec::new();
     if trap {
-        failure.push(0x00); // unreachable: a terminated guest is a fatal error.
+        failure.push(0x00); // unreachable kills the guest invocation.
     }
     let mut reject = [load(4), integer(reject_after), vec![0x4e]].concat();
     if restore_fault {
@@ -384,7 +384,26 @@ fn check_frame_recovery() {
     assert_eq!(session.last.as_ref().unwrap().clear.r, 0.0);
     gpu = session.finish().unwrap();
     let trapped = GuestModule::new(&engine, &guest_bytes(&truncated, 3, 1.0, true), None).unwrap();
-    let mut session = start(&engine, gpu, &directory, trapped, true);
+    let mut session = start(&engine, gpu, &directory, trapped.clone(), true);
+    assert!(session.step(None).unwrap());
+    assert!(session.step(None).unwrap());
+    assert_eq!(session.transport.run(), REJECTED);
+    assert_eq!(session.timeline.position(), 1);
+    assert_eq!(session.last.as_ref().unwrap().clear.r, 1.0);
+    // Even an immediately queued reload needs a live, restored guest.
+    session.build = Some((guest(&engine, &truncated, 1, 0.0), catalog()));
+    assert!(session.step(None).unwrap());
+    assert_eq!(session.transport.run(), REJECTED);
+    assert_eq!(session.timeline.position(), 1);
+    assert_eq!(session.runtime.snapshot().unwrap().state, [42.0]);
+    session.build = Some((guest(&engine, &truncated, i32::MAX, 0.0), catalog()));
+    assert!(session.step(None).unwrap());
+    assert_eq!(session.transport.run(), Run::Playing);
+    assert_eq!(session.last.as_ref().unwrap().clear.r, 0.0);
+    assert_eq!(session.timeline.position(), 2);
+    gpu = session.finish().unwrap();
+
+    let mut session = start(&engine, gpu, &directory, trapped, false);
     assert!(session.step(None).unwrap());
     let error = session.step(None).unwrap_err();
     assert!(!error.is::<crate::game::InvalidFrame>());

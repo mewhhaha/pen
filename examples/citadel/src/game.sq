@@ -15,6 +15,7 @@
 //   rune decal, 3D spatial sound panners + reverb zone + adaptive combat DSP synth,
 //   live HUD & Pause menu (`ink/ui/tree`), and deterministic quicksave/restore.
 import * as array from "std/array"
+import * as arrays from "ink/arrays"
 import * as kernel from "std/kernel"
 import { Vec2, Vec3, Vec4 } from "std/vector"
 import * as acoustics from "ink/audio/acoustics"
@@ -563,7 +564,7 @@ func compute_hero_skin_palette (world_bones: #[transform.Affine3]) : #[math.Mat4
   let rest = hero_rest_poses ()
   if let $Just inv_bind = animation.bind_inverses rest hero_parents hero_joints:
     if let $Just mats = animation.skin_matrices world_bones hero_joints inv_bind:
-      return @copy mats
+      return mats
   return @array.fill 6 math.Mat4.identity
 
 func hero_blade_world_affine (world: World) -> (world_bones: #[transform.Affine3]) : transform.Affine3 =>
@@ -1600,36 +1601,6 @@ func pack_world (w: own World) -> (last_crowd_hash: kernel.Hash64) : (WorldScala
   let $World { sentinels, shards, trail, fx_bursts, bt_mem, crowd_sep } = w
   return (scalars, sentinels, shards, trail, fx_bursts, bt_mem, crowd_sep)
 
-func copy_sentinels_into (dst: own #[Sentinel]) -> (src: &[Sentinel]) : #[Sentinel] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
-func copy_shards_into (dst: own #[Shard]) -> (src: &[Shard]) : #[Shard] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
-func copy_vec3_into (dst: own #[Vec3]) -> (src: &[Vec3]) : #[Vec3] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
-func copy_fx_into (dst: own #[FxBurst]) -> (src: &[FxBurst]) : #[FxBurst] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
-func copy_bt_into (dst: own #[bt.Slot]) -> (src: &[bt.Slot]) : #[bt.Slot] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
 // Keep every field on loop-carried `Access` a pre-allocated owner handle so Squid's
 // `for ever:` boxed-carry check stays unchanged and releases frame temporaries every tick.
 type Access = {
@@ -1714,23 +1685,21 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
     1 => do:
       let fresh = create ()
       access.world_scalars[0] := pack_world_scalars fresh ($kernel.Hash64 { lo: 0, hi: 0 })
-      access.sentinels := copy_sentinels_into self (&fresh.sentinels[0..fresh.sentinels.length])
-      access.shards := copy_shards_into self (&fresh.shards[0..fresh.shards.length])
-      access.trail := copy_vec3_into self (&fresh.trail[0..fresh.trail.length])
-      access.fx_bursts := copy_fx_into self (&fresh.fx_bursts[0..fresh.fx_bursts.length])
-      access.bt_mem := copy_bt_into self (&fresh.bt_mem[0..fresh.bt_mem.length])
-      access.crowd_sep := copy_vec3_into self (&fresh.crowd_sep[0..fresh.crowd_sep.length])
+      access.sentinels := arrays.replace_into self (&fresh.sentinels[..])
+      access.shards := arrays.replace_into self (&fresh.shards[..])
+      access.trail := arrays.replace_into self (&fresh.trail[..])
+      access.fx_bursts := arrays.replace_into self (&fresh.fx_bursts[..])
+      access.bt_mem := arrays.replace_into self (&fresh.bt_mem[..])
+      access.crowd_sep := arrays.replace_into self (&fresh.crowd_sep[..])
       outgoing := program.append (save fresh) self
     2 => do:
       access.frame := render.begin_frame self
       access.audio := sound.begin_frame self
       let packet: #[F32] = array.generate payload.length (func i => payload.at i)
-      let (input, next_pe, next_ev) = host.decode_frame packet access.packet_events access.events
-      access.packet_events := next_pe
-      access.events := next_ev
-      let ev_copy: #[events.Event] = @copy access.events
-      access.kernels := kernel_transport.receive_events self (&ev_copy[0..ev_copy.length])
-      for ev in ev_copy:
+      (let input, access.packet_events, access.events) := host.decode_frame packet access.packet_events access.events
+      let incoming = &access.events[..]
+      access.kernels := kernel_transport.receive_events self incoming
+      for ev in incoming:
         access.preferences := preferences.receive self ev
 
       let last_hash = access.world_scalars[0].last_crowd_hash
@@ -1739,7 +1708,7 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       // Apply latest multi-core `steer_crowd` separation vectors if completed.
       w.crowd_sep := apply_crowd_answer access.kernels crowd_kernel last_hash self
 
-      w := step self (scene.queries access.physics) input.elapsed input.width input.height (&ev_copy[0..ev_copy.length])
+      w := step self (scene.queries access.physics) input.elapsed input.width input.height incoming
       access.requests := persist.clear_requests self
       if w.save_req:
         access.requests := persist.request self $persist.Save
@@ -1762,28 +1731,15 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       access.kernels := next_kt
       let next_hash = if queued then hash else last_hash
 
-      let (next_frame, next_audio) = populate_frame w access.frame access.audio
-      let (w_ac, next_frame, next_audio) = emit_arena_acoustics w access.physics next_frame next_audio
-      w := w_ac
-      access.frame := next_frame
-      access.audio := next_audio
-      let (next_lbls, next_ui) = emit_ui_tree w access.ui_labels access.ui_nodes
-      access.ui_labels := next_lbls
-      access.ui_nodes := next_ui
-      let (ws, sents, shards, trail, fx_bursts, bt_mem, crowd_sep) = pack_world w next_hash
+      (access.frame, access.audio) := populate_frame w access.frame access.audio
+      (w, access.frame, access.audio) := emit_arena_acoustics w access.physics access.frame access.audio
+      (access.ui_labels, access.ui_nodes) := emit_ui_tree w access.ui_labels access.ui_nodes
+      (let ws, access.sentinels, access.shards, access.trail, access.fx_bursts, access.bt_mem, access.crowd_sep) := pack_world w next_hash
       access.world_scalars[0] := ws
-      access.sentinels := sents
-      access.shards := shards
-      access.trail := trail
-      access.fx_bursts := fx_bursts
-      access.bt_mem := bt_mem
-      access.crowd_sep := crowd_sep
       let base_floats = measure_current_frame access
       let svc_count = access.service_output.length
       access.kernel_out := @storage.truncate self 0
-      let (next_kt2, next_kout) = host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
-      access.kernels := next_kt2
-      access.kernel_out := next_kout
+      (access.kernels, access.kernel_out) := host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
       let drawn = render.finish access.frame
       let audio_view = sound.read access.audio
       let ui_view = &access.ui_nodes[0..access.ui_nodes.length]
@@ -1796,23 +1752,17 @@ func execute (crowd_kernel: Kernel [#[F32], #[4; F32], #[4; F32]]) -> (access: o
       let last_hash = access.world_scalars[0].last_crowd_hash
       let w = unpack_world access.world_scalars[0] access.sentinels access.shards access.trail access.fx_bursts access.bt_mem access.crowd_sep
       outgoing := program.append (save w) self
-      let (ws, sents, shards, trail, fx_bursts, bt_mem, crowd_sep) = pack_world w last_hash
+      (let ws, access.sentinels, access.shards, access.trail, access.fx_bursts, access.bt_mem, access.crowd_sep) := pack_world w last_hash
       access.world_scalars[0] := ws
-      access.sentinels := sents
-      access.shards := shards
-      access.trail := trail
-      access.fx_bursts := fx_bursts
-      access.bt_mem := bt_mem
-      access.crowd_sep := crowd_sep
     4 => do:
       let restored = restore payload
       access.world_scalars[0] := pack_world_scalars restored ($kernel.Hash64 { lo: 0, hi: 0 })
-      access.sentinels := copy_sentinels_into self (&restored.sentinels[0..restored.sentinels.length])
-      access.shards := copy_shards_into self (&restored.shards[0..restored.shards.length])
-      access.trail := copy_vec3_into self (&restored.trail[0..restored.trail.length])
-      access.fx_bursts := copy_fx_into self (&restored.fx_bursts[0..restored.fx_bursts.length])
-      access.bt_mem := copy_bt_into self (&restored.bt_mem[0..restored.bt_mem.length])
-      access.crowd_sep := copy_vec3_into self (&restored.crowd_sep[0..restored.crowd_sep.length])
+      access.sentinels := arrays.replace_into self (&restored.sentinels[..])
+      access.shards := arrays.replace_into self (&restored.shards[..])
+      access.trail := arrays.replace_into self (&restored.trail[..])
+      access.fx_bursts := arrays.replace_into self (&restored.fx_bursts[..])
+      access.bt_mem := arrays.replace_into self (&restored.bt_mem[..])
+      access.crowd_sep := arrays.replace_into self (&restored.crowd_sep[..])
       outgoing := program.append (save restored) self
     _ => @panic "scenes are not supported"
   return (access, outgoing)

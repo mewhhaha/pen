@@ -13,6 +13,7 @@
 //   tonemapping, LTC rectangular area light + stained-glass cookie projector,
 //   deferred PBR floor decal, courtyard reverb zone, and ambient DSP synth pad.
 import * as array from "std/array"
+import * as arrays from "ink/arrays"
 import * as kernel from "std/kernel"
 import { Vec2, Vec3, Vec4 } from "std/vector"
 import * as camera from "ink/camera"
@@ -1122,12 +1123,6 @@ func pack_world (w: own World) : (WorldScalars, #[scene_graph.Node], #[editor.Hi
   let $editor.PlaySnapshot { nodes: pie_nodes } = pie_snapshot
   return (scalars, nodes, commands, pie_nodes)
 
-func copy_nodes_into (dst: own #[scene_graph.Node]) -> (src: &[scene_graph.Node]) : #[scene_graph.Node] =>
-  dst := @storage.truncate self 0
-  for i in 0 .. src.length:
-    dst := @storage.push self (src.at i)
-  return dst
-
 // Keep every field on loop-carried `Access` a pre-allocated owner handle (or constant)
 // so Squid's `for ever:` boxed-carry check stays unchanged and releases frame temporaries every tick.
 type Access = {
@@ -1207,7 +1202,7 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
     1 => do:
       let fresh = create ()
       access.world_scalars[0] := pack_world_scalars fresh
-      access.world_nodes := copy_nodes_into self (&fresh.nodes[0..fresh.nodes.length])
+      access.world_nodes := arrays.replace_into self (&fresh.nodes[..])
       access.world_history := @storage.truncate self 0
       access.world_pie := @storage.truncate self 0
       outgoing := program.append (save fresh) self
@@ -1215,13 +1210,11 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
       access.frame := render.begin_frame self
       access.audio := sound.begin_frame self
       let packet: #[F32] = array.generate payload.length (func i => payload.at i)
-      let (input, next_pe, next_ev) = host.decode_frame packet access.packet_events access.events
-      access.packet_events := next_pe
-      access.events := next_ev
+      (let input, access.packet_events, access.events) := host.decode_frame packet access.packet_events access.events
       // Deliver `request == 0` multi-core kernel events and apply preferences before stepping.
-      let ev_copy: #[events.Event] = @copy access.events
-      access.kernels := kernel_transport.receive_events self (&ev_copy[0..ev_copy.length])
-      for ev in ev_copy:
+      let incoming = &access.events[..]
+      access.kernels := kernel_transport.receive_events self incoming
+      for ev in incoming:
         access.preferences := preferences.receive self ev
       let w = unpack_world access.world_scalars[0] access.world_nodes access.world_history access.world_pie
       if let $Just ans = kernel_kits.find_answer_for access.kernels terrain_kernel access.terrain_hash:
@@ -1232,7 +1225,7 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
             sum := sum + vals[i * 4]
         w.terrain_height_sum := sum
         w.terrain_baked := true
-      w := step self input.elapsed input.width input.height (&ev_copy[0..ev_copy.length])
+      w := step self input.elapsed input.width input.height incoming
       access.requests := persist.clear_requests self
       if w.scene_save_pending:
         access.requests := persist.request self $persist.SaveScene
@@ -1244,23 +1237,14 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
         let cells = make_terrain_cells ()
         let (_, next_kt) = kernel_kits.dispatch_batch access.kernels terrain_kernel access.terrain_hash (&wire[0..wire.length]) 16 (&cells[0..cells.length])
         access.kernels := next_kt
-      let (next_frame, next_audio) = populate_frame w access.frame access.audio
-      access.frame := next_frame
-      access.audio := next_audio
-      let (next_labels, next_ui) = emit_ui_tree w access.ui_labels access.ui_nodes
-      access.ui_labels := next_labels
-      access.ui_nodes := next_ui
-      let (ws, wn, wh, wp) = pack_world w
+      (access.frame, access.audio) := populate_frame w access.frame access.audio
+      (access.ui_labels, access.ui_nodes) := emit_ui_tree w access.ui_labels access.ui_nodes
+      (let ws, access.world_nodes, access.world_history, access.world_pie) := pack_world w
       access.world_scalars[0] := ws
-      access.world_nodes := wn
-      access.world_history := wh
-      access.world_pie := wp
       let base_floats = measure_current_frame access
       let svc_count = access.service_output.length
       access.kernel_out := @storage.truncate self 0
-      let (next_kt, next_kout) = host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
-      access.kernels := next_kt
-      access.kernel_out := next_kout
+      (access.kernels, access.kernel_out) := host.admit_kernel_requests base_floats svc_count access.kernels access.kernel_out
       let drawn = render.finish access.frame
       let audio_view = sound.read access.audio
       let ui_view = &access.ui_nodes[0..access.ui_nodes.length]
@@ -1272,15 +1256,12 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
     3 => do:
       let w = unpack_world access.world_scalars[0] access.world_nodes access.world_history access.world_pie
       outgoing := program.append (save w) self
-      let (ws, wn, wh, wp) = pack_world w
+      (let ws, access.world_nodes, access.world_history, access.world_pie) := pack_world w
       access.world_scalars[0] := ws
-      access.world_nodes := wn
-      access.world_history := wh
-      access.world_pie := wp
     4 => do:
       let restored = restore payload
       access.world_scalars[0] := pack_world_scalars restored
-      access.world_nodes := copy_nodes_into self (&restored.nodes[0..restored.nodes.length])
+      access.world_nodes := arrays.replace_into self (&restored.nodes[..])
       access.world_history := @storage.truncate self 0
       access.world_pie := @storage.truncate self 0
       outgoing := program.append (save restored) self
@@ -1290,7 +1271,7 @@ func execute (terrain_kernel: Kernel [#[F32], #[2; F32], #[4; F32]]) -> (access:
     6 => do:
       if let $Just loaded = editor.decode_scene payload:
         let next_sel = if loaded.length > 1 then $Just loaded[1].id else if loaded.length > 0 then $Just loaded[0].id else $Nothing
-        access.world_nodes := copy_nodes_into self (&loaded[0..loaded.length])
+        access.world_nodes := arrays.replace_into self (&loaded[..])
         access.world_history := @storage.truncate self 0
         access.world_pie := @storage.truncate self 0
         let s = access.world_scalars[0]

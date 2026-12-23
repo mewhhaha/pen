@@ -11,8 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing Pen tag to build and publish
+        description: Pen tag to build and publish, such as v0.2.5
         required: true
+        type: string
+      commit:
+        description: Full commit on main to tag. Leave empty for a tag that exists
         type: string
 
 permissions:
@@ -22,13 +25,39 @@ env:
   RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
+  # A manual run can release a commit that has no tag yet.
+  check-commit:
+    if: inputs.commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the commit and its new tag
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $GITHUB_REF == refs/heads/main ]] || fail "Start releases from main"
+          [[ $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "The tag must look like v0.2.5"
+          [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "Give the full commit"
+          git merge-base --is-ancestor "$COMMIT" HEAD || fail "The commit is not on main"
+          git show "$COMMIT:pen-goose/src/version.goose" | grep -Fq "\"${RELEASE_TAG#v}\"" || fail "The commit has another Pen version"
+          tags=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          [[ -z $tags ]] || fail "The tag already exists"
+
   linux:
+    needs: check-commit
+    if: ${{ !cancelled() && needs.check-commit.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          ref: ${{ inputs.commit || (inputs.tag && format('refs/tags/{0}', inputs.tag)) || github.sha }}
           persist-credentials: false
       - name: Install build dependencies
         run: |
@@ -74,7 +103,7 @@ jobs:
 
   publish:
     needs: linux
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && needs.linux.result == 'success' && github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -86,11 +115,13 @@ jobs:
       - name: Publish the tested archive
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
         run: |
           version=${RELEASE_TAG#v}
           archive="pen-tools-$version-ubuntu-24.04-x86_64.tar.gz"
           sha256sum -c "$archive.sha256"
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          if [[ -n $COMMIT ]]; then ref=(--target "$COMMIT"); else ref=(--verify-tag); fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${ref[@]}" \
             --title "Pen $version" \
             --notes 'Goose Pen CLI, native player, guest AOT compiler, Squid Wasm plugin and browser hosts for Ubuntu 24.04 x86_64. Extract the entire archive and add its directory to PATH. For desktop play install libsdl2-2.0-0, libopusfile0, libvulkan1 and a Vulkan driver. Squid projects require a separate Squid compiler checkout.' \
             "$archive" "$archive.sha256"

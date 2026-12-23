@@ -20,7 +20,8 @@ struct ClusterLight {
   direction: vec4f,
   // x: the first layer of its shadow map in `local_shadows`, -1 for none (a
   // point light's six faces follow it); y: 1 for a cube, 0 for a spot's one
-  // face; z: a face texel's width at unit depth, in world units.
+  // face; z: a face texel's width at unit depth, in world units; w: 1 when
+  // the light asks for shadows, whether or not a map was free for it.
   shadow: vec4f,
 };
 @group(2) @binding(0) var<uniform> cluster_grid: ClusterGrid;
@@ -100,6 +101,16 @@ fn local_shadow(light: ClusterLight, world: vec3f, normal: vec3f, way: vec3f, di
   return lit * 0.125;
 }
 
+// __LIGHT_VISIBILITY__
+// The frame's view of a light's shadows. Pen's Ultra tier puts ray traced
+// visibility here (traced_shadows.wgsl), looked up once for each fragment.
+fn locate_visibility(position: vec4f, depth: f32) {}
+
+fn light_visibility(light: ClusterLight, world: vec3f, normal: vec3f, way: vec3f, distance: f32) -> vec3f {
+  return vec3f(local_shadow(light, world, normal, way, distance));
+}
+// __END_LIGHT_VISIBILITY__
+
 // How much of `light` reaches `world` on a surface facing `normal`: its color
 // times the cosine of its angle to the surface, falling smoothly to nothing
 // at its reach (and, for a spot, outside its cone).
@@ -125,12 +136,13 @@ fn cluster_light(light: ClusterLight, world: vec3f, normal: vec3f) -> vec3f {
     return vec3f(0.0);
   }
   let nl = max(dot(normal, way), 0.0);
-  return light.color.rgb * strength * nl * local_shadow(light, world, normal, way, distance);
+  return light.color.rgb * strength * nl * light_visibility(light, world, normal, way, distance);
 }
 
 // The cluster of the fragment at `position` (its @builtin(position)), whose
 // distance ahead of the eye is `depth`.
 fn cluster_of(position: vec4f, depth: f32) -> u32 {
+  locate_visibility(position, depth);
   let counts = cluster_grid.counts;
   let tile = min(vec2u(max(position.xy * cluster_grid.scale.xy, vec2f(0.0))), counts.xy - 1u);
   let along = select(log(max(depth, 0.000001)), depth, cluster_grid.options.x > 0.5);
@@ -190,7 +202,7 @@ fn cluster_light_sample(light: ClusterLight, world: vec3f, normal: vec3f, behind
   if (strength == 0.0) {
     return taken;
   }
-  taken.radiance = light.color.rgb * strength * local_shadow(light, world, normal, way, distance);
+  taken.radiance = light.color.rgb * strength * light_visibility(light, world, normal, way, distance);
   return taken;
 }
 

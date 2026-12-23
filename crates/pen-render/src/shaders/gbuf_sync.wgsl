@@ -64,6 +64,38 @@ fn depth_step(p: vec2i, axis: vec2i, dims: vec2i, depth: f32) -> f32 {
   return select(0.0, step, abs(step) < 0.015 * abs(depth - u.cam_and_clear.w));
 }
 
+fn store_thin(px: vec2i, g_px: vec2i, out_dims: vec2i, g_dims: vec2i, d_g: f32, nr: vec4f) {
+  let am = textureLoad(gbuf_am, g_px, 0);
+  let is_unlit = am.w < -0.5;
+  let offset = (vec2f(px) + 0.5) * vec2f(g_dims) / vec2f(out_dims) - (vec2f(g_px) + 0.5);
+  let slope = vec2f(depth_step(g_px, vec2i(1, 0), g_dims, d_g), depth_step(g_px, vec2i(0, 1), g_dims, d_g));
+  let depth = d_g + dot(offset, slope);
+  textureStore(out_depth, px, vec4f(depth, 0.0, 0.0, 1.0));
+  textureStore(out_nr, px, select(nr, vec4f(nr.xyz, 0.99), is_unlit));
+  textureStore(out_am, px, vec4f(am.rgb, max(am.w, 0.0)));
+}
+
+// Before the scene is drawn the thin G-buffer is all there is.
+@compute @workgroup_size(8, 8, 1)
+fn sync_thin(@builtin(global_invocation_id) id: vec3u) {
+  let out_dims = vec2i(u.dims.xy);
+  let px = vec2i(id.xy);
+  if (any(px >= out_dims)) {
+    return;
+  }
+  let g_dims = vec2i(textureDimensions(gbuf_nr, 0));
+  let g_px = clamp(vec2i((vec2f(px) + 0.5) * vec2f(g_dims) / vec2f(out_dims)), vec2i(0), g_dims - vec2i(1));
+  let d_g = textureLoad(gbuf_depth_tex, g_px, 0);
+  let nr = textureLoad(gbuf_nr, g_px, 0);
+  if (abs(d_g - u.cam_and_clear.w) <= 0.00001 || dot(nr.xyz, nr.xyz) < 0.01) {
+    textureStore(out_depth, px, vec4f(u.cam_and_clear.w, 0.0, 0.0, 1.0));
+    textureStore(out_nr, px, vec4f(0.0, 1.0, 0.0, 1.0));
+    textureStore(out_am, px, vec4f(0.0));
+    return;
+  }
+  store_thin(px, g_px, out_dims, g_dims, d_g, nr);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   let out_dims = vec2i(i32(u.dims.x), i32(u.dims.y));
@@ -109,14 +141,7 @@ fn sync_gbuf(@builtin(global_invocation_id) id: vec3u) {
   // swaying grass blades or animated limbs), preventing foreground jitter from polluting
   // half-res RT/ReSTIR/SVGF buffers and neighboring static ground pixels.
   if (g_valid && (rel_dz <= 0.015 || m_s > m_g)) {
-    let am = textureLoad(gbuf_am, g_px, 0);
-    let is_unlit = am.w < -0.5;
-    let offset = (vec2f(px) + 0.5) * vec2f(g_dims) / vec2f(out_dims) - (vec2f(g_px) + 0.5);
-    let slope = vec2f(depth_step(g_px, vec2i(1, 0), g_dims, d_g), depth_step(g_px, vec2i(0, 1), g_dims, d_g));
-    let depth = d_g + dot(offset, slope);
-    textureStore(out_depth, px, vec4f(depth, 0.0, 0.0, 1.0));
-    textureStore(out_nr, px, select(nr, vec4f(nr.xyz, 0.99), is_unlit));
-    textureStore(out_am, px, vec4f(am.rgb, max(am.w, 0.0)));
+    store_thin(px, g_px, out_dims, g_dims, d_g, nr);
     return;
   }
   textureStore(out_depth, px, vec4f(d_s, 0.0, 0.0, 1.0));

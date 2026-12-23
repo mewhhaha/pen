@@ -6,7 +6,7 @@
 //                         guided by depth, normal, roughness (`normal.w` in specular mode), and variance.
 
 struct SvgfUniform {
-  dims: vec4u,           // x = width, y = height, z = step_size, w = flags (bit0: reset, bit1: specular_mode, bit2: hit_distance_adaptive)
+  dims: vec4u,           // x = width, y = height, z = step_size, w = flags (bit0: reset, bit1: specular_mode, bit2: hit_distance_adaptive, bit3: shadow visibility, bit4: store depth in place of variance)
   temporal_params: vec4f, // x = min_alpha, y = max_history, z = depth_threshold, w = normal_threshold
   atrous_params: vec4f,  // x = phi_color, y = phi_normal, z = phi_depth, w = variance_boost
 };
@@ -76,6 +76,10 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
   let reset_hist = (u.dims.w & 1u) != 0u;
   let spec_mode = (u.dims.w & 2u) != 0u;
 
+  // Visibility moves with the surface but follows its caster, so it takes the
+  // neighborhood clamp of a rough reflection.
+  let shadow_mode = (u.dims.w & 8u) != 0u;
+
   let adaptive_hit_dist = (u.dims.w & 4u) != 0u;
   let noisy = textureLoad(curr_noisy, px, 0);
   var sample_c = finite_rgb(noisy.rgb);
@@ -84,7 +88,7 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
   let n_raw = textureLoad(curr_normal, px, 0);
   let n_l2 = dot(n_raw.xyz, n_raw.xyz);
   let n_c = select(vec3f(0.0, 1.0, 0.0), n_raw.xyz * inverseSqrt(n_l2), n_l2 > 1e-8);
-  let rough_c = clamp(n_raw.w, 0.04, 1.0);
+  let rough_c = select(clamp(n_raw.w, 0.04, 1.0), 1.0, shadow_mode);
   var lum_c = finite_clamp(luminance(sample_c), 240.0);
   var moments_c = vec2f(lum_c, lum_c * lum_c);
 
@@ -150,7 +154,7 @@ fn svgf_temporal(@builtin(global_invocation_id) id: vec3u) {
 
       // Specular mode: suppress isolated 1-pixel Monte Carlo fireflies against consistent 3x3
       // neighbors, then apply 3x3 YCoCg variance neighborhood clamping to eliminate mirror ghosting.
-      if (spec_mode) {
+      if (spec_mode || shadow_mode) {
         var nbr_m1 = vec3f(0.0);
         var nbr_m2 = vec3f(0.0);
         var nbr_w = 0.0;
@@ -408,7 +412,7 @@ fn svgf_atrous(
   let inv_w = select(1.0, 1.0 / sum_w, sum_w > 1e-6);
   let out_rgb = select(c_p, sum_c * inv_w, sum_w > 1e-6);
   let out_var = select(center.a, sum_v * inv_w * inv_w, sum_w > 1e-6);
-  textureStore(atrous_out, px, vec4f(out_rgb, out_var));
+  textureStore(atrous_out, px, vec4f(out_rgb, select(out_var, z_p, (u.dims.w & 16u) != 0u)));
 }
 
 // -----------------------------------------------------------------------------

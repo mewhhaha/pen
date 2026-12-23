@@ -179,10 +179,7 @@ root struct GpuScene {
     sky_data: u32 = 0,
     grid: u32 = 0,
     // Lights without shadows stay in the material pass at Ultra.
-    untraced_group: u32 = 0,
-    untraced_ranges: u32 = 0,
-    untraced_indices: u32 = 0,
-    untraced_capacity: i64 = 16,
+    traced_lights: u32 = 0,
     lights: u32 = 0,
     area: AreaLights = AreaLights {},
     oit: OitTargets = OitTargets {},
@@ -277,7 +274,7 @@ fn mesh_layouts(g: GpuFrame&, s: GpuScene&) {
         3,vf,G_BIND_IMAGE,G_D2,0,
         4,vf,G_BIND_IMAGE,G_D2,0]);
     s.lights_layout = g_id(g);
-    g_words(g,[G_LAYOUT,s.lights_layout,8,
+    g_words(g,[G_LAYOUT,s.lights_layout,9,
         0,fc,G_BIND_UNIFORM,0,0,
         1,fc,G_BIND_STORAGE,0,0,
         2,fc,G_BIND_STORAGE,0,0,
@@ -285,7 +282,8 @@ fn mesh_layouts(g: GpuFrame&, s: GpuScene&) {
         4,fc,G_BIND_DEPTH,G_ARRAY,0,
         5,fc,G_BIND_COMPARE,0,0,
         6,fc,G_BIND_STORAGE,0,0,
-        7,fc,G_BIND_STORAGE,0,0]);
+        7,fc,G_BIND_STORAGE,0,0,
+        8,fc,G_BIND_FLOAT,G_D2,0]);
     s.joints_layout = g_id(g);
     g_words(g,[G_LAYOUT,s.joints_layout,1,0,G_VS,G_BIND_STORAGE,0,0]);
 }
@@ -458,9 +456,6 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.light_lists.clear();
     s.light_index_cache.clear();
     s.light_range_cache.clear();
-    s.untraced_ranges = g_buffer(g,LIGHT_CELLS*8,G_BUF_STORAGE);
-    s.untraced_capacity = 16;
-    s.untraced_indices = g_buffer(g,s.untraced_capacity,G_BUF_STORAGE);
 
     // Every declared binding has a compatible resource even when the
     // scene has no probes, shadow maps or fog.
@@ -481,19 +476,12 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     mesh_filtering(g,s,packet);
     s.empty_lights = g_bind_group(g,s.lights_layout,[
         s.empty_uniform,s.empty_storage,s.empty_storage,s.empty_storage,
-        s.blank_array,s.comparison,s.empty_storage,s.empty_storage]);
+        s.blank_array,s.comparison,s.empty_storage,s.empty_storage,s.clear]);
     s.scene_group = mesh_camera(g,s,s.scene_data,s.sky_data);
     s.lights_group = g_bind_group(g,s.lights_layout,[
         s.grid,s.lights,s.light_ranges,s.light_indices,
-        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
-    s.untraced_group = g_id(g);
-    untraced_bind(g,s);
-}
-
-fn untraced_bind(g: GpuFrame&, s: const GpuScene&) {
-    g_bind(g,s.untraced_group,s.lights_layout,[
-        s.grid,s.lights,s.untraced_ranges,s.untraced_indices,
-        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
+        s.blank_array,s.comparison,s.empty_storage,s.area.data,s.clear]);
+    s.traced_lights = g_id(g);
 }
 
 fn mesh_camera(g: GpuFrame&, s: const GpuScene&, scene: u32, sky: u32) -> u32 {
@@ -583,7 +571,7 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
     if rebind {
         let atlas = if s.local.array != 0 { s.local.array } else { s.blank_array };
         g_bind(g,s.lights_group,s.lights_layout,[s.grid,s.lights,s.light_ranges,s.light_indices,
-                                             atlas,s.comparison,s.local_matrices,s.area.data]);
+                                             atlas,s.comparison,s.local_matrices,s.area.data,s.clear]);
     }
     g_words(g,[G_UPLOAD,s.lights,0,(n*64) as u32]);
     for i in n {
@@ -592,7 +580,8 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
         g_floats(g,[p[at+LANE_LIGHT_OUTER]]);
         g_floats(g,p[at+LANE_LIGHT_DIRECTION..at+LANE_LIGHT_INNER+1]);
         let record = records[i];
-        g_floats(g,[record.first as f32,if record.cube { 1.0 } else { 0.0 },record.texel,0.0]);
+        g_floats(g,[record.first as f32,if record.cube { 1.0 } else { 0.0 },record.texel,
+                    if traced_light(p[at..at+LIGHT_FLOATS]) { 1.0 } else { 0.0 }]);
     }
 }
 
@@ -1501,7 +1490,7 @@ fn mesh_filters(g: GpuFrame&, s: const GpuScene&, color: u32, resolve: u32) {
 fn draw_deferred_clusters(g: GpuFrame&,s: const GpuScene&,color: u32,resolve: u32) {
     cluster_retry(g,s.clusters);
     g_words(g,[G_BEGIN,1,color,resolve,1,0,0,0,0,s.depth,1,0x3f800000,1]);
-    let lights = if s.tracing.reservoirs.has_direct { s.untraced_group } else { s.lights_group };
+    let lights = if s.tracing.reservoirs.has_direct { s.traced_lights } else { s.lights_group };
     var pipeline: u32 = 0;
     var marks: u32 = 0;
     for draw in s.draws[..s.main_count] {
@@ -1516,6 +1505,10 @@ fn draw_deferred_clusters(g: GpuFrame&,s: const GpuScene&,color: u32,resolve: u3
         cluster_draw(g,mesh,draw,mesh.vertices*((MESH_STRIDE*4) as u32));
     }
     g_words(g,[G_END]);
+}
+
+fn still_view(t: const TemporalView&) -> bool {
+    return t.valid && t.previous.m[..] == t.current.m[..];
 }
 
 fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayout&, decals: const DecalBatch[:], trails: const TrailDraw[:]) {
@@ -1553,7 +1546,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             if s.tracing.active {
                 g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
-                          s.temporal.valid && s.temporal.previous.m[..] == s.temporal.current.m[..],
+                          still_view(s.temporal),
                           s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color);
             }
             let resolve_opaque = s.translucent || opaque_enabled(p);
@@ -1585,7 +1578,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         var pipeline: u32 = 0;
         var bound = MeshBinding {};
         var illumination = s.lights_group;
-        if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.untraced_group; }
+        if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.traced_lights; }
         for draw,i in s.draws[0..s.main_count] {
             let r = ranges[i];
             if r.skip || draw.filter || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
@@ -2101,16 +2094,6 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             g_stamp(g,G_VOLUME_MS);
         }
         g.sized = true;
-        // ReSTIR DI adds the lights that cast shadows to opaque surfaces. The
-        // others need no visibility rays, so the material pass keeps them,
-        // with the surface's own texture and normal map. Transmission,
-        // captures and fog retain the full light list.
-        s.tracing.reservoirs.has_direct = s.tracing.active && p[HDR_QUALITY_RAY_TRACING] >= 3.0 && casts_local(p,lay);
-        if s.tracing.reservoirs.has_direct {
-            if untraced_lights(g,p,lay,s.light_boxes,s.untraced_ranges,s.untraced_indices,s.untraced_capacity) {
-                untraced_bind(g,s);
-            }
-        }
         if s.swarm_at != 0 {
             g.sized = false;
             swarm_prepare(g,s.swarm,p[s.swarm_at..],s.samples,s.opaque.nearest);
@@ -2132,6 +2115,18 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
                           s.meshes,s.uniforms,s.palettes,assets,inferred,s.tracing.active);
         } else { s.placed_keys.clear(); }
+        // Ultra traces the shadows of point and spot lights before their
+        // materials are lit. Transmission, captures and fog use shadow maps.
+        let direct = s.tracing.active && p[HDR_QUALITY_RAY_TRACING] >= 3.0 && casts_local(p,lay);
+        s.tracing.reservoirs.has_direct = direct;
+        if direct {
+            let shadows = ray_direct(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
+                                     still_view(s.temporal),s.post.effects.frame);
+            let atlas = if s.local.array != 0 { s.local.array } else { s.blank_array };
+            let faces = if s.local.array != 0 { s.local_matrices } else { s.empty_storage };
+            g_bind(g,s.traced_lights,s.lights_layout,[s.grid,s.lights,s.light_ranges,s.light_indices,
+                                                    atlas,s.comparison,faces,s.area.data,shadows]);
+        }
         mesh_pass(g,s,p,lay,batches,trails);
         if outline > 0 {
             outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],
@@ -2192,7 +2187,7 @@ fn mesh_reflections(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const Pack
         let lighting = s.reflections.lights;
         let atlas = if s.local.array != 0 { s.local.array } else { s.blank_array };
         g_bind(g,lighting.group,s.lights_layout,[lighting.uniform,s.lights,lighting.ranges,lighting.indices,
-                                                 atlas,s.comparison,s.local_matrices,s.area.data]);
+                                                 atlas,s.comparison,s.local_matrices,s.area.data,s.clear]);
         g_upload(g,s.reflections.sky,0,bytes_of(sky));
         let color = if s.samples == 1 { s.reflections.resolved } else { s.reflections.multi };
         let resolve: u32 = if s.samples == 1 { 0 } else { s.reflections.resolved };

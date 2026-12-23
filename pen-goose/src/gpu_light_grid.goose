@@ -219,7 +219,8 @@ fn light_grid(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, uniform: 
     let s = light_slices(proj,farthest);
     g_words(g,[G_UPLOAD,uniform,0,48,LIGHT_X as u32,LIGHT_Y as u32,LIGHT_Z as u32,n as u32]);
     g_floats(g,[(LIGHT_X as f32)/(g.scene_w as f32),(LIGHT_Y as f32)/(g.scene_h as f32),
-                s.scale as! f32,s.bias as! f32,if s.linear { 1.0 } else { 0.0 },area,0.0,0.0]);
+                s.scale as! f32,s.bias as! f32,if s.linear { 1.0 } else { 0.0 },area,
+                1.0/p[HDR_PROJECTION],1.0/p[HDR_PROJECTION+5]]);
     var boxes: LightBox[>..] = [];
     for sphere in spheres { boxes.push(light_box(sphere,proj,s)); }
     g.stats.cluster_input = ids.len*4+LIGHT_CELLS*8;
@@ -240,29 +241,6 @@ fn light_grid(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, uniform: 
     g.stats.cluster_input = ids.len*4+LIGHT_CELLS*8;
     g.stats.cluster_upload = resident_upload(g,indices,index_cache,bytes_of(ids[..]),grow);
     g.stats.cluster_upload += resident_upload(g,ranges,range_cache,bytes_of(spans[..]),false);
-    return grow;
-}
-
-// Ultra traces the lights that cast shadows, so its material pass takes the
-// others from lists of their own. The slicing is the main grid's.
-fn untraced_lights(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, all: const LightBox[:],
-                   ranges: u32, indices: u32, capacity: i64&) -> bool {
-    var boxes: LightBox[>..] = [];
-    for b,i in all {
-        if p[lay.lights_start+i*LIGHT_FLOATS+LANE_LIGHT_SHADOW] != 0.0 { boxes.push(LightBox {}); }
-        else { boxes.push(b); }
-    }
-    var spans: LightSpan[LIGHT_CELLS] = [LightSpan {};LIGHT_CELLS];
-    var ids: u32[>..] = [];
-    light_lists(boxes,spans,ids);
-    let grow = 4*ids.len > capacity;
-    if grow {
-        while capacity < 4*ids.len { capacity *= 2; }
-        g_words(g,[G_BUFFER,indices,capacity as u32,G_BUF_STORAGE]);
-    }
-    if ids.len > 0 { g_upload(g,indices,0,bytes_of(ids[..])); }
-    g_upload(g,ranges,0,bytes_of(spans[..]));
-    g.stats.cluster_upload += ids.len*4+LIGHT_CELLS*8;
     return grow;
 }
 

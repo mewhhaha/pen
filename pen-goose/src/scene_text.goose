@@ -513,7 +513,10 @@ fn scene_text_changed(t: SceneText&) -> bool {
     if now < t.poll_at { return false; }
     t.poll_at = now+50000000;
     // `pen scene` can write the first text while the game is running.
-    if !t.on && (!file_exists(t.path) || !scene_text_describe(t,true)) { return false; }
+    if !t.on {
+        if !file_exists(t.path) { t.refused.clear(); return false; }
+        if !scene_text_describe(t,true) { scene_text_refuse(t); return false; }
+    }
     var text: u8[>..] = [];
     var description: u8[>..] = [];
     if !read_file(t.path,text) { return false; }

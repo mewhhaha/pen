@@ -99,6 +99,9 @@ def check_live(pen, tmp):
             assert film["count"] == 5 and len(film["frames"]) == 5, film
             assert png_size(film["path"])[0] > png_size(film["pictures"] % 1)[0]
 
+            (project / ".pen/shots/taken.png").mkdir()
+            assert "could not save the film" in live("film=taken", "step=10", "cut", ok=False)["error"]
+
             # The game writes its scene as text, which edits it from outside.
             live("move=10,10", "step=1", "scene")
             assert json.loads(text.read_text()) == {"red": 51} and red() == 51, text.read_text()
@@ -161,6 +164,7 @@ def check_live(pen, tmp):
             stop(session)
     # A session that starts with a broken text says so until it is corrected.
     text.write_text("{")
+    fields.write_text("{")
     with log.open("wb") as stream:
         session = subprocess.Popen([pen, "dev", "--project", project, "--headless", "--no-pipeline"],
                                    stdout=stream, stderr=stream, start_new_session=True)
@@ -169,7 +173,9 @@ def check_live(pen, tmp):
             while not (project / ".pen/live/session").exists():
                 assert session.poll() is None and time.monotonic() < deadline, log.read_text()
                 time.sleep(.05)
-            assert "main.scene.json" in live("built", ok=False)["build"]["message"]
+            assert "scene.json: json" in live("built", ok=False)["build"]["message"]
+            fields.write_text('{"fields":["red"]}')
+            assert "line 1" in live("built", ok=False)["build"]["message"]
             live("scene", "built")
         finally:
             stop(session)

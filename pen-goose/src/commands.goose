@@ -696,7 +696,10 @@ fn keep_scene(game: LiveGame&, map: SceneText&, path: const u8[:], error: u8[>..
 fn finish_film(film: Film&, live: LiveControl&, fps: f64) {
     var item: u8[>..] = [];
     let saved = film_end(film,fps,item);
-    if !saved { write_stderr(str("warning: film ",film.path," has no pictures\n")); }
+    if !saved {
+        write_stderr(str("warning: could not save the film ",film.path,"\n"));
+        if live.active && !film.player && live.error.len == 0 { format(live.error,"could not save the film ",film.path); }
+    }
     else if film.player { live_item(live.marks,item); }
     else { live_item(live.captures,item); }
 }
@@ -968,6 +971,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         // The readable scene is part of the source, next to main.scene.
         if steerable && active.sess.has_scenes && opts.scene_file.len == 0 &&
            !scene_text_open(map,assets_dir,str(target_dir,"/src/main.scene.json"),false) {
+            scene_text_refuse(map);
             write_stderr(str(map.error,"\n"));
         }
     }
@@ -2684,6 +2688,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 write_stderr(str("error: could not write film ",film.path,"\n"));
                 if !live.on { return 1; }
                 log_line(debug,5.0,"could not write the film",true);
+                if live.active && !film.player && live.error.len == 0 { format(live.error,"could not write the film ",film.path); }
                 film.on = false;
             }
             if live.wanted.len > 0 && last_lay.valid { live_marks(live,fb,last_pkt,last_lay,position); }

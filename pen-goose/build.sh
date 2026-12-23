@@ -128,7 +128,7 @@ resolve_goosew() {
     return 0
   fi
   # Fetch pinned goose-to-wasm release if none found locally.
-  local ver="${GOOSEW_VERSION:-v2026.6-18}"
+  local ver="${GOOSEW_VERSION:-v2026.6-20}"
   local os arch asset
   os="$(uname -s)"
   arch="$(uname -m)"
@@ -144,8 +144,8 @@ resolve_goosew() {
   mkdir -p "$here/toolchain"
   local tmp="$here/toolchain/$asset"
   curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
-  if [[ "$asset" == goose-to-wasm-v2026.6-18-linux-x64.tar.gz ]]; then
-    echo "39083d4f19847448574878d76729a34098663450b2c7aaeeaa92371bdce6963c  $tmp" | sha256sum --check --quiet >&2
+  if [[ "$asset" == goose-to-wasm-v2026.6-20-linux-x64.tar.gz ]]; then
+    echo "c354a565381baf6db98931e118c3edc817a9a3ba312c9a41d1fac07ed6f736c7  $tmp" | sha256sum --check --quiet >&2
   fi
   mkdir -p "$here/toolchain/goosew"
   tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"
@@ -316,9 +316,8 @@ if [[ "$entry" == browser ]]; then
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/player$profile.wasm"
   done
-  # goosew v2026.6-18 emits an invalid byte comparison for this module at -O2.
   "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-    --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions -O1 -o "$dest/pen_web_bg.wasm"
+    --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/pen_web_bg.wasm"
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0

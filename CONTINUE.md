@@ -5,11 +5,12 @@
 Pen's interpreter lowers each guest function to 64-bit register words on its
 first call (`wasm_reg.goose`) and runs them in one dispatch loop
 (`wasm_run.goose`). Instructions without a register form still run on the
-stack interpreter in `wasm_vm.goose`, one at a time. The build moved to
-goosew v2026.6-18 and wtime v0.18.39. On a 4-core Xeon the median interpreted
-frame fell from 3.71 to 1.34 ms in Gdev, 85.3 to 13.1 ms in Wchair, 30.1 to
-7.4 ms in Citadel and 34.4 to 6.5 ms in Diebythe, with byte-identical packets
-over 60 frames in each. See the two source rules in the
+stack interpreter in `wasm_vm.goose`, one at a time. The build uses
+goosew v2026.6-20 and wtime v0.18.40 with the changes of wtime 60. On a
+4-core Xeon the median interpreted frame fell from 3.71 to 1.11 ms in Gdev
+and from 85.3 to 12.4 ms in Wchair. A compiled frame takes 0.07 ms in Gdev
+and 0.49 ms in Wchair, pipe exchange included. Packets are byte-identical
+over 240 frames in each. See the two source rules in the
 [compilation notes](pen-goose/README.md#compilation-pipeline) before adding
 owned returns or closures.
 

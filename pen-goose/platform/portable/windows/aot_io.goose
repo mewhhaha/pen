@@ -20,3 +20,6 @@ fn write_packet(fd:i32, src:u64, n:u64) -> i64 {
     return write_bytes(fd,packet[0],count as! u32) as i64;
 }
 fn write_words(fd:i32, src:const u32&, n:u64) -> i64 { return write_array(fd,src,n as! u32) as i64; }
+
+// The host creates these pipes, with a size of its own choice.
+fn widen_pipes() {}

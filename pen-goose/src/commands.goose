@@ -1806,10 +1806,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             if stepping { sc.advancing = true; }
             const if !WEB_GUEST {
-                if live.active && sc.paused && !sc.advancing {
-                    // Input for a paused game waits for its next frame.
+                let still = sc.paused && !sc.advancing;
+                if live.active && (still || debug.queued.len > 0) {
+                    // Input for a paused game waits for its next frame, and
+                    // goes there behind the input that already waits.
                     debug.queued.append(events[live_count..]);
                     events.resize(live_count,ev_make(0,0.0,0.0,0.0,0.0));
+                }
+                if live.active && still {
                     // Nothing moves until the player or the compiler answers.
                     if sc.held != 0 && desktop { sleep_ms(8); }
                 }

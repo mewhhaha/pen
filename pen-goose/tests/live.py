@@ -139,6 +139,9 @@ def check_live(pen, tmp):
         text.write_text('{"red": 102}')
         live("built")
         assert subprocess.run([pen, "scene", project, "--check"]).returncode == 0
+        text.unlink()
+        live("scene")
+        assert json.loads(text.read_text()) == {"red": 102}
         # The game's own undo covers an edit from outside, and a save in
         # the game writes the text again.
         live("move=20,20", "step=1", "scene")

@@ -492,7 +492,7 @@ fn scene_text_format(description: const u8[:], lanes: const f32[:], out: u8[>..]
 fn scene_text_write(t: SceneText&, lanes: const f32[:]) -> bool {
     var out: u8[>..] = [];
     if !scene_text_format(t.description,lanes,out,t.error) { return false; }
-    if out[..] != t.seen[..] && !write_file_atomic(t.path,out) { t.error.append("cannot write the file"); return false; }
+    if (out[..] != t.seen[..] || !file_exists(t.path)) && !write_file_atomic(t.path,out) { t.error.append("cannot write the file"); return false; }
     t.seen.clear();
     t.seen.append(out);
     // The file and the game agree again.

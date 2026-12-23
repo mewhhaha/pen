@@ -1777,7 +1777,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
                 if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
                 if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 && !request_report &&
-                   !live.active && live.wanted.len == 0 && !map_due {
+                   !live.active && sc.release_tag == 0 && live.wanted.len == 0 && !map_due {
                     const if WEB_GUEST {
                         browser_transport(debug.base+remote_cursor(debug,history),true,debug.replaying);
                     }
@@ -1790,7 +1790,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         // The overlay laid out this tick before the asset notifications.
         // Its focus changes belong with the window events already received.
         let live_count = events.len;
-        if (has_script || live.active) && !watching && !recovering {
+        // A cancelled request still releases the key or button it pressed.
+        let steering = live.active || sc.release_tag != 0;
+        if (has_script || steering) && !watching && !recovering {
             let stepping = (desktop || debugging) && sc.advancing;
             script_tick(sc, replacement.width, events);
             // The tools consume script input on their next tick. Route
@@ -1807,13 +1809,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if stepping { sc.advancing = true; }
             const if !WEB_GUEST {
                 let still = sc.paused && !sc.advancing;
-                if live.active && (still || debug.queued.len > 0) {
+                if steering && (still || debug.queued.len > 0) {
                     // Input for a paused game waits for its next frame, and
                     // goes there behind the input that already waits.
                     debug.queued.append(events[live_count..]);
                     events.resize(live_count,ev_make(0,0.0,0.0,0.0,0.0));
                 }
-                if live.active && still {
+                if steering && still {
                     // Nothing moves until the player or the compiler answers.
                     if sc.held != 0 && desktop { sleep_ms(8); }
                 }

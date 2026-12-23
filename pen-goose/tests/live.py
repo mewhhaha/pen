@@ -171,6 +171,14 @@ def check_live(pen, tmp):
         assert subprocess.run([pen, "live", "--project", project, "--timeout", "1", "mark"],
                               capture_output=True).returncode == 1
         live()
+        # A request that gave up between a press and its release does not
+        # block the ones after it.
+        mailbox = project / ".pen/live"
+        (mailbox / "1.cancel").write_text("")
+        (mailbox / "1.steps").write_text("key=Space")
+        time.sleep(.5)
+        assert not (mailbox / "1.cancel").exists()
+        live()
     # A session that starts with a broken text says so until it is corrected.
     text.write_text("{")
     fields.write_text("{")

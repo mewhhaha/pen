@@ -1,5 +1,6 @@
 // Place wtime's flat position-independent image in the text section and
-// connect its external branch to bridge(number, arguments) in process.c.
+// connect its external branch to bridge(number, arguments) in process.c or,
+// for a compiled game (GUEST_LIBRARY), in library.c.
 #include "entry.h"
 #ifdef __APPLE__
 #define SYM(name) _##name
@@ -10,7 +11,14 @@
 #endif
 
     .text
+#ifdef GUEST_LIBRARY
+    .globl SYM(guest_image)
+#define IMAGE SYM(guest_image)
+#else
     .globl SYM(guest_enter)
+#define IMAGE image
+#define GUEST_TEXT 0
+#endif
 #ifdef __aarch64__
     .p2align 2
 // Every register except x0 survives a request, as after a Linux svc. The
@@ -18,10 +26,12 @@
 // the thread's stack, as the kernel would run on another.
 requests:
     stp x16, x17, [sp, #-16]!
-    ADDRESS(x16, host_stack)
     mov x17, sp
+#ifndef GUEST_LIBRARY
+    ADDRESS(x16, host_stack)
     ldr x16, [x16]
     mov sp, x16
+#endif
     sub sp, sp, #720
     stp x0, x1, [sp]
     stp x2, x3, [sp, #16]
@@ -67,6 +77,7 @@ requests:
     mov sp, x17
     ldp x16, x17, [sp], #16
     ret
+#ifndef GUEST_LIBRARY
 // reserve_enter(state, array, bytes) calls back into the guest from inside
 // an import. Its saved registers end the guest's stack, so continue there
 // and keep nested requests below the host frames already in use.
@@ -103,10 +114,14 @@ SYM(guest_enter):
     b image + GUEST_ENTRY
 program:
     .asciz "pen"
+#endif
     .p2align 12
-image:
+IMAGE:
+#ifdef GUEST_LIBRARY
+    .incbin "guest.bin", 0, GUEST_TEXT
+#endif
     b requests
-    .incbin "guest.bin", 4
+    .incbin "guest.bin", GUEST_TEXT + 4
 #else
     .p2align 4
 // Every register except rax, rcx and r11 survives a Linux syscall. Keep
@@ -181,6 +196,7 @@ requests:
     popq %rcx
     popq %rbp
     retq
+#ifndef GUEST_LIBRARY
 // The image expects the initial Linux stack: one argument, no environment.
 SYM(guest_enter):
 #ifdef _WIN32
@@ -203,11 +219,15 @@ probe:
     jmp image + GUEST_ENTRY
 program:
     .asciz "pen"
+#endif
     .p2align 12
-image:
+IMAGE:
+#ifdef GUEST_LIBRARY
+    .incbin "guest.bin", 0, GUEST_TEXT
+#endif
     .byte 0xe9
     .long requests - . - 4
-    .incbin "guest.bin", 5
+    .incbin "guest.bin", GUEST_TEXT + 5
 #endif
 #ifdef __linux__
     .section .note.GNU-stack,"",%progbits

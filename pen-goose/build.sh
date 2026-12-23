@@ -362,7 +362,7 @@ if [[ $entry == main && $arm == 0 && -z $portable ]]; then
   # The compiler launcher finds wtime-aot.elf relative to its real path.
   ln -sfn "$WTIME_AOT" "$bin/test-compiler"
   if ((guest_aot)); then
-    ln -sfn "$WTIME_AOT" "$bin/guest-compiler"
+    ln -sfn "$(bash "$here/wtime.sh" "$GOOSEW" --image)" "$bin/guest-compiler"
     ln -sfn "$here/tools/guest.py" "$bin/guest.py"
   fi
 fi

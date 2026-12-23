@@ -29,12 +29,11 @@ mkdir -p "$bundle"/{plugins,browser}
 install -m755 "$out"/{pen,pen-bin,play,player-bin,test-aot,pen-guest,pen-window,pen-window-gpu,pen-gpu,pen-socket,pen-access,pen-audio} "$bundle/"
 install -m644 "$out"/{access,aot,dev,kernel,link,mods,movie,test-module}.sh "$bundle/"
 install -m644 "$out"/{libpen-aot-callback.so,libpen-gpu-callbacks.so,libwgpu_native.so,LICENSE.WGPU} "$bundle/"
-for name in test-compiler guest-compiler; do
-    compiler=$(realpath "$out/$name")
-    mkdir "$bundle/$name.d"
-    install -m755 "$compiler" "$compiler.elf" "$bundle/$name.d/"
-    ln -s "$name.d/wtime-aot" "$bundle/$name"
-done
+compiler=$(realpath "$out/test-compiler")
+mkdir "$bundle/test-compiler.d"
+install -m755 "$compiler" "$compiler.elf" "$bundle/test-compiler.d/"
+ln -s test-compiler.d/wtime-aot "$bundle/test-compiler"
+install -m755 "$(realpath "$out/guest-compiler")" "$bundle/guest-compiler"
 install -m644 pen-goose/tools/{guest,portable,player_access,player_gpu,player_libs,webgpu_abi}.py "$bundle/"
 install -m644 "$out"/browser/{LICENSE,index.html,*.js,player.wasm,player_2d.wasm,player_compact.wasm,pen_web_bg.wasm} "$bundle/browser/"
 install -m644 "$plugin" "$bundle/plugins/squid.wasm"

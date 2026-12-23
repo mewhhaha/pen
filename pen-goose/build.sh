@@ -101,6 +101,10 @@ if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 # Zig can optimize a smaller module much more effectively. Avoid full
 # wasm-opt -Oz here (it slows Gdev's 437-frame run by about half).
 compact_player=()
+# LLVM takes over ten minutes on the stack interpreter when every push
+# carries its own growth code. Share that code in the C builds.
+outline=()
+if [[ -n $portable ]]; then outline=(--wasm-outline); fi
 wasm_opt="${opt_flag:--O2}"
 if ((developer)) && [[ -z $opt_flag ]]; then
   wasm_opt=-O0
@@ -392,6 +396,7 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   --wasm-max-pages "$max_pages" \
   --wasm-fixed-regions \
   --cache-dir "$bin/.goose-cache" \
+  "${outline[@]}" \
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
 

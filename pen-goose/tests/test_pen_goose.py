@@ -43,6 +43,7 @@ from aot import check_game_aot, check_plain_abi
 from traps import check_traps
 from guest_symbols import check_guest_symbols
 from dev import check_deadline, check_dev, check_recovery
+from live import check_live
 from retained import check_retained
 from packets import check_packet_errors, check_packets_and_bench
 from services import check_services, check_tail_exchange, check_worker_package, check_worker_slots, fnv, make_guest, recorded_events
@@ -923,6 +924,7 @@ def main():
         check_dev(PEN_GOOSE, tmp)
         check_recovery(PEN_GOOSE, tmp)
         check_deadline(PEN_GOOSE, tmp)
+        check_live(PEN_GOOSE, tmp)
         check_player(tmp, bundle_dir)
         check_optimization(PEN_GOOSE, tmp)
 

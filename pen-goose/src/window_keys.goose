@@ -24,6 +24,7 @@ fn button_code(scan: i32, key: i32) -> f32 {
 // SDL USB scancodes. These shortcuts use physical keys on every layout.
 fn shortcut_code(scan: i32) -> i64 {
     if scan == 5 { return 'B'; }
+    if scan == 16 { return 'M'; }
     if scan == 19 { return 'P'; }
     if scan == 21 { return 'R'; }
     if scan == 54 { return ','; }

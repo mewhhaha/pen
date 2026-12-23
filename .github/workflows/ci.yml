@@ -98,7 +98,7 @@ jobs:
 
   goose-cross:
     name: Goose CLI and packages for ${{ matrix.target }}
-    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -146,7 +146,7 @@ jobs:
   goose-players:
     name: Goose CLI and packaged player on ${{ matrix.os }}
     needs: goose-cross
-    if: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name != 'push' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
     permissions:
       contents: read
     strategy:

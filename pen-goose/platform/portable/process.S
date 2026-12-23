@@ -3,16 +3,25 @@
 #include "entry.h"
 #ifdef __APPLE__
 #define SYM(name) _##name
+#define ADDRESS(reg, name) adrp reg, _##name@PAGE ; add reg, reg, _##name@PAGEOFF
 #else
 #define SYM(name) name
+#define ADDRESS(reg, name) adrp reg, name ; add reg, reg, :lo12:name
 #endif
 
     .text
     .globl SYM(guest_enter)
 #ifdef __aarch64__
     .p2align 2
-// Every register except x0 survives a request, as after a Linux svc.
+// Every register except x0 survives a request, as after a Linux svc. The
+// guest checks its depth against a small stack of its own. Run the host on
+// the thread's stack, as the kernel would run on another.
 requests:
+    stp x16, x17, [sp, #-16]!
+    ADDRESS(x16, host_stack)
+    mov x17, sp
+    ldr x16, [x16]
+    mov sp, x16
     sub sp, sp, #720
     stp x0, x1, [sp]
     stp x2, x3, [sp, #16]
@@ -22,7 +31,7 @@ requests:
     stp x10, x11, [sp, #80]
     stp x12, x13, [sp, #96]
     stp x14, x15, [sp, #112]
-    stp x16, x17, [sp, #128]
+    str x17, [sp, #128]
     stp x29, x30, [sp, #144]
     add x9, sp, #192
     st1 {v0.16b, v1.16b, v2.16b, v3.16b}, [x9], #64
@@ -53,9 +62,31 @@ requests:
     ldp x10, x11, [sp, #80]
     ldp x12, x13, [sp, #96]
     ldp x14, x15, [sp, #112]
-    ldp x16, x17, [sp, #128]
+    ldr x17, [sp, #128]
     ldp x29, x30, [sp, #144]
-    add sp, sp, #720
+    mov sp, x17
+    ldp x16, x17, [sp], #16
+    ret
+// reserve_enter(state, array, bytes) calls back into the guest from inside
+// an import. Its saved registers end the guest's stack, so continue there
+// and keep nested requests below the host frames already in use.
+    .globl SYM(reserve_enter)
+SYM(reserve_enter):
+    stp x29, x30, [sp, #-32]!
+    ADDRESS(x9, host_stack)
+    ldr x10, [x9]
+    str x10, [sp, #16]
+    mov x10, sp
+    str x10, [x9]
+    mov sp, x0
+    ldr x9, [x0, #80]
+    blr x9
+    ADDRESS(x9, host_stack)
+    ldr x10, [x9]
+    mov sp, x10
+    ldr x10, [sp, #16]
+    str x10, [x9]
+    ldp x29, x30, [sp], #32
     ret
 // The image expects the initial Linux stack: one argument, no environment.
 SYM(guest_enter):
@@ -65,6 +96,10 @@ SYM(guest_enter):
     adr x0, program
     stp x0, xzr, [sp, #8]
     str xzr, [sp, #24]
+    // Startup makes requests before it moves to the guest's own stack.
+    ADDRESS(x9, host_stack)
+    sub x10, sp, #256, lsl #12
+    str x10, [x9]
     b image + GUEST_ENTRY
 program:
     .asciz "pen"

@@ -1,5 +1,6 @@
 /* Process entry for a memory64 bundled-host program compiled to machine code
    by wtime. The guest reaches this file only through bridge() in process.S. */
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +11,9 @@
 #include <io.h>
 #define SYSV __attribute__((sysv_abi))
 #else
+#include <signal.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #define SYSV
 #endif
 #include "imports.h"
@@ -38,13 +41,23 @@ extern void guest_enter(void);
 void wt_load(void *dst, const void *src, size_t n) { memcpy(dst, src, n); }
 void wt_store(void *dst, const void *src, size_t n) { memcpy(dst, src, n); }
 uint64_t wt_length(State *state) { return state->length; }
+#ifdef __aarch64__
+uint64_t host_stack;
+extern uint64_t reserve_enter(State *, uint64_t array, uint64_t bytes);
+_Static_assert(offsetof(State, reserve) == 80, "reserve_enter loads this field");
+uint64_t wt_reserve(State *state, uint64_t array, uint64_t bytes) { return reserve_enter(state, array, bytes); }
+#else
 uint64_t wt_reserve(State *state, uint64_t array, uint64_t bytes) { return state->reserve(state, array, bytes); }
+#endif
 const void *host_address(const void *src) { return src; }
 
 static void quit(int code) {
     goose_exit();
     exit(code);
 }
+
+/* The x86-64 code runs on the thread's stack and has no depth check. */
+static const char overflow[] = "Trap: call depth exhausted\n";
 
 #ifdef _WIN32
 /* Goose regions can be far apart. Match mmap's sparse backing without
@@ -53,6 +66,11 @@ static struct { uintptr_t base; size_t size; } ranges[8];
 static size_t range_count;
 static LONG CALLBACK demand_page(EXCEPTION_POINTERS *fault) {
     const EXCEPTION_RECORD *r = fault->ExceptionRecord;
+    if (r->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        DWORD written;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), overflow, sizeof overflow - 1, &written, NULL);
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
     if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
         r->ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
     uintptr_t addr = r->ExceptionInformation[1];
@@ -64,6 +82,29 @@ static LONG CALLBACK demand_page(EXCEPTION_POINTERS *fault) {
             ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+#elif !defined(__aarch64__)
+static uintptr_t stack_top;
+static void stack_fault(int number, siginfo_t *info, void *context) {
+    (void)context;
+    if (stack_top - (uintptr_t)info->si_addr < 65u << 20) {
+        ssize_t written = write(2, overflow, sizeof overflow - 1);
+        (void)written;
+        _exit(1);
+    }
+    signal(number, SIG_DFL); /* The fault repeats with the usual report. */
+}
+
+static void watch_stack(void) {
+    static char alternate[65536];
+    stack_t stack = {.ss_sp = alternate, .ss_size = sizeof alternate};
+    struct sigaction action = {.sa_sigaction = stack_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    stack_top = (uintptr_t)__builtin_frame_address(0);
+    sigemptyset(&action.sa_mask);
+    if (sigaltstack(&stack, NULL) == 0) {
+        sigaction(SIGSEGV, &action, NULL);
+        sigaction(SIGBUS, &action, NULL);
+    }
 }
 #endif
 
@@ -79,8 +120,15 @@ static int64_t map(size_t size) {
 #ifdef MAP_NORESERVE
     flags |= MAP_NORESERVE;
 #endif
-    void *base = mmap(NULL, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+    size_t below = 0;
+#ifdef __aarch64__
+    /* The guest may stop within 128 bytes of its stack's end, and an import
+       still saves its registers there. */
+    below = 16384;
+#endif
+    uint8_t *base = mmap(NULL, size + below, PROT_READ | PROT_WRITE, flags, -1, 0);
     if (base == MAP_FAILED) return -12;
+    base += below;
 #endif
     return (int64_t)(uintptr_t)base;
 }
@@ -132,9 +180,15 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
-    if (!AddVectoredExceptionHandler(1, demand_page)) return 1;
+    /* Generated frames reach 8 KiB. A wide guard catches each of them and
+       leaves the handler room to report it. */
+    ULONG guard = 65536;
+    if (!SetThreadStackGuarantee(&guard) || !AddVectoredExceptionHandler(1, demand_page)) return 1;
 #endif
     goose_init(argc, argv);
+#if !defined(_WIN32) && !defined(__aarch64__)
+    watch_stack();
+#endif
     guest_enter();
     return 1;
 }

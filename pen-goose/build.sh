@@ -79,6 +79,7 @@ if [[ -n $portable ]]; then
     echo "pen-goose: select one player platform. Linux device options cannot be cross-linked." >&2
     exit 2
   fi
+  if ((${#aot_extra[@]})); then echo "pen-goose: --baseline is for Linux" >&2; exit 2; fi
   if ((developer)); then
     if [[ $entry != main ]]; then echo "pen-goose: --cli already includes the player" >&2; exit 2; fi
     # Compile the matching player and devices once, before the CLI.
@@ -175,7 +176,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose platform/portable/process.* access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose platform/portable/process.* platform/*.patch access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.

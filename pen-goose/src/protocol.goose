@@ -4,6 +4,7 @@ import text_util;
 import packets;
 import os;
 import json;
+import json_parse;
 import binary;
 import math_ext;
 import sha256;
@@ -211,7 +212,7 @@ fn decode_catalog(raw: u8[:], cat: Catalog&, err_out: u8[>..]&) -> bool {
     cat.sounds.clear();
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
-    let root, perr = json::parse(raw, doc, dec);
+    let root, perr = parse_json(raw, doc, dec);
     if !root {
         err_out.append("invalid catalog JSON: ");
         err_out.append(perr);

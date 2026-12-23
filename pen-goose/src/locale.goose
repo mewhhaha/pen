@@ -5,6 +5,7 @@ import math_ext;
 import packets;
 import os;
 import json;
+import json_parse;
 import text_util;
 import protocol;
 
@@ -236,7 +237,7 @@ fn read_table(path: const u8[:], translated: bool, pool: u8[>..]&, entries: Loca
     if !read_file(path,raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if err.len > 0 || !root || !json_is_obj(root) { return false; }
     let first = entries.len;
     var field = root.first;

@@ -2,6 +2,7 @@
 // settings private and derive it from the public game metadata.
 import std;
 import json;
+import json_parse;
 
 fn identifier_char(b: u8) -> bool { return ascii::is_alnum(b) || b == '-' || b == '.'; }
 
@@ -30,7 +31,7 @@ fn app_info(out: u8[>..]&, name: const u8[:], metadata: const u8[:], given: cons
     }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(metadata,doc,decoded);
+    let root,_ = parse_json(metadata,doc,decoded);
     let title,ok = json::as_string(json::member(root,"title"));
     out.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.append("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");

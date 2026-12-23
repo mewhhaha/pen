@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import plugins;
 import launcher;
 import text_util;
@@ -25,7 +26,7 @@ fn checkout_tool(root: const u8[:], name: const u8[:], start: i64) -> bool {
     if !read_file(str(root,"/pen.json"),raw) { return plugin_error("tool needs a checkout with pen.json"); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let config,err = json::parse(raw,doc,decoded);
+    let config,err = parse_json(raw,doc,decoded);
     if !config { return plugin_error(err); }
     let entry = json::member(json::member(config,"tools"),name);
     if !entry || !json_is_obj(entry) { return plugin_error(str("no tool ",name," in pen.json")); }
@@ -90,7 +91,7 @@ fn checkout_compiler(dir: const u8[:]) -> bool {
     if !read_file(str(dir,"/pen.json"),raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if json::member(root,"compiler") { return true; }
     return false;
 }

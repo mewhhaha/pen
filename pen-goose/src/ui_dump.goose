@@ -5,6 +5,7 @@ import window_wire;
 import binary;
 import os;
 import json;
+import json_parse;
 import assets;
 import game_identity;
 import protocol;
@@ -44,7 +45,7 @@ fn tree_dump_open(d: TreeDump&,dir: const u8[:],checkout: bool,window:bool) -> b
     if game_identity(dir,checkout,name,metadata,reports) {
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let root,_ = json::parse(metadata,doc,decoded);
+        let root,_ = parse_json(metadata,doc,decoded);
         let title,ok = json::as_string(json::member(root,"title"));
         if ok { d.title.append(title); } else { d.title.append(name); }
     } else { default_game_name(dir,d.title); }

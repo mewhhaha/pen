@@ -8,6 +8,7 @@ import asset_data;
 import std;
 import os;
 import json;
+import json_parse;
 import protocol;
 import text_util;
 import texture;
@@ -296,7 +297,7 @@ fn load_assets(assets_dir: const u8[:], cat: const Catalog&, store: AssetStore&)
         if read_file(pbuf, raw) {
             var doc: json::Node[>..] = [];
             var dec: u8[>..] = [];
-            let root, err = json::parse(raw, doc, dec);
+            let root, err = parse_json(raw, doc, dec);
             var why: u8[>..] = [];
             // Keep the catalog slot for failed materials, but never schedule
             // their dependencies or announce those as completed loads.

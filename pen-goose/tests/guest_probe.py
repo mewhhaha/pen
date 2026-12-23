@@ -19,7 +19,7 @@ def probe_guest(game):
         (global (export "squid:float") f32 (f32.const 1))
         (global (export "private") i32 (i32.const 5))
         (func $spin (local $i i32)
-          (local.set $i (i32.const 120000))
+          (local.set $i (i32.const 1200000))
           (loop $again
             (br_if $again (local.tee $i (i32.sub (local.get $i) (i32.const 1))))))
         (func $tick

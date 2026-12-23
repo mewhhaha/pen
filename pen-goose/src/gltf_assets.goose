@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import gltf_data;
 import protocol;
 import text_util;
@@ -137,7 +138,7 @@ fn gl_publish(s: const GlImport&, source: const u8[:], dir: const u8[:]) -> bool
     if prior {
         var doc: json::Node[>..] = [];
         var strings: u8[>..] = [];
-        let old,_ = json::parse(previous,doc,strings);
+        let old,_ = parse_json(previous,doc,strings);
         let list = json::member(old,"files");
         if list && json_is_arr(list) {
             var item .= list.first;

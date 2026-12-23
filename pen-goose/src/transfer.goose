@@ -4,6 +4,7 @@ import std;
 import os;
 import binary;
 import json;
+import json_parse;
 import text_util;
 import sha256;
 import launcher;
@@ -120,7 +121,7 @@ fn push_offer(v: const PackageVersion&,token: const u8[:],run: const u8[:],out: 
 fn transfer_files(t: Transfer&,v: const PackageVersion&,raw: u8[>..]&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return false; }
     let reason,refused = json::as_string(json::member(root,"refused"));
     if refused { write_stderr(str("pen serve refused the push: ",reason,"\n")); return false; }
@@ -148,7 +149,7 @@ fn transfer_files(t: Transfer&,v: const PackageVersion&,raw: u8[>..]&) -> bool {
 fn push_done(raw: u8[>..]&, run: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return false; }
     let reason,failed = json::as_string(json::member(root,"failed"));
     if failed { write_stderr(str("pen serve: ",reason,"\n")); return false; }
@@ -173,7 +174,7 @@ fn package_name(v: PackageVersion&) -> bool {
     if !read_file(manifest,raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     let name,ok = json::as_string(json::member(root,"name"));
     let _,title = json::as_string(json::member(root,"title"));
     if !ok || !title { return false; }

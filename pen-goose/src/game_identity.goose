@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import launcher;
 import text_util;
 import assets;
@@ -40,7 +41,7 @@ fn default_game_name(dir: const u8[:], name: u8[>..]&) {
 fn report_config_ok(raw: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root || !json_is_obj(root) || !root.first { return false; }
     let field = root.first;
     if !field || field.next { return false; }
@@ -78,7 +79,7 @@ fn game_identity(dir: const u8[:], checkout: bool, name: u8[>..]&, metadata: u8[
     if !has_file { manifest.append("{}"); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(manifest,doc,decoded);
+    let root,_ = parse_json(manifest,doc,decoded);
     if !root || !json_is_obj(root) { return false; }
     var game .= json::member(root,"game");
     if bundled { game .= root; }

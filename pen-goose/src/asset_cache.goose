@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import globs;
 import pipeline_graph;
 import sha256;
@@ -90,11 +91,13 @@ fn valid_digest(text: const u8[:]) -> bool {
 }
 
 fn object_path(cache: const u8[:], hash: const u8[:]) -> u8[>..] {
-    return str(cache,"/objects/",hash[..2],"/",hash);
+    let path = str(cache,"/objects/",hash[..2],"/",hash);
+    return path;
 }
 
 fn step_record(cache: const u8[:], key: const u8[:]) -> u8[>..] {
-    return str(cache,"/records/steps/",key,".json");
+    let path = str(cache,"/records/steps/",key,".json");
+    return path;
 }
 
 fn record_step(g: const AssetPipeline&, step: AssetStep, root: const u8[:], cache: const u8[:],
@@ -147,7 +150,7 @@ fn check_record(g: const AssetPipeline&, pos: i64, root: const u8[:], cache: con
     if !read_file(file,raw) { return pipeline_error(str("cannot read ",file)); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let record,_ = json::parse(raw,doc,decoded);
+    let record,_ = parse_json(raw,doc,decoded);
     let name,ok = json::as_string(json::member(record,"step"));
     let outputs = json::member(record,"outputs");
     if !ok || name != step_string(g,step.name) || !outputs || !json_is_arr(outputs) || !outputs.first {
@@ -275,7 +278,7 @@ fn record_references(files: const FileList&, objects: StoredObject[>..]&, path: 
     if !read_file(path,raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return false; }
     for index in doc.len {
         match doc[index].val {

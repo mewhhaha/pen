@@ -2,6 +2,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import text_util;
 
 fn append_upper_snake(out: u8[>..]&, s: const u8[:]) {
@@ -481,7 +482,7 @@ fn generate_goose_protocol(schema_bytes: const u8[:], out: u8[>..]&, err_out: u8
     out.clear();
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
-    let root, perr = json::parse(schema_bytes, doc, dec);
+    let root, perr = parse_json(schema_bytes, doc, dec);
     if !root || !json_is_obj(root) || !emit_schema(root, out) {
         err_out.append("invalid or unsupported protocol schema ");
         err_out.append(perr);

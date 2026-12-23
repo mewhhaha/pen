@@ -6,6 +6,7 @@ import dev_log;
 import os;
 import assets;
 import json;
+import json_parse;
 import protocol;
 import text_util;
 import packed_program;
@@ -61,7 +62,7 @@ fn spawn_program(name: const u8[:], vars: const u8[:], count: i64,
                  args: const u8[:], argc: i64, err: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, _ = json::parse(compiler.grants,nodes,decoded);
+    let root, _ = parse_json(compiler.grants,nodes,decoded);
     let program, granted = json::as_string(json::member(json::member(root,"run"),name));
     if !granted || program.len == 0 || contains(program,0) {
         format(err,"pen.json lets this plugin run no program named ",name);

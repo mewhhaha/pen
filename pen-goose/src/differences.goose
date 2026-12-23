@@ -4,6 +4,7 @@ import std;
 import binary;
 import os;
 import json;
+import json_parse;
 import ink_saved;
 import ink_restore;
 import protocol;
@@ -129,7 +130,7 @@ fn packet_lane(packet: const f32[:], lane: i64, label: u8[>..]&) {
     raw.append(embed_file("../../protocol/schema.json"));
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     let render = json::member(root,"render");
     let header = json::member(render,"header");
     if lane < PACKET_HEADER_FLOATS {

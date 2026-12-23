@@ -2,6 +2,7 @@
 // block must never attribute a fault to a different object or source file.
 import std;
 import json;
+import json_parse;
 import text_util;
 import packets;
 
@@ -55,7 +56,7 @@ fn read_packet_origin(values: const f32[:], end: i64, lane: i64, out: u8[>..]&) 
     if !valid_utf8_bytes(raw) { return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,error = json::parse(raw,nodes,decoded);
+    let root,error = parse_json(raw,nodes,decoded);
     let top: const u8[:][2] = ["version","entries"];
     let keys: const u8[:][5] = ["first","end","object","system","source"];
     let span: const u8[:][3] = ["file","start","end"];

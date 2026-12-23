@@ -53,7 +53,7 @@ def audio_game(root, opus):
     # Exercise the reference table used by Squid and both signed and
     # saturating conversions in the same game as the audio commands.
     make_guest(game, [(42, 3, 0, [0]*4, [])], buses=[bus], voices=[voice],
-               declarations="(table 1 funcref) (table $cap 3 externref)", live_tick="""
+               declarations="(table 1 funcref) (table $cap 3 3 externref)", live_tick="""
       (table.set $cap (i32.const 2) (local.get 0))
       (if (ref.is_null (table.get $cap (i32.const 2))) (then unreachable))
       (if (i32.ne (i32.trunc_f64_s (f64.const -2147483648.75)) (i32.const -2147483648)) (then unreachable))

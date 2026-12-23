@@ -2,6 +2,7 @@
 // runs a tool. Neither the plugin nor the manifest can opt into an upload.
 import std;
 import json;
+import json_parse;
 import os;
 import text_util;
 import assets;
@@ -120,7 +121,7 @@ fn store_plan(p: StoreBuild&, root: const u8[:], output: const u8[:], checkout: 
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     if !read_file(str(root,"/pen.json"),raw) { return staging_error("cannot read pen.json"); }
-    let config,err = json::parse(raw,doc,decoded);
+    let config,err = parse_json(raw,doc,decoded);
     if !config || err.len > 0 { return staging_error("invalid pen.json"); }
     return (!p.steam || steam_plan(p,json::member(config,"steam"))) &&
            (!p.itch || itch_plan(p,json::member(config,"itch"),web));

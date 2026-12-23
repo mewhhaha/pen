@@ -6,6 +6,7 @@ import engine;
 import asset_yield;
 import binary;
 import json;
+import json_parse;
 import math;
 import math_ext;
 import text_util;
@@ -140,7 +141,7 @@ fn recipe_step(n: json::Node?, limit: i64, stride: i64, tables: i64, s: RecipeSt
 fn recipe_nodes(raw: const u8[:], stride: i64, tables: i64, steps: RecipeStep[>..]&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let list,_ = json::parse(raw,doc,decoded);
+    let list,_ = parse_json(raw,doc,decoded);
     if !list || !json_is_arr(list) { return false; }
     var n .= list.first;
     while n {

@@ -2,6 +2,7 @@
 // Filter state, the PRNG and the crossfade are private to one decoded clip.
 import std;
 import json;
+import json_parse;
 import math_ext;
 import text_util;
 
@@ -54,7 +55,7 @@ fn render_recipe(raw: u8[:], samples: f32[>..]&) -> i64 {
     if raw.len > 65536 { return -1; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, err = json::parse(raw,doc,decoded);
+    let root, err = parse_json(raw,doc,decoded);
     if !root || err.len != 0 || !json_is_obj(root) { return -1; }
     var fields: i64 = 0;
     var field = root.first;

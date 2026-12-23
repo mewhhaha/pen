@@ -22,7 +22,8 @@ fn capture_stamp(millis: i64) -> u8[>..] {
     let time = seconds/3600%24*10000+seconds/60%60*100+seconds%60;
     let clock = str(1000000+time);
     let part = str(1000+millis%1000);
-    return str(date,"-",clock[1..],"-",part[1..]);
+    let stamp = str(date,"-",clock[1..],"-",part[1..]);
+    return stamp;
 }
 
 fn capture_prune(dir: const u8[:], suffix: const u8[:]) {

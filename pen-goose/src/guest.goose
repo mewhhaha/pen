@@ -273,16 +273,8 @@ fn open_interpreter(sess: PenSession&, m: const WasmModule&, vm: WasmVm&) -> boo
     }
     clear_trap_site(vm,m);
     // Launch main() up to its initial handshake host call.
-    let f = m.funcs[sess.main_func];
-    vm_ensure_stack(vm, f.local_slots + 64);
-    if f.param_slots >= 1 {
-        vm.stack[0] = HOST_CAP_TOKEN;
-        for i in 1..f.local_slots { vm.stack[i] = 0; }
-    } else {
-        for i in f.local_slots { vm.stack[i] = 0; }
-    }
-    vm.sp = f.local_slots;
-    vm.frames.push(VmFrame { func_idx: sess.main_func, pc: f.code_start, fp: 0 });
+    if m.funcs[sess.main_func].param_slots >= 1 { vm.stack[0] = HOST_CAP_TOKEN; }
+    vm_enter(vm,m,sess.main_func,0);
 
     let st = guest_resume(sess,m,vm);
     if st != VM_YIELD_HOST {

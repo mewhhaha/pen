@@ -928,7 +928,7 @@ def motion_fixture(game, kind, samples=4):
         header[237:240] = [1, 0.1, 16]
         model = IDENTITY.copy()
         model[0] = 0.6
-        model[12] = 0 if moving or kind != "object" else -0.2
+        model[12] = 0 if moving or kind not in ("object", "inferred") else -0.2
         skin = IDENTITY.copy()
         if kind == "skin" and not moving:
             skin[12] = -1/3
@@ -960,7 +960,8 @@ def motion_fixture(game, kind, samples=4):
 def check_motion(tmp, run):
     # The same 32-pixel shift from three independent sources must blur
     # the stripes equally, then stop affecting them on the next frame.
-    for kind in ("object", "skin", "camera", "cut", "focus"):
+    # A plain draw without a motion record infers its shift from the last frame.
+    for kind in ("object", "inferred", "skin", "camera", "cut", "focus"):
         game = tmp / f"motion-{kind}"
         motion_fixture(game, kind)
         run(game, "--script", "shot=a shot=b shot=c", "--shots", str(game))
@@ -974,7 +975,7 @@ def check_motion(tmp, run):
                 assert b == a, b
             else:
                 assert all(110 < v < 145 for v in b), (kind, b)
-    print("[PASS] rigid, skeletal and camera motion, stopping, cuts and depth of field")
+    print("[PASS] rigid, inferred, skeletal and camera motion, stopping, cuts and depth of field")
 
     game = tmp / "temporal"
     first, second = motion_fixture(game, "temporal", 1)
@@ -1503,6 +1504,21 @@ def ray_fixture(game, samples=1, reservoirs=False):
           return vec4f(0.35,0.35,0.35,1.0);
         }
     """)
+    if reservoirs:
+        (assets / "mesh.wgsl").write_text("""
+            #include "pen/lights.wgsl"
+            @group(1) @binding(0) var<uniform> model: mat4x4f;
+            struct Corner { @builtin(position) position: vec4f, @location(0) world: vec3f };
+            @vertex fn vertex(@location(0) p: vec3f) -> Corner {
+              let world = model * vec4f(p,1.0);
+              return Corner(world,world.xyz);
+            }
+            @fragment fn fragment(c: Corner) -> @location(0) vec4f {
+              let albedo = select(0.15,0.3,(u32(c.position.x) & 8u) != 0u);
+              let light = clustered_light(c.world,vec3f(0.0,0.0,-1.0),c.position,c.world.z);
+              return vec4f(albedo*(0.3+light),1.0);
+            }
+        """)
     mesh = json.loads((assets / "quad.mesh.json").read_text())
     mesh["normals"] = [0, 0, -1]*4
     (assets / "quad.mesh.json").write_text(json.dumps(mesh))
@@ -1519,7 +1535,7 @@ def ray_fixture(game, samples=1, reservoirs=False):
         a[260] = b[260] = c[260] = 3
         for packet in (b, c):
             packet[168] = 1
-            packet.extend([-0.5, 0.3, -0.5, 3, 0, 3.0, 0, 0, 0, 0, 0, 0, 0, 1])
+            packet.extend([-0.5, 0.3, -1.5, 3, 0, 3.0, 0, 0, 0, -1, -1, -1, 1, 1])
         c[261] = 1
     else:
         b[260] = 1
@@ -1585,17 +1601,34 @@ def check_rays(tmp, run):
         assert shot_pixels(game / "off.png") == a
 
         # Tier three adds a green point light, then switches from the
-        # radiance cache to probes. Shading the point twice saturates green.
+        # radiance cache to probes. The material shades the light itself, so
+        # its stripes keep their contrast. No shadow map is budgeted here:
+        # only a ray can darken the band beside the occluder.
         game = tmp / f"resampled-{samples}"
-        ray_fixture(game, samples, reservoirs=True)
+        _, lit, _ = ray_fixture(game, samples, reservoirs=True)
         run(game, "--script", "shot=a shot=b shot=c wait=10 shot=d", "--shots", game)
         a, b, c, d = [shot_pixels(game / (name+".png")) for name in "abcd"]
-        assert a[center+1] == 22
-        for image in (b, c, d):
-            assert abs(image[center+1]-247) <= 4 and image[center] == 22
-            assert image[(120*320+40)*4+1] > image[(120*320+240)*4+1]
         run(game, "--script", "wait=14", "--shot", game / "final.png")
         assert shot_pixels(game / "final.png") == d
+        off = lit.copy()
+        off[260] = 0
+        loose = lit.copy()
+        loose[-2] = 0
+        make_frames(game, off, loose, startup=off, save_clock=True)
+        run(game, "--script", "shot=off shot=loose", "--shots", game)
+        off, loose = [shot_pixels(game / (name+".png")) for name in ("off", "loose")]
+
+        def green(image, x):
+            return image[(120*320+x)*4+1]
+
+        for image in (b, c, d):
+            for x in (36, 44, 100, 236, 312):
+                assert abs(green(image, x)-green(off, x)) <= 1 < green(a, x), (x, green(image, x), green(off, x))
+            assert green(image, 44) > 2*green(a, 44)
+            for x in (252, 268):
+                assert green(image, x) <= green(a, x)+1 < green(off, x)-10, (x, green(image, x))
+        # A light that asks for no shadows is never blocked.
+        assert abs(green(loose, 268)-green(off, 268)) <= 1
     print("[PASS] ray-traced shadows, ambient visibility, sky bounce, reservoirs, probe switch, rewind and replay")
 
 

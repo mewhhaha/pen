@@ -17,6 +17,16 @@ def png_size(path):
     return struct.unpack_from(">II", raw, 16)
 
 
+def stop(session):
+    if session.poll() is None:
+        os.killpg(session.pid, signal.SIGTERM)
+    try:
+        session.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(session.pid, signal.SIGKILL)
+        raise
+
+
 def check_live(pen, tmp):
     root = Path(tmp) / "steered game"
     root.mkdir()
@@ -148,13 +158,21 @@ def check_live(pen, tmp):
                                   capture_output=True).returncode == 1
             live()
         finally:
-            if session.poll() is None:
-                os.killpg(session.pid, signal.SIGTERM)
-            try:
-                session.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                os.killpg(session.pid, signal.SIGKILL)
-                raise
+            stop(session)
+    # A session that starts with a broken text says so until it is corrected.
+    text.write_text("{")
+    with log.open("wb") as stream:
+        session = subprocess.Popen([pen, "dev", "--project", project, "--headless", "--no-pipeline"],
+                                   stdout=stream, stderr=stream, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 20
+            while not (project / ".pen/live/session").exists():
+                assert session.poll() is None and time.monotonic() < deadline, log.read_text()
+                time.sleep(.05)
+            assert "main.scene.json" in live("built", ok=False)["build"]["message"]
+            live("scene", "built")
+        finally:
+            stop(session)
     assert not (project / ".pen/live/session").exists()
     assert "no game is running" in live(code=1)
     print("[PASS] pen live steers, captures, waits for builds and edits the scene as text")

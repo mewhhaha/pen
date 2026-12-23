@@ -991,7 +991,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             const if !WEB_GUEST {
                 if map.on && read_file(map.path,map.seen) {
                     described = scene_text_parse(map.description,map.seen,initial,map.error);
-                    if !described { write_stderr(str(map.path,": ",map.error,"\n")); }
+                    if !described { scene_text_refuse(map); write_stderr(str(map.path,": ",map.error,"\n")); }
                 }
             }
             if described || read_saved(path, active.sess.schema, initial) {

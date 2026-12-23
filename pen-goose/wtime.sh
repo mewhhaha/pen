@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.40).
+# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.41).
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=842267c0368a9bf7a3881a284f8f2ea1a7fc252f
+rev=9a5a454bbb3f0a16cbcea1730cc25eed354dfc84
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -17,12 +17,7 @@ exec 9>"$root/wtime.lock"
 flock 9
 tmp=$(mktemp -d "$root/.wtime-XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-# The changes of wtime pull request 60. The CLI links these runtime sources
-# too, so they are part of the cached checkout. Drop the patch once a wtime
-# release includes them.
-returns="$here/platform/wtime-returns.patch"
-change=$(sha256sum <"$returns")
-sources="$root/wtime-src-$rev-${change:0:12}"
+sources="$root/wtime-src-$rev"
 if [[ ! -d $sources ]]; then
     # Export only committed files, even when the sibling tree has local edits.
     source_dir=${WTIME_REPO:-"$HOME/src/wtime"}
@@ -33,7 +28,6 @@ if [[ ! -d $sources ]]; then
     fi
     mkdir "$tmp/archive"
     git -C "$source_dir" archive "$rev" src scripts/build.py scripts/wtime-aot.sh | tar xf - -C "$tmp/archive"
-    patch -s -d "$tmp/archive" -p1 --fuzz=0 <"$returns" >&2
     mv "$tmp/archive" "$sources"
 fi
 if [[ ${2:-} == --sources ]]; then
@@ -68,7 +62,7 @@ key=$({
     printf '%s\n' "$backend"
     sha256sum <"$goosew"
     sha256sum <"$here/wtime.sh"
-    for file in "$returns" "${patches[@]}"; do sha256sum <"$file"; done
+    for file in "${patches[@]}"; do sha256sum <"$file"; done
 } | sha256sum)
 dest="$root/wtime-$rev-${key%% *}"
 if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then

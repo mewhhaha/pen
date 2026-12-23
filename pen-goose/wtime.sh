@@ -40,14 +40,9 @@ if [[ ${2:-} == --sources ]]; then
     exit 0
 fi
 patches=("$here/wtime.patch")
-if [[ ${2:-} == --portable || ${2:-} == --stage-portable ]]; then
-    # Extend only the portable compiler's C emitter. Native ELF and
-    # Linux guest builds use the ordinary backends.
-    patches+=("$here/platform/wtime-process.patch")
-fi
 stage_sources() {
-    # Never patch the shared checkout further. Both the cross-compiler and
-    # the native CLI emitter use this same private copy of wtime.
+    # Never patch the shared checkout further. The compiler, the portable
+    # image linker and the native CLI emitter use private copies of wtime.
     mkdir "$1"
     cp -R "$sources/." "$1"
     local file
@@ -55,7 +50,7 @@ stage_sources() {
         patch -s -d "$1" -p1 --fuzz=0 <"$file" >&2
     done
 }
-if [[ ${2:-} == --stage-portable ]]; then
+if [[ ${2:-} == --stage ]]; then
     stage_sources "${3:?missing private staging directory}"
     exit 0
 fi
@@ -94,4 +89,21 @@ PYTHON
     fi
     mv "$compiler" "$dest/wtime-aot"
 fi
-printf '%s\n' "$dest/wtime-aot"
+if [[ ${2:-} != --image ]]; then
+    printf '%s\n' "$dest/wtime-aot"
+    exit 0
+fi
+# Compile the portable image linker with the compiler it wraps.
+# Its bridge lets Pen's Windows and macOS hosts serve the process imports.
+bridge="$here/platform/wtime-bridge.patch"
+linker=$dest/pen-image-$(cat "$bridge" "$here/platform/portable/image.goose" | sha256sum | cut -c1-16)
+if [[ ! -x $linker ]]; then
+    stage_sources "$tmp/image"
+    patch -s -d "$tmp/image" -p1 --fuzz=0 <"$bridge" >&2
+    cp "$here/platform/portable/image.goose" "$tmp/image/src/"
+    "$goosew" "$tmp/image/src/image.goose" --target wasm-direct --wasm-bundled-host --wasm-memory64 \
+        --wasm-max-pages 4718592 --wasm-fixed-regions -O2 -o "$tmp/image.wasm" >&2
+    "$dest/wtime-aot" "$tmp/image.wasm" --backend "$backend" -o "$tmp/pen-image" >&2
+    mv "$tmp/pen-image" "$linker"
+fi
+printf '%s\n' "$linker"

@@ -1,4 +1,4 @@
-"""Cross-link a Goose player or development CLI translated by the pinned Goose wtime-aot."""
+"""Cross-link a Goose player or development CLI compiled to machine code by the pinned wtime."""
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -21,64 +21,41 @@ CACHE = PEN / "toolchain" / "portable"
 TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0", "macos-x64": "x86_64-macos.11.0"}
 
 
-# LLVM spends minutes on the generated _start and the two session
-# specializations. wtime gives such functions a unit of their own, and
-# keeps the other units near one megabyte.
+# LLVM spends minutes on a very large function. wtime gives such functions
+# a unit of their own, and keeps the other units near one megabyte.
 LARGE_UNIT = 2_000_000
 
 
-def translate(args, source, cc, jobs):
-    compact = not args.cli and args.platform == "windows" and not args.baseline
-    if args.cli:
-        # The complete CLI includes the Component Model interpreter. Its
-        # generated C can exceed the compiler launcher's 256 MiB budget.
-        compiler = [args.compiler + ".elf", "--allow-files", "/", "--allow-env", "*",
-                    "--output-limit", "4294967296", "--"]
-    else:
-        compiler = [args.compiler]
+def machine_code(args, root, cc):
+    """Emit wtime's own machine code and wrap it for the platform linker."""
+    code = root / "code"
+    code.mkdir()
     module = args.out / ("pen.wasm" if args.cli else "player.wasm")
-    subprocess.run([*compiler, module, "--backend", "c", "-o", source], check=True)
-    return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline, compact=compact)
+    arch = TARGETS[args.platform].split("-")[0]
+    subprocess.run([args.compiler, "--allow-files", "/", "--", arch, module.resolve(), code.resolve()], check=True)
+    # Zig's cache does not notice a change in a file named by .incbin.
+    digest = "-DGUEST_" + sha256((code / "guest.bin").read_bytes()).hexdigest()
+    files = []
+    for name in ("process.c", "process.S"):
+        shutil.copy(PORT / name, code)
+        files.append(code / (name + ".o"))
+        subprocess.run([*cc, digest, "-O2", "-c", name, "-o", files[-1].resolve()], cwd=code, check=True)
+    return files
 
 
-def compile_objects(source, objects, cc, jobs, baseline, *, compact=False):
+def compile_objects(source, objects, cc, jobs):
+    """Compile the C that wtime-aot emits for a guest library."""
     objects.mkdir(exist_ok=True)
-    build = sha256(subprocess.check_output(["zig", "version"]) + repr(cc).encode())
-    for header in sorted(source.glob("*.h")):
-        build.update(header.name.encode() + b"\0" + header.read_bytes())
 
-    def compile_unit(file, fast=baseline):
-        if compact:
-            flags = ["-Oz"]
-        else:
-            flags = ["-O0" if fast or file.stat().st_size > LARGE_UNIT else "-O1"]
-        digest = build.copy()
-        digest.update(repr(flags).encode() + file.read_bytes())
-        obj = objects / (digest.hexdigest() + ".o")
-        if not obj.exists():
-            pending = file.with_suffix(".o")
-            subprocess.run([*cc, *flags, "-w", "-c", file, "-o", pending], check=True)
-            pending.replace(obj)
+    def compile_unit(file):
+        level = "-O0" if file.stat().st_size > LARGE_UNIT else "-O1"
+        obj = objects / (file.stem + ".o")
+        subprocess.run([*cc, level, "-w", "-c", file, "-o", obj], check=True)
         return obj
 
     files = sorted((f for f in source.glob("*.c") if f.stat().st_size), key=lambda f: (-f.stat().st_size, f.name))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        built = list(pool.map(compile_unit, files))
-        if baseline and TARGETS["macos-arm64"] in cc:
-            # AArch64 BL reaches 128 MiB. Zig can overflow a branch to
-            # a stub at the far end of __text depending on object order.
-            # Bound the text by the total object size, leaving room for
-            # the platform host and stubs. Keep the giant bodies at -O0.
-            eligible = [i for i, f in enumerate(files) if f.stat().st_size <= LARGE_UNIT]
-            eligible.sort(key=lambda i: -built[i].stat().st_size)
-            # Fixed batches keep the same objects regardless of job count.
-            for start in range(0, len(eligible), 4):
-                if sum(obj.stat().st_size for obj in built) <= 124 * 1024 * 1024:
-                    break
-                group = eligible[start:start+4]
-                for i, obj in zip(group, pool.map(lambda i: compile_unit(files[i], False), group)):
-                    built[i] = obj
-        return built
+        return list(pool.map(compile_unit, files))
 
 
 def goose(args, src, dest, host=False):
@@ -134,7 +111,7 @@ def guest_emitter(args, root, cc):
     # Ship the same decoder, validator and C emitter as the pinned
     # wtime-aot. Zig or the system compiler links the resulting library.
     path = root / "wtime"
-    subprocess.run(["bash", PEN / "wtime.sh", args.goosew, "--stage-portable", path], check=True)
+    subprocess.run(["bash", PEN / "wtime.sh", args.goosew, "--stage", path], check=True)
     src = path / "src" / "emit.goose"
     shutil.copy(PORT / "emit.goose", src)
     if args.check:
@@ -222,7 +199,7 @@ def build(args, root):
         gpu_window(args, CACHE, root, device, cc, goose, link)
     if args.check:
         return
-    objects = translate(args, root / "wasm", cc, jobs)
+    objects = machine_code(args, root, cc)
     if args.desktop:
         CACHE.mkdir(parents=True, exist_ok=True)
         with (CACHE / ".lock").open("w") as lock:
@@ -245,7 +222,6 @@ def main():
     parser.add_argument("--guest-aot", action="store_true")
     parser.add_argument("--network", action="store_true")
     parser.add_argument("--gpu", action="store_true")
-    parser.add_argument("--baseline", action="store_true")
     parser.add_argument("--cli", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")

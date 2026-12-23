@@ -1,11 +1,19 @@
 # CI
 
-`.github/workflows/ci.yml` runs on every push, pull request and manual run;
-a newer push to the same branch or pull request cancels the run before it.
+`.github/workflows/ci.yml` runs on every pull request, on pushes to main and
+tags, and on manual runs, which is how to test a branch without a pull
+request (`gh workflow run ci.yml --ref BRANCH`). A newer push to the same
+branch or pull request cancels the run before it. Every job has a time limit
+well above what it normally takes, so a hung test cannot hold a runner for
+GitHub's default of six hours.
+
 What each job proves, and what it needs:
 
 | Job | Runner | Needs | Proves |
 |---|---|---|---|
+| `goose` | ubuntu-24.04 | nothing | The Goose CLI, player and browser player build with goosew and wtime-aot and pass their tests, WebGPU and Chromium included |
+| `goose-cross` | ubuntu-24.04 | nothing | The Goose CLI and player for Windows, Apple silicon and Intel Macs, one job each, from wtime's machine code; packages the test games and uploads `goose-player-*` |
+| `goose-players` | windows-latest, macos-15 | `goose-cross` | Those packages run on the real systems and match Linux's pictures, recordings and packets |
 | `linux` | ubuntu-24.04 | nothing | Builds (with Steam, the player, the compiler component, the browser host), rustfmt, Clippy over pen's feature powerset, the workspace tests and the release renderer tests on lavapipe |
 | `deny` | ubuntu-24.04 | nothing | Licenses, advisories and bans of both lockfiles |
 | `player` | ubuntu-24.04 | nothing | The shipped player runtimes: Linux against glibc 2.28 and Windows (`x86_64-pc-windows-gnu`), cross-built with zig; uploads `player-runtimes` and their symbols |
@@ -54,7 +62,7 @@ checked-out commits were on no remote branch, so they need pushing first.
 
 The macOS job runs on main, on tags and on manual runs, since macOS runners
 cost ten times Linux's minutes on a private repository; `gh variable set
-MACOS_CI --body always` runs it on every push. `MACOS_BUNDLE_ID` names the
+MACOS_CI --body always` runs it on every pull request too. `MACOS_BUNDLE_ID` names the
 app bundle (`pen.gdev` when unset):
 
 ```sh

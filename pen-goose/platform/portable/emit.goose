@@ -1,5 +1,5 @@
 // Compile one already-staged core module with the same wtime C backend
-// as Pen's Linux cross-builder. Work only in a private worker directory.
+// as guest.py on Linux. Work only in a private worker directory.
 import std;
 import os;
 import types.error;
@@ -41,7 +41,7 @@ fn main() {
     var m=wdec::Module {};
     var err=wdec::decode_module(raw,features,limits,m);
     if wtype::err_is_ok(err) { err=wval::validate_for_codegen(m,features,limits,false,false); }
-    if wtype::err_is_ok(err) { err=waot::compile_c99(m,"code",false,false,clock_ns(),9223372036854775807,true,true,false); }
+    if wtype::err_is_ok(err) { err=waot::compile_c99(m,"code",false,false,clock_ns(),9223372036854775807,true,true); }
     if !wtype::err_is_ok(err) {
         var msg:u8[>..]=[];
         wtype::format_error(msg,err);

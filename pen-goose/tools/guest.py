@@ -23,7 +23,7 @@ def main():
         root = Path(temp)
         code = root / "code"
         subprocess.run([args.compiler.resolve(), "game.wasm", "--backend", "c", "--cdylib", "-o", code], check=True)
-        objects = compile_objects(code, root / "objects", cc, jobs, False)
+        objects = compile_objects(code, root / "objects", cc, jobs)
         flags = ["-s", "-Wl,/Brepro"] if win else ["-Wl,-install_name,@rpath/" + library]
         subprocess.run([*cc, "-shared", *flags, *objects, "-o", root / library], check=True)
         (root / library).replace(library)

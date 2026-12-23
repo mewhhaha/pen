@@ -26,6 +26,7 @@ jobs:
     name: Guest time against the base commit
     if: ${{ vars.GDEV_REPOSITORY != '' && vars.SQUID_REPOSITORY != '' && vars.GDEV_REF != '' && vars.SQUID_REF != '' && vars.INK_REPOSITORY != '' && vars.INK_REF != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: pen

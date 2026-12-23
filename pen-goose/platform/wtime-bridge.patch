@@ -1,0 +1,141 @@
+--- a/src/aot/a64_codegen.goose
++++ b/src/aot/a64_codegen.goose
+@@ -2306,12 +2306,13 @@
+ }
+ 
+ fn compile_aarch64_elf(m: const wdec::Module&, cdylib: bool, numbers: const u8[:], process: const u8[:], pgo: Pgo&, out: u8[>..]&, debug_info: bool = false, small: bool = false,
+-    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: const A64ParallelBlobs&? = null) -> wtype::Error {
++    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: const A64ParallelBlobs&? = null, bridge: i64 = -1,
++    long_forward: bool = false) -> wtype::Error {
+     let can_guards = !cdylib && platform.len == 0 && !spectre && m.imported_memories == 0
+         && m.memories.len > 0 && !m.memories[0].shared && m.memories[0].page_size_log2 == 16;
+     let implicit_g32 = can_guards && m.memories[0].index_type == wtype::IndexType.I32;
+     let implicit_g64 = can_guards && m.memories[0].index_type == wtype::IndexType.I64;
+-    var a = A64Asm { spectre: spectre, implicit_guards32: implicit_g32, implicit_guards64: implicit_g64, compress: compress, .. };
++    var a = A64Asm { spectre: spectre, implicit_guards32: implicit_g32, implicit_guards64: implicit_g64, compress: compress, long_forward: long_forward, .. };
+     if platform.len != 0 {
+         a.platform_call = a64_new_label(a);
+         a64_bind(a,a.platform_call);
+@@ -2385,7 +2386,7 @@
+     var num = wdec::Module {};
+     var num_labels: i64[>..] = [];
+     for imp in m.imports {
+-        if cdylib { break; }
++        if cdylib || bridge >= 0 { break; }
+         let group = wdec::mod_slice(m,imp.module_span);
+         if number_import(group,wdec::mod_slice(m,imp.name_span)) {
+             if num_labels.len > 0 { continue; }
+@@ -2404,6 +2405,10 @@
+             }
+             continue;
+         }
++        if bridge >= 0 {
++            a64_bridge_import(a,m,imp,i as u32,func_lbls[bridge]);
++            continue;
++        }
+         if num_labels.len > 0 && number_import(wdec::mod_slice(m,imp.module_span),wdec::mod_slice(m,imp.name_span)) &&
+             a64_number_call(a,m,imp,num,num_labels,trap_lbl) { continue; }
+         if labels.len > 0 && wdec::mod_slice(m,imp.module_span) == "env" &&
+--- a/src/aot/a64_process.goose
++++ b/src/aot/a64_process.goose
+@@ -260,6 +260,56 @@
+     return false;
+ }
+ 
++// Hand one import to a private linker's host. X0 addresses the arguments
++// in declaration order and X1 the pinned guest registers, followed by an
++// entry the host may call as reserve(state, array, bytes) for goose.reserve.
++fn a64_bridge_import(a: A64Asm&, m: const wdec::Module&, imp: wdec::ImportRec, index: u32, reserve: i64) {
++    let ty = m.subtypes[imp.type_idx];
++    let args = ty.len1 as u32;
++    let frame = 112+16*((args+1)/2);
++    for i in args { a64_pop_x22(a,args-1-i); }
++    a64_frame(a,frame,true);
++    for i in args { a64_str64_uoff(a,i,31,112+8*i); }
++    for i in 10 { a64_str64_uoff(a,19+(i as u32),31,8*(i as u32)); }
++    a64_str64_uoff(a,30,31,96);
++    let over = a64_new_label(a);
++    a64_emit(a,0x10000049); // adr x9,.+8
++    a64_b(a,over);
++    a64_bridge_reserve(a,reserve);
++    a64_bind(a,over);
++    a64_str64_uoff(a,9,31,80);
++    a64_add_imm(a,true,0,31,112);
++    a64_add_imm(a,true,1,31,0);
++    a64_syscall(a,0x1000+index);
++    a64_ldr64_uoff(a,20,31,8);
++    a64_ldr64_uoff(a,30,31,96);
++    a64_frame(a,frame,false);
++    if ty.len2 != 0 { a64_push_x22(a,0); }
++    a64_host_return(a);
++}
++
++fn a64_bridge_reserve(a: A64Asm&, reserve: i64) {
++    a64_frame(a,176,true);
++    for i in 10 { a64_str64_uoff(a,19+(i as u32),31,8*(i as u32)); }
++    a64_str64_uoff(a,29,31,80);
++    a64_str64_uoff(a,30,31,88);
++    for i in 8 { a64_emit(a,0xfd000000 | ((12+(i as u32))<<10) | (31<<5) | (8+(i as u32))); }
++    a64_str64_uoff(a,0,31,160);
++    for i in 10 { a64_ldr64_uoff(a,19+(i as u32),0,8*(i as u32)); }
++    a64_push_x22(a,1);
++    a64_push_x22(a,2);
++    a64_bl(a,reserve);
++    a64_pop_x22(a,0);
++    a64_ldr64_uoff(a,9,31,160);
++    a64_str64_uoff(a,20,9,8);
++    for i in 10 { a64_ldr64_uoff(a,19+(i as u32),31,8*(i as u32)); }
++    a64_ldr64_uoff(a,29,31,80);
++    a64_ldr64_uoff(a,30,31,88);
++    for i in 8 { a64_emit(a,0xfd400000 | ((12+(i as u32))<<10) | (31<<5) | (8+(i as u32))); }
++    a64_frame(a,176,false);
++    a64_ret(a);
++}
++
+ // Only the compiler's embedded process.wasm imports these primitives.
+ // The guest must never be able to bind a private pointer or syscall.
+ fn a64_process_syscall(a: A64Asm&, nr: u32, pointers: u32) {
+--- a/src/aot/x64_asm.goose
++++ b/src/aot/x64_asm.goose
+@@ -177,6 +177,7 @@
+     numeric_leaves: X64NumericLeaf[>..] = [],
+     numeric_code: u8[>..] = [],
+     platform_call: i64 = -1,
++    bridge: bool = false, // The linker's callback binds every process import.
+     object: EmbeddingObject&? = null,
+     windows_abi: bool = false,
+     tls_table: i64 = -1,
+--- a/src/aot/x64_codegen.goose
++++ b/src/aot/x64_codegen.goose
+@@ -5304,11 +5304,11 @@
+     support: const u8[:], process_lib: const u8[:], pgo: Pgo&?, out: u8[>..]&,
+     direct_name: const u8[:], direct_code: const u8[:], spectre: bool, debug_info: bool = false, small: bool = false,
+     pblobs: const X64ParallelBlobs&? = null, pre_hr: const u64[:] = [], isa: i32 = 2,
+-    session: StoreSession&? = null, direct_exports: bool = false, platform: const u8[:] = [], object: EmbeddingObject&? = null, compress: bool = false, typed_callbacks: bool = false, baseline: bool = false) -> wtype::Error {
++    session: StoreSession&? = null, direct_exports: bool = false, platform: const u8[:] = [], object: EmbeddingObject&? = null, compress: bool = false, typed_callbacks: bool = false, baseline: bool = false, bridge: bool = false) -> wtype::Error {
+     let embedding = if object { cdylib } else { false };
+     let library = cdylib && !embedding;
+     let needs_sup = x64_needs_support(m, cdylib, embedding, library);
+-    var a = X64Asm { object: object, isa: isa, small: small, compress: compress, typed_callbacks: typed_callbacks, direct_exports: direct_exports, baseline: baseline, .. };
++    var a = X64Asm { bridge: bridge, object: object, isa: isa, small: small, compress: compress, typed_callbacks: typed_callbacks, direct_exports: direct_exports, baseline: baseline, .. };
+     let embedding_object = object;
+     if embedding_object { a.windows_abi = embedding_object.windows; }
+     // A private tool linker may supply a position-independent host prefix.
+@@ -5443,7 +5443,7 @@
+     var numbers = SupportCode {};
+     var wrappers: i64[>..] = [];
+     for imp in m.imports {
+-        if !library && number_import(wdec::mod_slice(m, imp.module_span), wdec::mod_slice(m, imp.name_span)) {
++        if !library && !a.bridge && number_import(wdec::mod_slice(m, imp.module_span), wdec::mod_slice(m, imp.name_span)) {
+             let e = x64_link_support(a, support, traps, exit_lbl, numbers, false, m, func_lbls, wrappers);
+             if !wtype::err_is_ok(e) { return e; }
+             break;
+@@ -5451,7 +5451,7 @@
+     }
+ 
+     var has_process_lib = false;
+-    if !cdylib || embedding {
++    if (!cdylib || embedding) && !a.bridge {
+         for imp in m.imports {
+             if wdec::mod_slice(m, imp.module_span) == "env" && process_import(wdec::mod_slice(m, imp.name_span)) {
+                 has_process_lib = true;

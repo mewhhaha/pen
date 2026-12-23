@@ -152,6 +152,7 @@ fn squid_starter(dir: const u8[:], given: const u8[:], name_in: const u8[:]) -> 
     if !write_scaffold(root,"pen.json",content) ||
        !write_scaffold(root,".gitignore",embed_file("../../crates/pen/templates/new/.gitignore")) ||
        !write_scaffold(root,"README.md",readme) ||
+       !write_scaffold(root,"AGENTS.md",embed_file("../../crates/pen/templates/new/AGENTS.md")) ||
        !write_scaffold(root,"src/main.sq",embed_file("../../crates/pen/templates/new/src/main.sq")) ||
        !write_scaffold(root,"src/game.sq",embed_file("../../crates/pen/templates/new/src/game.sq")) ||
        !write_scaffold(root,"src/assets/catalog.json",embed_file("../../crates/pen/templates/new/src/assets/catalog.json")) ||

@@ -12,6 +12,7 @@
 - [State formats and adapters](state-adapters.md)
 - [Declared saved types](saved-types.md)
 - [Mods](mods.md)
+- [Working with an agent](agents.md)
 - [Testing tools](testing.md)
 - [Rejected frame diagnostics](packet-diagnostics.md)
 - [Semantic state and recorded decisions](semantic-inspection.md)

@@ -30,7 +30,7 @@ marble/
 ├─ src/assets/         catalog.json, a cube mesh, its material and the material's shader
 ├─ tests/game.sq     its tests
 ├─ pen/                bindings `pen codegen` generates: never edit them
-└─ README.md, .gitignore
+└─ README.md, AGENTS.md, .gitignore
 ```
 
 ## Play it
@@ -43,7 +43,8 @@ pen dev
 A window opens with an orange cube turning. The right arrow turns it faster,
 the left one slower. `pen dev` keeps compiling: save a change to any file
 under `src/` and the game reloads with its state kept, the cube going on
-from where it was.
+from where it was. An agent can take part in the same session with
+`pen live` ([Working with an agent](agents.md)).
 
 Without a window (on a server, in CI, or to look at one frame):
 

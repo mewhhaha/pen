@@ -7,6 +7,7 @@ import struct
 import subprocess
 import time
 
+from dev import counter
 from edits import editor
 
 
@@ -68,6 +69,14 @@ def check_live(pen, tmp):
             assert live()["frame"] == paused["frame"]
             assert live("step=3")["frame"] == paused["frame"] + 3
 
+            # A rewind happens once, also when nothing follows it.
+            back = live("step=10", "rewind=4")["frame"]
+            assert back == paused["frame"] + 9, back
+            time.sleep(.3)
+            assert live()["frame"] == back
+            live("ask=nothing", ok=False)
+            assert "error" in live("ask=import,missing", ok=False)
+
             # Coordinates use a page 960 wide. Names cannot leave the folder.
             shots = live("shot=whole", "region=96,64,192,128,part", "point=480,320")["captures"]
             assert [c["kind"] for c in shots] == ["shot", "region", "point"], shots
@@ -93,6 +102,9 @@ def check_live(pen, tmp):
                 build = live("built", ok=False)["build"]
                 assert "main.scene.json" in build["message"] and why in build["message"], build
                 assert red() == 102
+            # Saving the scene over a refused file settles it.
+            live("scene")
+            live("built")
             text.write_text('{"red": 102}')
             live("built")
             assert subprocess.run([pen, "scene", project, "--check"]).returncode == 0
@@ -107,9 +119,14 @@ def check_live(pen, tmp):
             source.write_bytes(b"?")
             refused = live("built", ok=False)
             assert refused["build"]["message"] and refused["error"], refused
+            # The game cannot run this program. New assets do not change that.
+            source.write_bytes(counter(root, schema=2))
+            assert "state schema changed" in live("built", ok=False)["build"]["message"]
+            (project / "src/assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[] }')
+            assert "state schema changed" in live("built", ok=False)["build"]["message"]
             editor(root / "guest", [(200, "")])
             source.write_bytes((root / "guest/game.wasm").read_bytes())
-            reloaded = live("built")
+            reloaded = live("built", "built")
             assert any("game reloaded" in line for line in reloaded.get("log", [])), (reloaded, log.read_text())
 
             # A request that waits for the player gives way to the next one.

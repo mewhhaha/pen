@@ -572,20 +572,9 @@ fn script_answered(sc: ScriptRunner&) {
 }
 
 // Drop finished steps before accepting a new request.
-fn script_clear(sc: ScriptRunner&) {
-    sc.text.clear();
-    sc.steps.clear();
-    sc.pos = 0;
-    sc.sub_frame = 0;
-    sc.held = 0;
-}
-
-fn script_done(sc: const ScriptRunner&) -> bool {
-    return sc.quit_hit || (sc.pos >= sc.steps.len && sc.release_tag == 0);
-}
-
-// Advances the script by one frame, appending generated GameEvents into `events`.
-fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
+// Side actions belong to one frame. Without this, one left by the last step
+// would run again on every later frame.
+fn script_settle(sc: ScriptRunner&) {
     sc.has_shot = false;
     sc.overlay_shot = false;
     sc.overlay_line.clear();
@@ -605,6 +594,24 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.film_cut = false;
     sc.has_scene = false;
     sc.ask_line.clear();
+}
+
+fn script_clear(sc: ScriptRunner&) {
+    script_settle(sc);
+    sc.text.clear();
+    sc.steps.clear();
+    sc.pos = 0;
+    sc.sub_frame = 0;
+    sc.held = 0;
+}
+
+fn script_done(sc: const ScriptRunner&) -> bool {
+    return sc.quit_hit || (sc.pos >= sc.steps.len && sc.release_tag == 0);
+}
+
+// Advances the script by one frame, appending generated GameEvents into `events`.
+fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
+    script_settle(sc);
 
     // A queued release precedes the next step on the same tick.
     if sc.release_tag == EV_KEY_UP {

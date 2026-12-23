@@ -710,6 +710,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     let developing = opts.dev_dir.len > 0;
     var dev = Development {};
+    // Why the loaded assets are older than their files, if they are.
+    var assets_refused: u8[>..] = [];
     if developing {
         if opts.replay_file.len > 0 { write_stderr("error: cannot reload during replay\n"); return 2; }
         let _,_ = dev_poll(dev,opts.dev_dir);
@@ -1390,6 +1392,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     }
                     const if WEB_GUEST { page_rejection(""); }
                     reloaded = true;
+                    assets_refused.clear();
                     let note = str("game reloaded at frame ",frames_run,", state preserved");
                     session_note(note);
                     log_line(debug,2.0,note,false);
@@ -1401,13 +1404,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if replace_assets<Display>(active,spare.cat,assets_dir,replacement.width,replacement.height,last_pkt,last_lay,opts.gpu,why) {
                     refreshed = true;
                     session_note(str("assets reloaded at frame ",frames_run));
-                    dev.refused.clear();
+                    assets_refused.clear();
                 } else {
                     let message = str("asset reload rejected: ",why);
                     write_stderr(str(message,"\n"));
                     log_line(debug,2.0,message,true);
-                    dev.refused.clear();
-                    dev.refused.append(message);
+                    assets_refused.clear();
+                    assets_refused.append(message);
                 }
             }
             if reloaded || refreshed {
@@ -1804,7 +1807,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
                 if sc.held == STEP_MARK && (!live.on || live.marks.len > 0) { script_answered(sc); }
                 if sc.held == STEP_AWAIT_BUILD && !map_due && scene_text_settled(map) {
-                    live_built(live,sc,dev.build,dev.assets,if dev.refused.len > 0 { dev.refused } else { map.refused });
+                    let refused: const u8[:] = if dev.refused.len > 0 { dev.refused } else if assets_refused.len > 0 { assets_refused } else { map.refused };
+                    live_built(live,sc,dev.build,dev.assets,refused);
                 }
                 if sc.ask_line.len > 0 && live.active {
                     var request: f32[>..] = [];
@@ -2691,6 +2695,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if live.active && script_done(sc) {
                 if film.on && !film.player { finish_film(film,live,opts.fps); }
                 live_reply(live,sc.paused,position,replacement.width,replacement.height);
+                script_settle(sc);
             }
         }
         if sc.has_shot && last_lay.valid {

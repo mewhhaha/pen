@@ -489,6 +489,8 @@ fn scene_text_write(t: SceneText&, lanes: const f32[:]) -> bool {
     if out[..] != t.seen[..] && !write_file_atomic(t.path,out) { t.error.append("cannot write the file"); return false; }
     t.seen.clear();
     t.seen.append(out);
+    // The file and the game agree again.
+    t.refused.clear();
     return true;
 }
 

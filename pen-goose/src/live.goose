@@ -47,6 +47,8 @@ root struct LiveControl {
     answers: u8[>..] = [],
     build: u8[>..] = [],
     asked: bool = false,
+    asks: i64 = 0,
+    question: u8[>..] = [],
     mark_count: i64 = 0,
     mark_names: u8[>..] = [],
     wanted: PlayerMark[>..] = [],
@@ -184,7 +186,11 @@ fn live_poll(live: LiveControl&, sc: ScriptRunner&, width: i64, height: i64, fra
 fn live_built(live: LiveControl&, sc: ScriptRunner&, build: i64, art: i64, refused: const u8[:]) {
     if !live.on { script_answered(sc); return; }
     if !live.asked {
-        live.asked = write_file_atomic(str(live.dev,"/ask"),live.id);
+        // Each step needs its own answer, also within one request.
+        live.asks += 1;
+        live.question.clear();
+        format(live.question,live.id,"-",live.asks);
+        live.asked = write_file_atomic(str(live.dev,"/ask"),live.question);
         return;
     }
     var raw: u8[>..] = [];
@@ -192,11 +198,12 @@ fn live_built(live: LiveControl&, sc: ScriptRunner&, build: i64, art: i64, refus
     let head,rest,ok = split_once(raw,'\n');
     if !ok { return; }
     let words = split(head,' ');
-    if words.len != 3 || words[0] != live.id[..] { return; }
+    if words.len != 3 || words[0] != live.question[..] { return; }
     let revision,_ = parse_int(words[1]);
     let assets,_ = parse_int(words[2]);
     if build < revision || art < assets { return; }
     let why = if rest.len > 0 { rest } else { refused };
+    live.build.clear();
     format(live.build,"{\"ok\":",if why.len == 0 { "true" } else { "false" });
     if why.len > 0 {
         live_text(live.build,"message",why);
@@ -445,11 +452,14 @@ fn live_operation(line: const u8[:], request: f32[>..]&) -> i64 {
 
 fn live_answer(live: LiveControl&, op: i64, reply: const f32[:]) {
     var text: u8[>..] = [];
+    var valid = false;
     if op < 0 {
         text.append("no such operation, use one of");
         for name in DEVTOOLS_OP_NAMES { format(text," ",name); }
     }
-    else if !remote_describe(op,reply,text) { text.append("invalid answer"); }
+    else if reply.len < 4 || !remote_describe(op,reply,text) { text.append("invalid answer"); }
+    else { valid = reply[1] == SERVICE_STATUS_OK as f32; }
+    if !valid && live.error.len == 0 { format(live.error,"ask: ",text); }
     var item: u8[>..] = [];
     json::format_string(item,text);
     live_item(live.answers,item);

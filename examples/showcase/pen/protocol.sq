@@ -396,7 +396,10 @@ const pathfinding_op_find = 0
 // Unsupported hosts answer unavailable. semantic exchanges bounded JSON text for
 // opt-in application descriptors, decoded object values, decision events,
 // watches and exact timeline seeks; see docs/semantic-inspection.md for version
-// 1, limits, pagination and explicit unavailable reasons.
+// 1, limits, pagination and explicit unavailable reasons. mark saves the picture
+// for an agent reading `pen live`: the area whose corner is `a`, `b` and whose
+// size is `c`, `d` in pixels (a point when the size is 0), under the text's
+// name. film starts filming the game, or stops and writes the pictures at 0.
 const devtools_op_log = 0
 const devtools_op_frame = 1
 const devtools_op_gpu = 2
@@ -438,6 +441,8 @@ const devtools_op_export = 37
 const devtools_op_import = 38
 const devtools_op_systems = 39
 const devtools_op_semantic = 40
+const devtools_op_mark = 41
+const devtools_op_film = 42
 
 // Where each number sits in a devtools frame answer: the milliseconds since the
 // frame before; the game's frame phases in milliseconds (guest, waited for an

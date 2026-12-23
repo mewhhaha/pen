@@ -1,5 +1,6 @@
 // The session polls developer clients between turns. Only copied numeric
 // packets and explicit snapshots enter a response.
+import live;
 import std;
 import dev_log;
 import engine;
@@ -81,6 +82,7 @@ root struct RemoteHost {
     queued: EventRecord[>..] = [],
     numbers: f32[>..] = [],
     log: DevLog&,
+    live: LiveControl? = null,
 }
 
 fn remote_log(h: RemoteHost&,msg: const u8[:],error: bool) {
@@ -392,6 +394,16 @@ fn remote_answer(h: RemoteHost&,trace: PacketTrace&,audit: UiAudit&,id: i64,sc: 
                 }
             }
         }
+    } else if op == DEVTOOLS_OP_MARK || op == DEVTOOLS_OP_FILM {
+        var name: u8[>..] = [];
+        codepoints_to_utf8(request[8..],name);
+        let live = h.live;
+        if !live { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else if !live.on { reply[1] = SERVICE_STATUS_UNAVAILABLE as f32; }
+        else if op == DEVTOOLS_OP_FILM {
+            if whole && index <= 3600 { live.film = if index == 0 { -1 } else { index }; }
+            else { reply[1] = SERVICE_STATUS_FAILED as f32; }
+        } else if !live_mark(live,name,a,b,request[5],request[6]) { reply[1] = SERVICE_STATUS_FAILED as f32; }
     } else if op == DEVTOOLS_OP_SHOT {
         var path: u8[>..] = [];
         var ready = h.shots.len < 65536;

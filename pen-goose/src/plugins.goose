@@ -895,6 +895,11 @@ fn watch_project<Build>(path: const u8[:]) -> bool {
     var current: u8[>..] = [];
     var wasm: u8[>..] = [];
     var diagnostics: u8[>..] = [];
+    // `pen live built` asks whether the last edit compiled. Keep the
+    // reason for as long as the sources fail.
+    var failed: u8[>..] = [];
+    var asked: u8[>..] = [];
+    var answered: u8[>..] = [];
     while true {
         wasm.clear();
         diagnostics.clear();
@@ -903,9 +908,13 @@ fn watch_project<Build>(path: const u8[:]) -> bool {
         if diagnostics.len > 0 {
             write_stderr(diagnostics);
             write_stderr("build rejected, keeping previous game\n");
+            failed.clear();
+            failed.append(diagnostics);
         } else {
             let ok,published = publish_module(path,wasm);
+            failed.clear();
             if !ok {
+                failed.append("the compiler produced an invalid module");
                 write_stderr("build rejected, keeping previous game\n");
             } else if live && (published || build_revision == 0) {
                 // Initial readiness is required even with a warm checkout.
@@ -927,6 +936,10 @@ fn watch_project<Build>(path: const u8[:]) -> bool {
         write_stderr("watching for changes\n");
         // Wait for one quiet interval after a change before rebuilding.
         while true {
+            // Read the question before looking at the files, so that the
+            // answer covers every edit that was made before it.
+            asked.clear();
+            if live && !compiler.tools_only { let _ = read_file(str(dev,"/ask"),asked); }
             sleep_ms(200);
             if !watch_snapshot(watch,path,current) { return false; }
             if current[0] == '!' { return true; }
@@ -947,6 +960,12 @@ fn watch_project<Build>(path: const u8[:]) -> bool {
             }
             if last[..] == current[..] {
                 if changed { break; }
+                if asked.len > 0 && !art_changed && asked[..] != answered[..] {
+                    let answer = str(asked," ",build_revision," ",art_revision,"\n",failed);
+                    if !write_file_atomic(str(dev,"/answer"),answer) { return plugin_error("cannot answer the player"); }
+                    answered.clear();
+                    answered.append(asked);
+                }
             } else {
                 last.clear();
                 last.append(current);

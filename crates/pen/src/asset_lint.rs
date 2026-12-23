@@ -208,7 +208,8 @@ pub fn lint(assets: &Path, wasm: &[u8], settings: &Settings) -> Result<Vec<Findi
     for key in &keys {
         let bytes = std::fs::read(assets.join(key)).with_context(|| format!("reading {key}"))?;
         let megabytes = bytes.len() as f64 / 1e6;
-        if !used.contains(key) {
+        // The scene description is for `pen scene` and `pen dev`, and players do without it.
+        if !used.contains(key) && key != "scene.json" {
             find(
                 "unused",
                 key,

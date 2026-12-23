@@ -9,9 +9,11 @@ struct CliCommand {
     operands: const u8[:] = "",
 }
 
-const CLI_COMMANDS: CliCommand[35] = [
+const CLI_COMMANDS: CliCommand[37] = [
     CliCommand { name: "tool", operands: "NAME" },
     CliCommand { name: "dev" },
+    CliCommand { name: "live", operands: "[STEP...]" },
+    CliCommand { name: "scene", operands: "[DIR]" },
     CliCommand { name: "web" },
     CliCommand { name: "run" },
     CliCommand { name: "build" },
@@ -53,11 +55,13 @@ struct CliOption {
     commands: const u8[:],
 }
 
-const CLI_OPTIONS: CliOption[129] = [
+const CLI_OPTIONS: CliOption[131] = [
     CliOption { name: "--help", commands: "*" },
     CliOption { name: "--version", commands: "*" },
     CliOption { name: "--verbose", commands: "run - compile check bench packets test build export test-guest test-squid diverge fuzz" },
     CliOption { name: "--out", value: "FILE", commands: "texture font" },
+    CliOption { name: "--timeout", value: "SECONDS", commands: "live" },
+    CliOption { name: "--check", commands: "scene" },
     CliOption { name: "--linear", commands: "texture" },
     CliOption { name: "--flat", commands: "texture" },
     CliOption { name: "--em", value: "N", commands: "font" },
@@ -65,7 +69,7 @@ const CLI_OPTIONS: CliOption[129] = [
     CliOption { name: "--width", value: "N", commands: "font" },
     CliOption { name: "--weight", value: "N", commands: "font" },
     CliOption { name: "--chars", value: "TEXT", commands: "font" },
-    CliOption { name: "--project", value: "DIR", commands: "tool dev web run build check assets codegen export test bench packets test-guest test-squid diverge fuzz compile" },
+    CliOption { name: "--project", value: "DIR", commands: "tool dev live scene web run build check assets codegen export test bench packets test-guest test-squid diverge fuzz compile" },
     CliOption { name: "--no-pipeline", commands: "dev" },
     CliOption { name: "--port", value: "N", commands: "web test" },
     CliOption { name: "--out", value: "DIR", commands: "build" },

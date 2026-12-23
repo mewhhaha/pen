@@ -129,6 +129,9 @@ declares them at group 2 (binding 4 the maps, 5 their comparison sampler, 6
 each layer's matrix, and `ClusterLight::shadow`); `clustered_surface` and
 `clustered_light` use them, with eight taps over a disk, and `local_shadow(light,
 world, normal, way, distance)` gives a light's visibility alone.
+At the Ultra tier those sums take the ray traced visibility of the lights that
+ask for shadows instead (group 2, binding 8), wherever the trace saw the same
+surface. A material that lights itself with neither gets no traced light.
 
 Bindings 4 to 8, 10 and 11 are the sky as light and the local reflection probes'
 cubes and table; 12 and 13 are the camera's depth (two layers, this frame's and

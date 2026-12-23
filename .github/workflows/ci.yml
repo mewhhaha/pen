@@ -4,8 +4,12 @@
 # its game to the Windows player, and the macOS job to an app bundle.
 name: CI
 
+# A branch runs once, through its pull request. Use workflow_dispatch for a
+# branch without one.
 on:
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -89,30 +93,59 @@ jobs:
           client="$RUNNER_TEMP/pen-web/node_modules/playwright-core"
           node "$client/cli.js" install --only-shell chromium
           PLAYWRIGHT_MODULE="$client/index.mjs" /usr/bin/python3 pen-goose/tests/test_browser.py --gpu
-      - name: Cross-build the native CLI and game packages with the Goose wtime compiler
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+      - name: Player size budget
+        run: bash scripts/size-budget.sh pen-goose/out/player-bin 19
+
+  goose-cross:
+    name: Goose CLI and packages for ${{ matrix.target }}
+    if: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows, macos-arm64, macos-x64]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Example guest and service fixtures
         run: |
-          for target in windows macos-arm64 macos-x64; do
-            # Exercise the shipping Windows player and the Intel player
-            # under Rosetta. Keep the quicker build on native Apple Silicon.
-            flags=(--cli --desktop --gpu --guest-aot --network)
-            if [[ "$target" == macos-arm64 ]]; then flags+=(--baseline); fi
-            bash pen-goose/build.sh "--$target" "${flags[@]}"
-            python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --cli --gpu --aot --network
-            tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
-          done
-          bash scripts/size-budget.sh pen-goose/out/player-bin 19 pen-goose/out/windows/player.exe 15
-      - uses: actions/upload-artifact@v7
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+          bash scripts/ci-ubuntu.sh wabt libsdl2-2.0-0 libopusfile0 python3-pil
+          rustup toolchain install --profile minimal
+          rustup target add wasm32-unknown-unknown
+      - name: Binaryen for shipping builds
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=binaryen-version_$BINARYEN_VERSION-x86_64-linux.tar.gz
+          curl -fsSLO "https://github.com/WebAssembly/binaryen/releases/download/version_$BINARYEN_VERSION/$archive"
+          echo "$BINARYEN_SHA256  $archive" | sha256sum -c
+          tar -xzf "$archive"
+          echo "$RUNNER_TEMP/binaryen-version_$BINARYEN_VERSION/bin" >> "$GITHUB_PATH"
+      - uses: mlugg/setup-zig@v2
         with:
-          name: goose-players
+          version: ${{ env.ZIG_VERSION }}
+      - name: Build the Linux CLI that packages the game
+        run: bash pen-goose/build.sh --desktop --guest-aot --gpu --http
+      - name: Build the CLI and player from wtime's machine code
+        run: bash pen-goose/build.sh "--${{ matrix.target }}" --cli --desktop --gpu --guest-aot --network
+      - name: Package the test games
+        run: |
+          target=${{ matrix.target }}
+          python3 pen-goose/tests/test_portable.py prepare "$target" "$RUNNER_TEMP/$target" --cli --gpu --aot --network
+          tar -C "$RUNNER_TEMP/$target" -cf - . | gzip -1 > "$RUNNER_TEMP/player-$target.tar.gz"
+      - name: Player size budget
+        if: matrix.target == 'windows'
+        run: bash scripts/size-budget.sh pen-goose/out/windows/player.exe 15
+      - uses: actions/upload-artifact@v7
+        with:
+          name: goose-player-${{ matrix.target }}
           path: ${{ runner.temp }}/player-*.tar.gz
           compression-level: 0
           retention-days: 1
 
   goose-players:
     name: Goose CLI and packaged player on ${{ matrix.os }}
-    needs: goose
+    needs: goose-cross
     if: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && (!github.event.repository.private || vars.MACOS_CI == 'always' || github.ref == 'refs/heads/main') }}
     permissions:
       contents: read
@@ -125,7 +158,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: goose-players
+          pattern: goose-player-*
+          merge-multiple: true
           path: players
       - uses: mlugg/setup-zig@v2
         with:
@@ -338,6 +372,9 @@ jobs:
     env:
       # No GPU here: DX12 on WARP, Windows' software adapter.
       WGPU_BACKEND: dx12
+      # Nothing here ships. Link-time optimization repeats for each of the
+      # test programs and took most of this job's build.
+      CARGO_PROFILE_RELEASE_LTO: "off"
     steps:
       - name: Line endings as committed
         run: git config --global core.autocrlf false
@@ -669,6 +706,9 @@ jobs:
           cargo build --release -p pen
           cargo build --release -p pen --no-default-features --features steam --target-dir target/player
       - name: Runtime, protocol and renderer tests on Metal
+        # Link-time optimization would repeat for each test program.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
         run: |
           cargo test --release -p pen-runtime -p pen-protocol -p pen-render -- --test-threads=1
           cargo test --release -p pen -- app_bundle project::

@@ -16,7 +16,7 @@ import aot.x64_host;
 import aot.a64_codegen;
 import binary;
 
-let IMPORT_CALL: u32 = 0x20000;
+let IMPORT_CALL: u32 = 0x1000;
 
 fn check(err: wtype::Error) {
     if wtype::err_is_ok(err) { return; }
@@ -86,7 +86,12 @@ fn compile_x64(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::
 fn compile_arm(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::Error {
     let prefix: u32[1] = [0x14000000]; // replaced by the external branch
     var pgo = waot::Pgo {};
-    return waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,reserve as i64);
+    let near = waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,reserve as i64);
+    if near.kind != wtype::ErrorKind.ResourceLimit { return near; }
+    // A function over 1 MiB outgrows the reach of a conditional branch.
+    // Branch around an unconditional one instead.
+    image.clear();
+    return waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,reserve as i64,true);
 }
 
 fn main() {

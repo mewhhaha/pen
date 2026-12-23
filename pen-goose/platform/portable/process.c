@@ -109,7 +109,7 @@ static uint64_t call_import(uint32_t index, const uint64_t *args, State *state) 
    checks in the machine code confine it to the current memory length, so
    the whole reservation can stay mapped and mprotect has nothing to do. */
 int64_t bridge(uint64_t number, uint64_t *a) {
-    if (number >= 0x20000) return (int64_t)call_import((uint32_t)(number - 0x20000), (const uint64_t *)a[0], (State *)a[1]);
+    if (number >= 0x1000) return (int64_t)call_import((uint32_t)(number - 0x1000), (const uint64_t *)a[0], (State *)a[1]);
     switch (number) {
 #ifdef __aarch64__
     case 222: return map(a[1]);

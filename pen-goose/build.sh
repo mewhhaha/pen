@@ -100,10 +100,6 @@ if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 # Every platform benefits from Goose inlining. Avoid full wasm-opt -Oz
 # here (it slows Gdev's 437-frame run by about half).
 compact_player=()
-# LLVM takes over ten minutes on the stack interpreter when every push
-# carries its own growth code. Share that code in the C builds.
-outline=()
-if [[ -n $portable ]]; then outline=(--wasm-outline); fi
 wasm_opt="${opt_flag:--O2}"
 if [[ $entry == player && -z $opt_flag && ${#aot_extra[@]} == 0 ]] && command -v wasm-opt >/dev/null; then
   compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
@@ -179,7 +175,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose platform/portable/process.* access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
@@ -378,7 +374,6 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   --wasm-max-pages "$max_pages" \
   --wasm-fixed-regions \
   --cache-dir "$bin/.goose-cache" \
-  "${outline[@]}" \
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
 

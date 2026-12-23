@@ -21,9 +21,8 @@ CACHE = PEN / "toolchain" / "portable"
 TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0", "macos-x64": "x86_64-macos.11.0"}
 
 
-# LLVM spends minutes on the generated _start and the two session
-# specializations. wtime gives such functions a unit of their own, and
-# keeps the other units near one megabyte.
+# LLVM spends minutes on a very large function. wtime gives such functions
+# a unit of their own, and keeps the other units near one megabyte.
 LARGE_UNIT = 2_000_000
 
 
@@ -34,11 +33,13 @@ def machine_code(args, root, cc):
     module = args.out / ("pen.wasm" if args.cli else "player.wasm")
     arch = TARGETS[args.platform].split("-")[0]
     subprocess.run([args.compiler, "--allow-files", "/", "--", arch, module.resolve(), code.resolve()], check=True)
+    # Zig's cache does not notice a change in a file named by .incbin.
+    digest = "-DGUEST_" + sha256((code / "guest.bin").read_bytes()).hexdigest()
     files = []
     for name in ("process.c", "process.S"):
         shutil.copy(PORT / name, code)
         files.append(code / (name + ".o"))
-        subprocess.run([*cc, "-O2", "-c", name, "-o", files[-1].resolve()], cwd=code, check=True)
+        subprocess.run([*cc, digest, "-O2", "-c", name, "-o", files[-1].resolve()], cwd=code, check=True)
     return files
 
 

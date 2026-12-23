@@ -430,9 +430,12 @@ fn scene_text_parse(description: const u8[:], text: const u8[:], lanes: f32[>..]
     lanes.clear();
     var layout: json::Node[>..] = [];
     var words: u8[>..] = [];
-    let root,_ = parse_json(description,layout,words);
+    let root,flaw = parse_json(description,layout,words);
     let fields = json::member(root,"fields");
-    guard fields else { return false; }
+    guard fields else {
+        format(error,"scene.json: ",if flaw.len > 0 { flaw[..] } else { "needs \"fields\"" });
+        return false;
+    }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let parsed,why = parse_json(text,doc,decoded);
@@ -458,9 +461,12 @@ fn scene_text_format(description: const u8[:], lanes: const f32[:], out: u8[>..]
     error.clear();
     var layout: json::Node[>..] = [];
     var words: u8[>..] = [];
-    let root,_ = parse_json(description,layout,words);
+    let root,flaw = parse_json(description,layout,words);
     let fields = json::member(root,"fields");
-    guard fields else { return false; }
+    guard fields else {
+        format(error,"scene.json: ",if flaw.len > 0 { flaw[..] } else { "needs \"fields\"" });
+        return false;
+    }
     var rows: SceneRow[>..] = [];
     var pos: i64 = 0;
     var first = true;
@@ -494,7 +500,13 @@ fn scene_text_write(t: SceneText&, lanes: const f32[:]) -> bool {
     return true;
 }
 
-// True once for every save that changed the file. The caller parses `seen`.
+// The game's own description, or Ink's when it has none.
+fn scene_description(t: const SceneText&, out: u8[>..]&) {
+    out.clear();
+    if !read_file(str(t.assets,"/scene.json"),out) { out.clear(); out.append(INK_SCENE); }
+}
+
+// True once for every save that changed the file or its description. The caller parses `seen`.
 fn scene_text_changed(t: SceneText&) -> bool {
     if t.path.len == 0 { return false; }
     let now = clock_ns();
@@ -503,9 +515,16 @@ fn scene_text_changed(t: SceneText&) -> bool {
     // `pen scene` can write the first text while the game is running.
     if !t.on && (!file_exists(t.path) || !scene_text_describe(t,true)) { return false; }
     var text: u8[>..] = [];
-    if !read_file(t.path,text) || text.len == 0 || text[..] == t.seen[..] { return false; }
-    if text[..] != t.fresh[..] { t.fresh.clear(); t.fresh.append(text); return false; }
+    var description: u8[>..] = [];
+    if !read_file(t.path,text) { return false; }
+    scene_description(t,description);
+    if text[..] == t.seen[..] && description[..] == t.description[..] { return false; }
+    // Wait until both files stay the same, in case a save is halfway.
+    let now_on_disk = str(description,"\0",text);
+    if now_on_disk[..] != t.fresh[..] { t.fresh.clear(); t.fresh.append(now_on_disk); return false; }
     t.fresh.clear();
+    t.description.clear();
+    t.description.append(description);
     t.seen.clear();
     t.seen.append(text);
     return true;
@@ -519,5 +538,8 @@ fn scene_text_refuse(t: SceneText&) {
 // The game has seen the file as it is on disk now.
 fn scene_text_settled(t: SceneText&) -> bool {
     var text: u8[>..] = [];
-    return !t.on || !read_file(t.path,text) || text[..] == t.seen[..];
+    if !t.on || !read_file(t.path,text) { return true; }
+    var description: u8[>..] = [];
+    scene_description(t,description);
+    return text[..] == t.seen[..] && description[..] == t.description[..];
 }

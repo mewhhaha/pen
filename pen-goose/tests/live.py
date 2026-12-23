@@ -97,11 +97,21 @@ def check_live(pen, tmp):
             assert red() == 102
             live("scene")
             assert json.loads(text.read_text()) == {"red": 102}
-            for broken, why in [('{"red": }', "line 1"), ('{"rod": 1}', "rod"), ('{"red": "x"}', "needs a number")]:
+            for broken, why in [("", "main.scene.json"), ('{"red": }', "line 1"), ('{"rod": 1}', "rod"), ('{"red": "x"}', "needs a number")]:
                 text.write_text(broken)
                 build = live("built", ok=False)["build"]
                 assert "main.scene.json" in build["message"] and why in build["message"], build
                 assert red() == 102
+            # A changed description applies to the running session.
+            fields = project / "src/assets/scene.json"
+            fields.write_text('{"fields":["blue"]}')
+            assert "red" in live("built", ok=False)["build"]["message"]
+            text.write_text('{"blue": 102}')
+            live("built")
+            fields.write_text('{"fields":')
+            assert "scene.json: " in live("built", ok=False)["build"]["message"]
+            fields.write_text('{"fields":["red"]}')
+            assert "blue" in live("built", ok=False)["build"]["message"]
             # Saving the scene over a refused file settles it.
             live("scene")
             live("built")

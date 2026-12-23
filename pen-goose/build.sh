@@ -329,10 +329,11 @@ if [[ "$entry" == browser ]]; then
   mkdir -p "$dest"
   for profile in "" "_compact" "_2d"; do
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-      --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
+      --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/player$profile.wasm"
   done
+  # goosew v2026.6-18 emits an invalid byte comparison for this module at -O2.
   "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/pen_web_bg.wasm"
+    --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions -O1 -o "$dest/pen_web_bg.wasm"
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0

@@ -1627,6 +1627,18 @@ def check_rays(tmp, run):
             assert green(image, 44) > 2*green(a, 44)
             for x in (252, 268):
                 assert green(image, x) <= green(a, x)+1 < green(off, x)-10, (x, green(image, x))
+        # Only 256 lights are traced. The rest keep their own shadows and take
+        # nothing from the traced ones.
+        crowd = lit.copy()
+        lamp = crowd[-14:]
+        del crowd[-14:]
+        crowd[168] = 257
+        for i in range(256):
+            crowd += [50+i, *lamp[1:-1], 100+i]
+        crowd += lamp
+        make_frames(game, crowd, crowd, startup=crowd, save_clock=True)
+        run(game, "--script", "shot=crowd", "--shots", game)
+        assert abs(green(shot_pixels(game / "crowd.png"), 268)-green(off, 268)) <= 1
         # A light that asks for no shadows is never blocked.
         assert abs(green(loose, 268)-green(off, 268)) <= 1
     print("[PASS] ray-traced shadows, ambient visibility, sky bounce, reservoirs, probe switch, rewind and replay")

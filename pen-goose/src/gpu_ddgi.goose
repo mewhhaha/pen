@@ -213,6 +213,9 @@ fn indirect_lights(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&) {
     ray_local_lights(p,lay,out,false);
 }
 
+// Ultra traces at most this many lights, in packet order.
+const TRACED_LIGHTS: i64 = 256;
+
 // Point and spot lights that ask for shadows. Ultra traces these.
 fn traced_light(light: const f32[:]) -> bool {
     return light[LANE_LIGHT_RADIUS] > 0.0001 && light[LANE_LIGHT_SHADOW] != 0.0;
@@ -222,7 +225,9 @@ fn traced_light(light: const f32[:]) -> bool {
 fn traced_ids(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&) {
     for i in lay.lights_count {
         let at = lay.lights_start+i*LIGHT_FLOATS;
-        if traced_light(p[at..at+LIGHT_FLOATS]) { out.push(p[at+LANE_LIGHT_ID]); }
+        if !traced_light(p[at..at+LIGHT_FLOATS]) { continue; }
+        if out.len == TRACED_LIGHTS { break; }
+        out.push(p[at+LANE_LIGHT_ID]);
     }
 }
 
@@ -236,7 +241,7 @@ fn casts_local(p: const f32[:], lay: const PacketLayout&) -> bool {
 
 fn ray_local_lights(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&, points: bool) {
     let count = if points { 0 } else { p[HDR_AREA_LIGHT_COUNT] as i64 };
-    let limit = if points { 256 } else { 64 };
+    let limit = if points { TRACED_LIGHTS } else { 64 };
     for i in lay.lights_count+count {
         if out.len >= limit*12 { break; }
         var light: f32[12] = [0.0;12];

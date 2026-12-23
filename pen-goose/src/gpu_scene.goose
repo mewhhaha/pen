@@ -574,14 +574,18 @@ fn mesh_lighting(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketL
                                              atlas,s.comparison,s.local_matrices,s.area.data,s.clear]);
     }
     g_words(g,[G_UPLOAD,s.lights,0,(n*64) as u32]);
+    var traced: i64 = 0;
     for i in n {
         let at = lay.lights_start+i*LIGHT_FLOATS;
         g_floats(g,p[at..at+7]);
         g_floats(g,[p[at+LANE_LIGHT_OUTER]]);
         g_floats(g,p[at+LANE_LIGHT_DIRECTION..at+LANE_LIGHT_INNER+1]);
         let record = records[i];
-        g_floats(g,[record.first as f32,if record.cube { 1.0 } else { 0.0 },record.texel,
-                    if traced_light(p[at..at+LIGHT_FLOATS]) { 1.0 } else { 0.0 }]);
+        g_floats(g,[record.first as f32,if record.cube { 1.0 } else { 0.0 },record.texel]);
+        // Materials take traced visibility only for the lights Ultra traces.
+        let casts = traced < TRACED_LIGHTS && traced_light(p[at..at+LIGHT_FLOATS]);
+        if casts { traced += 1; }
+        g_floats(g,[if casts { 1.0 } else { 0.0 }]);
     }
 }
 

@@ -21,7 +21,7 @@ struct ClusterLight {
   // x: the first layer of its shadow map in `local_shadows`, -1 for none (a
   // point light's six faces follow it); y: 1 for a cube, 0 for a spot's one
   // face; z: a face texel's width at unit depth, in world units; w: 1 when
-  // the light asks for shadows, whether or not a map was free for it.
+  // the Ultra tier traces the light's shadows.
   shadow: vec4f,
 };
 @group(2) @binding(0) var<uniform> cluster_grid: ClusterGrid;

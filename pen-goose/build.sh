@@ -100,6 +100,10 @@ if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 # Every platform benefits from Goose inlining. Avoid full wasm-opt -Oz
 # here (it slows Gdev's 437-frame run by about half).
 compact_player=()
+# LLVM takes over ten minutes on the stack interpreter when every push
+# carries its own growth code. Share that code in the C builds.
+outline=()
+if [[ -n $portable ]]; then outline=(--wasm-outline); fi
 wasm_opt="${opt_flag:--O2}"
 if [[ $entry == player && -z $opt_flag && ${#aot_extra[@]} == 0 ]] && command -v wasm-opt >/dev/null; then
   compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
@@ -313,10 +317,11 @@ if [[ "$entry" == browser ]]; then
   mkdir -p "$dest"
   for profile in "" "_compact" "_2d"; do
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-      --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
+      --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/player$profile.wasm"
   done
+  # goosew v2026.6-18 emits an invalid byte comparison for this module at -O2.
   "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/pen_web_bg.wasm"
+    --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions -O1 -o "$dest/pen_web_bg.wasm"
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
@@ -373,6 +378,7 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   --wasm-max-pages "$max_pages" \
   --wasm-fixed-regions \
   --cache-dir "$bin/.goose-cache" \
+  "${outline[@]}" \
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
 

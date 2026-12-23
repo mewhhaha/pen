@@ -55,6 +55,8 @@ import bugreport;
 import png;
 import render;
 import retained_scene;
+import live;
+import scene_text;
 import canonical;
 import gpu;
 import gpu_scene;
@@ -222,6 +224,40 @@ fn prepare_script(opts: RunOpts&) -> bool {
         write_stderr(str("error: ",err,"\n")); return false;
     }
     return true;
+}
+
+// Requests to a running session are checked against its declarations.
+fn live_capture(live: LiveControl&, sc: const ScriptRunner&, image: const Framebuffer&, packet: const f32[:],
+                lay: const PacketLayout&, frame: i64) {
+    if !live_name(sc.shot_name) {
+        if live.error.len == 0 { live.error.append("a picture name cannot contain a directory"); }
+        return;
+    }
+    let path = str(live.shots,"/",sc.shot_name,if ends_with(sc.shot_name,".png") { "" } else { ".png" });
+    var item: u8[>..] = [];
+    let saved = ensure_directory(live.shots) && capture_shot(sc,image,path,packet,lay,frame,item);
+    if saved { live_item(live.captures,item); }
+    else if live.error.len == 0 { format(live.error,"could not save ",path); }
+}
+
+// Region and point steps use the page's units, a picture uses pixels.
+fn capture_shot(sc: const ScriptRunner&, image: const Framebuffer&, path: const u8[:], packet: const f32[:],
+                lay: const PacketLayout&, frame: i64, item: u8[>..]&) -> bool {
+    if sc.shot_kind == STEP_SHOT {
+        item.append("{\"kind\":\"shot\"");
+        live_text(item,"path",path);
+        format(item,",\"frame\":",frame,"}");
+        return save_fb_png(image,path);
+    }
+    let scale = (image.width as f32)/PAGE_WIDTH;
+    let a = sc.shot_area;
+    return capture_area(image,path,a[0]*scale,a[1]*scale,a[2]*scale,a[3]*scale,packet,lay,frame,item);
+}
+
+fn write_scene(path: const u8[:], schema: i64, scene: const f32[:]) -> bool {
+    var bytes: u8[>..] = [];
+    encode_save_file(schema,scene,bytes);
+    return write_file_atomic(path,bytes);
 }
 
 fn read_script(opts: const RunOpts&, sc: ScriptRunner&, decl: Declarations&) -> bool {
@@ -473,6 +509,10 @@ fn desktop_shortcuts(debug: RemoteHost&, sc: ScriptRunner&, history: const Recor
         let e = events[i];
         if e.a == WINDOW_SHORTCUT as f32 {
             if e.b == 'B' as f32 { report = true; }
+            else if e.b == 'M' as f32 {
+                let live = debug.live;
+                if live { let _ = live_mark(live,"mark",live.pointer[0],live.pointer[1],0.0,0.0); }
+            }
             else if allow_travel { transport_shortcut(debug,sc,history,tl,e.b as i64); }
         } else {
             events[n] = e;
@@ -639,6 +679,26 @@ fn log_build(host: RemoteHost&, name: const u8[:], build: BuildReport) {
     phase_ms(line,(build.elapsed_ns/1000000000.0) as! f32,100);
     if build.changed { line.append(" s)"); } else { line.append(" s, unchanged)"); }
     log_line(host,1.0,line,false);
+}
+
+// Write the scene as it is now, both as the game's own file and as text.
+fn keep_scene(game: LiveGame&, map: SceneText&, path: const u8[:], error: u8[>..]&) -> bool {
+    var scene: f32[>..] = [];
+    var why: u8[>..] = [];
+    if !game.sess.has_scenes { why.append("this game has no scenes"); }
+    else if !session_state_lanes(game,OP_SCENE,scene) { format(why,"could not read the scene: ",game.sess.err); }
+    else if !write_scene(path,game.sess.schema,scene) { format(why,"could not write ",path); }
+    else if map.on && !scene_text_write(map,scene) { format(why,"could not write ",map.path,": ",map.error); }
+    if why.len > 0 && error.len == 0 { error.append(why); }
+    return why.len == 0;
+}
+
+fn finish_film(film: Film&, live: LiveControl&, fps: f64) {
+    var item: u8[>..] = [];
+    let saved = film_end(film,fps,item);
+    if !saved { write_stderr(str("warning: film ",film.path," has no pictures\n")); }
+    else if film.player { live_item(live.marks,item); }
+    else { live_item(live.captures,item); }
 }
 
 fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonitor&, driven: bool,
@@ -814,8 +874,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     var program = LiveGame {tools_session,tools_code,tools_vm,tools_bytes,tools_catalog,tools_scene,tools_adapter};
     var composite = Framebuffer {};
     let local = !networking && !recorded && !streaming;
+    // An agent steers any local development session through its checkout.
+    let steerable = developing && local && !driven && !opts.browser;
     let inspectable = !opts.browser && opts.gpu && (opts.checkout || developing) && local && !driven;
-    let available = (!developing || dev.tools > 0) && (asked || (!opts.headless && local)) && !driven &&
+    let available = (!developing || dev.tools > 0) && (asked || steerable || (!opts.headless && local)) && !driven &&
         (!opts.checkout || opts.tools_build.elapsed_ns >= 0) && file_exists(str(target_dir,"/.pen/runtime/devtools.wasm"));
     if available && !local {
         write_stderr("error: the developer console needs a local live session\n"); return 2;
@@ -829,7 +891,12 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     }
     var hooks = PageHooks {};
     const if WEB_GUEST { hooks.enabled = page_qualify(); }
-    let debugging = listening || running || (hooks.enabled && local) ||
+    var live = LiveControl {};
+    var film = Film {};
+    var map = SceneText {};
+    var map_lanes: f32[>..] = [];
+    var map_due = false;
+    let debugging = listening || running || steerable || (hooks.enabled && local) ||
         (developing && local && (opts.browser || file_exists(str(opts.dev_dir,"/tools"))));
     var profile = FrameProfile {};
     const if !WEB_GUEST {
@@ -886,10 +953,21 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     let overlap_pictures = opts.overlap && opts.headless && opts.gpu && !opts.browser;
     let offscreen_overlap = overlap_pictures && local && !debugging && !driven && !developing && !making_movie;
     var need_render = overlap_pictures || (first_picture && opts.gpu) || profile.active || (opts.gpu && opts.settle && settle) || graphics.timing.enabled || making_movie || !opts.headless || driven || debugging || audit.file.len > 0 || opts.shots_dir.len > 0 || opts.shot_file.len > 0 || opts.overlay_file.len > 0;
-    for step in sc.steps { if step.kind == STEP_SHOT { need_render = true; break; } }
+    for step in sc.steps {
+        if step.kind == STEP_SHOT || step.kind == STEP_REGION || step.kind == STEP_POINT || step.kind == STEP_FILM {
+            need_render = true; break;
+        }
+    }
 
     if opts.gpu {
         gpu_scene.fields.resize(active.cat.materials.len,FieldImage {});
+    }
+    const if !WEB_GUEST {
+        // The readable scene is part of the source, next to main.scene.
+        if steerable && active.sess.has_scenes && opts.scene_file.len == 0 &&
+           !scene_text_open(map,assets_dir,str(target_dir,"/src/main.scene.json"),false) {
+            write_stderr(str(map.error,"\n"));
+        }
     }
     // A replay starts at the snapshot *after* validation. Recover the
     // opening display history in an independent invocation when drawing.
@@ -906,8 +984,15 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         if !resumed { session_accept(active.sess); }
         if !resumed && active.sess.has_scenes {
-            let path = if !recorded && file_exists(edited) { edited[..] } else { scene_path[..] };
-            if read_saved(path, active.sess.schema, initial) {
+            let path = if !recorded && !map.on && file_exists(edited) { edited[..] } else { scene_path[..] };
+            var described = false;
+            const if !WEB_GUEST {
+                if map.on && read_file(map.path,map.seen) {
+                    described = scene_text_parse(map.description,map.seen,initial,map.error);
+                    if !described { write_stderr(str(map.path,": ",map.error,"\n")); }
+                }
+            }
+            if described || read_saved(path, active.sess.schema, initial) {
                 if !load_scene_state(active.adapter,active.sess,active.code,active.vm,initial) {
                     write_stderr("error: startup scene refused\n"); return 1;
                 }
@@ -1141,6 +1226,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if listening && !remote_begin(debug,fragments,opts.listen,opts.width,opts.height,recording_active) {
         write_stderr(str("cannot listen for dev tools on ",opts.listen,"\n")); return 1;
     }
+    const if !WEB_GUEST {
+        if steerable {
+            if !live_open(live,target_dir,opts.dev_dir) { write_stderr("warning: `pen live` cannot reach this session\n"); }
+            debug.live .= live;
+            if map.error.len > 0 { log_line(debug,5.0,map.error,true); }
+        }
+    }
     if opts.gpu && !opts.browser {
         if !g_adapter(metrics.adapter) { return 1; }
         if metrics.adapter.len > 0 { write_stderr(str("GPU: ",metrics.adapter,"\n")); }
@@ -1218,7 +1310,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         }
         var fidx = if watching { watch.cursor } else { turn };
         if watching { watch.cursor += 1; }
-        if has_script && !watching && opts.frames < 0 && script_done(sc) {
+        if has_script && !watching && opts.frames < 0 && script_done(sc) && !(developing && !opts.headless) {
             break;
         }
         var reloaded = false;
@@ -1257,7 +1349,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if changed {
                 var layout = empty_layout();
                 var start: f32[>..] = [];
-                if replace_program<Display>(active,spare,target_dir,replacement.width,replacement.height,render_pkt,layout,start,edits,opts.gpu) {
+                dev.refused.clear();
+                if replace_program<Display>(active,spare,target_dir,replacement.width,replacement.height,render_pkt,layout,start,edits,opts.gpu,dev.refused) {
                     let old: LiveGame& = active;
                     active .= spare;
                     spare .= old;
@@ -1297,8 +1390,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     }
                     const if WEB_GUEST { page_rejection(""); }
                     reloaded = true;
-                    session_note(str("game reloaded at frame ",frames_run,", state preserved"));
-                }
+                    let note = str("game reloaded at frame ",frames_run,", state preserved");
+                    session_note(note);
+                    log_line(debug,2.0,note,false);
+                } else { log_line(debug,2.0,str("reload rejected: ",dev.refused),true); }
             }
             if art && !reloaded {
                 let _ = read_adapter(active.adapter,assets_dir,false);
@@ -1306,7 +1401,14 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if replace_assets<Display>(active,spare.cat,assets_dir,replacement.width,replacement.height,last_pkt,last_lay,opts.gpu,why) {
                     refreshed = true;
                     session_note(str("assets reloaded at frame ",frames_run));
-                } else { write_stderr(str("asset reload rejected: ",why,"\n")); }
+                    dev.refused.clear();
+                } else {
+                    let message = str("asset reload rejected: ",why);
+                    write_stderr(str(message,"\n"));
+                    log_line(debug,2.0,message,true);
+                    dev.refused.clear();
+                    dev.refused.append(message);
+                }
             }
             if reloaded || refreshed {
                 editor.originals.clear();
@@ -1597,6 +1699,18 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
             if listening && !remote_poll(debug,packet_trace,audit,fragments,sc,active,history,tl) { return 1; }
+            const if !WEB_GUEST {
+                if live.on {
+                    for ev in events {
+                        if ev.a == EV_POINTER_MOVE as f32 { live.pointer = [ev.c,ev.d]; }
+                    }
+                    live_poll(live,sc,replacement.width,replacement.height,debug.base+remote_cursor(debug,history));
+                }
+                if !map_due && scene_text_changed(map) {
+                    if scene_text_parse(map.description,map.seen,map_lanes,map.error) { map_due = true; map.refused.clear(); }
+                    else { scene_text_refuse(map); log_line(debug,5.0,map.refused,true); }
+                }
+            }
             if editor.rebound || editor.changed {
                 pictured = false;
                 if editor.rebound {
@@ -1651,7 +1765,8 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 if debug.step > 0 { sc.advancing = true; debug.step -= 1; }
                 if sc.paused && debug.save_imports.len > 0 { sc.advancing = true; }
                 if sc.paused && !sc.advancing && debug.save_exports.len > 0 { remote_exports(debug,active); }
-                if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 && !request_report {
+                if sc.paused && !sc.advancing && !running && !has_script && !reloaded && !refreshed && !audit.wanted && debug.shots.len == 0 && !request_report &&
+                   !live.active && live.wanted.len == 0 && !map_due {
                     const if WEB_GUEST {
                         browser_transport(debug.base+remote_cursor(debug,history),true,debug.replaying);
                     }
@@ -1664,7 +1779,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         // The overlay laid out this tick before the asset notifications.
         // Its focus changes belong with the window events already received.
         let live_count = events.len;
-        if has_script && !watching && !recovering {
+        if (has_script || live.active) && !watching && !recovering {
             let stepping = (desktop || debugging) && sc.advancing;
             script_tick(sc, replacement.width, events);
             // The tools consume script input on their next tick. Route
@@ -1679,6 +1794,29 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
             }
             if stepping { sc.advancing = true; }
+            const if !WEB_GUEST {
+                if live.active && sc.paused && !sc.advancing {
+                    // Input for a paused game waits for its next frame.
+                    debug.queued.append(events[live_count..]);
+                    events.resize(live_count,ev_make(0,0.0,0.0,0.0,0.0));
+                    // Nothing moves until the player or the compiler answers.
+                    if sc.held != 0 && desktop { sleep_ms(8); }
+                }
+                if sc.held == STEP_MARK && (!live.on || live.marks.len > 0) { script_answered(sc); }
+                if sc.held == STEP_AWAIT_BUILD && !map_due && scene_text_settled(map) {
+                    live_built(live,sc,dev.build,dev.assets,if dev.refused.len > 0 { dev.refused } else { map.refused });
+                }
+                if sc.ask_line.len > 0 && live.active {
+                    var request: f32[>..] = [];
+                    var answer: f32[>..] = [];
+                    let op = live_operation(sc.ask_line,request);
+                    let answered = op >= 0 && remote_answer(debug,packet_trace,audit,0,sc,active,history,tl,request,answer);
+                    live_answer(live,if answered { op } else { -1 },answer);
+                }
+                if sc.has_scene && !keep_scene(active,map,scene_path,live.error) && !live.active {
+                    write_stderr(str("error: ",live.error,"\n")); return 1;
+                }
+            }
             if sc.overlay_line.len > 0 && !(inspectable && viewport_command(gpu_scene.inspector,sc.overlay_line)) && running {
                 tools_command(tools,sc.overlay_line);
             }
@@ -1686,6 +1824,24 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         if request_report && !sc.has_report && !watching {
             sc.has_report = true;
             sc.report_path.clear();
+        }
+        const if !WEB_GUEST {
+            // Finish the previous film before the frame that starts another.
+            if film.on && (sc.film_cut || sc.film_every > 0 || live.film == -1) {
+                finish_film(film,live,opts.fps);
+            }
+            if sc.film_every > 0 || live.film > 0 {
+                let dir = if live.on { live.shots[..] } else if opts.shots_dir.len > 0 { opts.shots_dir[..] } else { "." };
+                film.player = sc.film_every == 0;
+                var name: u8[>..] = [];
+                if film.player { live.mark_count += 1; format(name,"film-",live.mark_count); }
+                else { name.append(sc.film_name); }
+                if !ensure_directory(dir) || !film_begin(film,dir,name,if film.player { live.film } else { sc.film_every },frames_run) {
+                    if !live.on { write_stderr(str("error: could not film to ",name,"\n")); return 1; }
+                    if live.error.len == 0 { format(live.error,"could not film to ",name); }
+                }
+            }
+            live.film = 0;
         }
         let seconds = if sc.replay_seconds > 0.0 { sc.replay_seconds } else { debug.recent };
         let recent = !recovering && seconds >= 0.0;
@@ -1708,7 +1864,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         if !replay_ready(clock,history.inputs_pool[at]) { continue; }
                     }
                 }
-            } else if !web_watching && (!sc.paused || sc.has_load) {
+            } else if !web_watching && (!sc.paused || sc.has_load || map_due) {
                 restored_next = history.frames[debug.cursor].restored;
                 sem_branch(observations,debug.base+debug.cursor);
                 rec_truncate(history,debug.cursor);
@@ -1948,10 +2104,30 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 input_pkt.push(history.inputs_pool[rf.input_start + i]);
             }
         } else {
-            if sc.has_load && sc.paused && !sc.advancing {
+            // A map edited outside the game is a load like any other: undo,
+            // recordings and rewind all include it.
+            let load_paused = sc.has_load && sc.paused && !sc.advancing;
+            if load_paused || map_due {
                 var state: f32[>..] = [];
-                if read_saved(sc.load_path,active.sess.schema,state) &&
-                   apply_load<Display>(active,spare,edits,replacement,false,state) {
+                let scene = map_due;
+                map_due = false;
+                if scene { state.append(map_lanes); }
+                let loaded = (scene || read_saved(sc.load_path,active.sess.schema,state)) &&
+                    apply_load<Display>(active,spare,edits,replacement,scene,state);
+                const if !WEB_GUEST {
+                    if scene {
+                        if loaded {
+                            log_line(debug,5.0,"loaded the edited main.scene.json",false);
+                            if !write_scene(scene_path,active.sess.schema,state) { log_line(debug,5.0,"could not write main.scene",true); }
+                        } else {
+                            map.error.clear();
+                            format(map.error,"the game refused the scene: ",spare.sess.err);
+                            scene_text_refuse(map);
+                            log_line(debug,5.0,map.refused,true);
+                        }
+                    }
+                }
+                if loaded {
                     if keep_inputs {
                         var snapshot: f32[>..] = [];
                         if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
@@ -1961,7 +2137,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                             history.start_state.append(snapshot);
                             history.scene_header.clear();
                             write_edits(edits,history.scene_header);
-                        } else { rec_push_load(history,state,0); }
+                        } else { rec_push_load(history,state,if scene { 1 } else { 0 }); }
                         if tl.moments[tl.moments.len-1].frame_idx == at { timeline_truncate(tl,tl.moments.len-1); }
                         timeline_push_moment(tl,edits,at,snapshot,gpu_scene.post.effects.frame,gpu_scene.elapsed);
                     }
@@ -2076,7 +2252,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                     // Prepare a continuous offscreen picture while the device
                     // finishes the previous one. Its reply must arrive before
                     // the first upload, session acceptance or service calls.
-                    if offscreen_overlap && graphics.timing.budget <= 0.0 && !sc.has_shot &&
+                    if offscreen_overlap && graphics.timing.budget <= 0.0 && !sc.has_shot && !film.on &&
                        !audit.wanted && audit.file.len == 0 &&
                        overlap_safe(sc,kh,past,replacement.changed,render_pkt,lay) {
                         if timing.checked != 0 { timing.draw = clock_ns(); }
@@ -2220,6 +2396,13 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
                 if !networking && lay.valid && (lay.scene_save_requested || lay.scene_load_requested || lay.save_requested || lay.load_requested) &&
                    !player_requests<Display>(active,spare,edits,replacement,history,lay,quicksave,edited,scene_path,kept_scene) { return 1; }
+                const if !WEB_GUEST {
+                    if map.on && lay.valid && lay.scene_save_requested {
+                        var why: u8[>..] = [];
+                        if keep_scene(active,map,scene_path,why) { log_line(debug,5.0,str("saved the scene to ",map.path),false); }
+                        else { log_line(debug,5.0,why,true); }
+                    }
+                }
                 if sc.has_save {
                     var snapshot: f32[>..] = [];
                     if !session_state_lanes(active,OP_SNAPSHOT,snapshot) { return 1; }
@@ -2351,6 +2534,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             tl.moments[0].frame_idx = 0;
             rec_truncate(history,0);
         }
+        var filming = false;
+        const if !WEB_GUEST { filming = film_due(film,frames_run,(!sc.paused || sc.advancing) && lay.valid); }
+        let shooting = sc.has_shot || filming || live.wanted.len > 0;
         let presenting = !opts.headless && (active.sess.published || dev.rejected) &&
             (running || sought || reloaded || refreshed || !sc.paused || sc.advancing || rejected_now);
         let tool_shot = debug.shots.len > 0;
@@ -2358,7 +2544,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
         let inspect = overlay && gpu_scene.inspector.enabled;
         let audit_due = audit.wanted || (audit.file.len > 0 && last_lay.valid &&
             (!audit.captured || audit.previous[..] != last_pkt[last_lay.ui_start..last_lay.services_start]));
-        if !submitted && last_lay.valid && (presenting || sc.has_shot || audit_due || picture_due || tool_shot) {
+        if !submitted && last_lay.valid && (presenting || shooting || audit_due || picture_due || tool_shot) {
             if timing.checked != 0 {
                 timing.draw = clock_ns();
                 const if WEB_GUEST { if opts.gpu { begin_web_timing(); } }
@@ -2366,7 +2552,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // Keep the accepted packet on the player, and the pixels on
             // the device when no following operation needs to read them.
             let need_cpu_pixels = making_movie || thumbnail >= 0 ||
-                sc.has_shot || tool_shot || audit_due || (!retain_target && (opts.shot_file.len > 0 || opts.overlay_file.len > 0)) ||
+                shooting || tool_shot || audit_due || (!retain_target && (opts.shot_file.len > 0 || opts.overlay_file.len > 0)) ||
                 svcs.simulate >= 0 || svcs.pref_color_filter != 0;
             graphics.local_picture = (desktop || opts.browser) && opts.gpu && presenting &&
                 (!pictured || overlay) && !need_cpu_pixels;
@@ -2386,7 +2572,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             graphics.timing.skip_pixels = retain_target && opts.headless && picture_due &&
                 (overlap_pictures || graphics.timing.enabled || profile.active) && !making_movie &&
-                !sc.has_shot && !tool_shot && !audit_due && thumbnail < 0;
+                !shooting && !tool_shot && !audit_due && thumbnail < 0;
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
@@ -2403,7 +2589,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if retain_target && pictured && fb.rgba.len == 0 && !graphics.local_picture &&
                !graphics.timing.skip_pixels && !read_picture(graphics,fb,svcs) { return 1; }
             let clean = !inspect || opts.headless || making_movie || thumbnail >= 0 || audit_due ||
-                        (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
+                        filming || live.wanted.len > 0 || (sc.has_shot && !sc.overlay_shot) || opts.shot_file.len > 0;
             let need_clean = !pictured || (!graphics.local_picture && fb.rgba.len == 0);
             if clean && need_clean && !render_picture<Display>(fb,last_pkt,last_lay,asset_store,active.scene,svcs,assets_dir,
                                                               graphics,gpu_scene,replacement,events,active.cat) { return 1; }
@@ -2488,6 +2674,25 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             }
             graphics.local_picture = false;
         }
+        const if !WEB_GUEST {
+            let position = debug.base+final_end;
+            if filming && !film_picture(film,fb,position) {
+                write_stderr(str("error: could not write film ",film.path,"\n"));
+                if !live.on { return 1; }
+                log_line(debug,5.0,"could not write the film",true);
+                film.on = false;
+            }
+            if live.wanted.len > 0 && last_lay.valid { live_marks(live,fb,last_pkt,last_lay,position); }
+            if sc.has_shot && live.active {
+                if last_lay.valid { live_capture(live,sc,if overlay && sc.overlay_shot { composite } else { fb },last_pkt,last_lay,position); }
+                else if live.error.len == 0 { live.error.append("the game has not drawn a picture yet"); }
+                sc.has_shot = false;
+            }
+            if live.active && script_done(sc) {
+                if film.on && !film.player { finish_film(film,live,opts.fps); }
+                live_reply(live,sc.paused,position,replacement.width,replacement.height);
+            }
+        }
         if sc.has_shot && last_lay.valid {
             var spath: u8[>..] = [];
             if opts.shots_dir.len > 0 {
@@ -2503,7 +2708,9 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 spath.append(sc.shot_name);
                 if !ends_with(spath, ".png") { spath.append(".png"); }
             }
-            let saved = if overlay && sc.overlay_shot { save_fb_png(composite,spath) } else { save_fb_png(fb,spath) };
+            var item: u8[>..] = [];
+            let saved = capture_shot(sc,if overlay && sc.overlay_shot { composite } else { fb },spath,last_pkt,last_lay,
+                                     debug.base+final_end,item);
             if saved {
                 shots_written += 1;
                 if opts.verbose { write_stderr(str("wrote shot ", spath,"\n")); }
@@ -2554,6 +2761,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 write_stderr("warning: could not autosave before closing\n");
             }
         }
+    }
+    const if !WEB_GUEST {
+        if film.on { finish_film(film,live,opts.fps); }
+        live_close(live);
     }
     if running { tools_stop(program,target_dir,!opts.headless); }
     if listening && !remote_stop(debug) { return 1; }

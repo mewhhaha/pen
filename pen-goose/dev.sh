@@ -52,6 +52,7 @@ stop_dev() {
     fi
     if [[ -n $playing && $player == web ]]; then kill -TERM "$playing" 2>/dev/null || true; fi
     if [[ -n $playing ]]; then wait "$playing" || true; fi
+    rm -f -- "$game/.pen/live/session"
     rm -rf -- "$work"
 }
 trap stop_dev EXIT

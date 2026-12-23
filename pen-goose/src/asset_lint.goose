@@ -167,7 +167,8 @@ fn lint_file(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, i: i64
     if !paths.used[i] || raw.len > c.max_file {
         var size: u8[>..] = [];
         megabytes(raw.len,size);
-        if !paths.used[i] { asset_finding(c,LINT_UNUSED,key,str("nothing names it (the catalog, a material or the program): ",size),false); }
+        // The scene description is for `pen scene` and `pen dev`, and players do without it.
+        if !paths.used[i] && key != "scene.json" { asset_finding(c,LINT_UNUSED,key,str("nothing names it (the catalog, a material or the program): ",size),false); }
         if raw.len > c.max_file {
             var limit: u8[>..] = [];
             megabytes(c.max_file,limit);

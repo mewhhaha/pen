@@ -289,7 +289,10 @@ pub mod types {
     /// answer unavailable. semantic exchanges bounded JSON text for opt-in application
     /// descriptors, decoded object values, decision events, watches and exact timeline seeks;
     /// see docs/semantic-inspection.md for version 1, limits, pagination and explicit
-    /// unavailable reasons.
+    /// unavailable reasons. mark saves the picture for an agent reading `pen live`: the area
+    /// whose corner is `a`, `b` and whose size is `c`, `d` in pixels (a point when the size is
+    /// 0), under the text's name. film starts filming the game, or stops and writes the
+    /// pictures at 0.
     pub mod devtools_op {
         pub const LOG: u32 = 0;
         pub const FRAME: u32 = 1;
@@ -332,8 +335,10 @@ pub mod types {
         pub const IMPORT: u32 = 38;
         pub const SYSTEMS: u32 = 39;
         pub const SEMANTIC: u32 = 40;
+        pub const MARK: u32 = 41;
+        pub const FILM: u32 = 42;
         /// The names of the codes, by code.
-        pub const NAMES: [&str; 41] = ["log", "frame", "gpu", "command", "pause", "play", "step", "rewind", "replay", "history", "record", "shot", "tune", "bake", "tuned", "packets", "packet_diff", "state", "state_diff", "pictures", "seek", "watch", "profile", "flame", "memory", "presets", "preset_save", "preset_load", "assets", "preview", "swap", "material", "material_set", "audit", "audio", "mute", "solo", "export", "import", "systems", "semantic"];
+        pub const NAMES: [&str; 43] = ["log", "frame", "gpu", "command", "pause", "play", "step", "rewind", "replay", "history", "record", "shot", "tune", "bake", "tuned", "packets", "packet_diff", "state", "state_diff", "pictures", "seek", "watch", "profile", "flame", "memory", "presets", "preset_save", "preset_load", "assets", "preview", "swap", "material", "material_set", "audit", "audio", "mute", "solo", "export", "import", "systems", "semantic", "mark", "film"];
     }
     /// Where each number sits in a devtools frame answer: the milliseconds since the frame
     /// before; the game's frame phases in milliseconds (guest, waited for an overlapped guest,

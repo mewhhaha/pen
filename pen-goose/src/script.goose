@@ -44,6 +44,15 @@ const STEP_REPORT: i64 = 29;
 const STEP_ADVANCE: i64 = 30;
 const STEP_OVERLAY: i64 = 31;
 const STEP_REPLAY: i64 = 32;
+const STEP_REGION: i64 = 33;
+const STEP_POINT: i64 = 34;
+const STEP_FILM: i64 = 35;
+const STEP_CUT: i64 = 36;
+// The host answers these when the build, the player or the disk is ready.
+const STEP_AWAIT_BUILD: i64 = 37;
+const STEP_MARK: i64 = 38;
+const STEP_SCENE: i64 = 39;
+const STEP_ASK: i64 = 40;
 const DRAG_FRAMES: i64 = 8;
 
 struct ScriptStep {
@@ -86,6 +95,16 @@ root struct ScriptRunner {
     shot_name: u8[>..] = [],
     has_shot: bool = false,
     overlay_shot: bool = false,
+    // A region or point crops the picture. Coordinates use the page size.
+    shot_kind: i64 = STEP_SHOT,
+    shot_area: f32[4] = [0.0; 4],
+    film_every: i64 = 0,
+    film_name: u8[>..] = [],
+    film_cut: bool = false,
+    has_scene: bool = false,
+    ask_line: u8[>..] = [],
+    // A step waiting for the host stays current until script_answered.
+    held: i64 = 0,
     overlay_line: u8[>..] = [],
     save_path: u8[>..] = [],
     has_report: bool = false,
@@ -185,6 +204,48 @@ fn add_key(sc: ScriptBuilder&, kind: i64, key: const u8[:]) {
         a: key_code(key), b: 0.0, c: 0.0, d: 0.0, count: 0 });
 }
 
+fn plain_step(sc: ScriptBuilder&, kind: i64) -> bool {
+    sc.steps.push(ScriptStep { kind: kind, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+    return true;
+}
+
+// X,Y[,NAME] or X,Y,W,H[,NAME].
+fn capture_step(sc: ScriptBuilder&, kind: i64, val: const u8[:], err_out: u8[>..]&) -> bool {
+    let count: i64 = if kind == STEP_POINT { 2 } else { 4 };
+    var parts: StrSpan[>..] = [];
+    split_comma(val,parts,0);
+    var lanes: f64[4] = [0.0; 4];
+    var valid = parts.len == count || (parts.len == count+1 && parts[count].len > 0);
+    if valid {
+        for i in count {
+            let v,ok = parse_f64_simple(val[parts[i].start..parts[i].start+parts[i].len]);
+            valid = valid && ok && is_finite_f32(v as! f32);
+            lanes[i] = v;
+        }
+    }
+    if !valid || (kind == STEP_REGION && (lanes[2] <= 0.0 || lanes[3] <= 0.0)) {
+        err_out.append(if kind == STEP_POINT { "point takes X,Y[,NAME]" } else { "region takes X,Y,WIDTH,HEIGHT[,NAME]" });
+        return false;
+    }
+    let name = if parts.len > count { val[parts[count].start..] } else if kind == STEP_POINT { "point" } else { "region" };
+    let sp = sc_push_str(sc,name);
+    sc.steps.push(ScriptStep { kind: kind, text_span: sp, a: lanes[0], b: lanes[1], c: lanes[2], d: lanes[3], count: 0 });
+    return true;
+}
+
+fn film_step(sc: ScriptBuilder&, val: const u8[:], err_out: u8[>..]&) -> bool {
+    let name,every,given = split_once(val,',');
+    var count: i64 = 6;
+    if given {
+        let n,ok = parse_i64_simple(every);
+        count = if ok { n } else { 0 };
+    }
+    if name.len == 0 || count < 1 || count > 3600 { err_out.append("film takes NAME[,FRAMES_BETWEEN_PICTURES]"); return false; }
+    let sp = sc_push_str(sc,name);
+    sc.steps.push(ScriptStep { kind: STEP_FILM, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: count });
+    return true;
+}
+
 fn script_add_token(sc: ScriptBuilder&, decl: const Declarations?, tok: const u8[:], err_out: u8[>..]&) -> bool {
     if tok.len == 0 { return true; }
     let key,val,_ = split_once(tok,'=');
@@ -198,6 +259,21 @@ fn script_add_token(sc: ScriptBuilder&, decl: const Declarations?, tok: const u8
     }
     if key == "resume" {
         sc.steps.push(ScriptStep { kind: STEP_RESUME, text_span: StrSpan { start: 0, len: 0 }, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
+        return true;
+    }
+
+    if tok == "cut" { return plain_step(sc,STEP_CUT); }
+    if tok == "built" { return plain_step(sc,STEP_AWAIT_BUILD); }
+    if tok == "mark" { return plain_step(sc,STEP_MARK); }
+    if tok == "scene" { return plain_step(sc,STEP_SCENE); }
+    if key == "region" || key == "point" {
+        return capture_step(sc,if key == "point" { STEP_POINT } else { STEP_REGION },val,err_out);
+    }
+    if key == "film" { return film_step(sc,val,err_out); }
+    if key == "ask" {
+        if val.len == 0 { err_out.append("ask takes OPERATION[,NUMBER...][,TEXT]"); return false; }
+        let sp = sc_push_str(sc,val);
+        sc.steps.push(ScriptStep { kind: STEP_ASK, text_span: sp, a: 0.0, b: 0.0, c: 0.0, d: 0.0, count: 0 });
         return true;
     }
 
@@ -490,6 +566,20 @@ fn script_parse(sc: ScriptBuilder&, text: const u8[:], err_out: u8[>..]&) -> boo
     return true;
 }
 
+// Finish the step that was waiting for the host.
+fn script_answered(sc: ScriptRunner&) {
+    if sc.held != 0 { sc.held = 0; sc.pos += 1; }
+}
+
+// Drop finished steps before accepting a new request.
+fn script_clear(sc: ScriptRunner&) {
+    sc.text.clear();
+    sc.steps.clear();
+    sc.pos = 0;
+    sc.sub_frame = 0;
+    sc.held = 0;
+}
+
 fn script_done(sc: const ScriptRunner&) -> bool {
     return sc.quit_hit || (sc.pos >= sc.steps.len && sc.release_tag == 0);
 }
@@ -509,6 +599,12 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
     sc.load_path.clear();
     sc.rewind_frames = -1;
     sc.replay_seconds = 0.0;
+    sc.shot_kind = STEP_SHOT;
+    sc.film_every = 0;
+    sc.film_name.clear();
+    sc.film_cut = false;
+    sc.has_scene = false;
+    sc.ask_line.clear();
 
     // A queued release precedes the next step on the same tick.
     if sc.release_tag == EV_KEY_UP {
@@ -517,7 +613,7 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         events.push(ev_make(EV_POINTER_UP, 0.0, sc.cur_x, sc.cur_y, 0.0));
     }
     sc.release_tag = 0;
-    if sc.quit_hit || sc.pos >= sc.steps.len { return; }
+    if sc.quit_hit || sc.pos >= sc.steps.len || sc.held != 0 { return; }
     let scale = (vp_width as f32) / PAGE_WIDTH;
 
     let step = sc.steps[sc.pos];
@@ -679,6 +775,24 @@ fn script_tick(sc: ScriptRunner&, vp_width: i64, events: EventRecord[>..]&) {
         sc.pos += 1;
         return;
     }
+    if step.kind == STEP_REGION || step.kind == STEP_POINT {
+        sc.has_shot = true;
+        sc.shot_kind = step.kind;
+        sc.shot_area = [step.a as! f32,step.b as! f32,step.c as! f32,step.d as! f32];
+        sc.shot_name.append(sc_str(sc,step.text_span));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_FILM {
+        sc.film_every = step.count;
+        sc.film_name.append(sc_str(sc,step.text_span));
+        sc.pos += 1;
+        return;
+    }
+    if step.kind == STEP_CUT { sc.film_cut = true; sc.pos += 1; return; }
+    if step.kind == STEP_SCENE { sc.has_scene = true; sc.pos += 1; return; }
+    if step.kind == STEP_ASK { sc.ask_line.append(sc_str(sc,step.text_span)); sc.pos += 1; return; }
+    if step.kind == STEP_AWAIT_BUILD || step.kind == STEP_MARK { sc.held = step.kind; return; }
     if step.kind == STEP_REPORT {
         sc.has_report = true;
         sc.report_path.append(sc_str(sc, step.text_span));

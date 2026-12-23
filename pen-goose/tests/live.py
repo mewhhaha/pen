@@ -1,0 +1,140 @@
+"""Steer a development session the way an agent does, with `pen live`."""
+import json
+import os
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import time
+
+from edits import editor
+
+
+def png_size(path):
+    raw = Path(path).read_bytes()
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack_from(">II", raw, 16)
+
+
+def check_live(pen, tmp):
+    root = Path(tmp) / "steered game"
+    root.mkdir()
+    project = root / "game"
+    subprocess.run([pen, "new", project, "--plugin", "sample", "--entry", "src/input.bin"], check=True)
+    subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", project / "sample.wasm"], check=True)
+    manifest = project / "pen.json"
+    config = json.loads(manifest.read_text())
+    config["plugins"] = {"sample": {"wasm": "sample.wasm"}}
+    manifest.write_text(json.dumps(config))
+    source = project / "src/input.bin"
+    # Any input runs the next step of this game. The first is the player's
+    # preferences, before a request can arrive.
+    editor(root / "guest", [(None, ""), (51, "mark"), (None, "undo"), (153, "write")])
+    good = (root / "guest/game.wasm").read_bytes()
+    source.write_bytes(good)
+    # Assets that finish loading would also count as input to this guest.
+    (project / "src/assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    (project / "src/assets/scene.json").write_text('{"fields":["red"]}')
+    text = project / "src/main.scene.json"
+    scene = project / "src/main.scene"
+
+    def live(*steps, ok=True, code=None):
+        done = subprocess.run([pen, "live", "--project", project, "--timeout", "15", *steps],
+                              capture_output=True, text=True, timeout=30)
+        assert done.returncode == (code if code is not None else 0 if ok else 1), (steps, done)
+        if not done.stdout:
+            return done.stderr
+        reply = json.loads(done.stdout)
+        assert reply["ok"] == ok, (steps, reply)
+        return reply
+
+    def red():
+        return struct.unpack_from("<If", scene.read_bytes(), 16)[1]
+
+    assert "no game is running" in live(code=1)
+    log = root / "dev.log"
+    with log.open("wb") as stream:
+        session = subprocess.Popen([pen, "dev", "--project", project, "--headless", "--size", "480x320", "--no-pipeline"],
+                                   stdout=stream, stderr=stream, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 20
+            while not (project / ".pen/live/session").exists():
+                assert session.poll() is None and time.monotonic() < deadline, log.read_text()
+                time.sleep(.05)
+
+            # Time stands still between two requests, and steps are exact.
+            paused = live("pause")
+            assert paused["paused"] and paused["size"] == [480, 320], paused
+            assert live()["frame"] == paused["frame"]
+            assert live("step=3")["frame"] == paused["frame"] + 3
+
+            # Coordinates use a page 960 wide. Names cannot leave the folder.
+            shots = live("shot=whole", "region=96,64,192,128,part", "point=480,320")["captures"]
+            assert [c["kind"] for c in shots] == ["shot", "region", "point"], shots
+            assert png_size(shots[0]["path"]) == (480, 320)
+            assert png_size(shots[1]["path"]) == (96, 64) and shots[1]["at"] == [96, 64, 192, 128]
+            assert Path(shots[1]["path"]) == project / ".pen/shots/part.png"
+            live("shot=../outside", ok=False)
+            assert "unknown script step" in live("sing=1", ok=False)["error"]
+            film = live("film=run,2 step=10 cut")["captures"][0]
+            assert film["count"] == 5 and len(film["frames"]) == 5, film
+            assert png_size(film["path"])[0] > png_size(film["pictures"] % 1)[0]
+
+            # The game writes its scene as text, which edits it from outside.
+            live("move=10,10", "step=1", "scene")
+            assert json.loads(text.read_text()) == {"red": 51} and red() == 51, text.read_text()
+            text.write_text('{"red": 102}')
+            live("built")
+            assert red() == 102
+            live("scene")
+            assert json.loads(text.read_text()) == {"red": 102}
+            for broken, why in [('{"red": }', "line 1"), ('{"rod": 1}', "rod"), ('{"red": "x"}', "needs a number")]:
+                text.write_text(broken)
+                build = live("built", ok=False)["build"]
+                assert "main.scene.json" in build["message"] and why in build["message"], build
+                assert red() == 102
+            text.write_text('{"red": 102}')
+            live("built")
+            assert subprocess.run([pen, "scene", project, "--check"]).returncode == 0
+            # The game's own undo covers an edit from outside, and a save in
+            # the game writes the text again.
+            live("move=20,20", "step=1", "scene")
+            assert red() == 51, red()
+            live("move=30,30", "step=1")
+            assert json.loads(text.read_text()) == {"red": 153} and red() == 153
+
+            # An answer covers the edit made just before the question.
+            source.write_bytes(b"?")
+            refused = live("built", ok=False)
+            assert refused["build"]["message"] and refused["error"], refused
+            editor(root / "guest", [(200, "")])
+            source.write_bytes((root / "guest/game.wasm").read_bytes())
+            reloaded = live("built")
+            assert any("game reloaded" in line for line in reloaded.get("log", [])), (reloaded, log.read_text())
+
+            # A request that waits for the player gives way to the next one.
+            waiting = subprocess.Popen([pen, "live", "--project", project, "mark"], stdout=subprocess.PIPE, text=True)
+            time.sleep(.5)
+            assert "answers" in live("ask=frame")
+            assert "another request" in waiting.communicate(timeout=10)[0] and waiting.returncode == 1
+            assert subprocess.run([pen, "live", "--project", project, "--timeout", "1", "mark"],
+                                  capture_output=True).returncode == 1
+            live()
+        finally:
+            if session.poll() is None:
+                os.killpg(session.pid, signal.SIGTERM)
+            try:
+                session.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(session.pid, signal.SIGKILL)
+                raise
+    assert not (project / ".pen/live/session").exists()
+    assert "no game is running" in live(code=1)
+    print("[PASS] pen live steers, captures, waits for builds and edits the scene as text")
+
+
+if __name__ == "__main__":
+    import sys
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        check_live(sys.argv[1], tmp)

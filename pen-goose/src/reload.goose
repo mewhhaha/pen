@@ -39,6 +39,8 @@ struct Development {
     stopped: bool = false,
     rejected: bool = false,
     restore: bool = false,
+    // Why the running game is older than the sources, if it is.
+    refused: u8[>..] = [],
 }
 
 fn dev_revision(dir: const u8[:], file: const u8[:]) -> i64 {
@@ -178,8 +180,7 @@ fn replace_assets<Display>(game: LiveGame&, cat: Catalog&, dir: const u8[:], wid
 }
 
 fn replace_program<Display>(active: LiveGame&, spare: LiveGame&, dir: const u8[:], width: i64, height: i64,
-                   packet: f32[>..]&, layout: PacketLayout&, start: f32[>..]&, edits: EditHistory&, use_gpu: bool) -> bool {
-    var err: u8[>..] = [];
+                   packet: f32[>..]&, layout: PacketLayout&, start: f32[>..]&, edits: EditHistory&, use_gpu: bool, err: u8[>..]&) -> bool {
     var scene: f32[>..] = [];
     if !prepare_reload(active,spare,dir,width,height,packet,layout,start,scene,err) ||
        !trial_picture<Display>(str(dir,"/src/assets"),spare.cat,spare.scene,packet,layout,width,height,use_gpu,err) {

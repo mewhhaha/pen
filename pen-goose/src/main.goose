@@ -1,3 +1,4 @@
+import live_client;
 import engine from "../platform/native";
 // Pen rewritten in Goose — CLI entry point compiled via goosew and wtime-aot.
 import std;
@@ -63,6 +64,9 @@ fn print_usage() {
     print("  dev [--project DIR]           Watch the checkout and reload the running game");
     print("    --no-pipeline               Skip asset recipes during development");
     print("    --headless                  Run without a window, paced at 60 ticks per second");
+    print("  live [STEP...]                Steer the game that dev is running: pause, step, press keys,");
+    print("                                capture a point, region or film. See pen live --help");
+    print("  scene [--project DIR] [--check]  Write src/main.scene as readable text, or check it");
     print("  run [OPTIONS]                 Play a bundle or compile and play a checkout");
     print("  desktop GAME [OPTIONS]        Play with SDL2 input, sound and a resizable window");
     print("    --clipboard                 Allow desktop copy and paste, including recorded input");
@@ -371,6 +375,11 @@ fn cli_main() -> i64 {
         first = argv[2];
         i = 2;
     }
+    // These two explain their own steps and files.
+    if (first[..] == "live" || first[..] == "scene") && argc > 2 && (argv[2] == "--help" || argv[2] == "-h") {
+        if first[..] == "live" { live_usage(); } else { scene_usage(); }
+        return 0;
+    }
     let status = cli_arguments(argv,i,cmd);
     if status == CLI_INVALID { return 1; }
     if preflight { return 0; }
@@ -378,6 +387,8 @@ fn cli_main() -> i64 {
     if status == CLI_VERSION { print_version(); return 0; }
     if first[..] == "serve" || first[..] == "push" { return transfer_command(first[..] == "serve"); }
     if first[..] == "remote" { return remote_command(); }
+    if first[..] == "live" { return live_command(); }
+    if first[..] == "scene" { return scene_command(); }
     if first[..] == "relay" { return relay_command(); }
     if first[..] == "check-workers" {
         if argc != 3 { write_stderr("usage: pen check-workers DIR\n"); return 1; }

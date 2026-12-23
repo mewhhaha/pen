@@ -128,7 +128,8 @@ fn vm_registers(vm: WasmVm&, funcs: const WasmFunc[:], depth: i64) -> i64 {
                     let table = ip-1;
                     let d = code[ip+(if index < count { index } else { count })] as! i64;
                     ip = table+d;
-                    if d < 0 { ticks += 1; if ticks == limit { return reg_pause(vm,ip,ticks); } }
+                    // Zero repeats a table that starts its loop.
+                    if d <= 0 { ticks += 1; if ticks == limit { return reg_pause(vm,ip,ticks); } }
                 },
                 R_RET0 => {
                     vm.frames.pop();

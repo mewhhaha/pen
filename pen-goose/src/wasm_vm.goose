@@ -1631,6 +1631,8 @@ fn vm_execute(vm: WasmVm&, m: const WasmModule&, stop_depth: i64) -> i64 {
                 }
                 vm.sp = base;
                 if tail {
+                    // The result replaces the caller's own window.
+                    vm.sp = fp;
                     vm.frames.pop();
                 }
                 vm.status = VM_YIELD_HOST;

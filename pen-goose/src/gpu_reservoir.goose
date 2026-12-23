@@ -36,8 +36,7 @@ struct Reservoirs {
     shader: u32 = 0, lighting: u32 = 0, transforms: u32 = 0, points: u32 = 0, lights: u32 = 0,
     uniform: u32 = 0, direct: u32 = 0, indirect: u32 = 0, reflection: u32 = 0, motion: u32 = 0,
     diffuse_geometry: u32[2] = [0;2], spec_geometry: u32[2] = [0;2],
-    eye: f32[3] = [0.0;3], count: i64 = 0, has_direct: bool = false,
-    area_group: u32 = 0, area_header: u32 = 0,
+    eye: f32[3] = [0.0;3], ids: f32[256] = [0.0;256], count: i64 = 0, has_direct: bool = false,
 }
 
 fn sample_pass(g: GpuFrame&, shader: u32, name: const u8[:], kinds: const u32[:], slots: const u32[:]) -> ReservoirPass {
@@ -170,9 +169,10 @@ fn reservoir_reuse(g: GpuFrame&, set: const ReservoirSet&, ids: u32[:], at: i64,
 fn reservoir_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: const RayPool&,
                  data: const f32[:], vp: const f32[:], old: const f32[:], jitter: const f32[:], frame: u32,
                  valid: bool, probes: bool, depth: u32, normal: u32, albedo: u32, velocity: u32,
-                 packed: u32, lights: const f32[:], points: const f32[:], fallback: u32) {
+                 packed: u32, lights: const f32[:], points: const f32[:], light_ids: const f32[:], fallback: u32) {
     let direct = points.len > 0;
     let indirect = !probes;
+    let same_lights = r.ids[..r.count] == light_ids;
     reservoir_init(g,r,w,h,direct,indirect);
     let x = (w+7)/8;
     let y = (h+7)/8;
@@ -199,13 +199,14 @@ fn reservoir_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: con
         if j == 0 {
             var mask: u32 = if direct { 1 } else { 0 };
             if indirect { mask |= 2; }
-            g_words(g,[(local.len/12) as u32,frame,if valid && r.count == points.len { 1 } else { 0 },
+            g_words(g,[(local.len/12) as u32,frame,if valid && same_lights { 1 } else { 0 },
                        if valid && indirect { 1 } else { 0 },1,mask]);
         } else {
             g_words(g,[(lights.len/12) as u32,frame,if valid { 1 } else { 0 },if indirect { 1 } else { 0 },1,0]);
         }
     }
-    r.count = points.len;
+    r.count = light_ids.len;
+    copy_lanes(r.ids,0,light_ids);
     for k in 3 { r.eye[k] = data[16+k]; }
     var ids: u32[33] = [r.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
         depth,normal,albedo,velocity,r.points,packed,r.diffuse_geometry[1-i],r.diffuse_geometry[i],

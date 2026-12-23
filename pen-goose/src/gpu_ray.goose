@@ -248,8 +248,8 @@ fn use_indirect_probes(g: const GpuFrame&, p: const f32[:]) -> bool {
 }
 
 fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const VelocityPass&, velocity: u32,
-             p: const f32[:], lay: const PacketLayout&, offset: const f32[:], frame: u32,
-             probe_data: u32, depth: u32, color: u32, samples: u32) {
+             p: const f32[:], lay: const PacketLayout&, offset: const f32[:], still: bool, frame: u32,
+             probe_data: u32, depth: u32, color: u32) {
     let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
     if r.w == 0 { ray_init(g,r,tier); }
     let w = r.w;
@@ -263,7 +263,9 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     var vp: f32[16] = [0.0;16];
     write_matrix(vp,0,clip);
     let valid = r.remembered && p[HDR_EXPOSURE_CUT] == 0.0 && r.probes == probes && r.tier == tier && r.occlusion == ao;
-    let stable = valid && samples > 1 && r.previous[..] == vp[..];
+    // Jitter moves the projection every frame. Compare the cameras without
+    // it, so a still view accumulates as long under TAA and FSR as with MSAA.
+    let stable = valid && still;
     var data: f32[52] = [0.0;52];
     let inverse = mat4_inverse(clip);
     write_matrix(data,0,inverse);
@@ -320,12 +322,14 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     r.direct = r.reservoirs.has_direct;
     if reuse {
         var points: f32[>..] = [];
+        var ids: f32[>..] = [];
         ray_local_lights(p,lay,points,true);
+        traced_ids(p,lay,ids);
         var jitter: f32[2] = [0.0;2];
         if valid { jitter = [offset[0]-r.offset[0],offset[1]-r.offset[1]]; }
         let packed = if probes { probe_data } else { r.empty_cache };
         reservoir_run(g,r.reservoirs,w,h,i,pool,data,vp,r.previous,jitter,frame,valid,probes,
-                      r.depth,r.normal,r.diffuse,velocity,packed,lights,points,r.empty_cache);
+                      r.depth,r.normal,r.diffuse,velocity,packed,lights,points,ids,r.empty_cache);
     }
     let specular = if reuse { r.reservoirs.reflection } else { r.reflection };
     g_words(g,[G_UPLOAD,r.prep.uniform,0,176]);

@@ -243,6 +243,29 @@ fn light_grid(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, uniform: 
     return grow;
 }
 
+// Ultra traces the lights that cast shadows, so its material pass takes the
+// others from lists of their own. The slicing is the main grid's.
+fn untraced_lights(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, all: const LightBox[:],
+                   ranges: u32, indices: u32, capacity: i64&) -> bool {
+    var boxes: LightBox[>..] = [];
+    for b,i in all {
+        if p[lay.lights_start+i*LIGHT_FLOATS+LANE_LIGHT_SHADOW] != 0.0 { boxes.push(LightBox {}); }
+        else { boxes.push(b); }
+    }
+    var spans: LightSpan[LIGHT_CELLS] = [LightSpan {};LIGHT_CELLS];
+    var ids: u32[>..] = [];
+    light_lists(boxes,spans,ids);
+    let grow = 4*ids.len > capacity;
+    if grow {
+        while capacity < 4*ids.len { capacity *= 2; }
+        g_words(g,[G_BUFFER,indices,capacity as u32,G_BUF_STORAGE]);
+    }
+    if ids.len > 0 { g_upload(g,indices,0,bytes_of(ids[..])); }
+    g_upload(g,ranges,0,bytes_of(spans[..]));
+    g.stats.cluster_upload += ids.len*4+LIGHT_CELLS*8;
+    return grow;
+}
+
 // A reflection camera sees in every direction. All six faces share
 // one list of lights that can reach the capture's bounding sphere.
 struct CaptureLights {

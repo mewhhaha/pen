@@ -54,6 +54,7 @@ import gpu_area;
 import gpu_oit;
 import gpu_temporal;
 import gpu_draw;
+import gpu_motion;
 import gpu_velocity;
 import gpu_ray;
 import gpu_skin;
@@ -166,6 +167,8 @@ root struct GpuScene {
     local: DepthMaps = DepthMaps {},
     held: ShadowSlot[MAX_LOCAL_FACES] = [ShadowSlot {};MAX_LOCAL_FACES],
     uniform_serial: u64 = 0,
+    placed_keys: u64[>..] = [],
+    placed_models: f32[>..] = [],
     local_matrices: u32 = 0,
     contact: DepthMaps = DepthMaps {},
     sun_count: i64 = 0,
@@ -175,6 +178,11 @@ root struct GpuScene {
     scene_data: u32 = 0,
     sky_data: u32 = 0,
     grid: u32 = 0,
+    // Lights without shadows stay in the material pass at Ultra.
+    untraced_group: u32 = 0,
+    untraced_ranges: u32 = 0,
+    untraced_indices: u32 = 0,
+    untraced_capacity: i64 = 16,
     lights: u32 = 0,
     area: AreaLights = AreaLights {},
     oit: OitTargets = OitTargets {},
@@ -450,6 +458,9 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.light_lists.clear();
     s.light_index_cache.clear();
     s.light_range_cache.clear();
+    s.untraced_ranges = g_buffer(g,LIGHT_CELLS*8,G_BUF_STORAGE);
+    s.untraced_capacity = 16;
+    s.untraced_indices = g_buffer(g,s.untraced_capacity,G_BUF_STORAGE);
 
     // Every declared binding has a compatible resource even when the
     // scene has no probes, shadow maps or fog.
@@ -474,6 +485,14 @@ fn mesh_initialize(g: GpuFrame&, s: GpuScene&, assets: const AssetStore&, packet
     s.scene_group = mesh_camera(g,s,s.scene_data,s.sky_data);
     s.lights_group = g_bind_group(g,s.lights_layout,[
         s.grid,s.lights,s.light_ranges,s.light_indices,
+        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
+    s.untraced_group = g_id(g);
+    untraced_bind(g,s);
+}
+
+fn untraced_bind(g: GpuFrame&, s: const GpuScene&) {
+    g_bind(g,s.untraced_group,s.lights_layout,[
+        s.grid,s.lights,s.untraced_ranges,s.untraced_indices,
         s.blank_array,s.comparison,s.empty_storage,s.area.data]);
 }
 
@@ -1482,7 +1501,7 @@ fn mesh_filters(g: GpuFrame&, s: const GpuScene&, color: u32, resolve: u32) {
 fn draw_deferred_clusters(g: GpuFrame&,s: const GpuScene&,color: u32,resolve: u32) {
     cluster_retry(g,s.clusters);
     g_words(g,[G_BEGIN,1,color,resolve,1,0,0,0,0,s.depth,1,0x3f800000,1]);
-    let lights = if s.tracing.reservoirs.has_direct { s.tracing.reservoirs.area_group } else { s.lights_group };
+    let lights = if s.tracing.reservoirs.has_direct { s.untraced_group } else { s.lights_group };
     var pipeline: u32 = 0;
     var marks: u32 = 0;
     for draw in s.draws[..s.main_count] {
@@ -1534,7 +1553,8 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
             if s.tracing.active {
                 g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
-                          s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color,s.samples);
+                          s.temporal.valid && s.temporal.previous.m[..] == s.temporal.current.m[..],
+                          s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color);
             }
             let resolve_opaque = s.translucent || opaque_enabled(p);
             if s.subsurface || resolve_opaque { g_stamp(g,G_SCENE_MS); }
@@ -1565,7 +1585,7 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         var pipeline: u32 = 0;
         var bound = MeshBinding {};
         var illumination = s.lights_group;
-        if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.tracing.reservoirs.area_group; }
+        if pass == 0 && s.tracing.reservoirs.has_direct { illumination = s.untraced_group; }
         for draw,i in s.draws[0..s.main_count] {
             let r = ranges[i];
             if r.skip || draw.filter || draw.translucent != (pass > 0) || draw.weighted != (pass == 1) ||
@@ -2081,26 +2101,14 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             g_stamp(g,G_VOLUME_MS);
         }
         g.sized = true;
-        // Opaque point and spot contributions are added by ReSTIR DI.
-        // Transmission, captures and fog retain the full light list.
-        s.tracing.reservoirs.has_direct = false;
-        if s.tracing.active && p[HDR_QUALITY_RAY_TRACING] >= 3.0 {
-            for i in lay.lights_count {
-                if p[lay.lights_start+i*LIGHT_FLOATS+LANE_LIGHT_RADIUS] > 0.0001 {
-                    s.tracing.reservoirs.has_direct = true;
-                    break;
-                }
-            }
-            if s.tracing.reservoirs.has_direct {
-                if s.tracing.reservoirs.area_header == 0 {
-                    let header = g_buffer(g,48,G_BUF_UNIFORM);
-                    s.tracing.reservoirs.area_header = header;
-                    s.tracing.reservoirs.area_group = g_bind_group(g,s.lights_layout,[
-                        header,s.empty_storage,s.empty_storage,s.empty_storage,
-                        s.blank_array,s.comparison,s.empty_storage,s.area.data]);
-                }
-                g_words(g,[G_UPLOAD,s.tracing.reservoirs.area_header,0,48,1,1,1,0,0,0,0,0,0]);
-                g_floats(g,[p[HDR_AREA_LIGHT_COUNT],0.0,0.0]);
+        // ReSTIR DI adds the lights that cast shadows to opaque surfaces. The
+        // others need no visibility rays, so the material pass keeps them,
+        // with the surface's own texture and normal map. Transmission,
+        // captures and fog retain the full light list.
+        s.tracing.reservoirs.has_direct = s.tracing.active && p[HDR_QUALITY_RAY_TRACING] >= 3.0 && casts_local(p,lay);
+        if s.tracing.reservoirs.has_direct {
+            if untraced_lights(g,p,lay,s.light_boxes,s.untraced_ranges,s.untraced_indices,s.untraced_capacity) {
+                untraced_bind(g,s);
             }
         }
         if s.swarm_at != 0 {
@@ -2118,9 +2126,12 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             particle_bind(g,s.particles,trails,s.opaque.nearest,mist,s.opaque.fog);
         }
         if s.tracing.active || needs_history(p) {
+            // Extra cameras can skip pictures, so only the main view infers.
+            var inferred: InstanceMotion[>..] = [];
+            if g.camera == 0 { moved_draws(s.placed_keys,s.placed_models,original,lay,s.temporal.valid,inferred); }
             velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
-                          s.meshes,s.uniforms,s.palettes,assets,s.tracing.active);
-        }
+                          s.meshes,s.uniforms,s.palettes,assets,inferred,s.tracing.active);
+        } else { s.placed_keys.clear(); }
         mesh_pass(g,s,p,lay,batches,trails);
         if outline > 0 {
             outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],

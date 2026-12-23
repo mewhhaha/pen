@@ -354,7 +354,7 @@ recursive fn scene_compose(s: SceneNames&, fields: json::Node&, value: json::Nod
         let table = scene_member(item,"rows");
         let name = if list.len > 0 { list } else { table };
         let rows = json::member(value,name);
-        if !rows || scene_length(rows) < 0 { return scene_fail(s,name,"needs a list"); }
+        if !rows || !json_is_arr(rows) { return scene_fail(s,name,"needs a list"); }
         let inner = json::member(item,"fields");
         if list.len == 0 && (!inner || depth >= SCENE_DEPTH) { return scene_fail(s,name,"rows need \"fields\""); }
         var entry: json::Node? = rows.first;

@@ -1712,6 +1712,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                         if ev.a == EV_POINTER_MOVE as f32 { live.pointer = [ev.c,ev.d]; }
                     }
                     live_poll(live,sc,replacement.width,replacement.height,debug.base+remote_cursor(debug,history));
+                    if live.dropped {
+                        live.dropped = false;
+                        if !film.player { film.on = false; film.cells.clear(); }
+                    }
                 }
                 if !map_due && scene_text_changed(map) {
                     if scene_text_parse(map.description,map.seen,map_lanes,map.error) { map_due = true; map.refused.clear(); }
@@ -2358,6 +2362,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                                   " rejected: ",verr,"\ngame paused; fix the source to reload, or use Play to retry");
                 write_stderr(str(message,"\n"));
                 log_line(debug,0.0,message,true);
+                const if !WEB_GUEST { live_stop(live,sc,message); }
                 const if WEB_GUEST { page_rejection(message); }
             }
         }

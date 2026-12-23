@@ -46,6 +46,8 @@ root struct LiveControl {
     captures: u8[>..] = [],
     answers: u8[>..] = [],
     build: u8[>..] = [],
+    // The last request ended early, so its film must stop.
+    dropped: bool = false,
     asked: bool = false,
     asks: i64 = 0,
     question: u8[>..] = [],
@@ -141,6 +143,7 @@ fn live_poll(live: LiveControl&, sc: ScriptRunner&, width: i64, height: i64, fra
             let _ = delete_file(gone);
             script_clear(sc);
             live.active = false;
+            live.dropped = true;
         } else if sc.held != STEP_MARK { return; }
     } else if !script_done(sc) { return; }
     var names: u8[>..] = [];
@@ -153,6 +156,7 @@ fn live_poll(live: LiveControl&, sc: ScriptRunner&, width: i64, height: i64, fra
         if live.active {
             // The player may never answer. Any later request goes first.
             live.error.append("another request took over");
+            live.dropped = true;
             live_reply(live,sc.paused,frame,width,height);
         }
         live.id.clear();
@@ -223,6 +227,13 @@ fn live_mark(live: LiveControl&, name: const u8[:], x: f32, y: f32, w: f32, h: f
     format(live.mark_names,named,"-",live.mark_count);
     live.wanted.push(PlayerMark { x: x, y: y, w: w, h: h, name: StrSpan { start: at, len: live.mark_names.len-at } });
     return true;
+}
+
+// The game could not finish this frame, so the steps after it mean nothing.
+fn live_stop(live: LiveControl&, sc: ScriptRunner&, why: const u8[:]) {
+    if !live.active { return; }
+    if live.error.len == 0 { live.error.append(why); }
+    script_clear(sc);
 }
 
 fn live_name(name: const u8[:]) -> bool {

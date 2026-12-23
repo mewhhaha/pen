@@ -15,6 +15,7 @@ import aot.x64_codegen;
 import aot.x64_host;
 import aot.a64_codegen;
 import binary;
+import library;
 
 let IMPORT_CALL: u32 = 0x1000;
 
@@ -95,13 +96,13 @@ fn compile_arm(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::
 }
 
 fn main() {
-    if arg_count() != 4 { fail("usage: image x86_64|aarch64 MODULE DIRECTORY"); }
-    var arch: u8[>..] = [];
-    var input: u8[>..] = [];
-    var dir: u8[>..] = [];
-    arg(1,arch);
-    arg(2,input);
-    arg(3,dir);
+    let argv = args();
+    let guest = argv.len >= 5 && argv[1] == "--library";
+    let first = if guest { 2 } else { 1 };
+    if !guest && argv.len != 4 { fail("usage: image [--library] x86_64|aarch64 MODULE DIRECTORY [CPU]"); }
+    let arch = argv[first];
+    let input = argv[first+1];
+    let dir = argv[first+2];
     var raw: u8[>..] = [];
     if !read_file(input,raw) { fail("cannot read the module"); }
     let features = wtype::features_all_phase3_core();
@@ -109,6 +110,10 @@ fn main() {
     var m = wdec::Module {};
     check(wdec::decode_module(raw,features,limits,m));
     check(wval::validate_for_codegen(m,features,limits));
+    if guest {
+        check(write_library(m,arch,if argv.len > 5 { argv[5] } else { "" },dir));
+        return;
+    }
     var starts = false;
     var reserve: i64 = -1;
     for ex in m.exports {

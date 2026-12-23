@@ -139,3 +139,15 @@
          for imp in m.imports {
              if wdec::mod_slice(m, imp.module_span) == "env" && process_import(wdec::mod_slice(m, imp.name_span)) {
                  has_process_lib = true;
+--- a/src/aot/x64_library.goose
++++ b/src/aot/x64_library.goose
+@@ -659,7 +659,8 @@
+     x64_mov_mr(a,true,R15,XL_USER,R12);
+     x64_mov_mr(a,true,R15,XL_CALLBACK,R13);
+     x64_mov_mr(a,true,R15,XL_LIMIT,R14);
+-    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.implicit_guards { 131072 } else { 0 }));
++    // Windows also delivers a demand-paging fault on the guest's stack.
++    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.implicit_guards { 131072 } else if a.platform_call >= 0 { 65536 } else { 0 }));
+     x64_mov_mr(a,true,R15,XL_FLOOR,RAX);
+     xl_switch(a,false);
+     x64_call(a,init);

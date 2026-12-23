@@ -1,5 +1,4 @@
 """Cross-link a Goose player or development CLI compiled to machine code by the pinned wtime."""
-from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import argparse
@@ -21,41 +20,25 @@ CACHE = PEN / "toolchain" / "portable"
 TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0", "macos-x64": "x86_64-macos.11.0"}
 
 
-# LLVM spends minutes on a very large function. wtime gives such functions
-# a unit of their own, and keeps the other units near one megabyte.
-LARGE_UNIT = 2_000_000
-
-
-def machine_code(args, root, cc):
+def machine_code(args, code, cc, module):
     """Emit wtime's own machine code and wrap it for the platform linker."""
-    code = root / "code"
     code.mkdir()
-    module = args.out / ("pen.wasm" if args.cli else "player.wasm")
     arch = TARGETS[args.platform].split("-")[0]
     subprocess.run([args.compiler, "--allow-files", "/", "--", arch, module.resolve(), code.resolve()], check=True)
+    for name in ("process.c", "process.S", "memory.h"):
+        shutil.copy(PORT / name, code)
+    return assemble(code, cc, ["process.c", "process.S"])
+
+
+def assemble(code, cc, names):
+    """Compile the files that wrap guest.bin."""
     # Zig's cache does not notice a change in a file named by .incbin.
     digest = "-DGUEST_" + sha256((code / "guest.bin").read_bytes()).hexdigest()
     files = []
-    for name in ("process.c", "process.S"):
-        shutil.copy(PORT / name, code)
+    for name in names:
         files.append(code / (name + ".o"))
         subprocess.run([*cc, digest, "-O2", "-c", name, "-o", files[-1].resolve()], cwd=code, check=True)
     return files
-
-
-def compile_objects(source, objects, cc, jobs):
-    """Compile the C that wtime-aot emits for a guest library."""
-    objects.mkdir(exist_ok=True)
-
-    def compile_unit(file):
-        level = "-O0" if file.stat().st_size > LARGE_UNIT else "-O1"
-        obj = objects / (file.stem + ".o")
-        subprocess.run([*cc, level, "-w", "-c", file, "-o", obj], check=True)
-        return obj
-
-    files = sorted((f for f in source.glob("*.c") if f.stat().st_size), key=lambda f: (-f.stat().st_size, f.name))
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(compile_unit, files))
 
 
 def goose(args, src, dest, host=False):
@@ -66,7 +49,7 @@ def goose(args, src, dest, host=False):
     native_c.translate(args.goosew, src, dest, ["-O1", *flags])
 
 
-def link(args, root, cc, files, role, mark):
+def link(args, root, cc, files, role, mark=""):
     windows = args.platform == "windows"
     name = role + (".exe" if windows else "")
     stack = ["-s", "-Wl,--stack,67108864"] if windows else ["-Wl,-stack_size,0x4000000"]
@@ -108,22 +91,20 @@ def device_sources(root, platform, windows):
 
 
 def guest_emitter(args, root, cc):
-    # Ship the same decoder, validator and C emitter as the pinned
+    # Ship the same decoder, validator and code generators as the pinned
     # wtime-aot. Zig or the system compiler links the resulting library.
     path = root / "wtime"
     subprocess.run(["bash", PEN / "wtime.sh", args.goosew, "--stage", path], check=True)
     src = path / "src" / "emit.goose"
-    shutil.copy(PORT / "emit.goose", src)
     if args.check:
         subprocess.run([args.goosew, "--check", src], check=True)
         return
-    c = root / "emit.c"
-    subprocess.run([args.goosew, src, "--target", "c", "-O1", "--stack-reserve", "1G", "-o", c], check=True)
-    windows = args.platform == "windows"
-    name = "wtime-emit.exe" if windows else "wtime-emit"
-    flags = ["-s", "-Wl,--stack,67108864"] if windows else ["-Wl,-stack_size,0x4000000"]
-    subprocess.run([*cc, "-O1", c, *flags, "-o", root / name], check=True)
-    (root / name).replace(args.out / name)
+    module = root / "emit.wasm"
+    subprocess.run([args.goosew, src, "--target", "wasm-direct", "--wasm-bundled-host", "--wasm-memory64",
+                    "--wasm-max-pages", "4718592", "--wasm-fixed-regions", "-O2", "-o", module], check=True)
+    goose(args, root / "host" / "emit_host.goose", root / "emit.c", host=True)
+    objects = machine_code(args, root / "emit", cc, module)
+    link(args, root, cc, [root / "emit.c", *objects], "wtime-emit")
 
 
 def guest_device(args, root, device, cc):
@@ -199,7 +180,7 @@ def build(args, root):
         gpu_window(args, CACHE, root, device, cc, goose, link)
     if args.check:
         return
-    objects = machine_code(args, root, cc)
+    objects = machine_code(args, root / "code", cc, args.out / ("pen.wasm" if args.cli else "player.wasm"))
     if args.desktop:
         CACHE.mkdir(parents=True, exist_ok=True)
         with (CACHE / ".lock").open("w") as lock:

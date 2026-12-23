@@ -18,7 +18,10 @@ fn word(raw: const u8[:], at: i64) -> i64 { return half(raw,at)|(half(raw,at+2)<
 fn library_error(text: const u8[:]) -> wtype::Error { return wtype::err_new(wtype::ErrorKind.Link,text); }
 
 fn compile_library(m: const wdec::Module&, arch: const u8[:], cpu: const u8[:], out: u8[>..]&) -> wtype::Error {
+    // The game runs on other machines, and the emitter may itself run on one.
+    if cpu == "native" { return library_error("--cpu native is only for Linux games, choose an x86-64 level"); }
     if arch == "aarch64" {
+        if cpu.len > 0 { return library_error("--cpu is only for x86-64 games"); }
         let prefix: u32[1] = [0x14000000]; // replaced by the external branch
         var pgo = waot::Pgo {};
         let near = waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix);

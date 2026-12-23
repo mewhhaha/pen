@@ -35,6 +35,7 @@ jobs:
   goose:
     name: Goose headless host (goosew and wtime-aot)
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -100,6 +101,7 @@ jobs:
     name: Goose CLI and packages for ${{ matrix.target }}
     if: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
@@ -154,6 +156,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -199,6 +202,7 @@ jobs:
   linux:
     name: Linux build, clippy and tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - name: Game tests not configured
@@ -271,6 +275,7 @@ jobs:
   docs:
     name: Docs site (mdBook)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: mdBook
@@ -292,6 +297,7 @@ jobs:
   deny:
     name: Licenses, advisories and bans
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Rust (rust-toolchain.toml)
@@ -305,6 +311,7 @@ jobs:
   player:
     name: Player runtimes (Linux glibc 2.28, Windows)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -366,6 +373,7 @@ jobs:
   windows:
     name: Windows player and renderer (WARP)
     runs-on: windows-latest
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -413,6 +421,7 @@ jobs:
     # The protocol, runtime, renderer and guest host; pen itself is not yet
     # ported (docs/android.md).
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Rust (rust-toolchain.toml)
@@ -434,6 +443,7 @@ jobs:
     # A pull request from a fork gets no CHECKOUTS_TOKEN to read them with.
     if: ${{ vars.GDEV_REPOSITORY != '' && vars.SQUID_REPOSITORY != '' && vars.GDEV_REF != '' && vars.SQUID_REF != '' && vars.INK_REPOSITORY != '' && vars.INK_REF != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     # A test whose game fixtures are missing fails here instead of skipping,
     # so a checkout that went wrong cannot pass.
     env:
@@ -588,6 +598,7 @@ jobs:
     # Whenever the game job ran: its artifacts come before its golden images.
     if: ${{ !cancelled() && needs.player.result == 'success' && needs.game.result != 'skipped' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: binaryen
@@ -642,6 +653,7 @@ jobs:
     name: Windows package on WARP, its packets against Linux's
     needs: package
     runs-on: windows-latest
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -679,6 +691,7 @@ jobs:
     # The game job's bundle, when it ran, becomes the app bundle's game.
     needs: game
     runs-on: macos-15
+    timeout-minutes: 60
     env:
       WGPU_BACKEND: metal
     steps:

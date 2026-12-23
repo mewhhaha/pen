@@ -20,13 +20,16 @@ def main():
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         root = Path(temp)
         code = root / "code"
-        subprocess.run([args.compiler.resolve(), "--allow-files", "/", "--", "--library", arch,
-                        Path("game.wasm").resolve(), code, args.cpu], check=True)
+        # The compiler has already explained a guest that it cannot compile.
+        if subprocess.run([args.compiler.resolve(), "--allow-files", "/", "--", "--library", arch,
+                           Path("game.wasm").resolve(), code, args.cpu]).returncode:
+            return 1
         objects = assemble(code, cc, ["library.c", "process.S"])
         flags = ["-s", "-Wl,/Brepro"] if win else ["-Wl,-install_name,@rpath/" + library]
         subprocess.run([*cc, "-shared", *flags, *objects, "-o", root / library], check=True)
         (root / library).replace(library)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -2,7 +2,11 @@
 
 `.github/workflows/ci.yml` runs on every pull request, on pushes to main and
 tags, and on manual runs, which is how to test a branch without a pull
-request (`gh workflow run ci.yml --ref BRANCH`); a newer push to the same branch or pull request cancels the run before it.
+request (`gh workflow run ci.yml --ref BRANCH`). A newer push to the same
+branch or pull request cancels the run before it. Every job has a time limit
+well above what it normally takes, so a hung test cannot hold a runner for
+GitHub's default of six hours.
+
 What each job proves, and what it needs:
 
 | Job | Runner | Needs | Proves |

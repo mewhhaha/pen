@@ -15,13 +15,27 @@ import tarfile
 import tempfile
 import wave
 
-from services import kernel_context, make_guest, recorded_events
+from services import frame_header, kernel_context, make_guest, recorded_events
 from player_packets import CAPTURE, compare_capture, packet_reference
 
 TARGETS = {"windows": "x86_64-pc-windows-gnu", "macos-arm64": "aarch64-apple-darwin",
            "macos-x64": "x86_64-apple-darwin"}
 NAME = "Gather Lab"
 TITLE = "A & <B> 雪"
+
+
+def untouched_game(game):
+    """End a frame packet with zeros on a memory page that no code has used."""
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    lanes = [2, *frame_header()]
+    used = 4 * (2 + max(i for i, lane in enumerate(lanes) if lane))
+    assert used < 4 * (1 + len(lanes))
+    start = 0x10000 - used
+    make_guest(game, [], live_tick=f"""
+      (memory.copy (i32.const {start}) (i32.const 64) (i32.const {used}))
+      (local.set $reply (i32.const {start}))
+    """)
 
 
 def executable(root, platform):
@@ -180,7 +194,9 @@ def prepare(root, platform, gpu, aot, network):
         mapped = root / "mapped-trap"
         mapped_guest(mapped)
         kernel, _, _ = kernel_context(root)
-        fixtures = [root / "voice", kernel, mapped]
+        untouched = root / "untouched"
+        untouched_game(untouched)
+        fixtures = [root / "voice", kernel, mapped, untouched]
         if gpu:
             fixtures.append(root / "weighted")
         for fixture in fixtures:
@@ -331,6 +347,9 @@ def run(root, platform, gpu, aot, network, movie):
         play("--headless", "--game", "../mapped-trap", "--frames", "1",
              refuse=b"at src/world.sq:40:6")
         print(f"[PASS] {platform} compiled trap retained its caller's original source position")
+        install_guest("untouched")
+        play("--headless", "--game", "../untouched", "--frames", "3")
+        print(f"[PASS] {platform} compiled guest sent a packet from memory it never wrote")
         install_guest("kernel-context")
         kernel_args = ("--game", "../kernel-context", "--size", "80x64", "--data", "worker-data", "--mute")
         # Each isolated interpreter adds nine to the first value of its own slice.

@@ -108,7 +108,10 @@ if [[ ! -x $linker ]]; then
     stage_tools "$tmp/image"
     "$goosew" "$tmp/image/src/image.goose" --target wasm-direct --wasm-bundled-host --wasm-memory64 \
         --wasm-max-pages 4718592 --wasm-fixed-regions -O2 -o "$tmp/image.wasm" >&2
-    "$dest/wtime-aot" "$tmp/image.wasm" --backend "$backend" -o "$tmp/pen-image" >&2
+    # It also ships as the guest compiler, so do not require this machine's CPU.
+    target=()
+    if [[ $backend == x64 ]]; then target=(--target-cpu x86-64-v2); fi
+    "$dest/wtime-aot" "$tmp/image.wasm" --backend "$backend" "${target[@]}" -o "$tmp/pen-image" >&2
     mv "$tmp/pen-image" "$linker"
 fi
 printf '%s\n' "$linker"

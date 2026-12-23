@@ -4,10 +4,8 @@
 #include "entry.h"
 #ifdef __APPLE__
 #define SYM(name) _##name
-#define ADDRESS(reg, name) adrp reg, _##name@PAGE ; add reg, reg, _##name@PAGEOFF
 #else
 #define SYM(name) name
-#define ADDRESS(reg, name) adrp reg, name ; add reg, reg, :lo12:name
 #endif
 
     .text
@@ -20,6 +18,16 @@
 #define GUEST_TEXT 0
 #endif
 #ifdef __aarch64__
+// A macro, since ';' starts a comment for Apple's ARM64 assembler.
+    .macro host_stack_address reg
+#ifdef __APPLE__
+    adrp \reg, _host_stack@PAGE
+    add \reg, \reg, _host_stack@PAGEOFF
+#else
+    adrp \reg, host_stack
+    add \reg, \reg, :lo12:host_stack
+#endif
+    .endm
     .p2align 2
 // Every register except x0 survives a request, as after a Linux svc. The
 // guest checks its depth against a small stack of its own. Run the host on
@@ -28,7 +36,7 @@ requests:
     stp x16, x17, [sp, #-16]!
     mov x17, sp
 #ifndef GUEST_LIBRARY
-    ADDRESS(x16, host_stack)
+    host_stack_address x16
     ldr x16, [x16]
     mov sp, x16
 #endif
@@ -84,7 +92,7 @@ requests:
     .globl SYM(reserve_enter)
 SYM(reserve_enter):
     stp x29, x30, [sp, #-32]!
-    ADDRESS(x9, host_stack)
+    host_stack_address x9
     ldr x10, [x9]
     str x10, [sp, #16]
     mov x10, sp
@@ -92,7 +100,7 @@ SYM(reserve_enter):
     mov sp, x0
     ldr x9, [x0, #80]
     blr x9
-    ADDRESS(x9, host_stack)
+    host_stack_address x9
     ldr x10, [x9]
     mov sp, x10
     ldr x10, [sp, #16]
@@ -108,7 +116,7 @@ SYM(guest_enter):
     stp x0, xzr, [sp, #8]
     str xzr, [sp, #24]
     // Startup makes requests before it moves to the guest's own stack.
-    ADDRESS(x9, host_stack)
+    host_stack_address x9
     sub x10, sp, #256, lsl #12
     str x10, [x9]
     b image + GUEST_ENTRY

@@ -53,7 +53,7 @@ for arg in "$@"; do
     --O2|-O2) opt_flag="-O2" ;;
     --aarch64) arm=1 ;;
     --windows|--macos-arm64|--macos-x64) portable=${arg#--} ;;
-    --baseline) aot_extra+=(--baseline) ;;
+    --baseline) aot_extra+=(--baseline) ;; # Linux only
     --check) check_only=1 ;;
     --desktop) desktop=1; audio=1 ;;
     --audio) audio=1 ;;
@@ -97,28 +97,12 @@ fi
 # full CLI. The native hosts back only the pages that are touched.
 if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 
-# Linux benefits from Goose inlining. For Windows the C backend and
-# Zig can optimize a smaller module much more effectively. Avoid full
-# wasm-opt -Oz here (it slows Gdev's 437-frame run by about half).
+# Every platform benefits from Goose inlining. Avoid full wasm-opt -Oz
+# here (it slows Gdev's 437-frame run by about half).
 compact_player=()
 wasm_opt="${opt_flag:--O2}"
-if ((developer)) && [[ -z $opt_flag ]]; then
-  wasm_opt=-O0
-  if command -v wasm-opt >/dev/null; then
-    compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions
-                    --precompute --simplify-locals)
-  fi
-fi
-if [[ $entry == player && -z $opt_flag && ( -z $portable || $portable == windows ) ]]; then
-  if (( ${#aot_extra[@]} == 0 )); then
-    if [[ $portable == windows ]]; then wasm_opt=-O0; fi
-    if command -v wasm-opt >/dev/null; then
-      compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
-      if [[ $portable == windows ]]; then
-        compact_player+=(--precompute --simplify-locals)
-      fi
-    fi
-  fi
+if [[ $entry == player && -z $opt_flag && ${#aot_extra[@]} == 0 ]] && command -v wasm-opt >/dev/null; then
+  compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
 fi
 opt_flag="${opt_flag:--O2}"
 
@@ -363,7 +347,6 @@ if [[ -n $portable ]]; then
     if ((http)); then cross+=(--network); fi
     if ((gpu)); then cross+=(--gpu); fi
   fi
-  if ((${#aot_extra[@]})); then cross+=(--baseline); fi
   if ((check_only)); then "${cross[@]}" --check; fi
 fi
 if [[ "$check_only" == 1 ]]; then
@@ -372,13 +355,12 @@ if [[ "$check_only" == 1 ]]; then
   if [[ $entry == main && $backend == aarch64 && -z $portable ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
-WTIME_AOT=$(bash "$here/wtime.sh" "$GOOSEW" ${portable:+--portable})
+WTIME_AOT=$(bash "$here/wtime.sh" "$GOOSEW" ${portable:+--image})
 if [[ $entry == main && $arm == 0 && -z $portable ]]; then
   # The compiler launcher finds wtime-aot.elf relative to its real path.
   ln -sfn "$WTIME_AOT" "$bin/test-compiler"
   if ((guest_aot)); then
-    guest_compiler=$(bash "$here/wtime.sh" "$GOOSEW" --portable)
-    ln -sfn "$guest_compiler" "$bin/guest-compiler"
+    ln -sfn "$WTIME_AOT" "$bin/guest-compiler"
     ln -sfn "$here/tools/guest.py" "$bin/guest.py"
   fi
 fi
@@ -401,7 +383,7 @@ if ((${#compact_player[@]})); then
 fi
 
 if [[ -n $portable ]]; then
-  echo "pen-goose: compiling $portable with the Goose wtime-aot C backend and Zig"
+  echo "pen-goose: compiling $portable to machine code with wtime"
   "${cross[@]}" --compiler "$WTIME_AOT"
   exit 0
 fi

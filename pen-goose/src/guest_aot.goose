@@ -66,6 +66,7 @@ fn play(handle: u64, flags: i64, state: AotExchange&) -> bool {
 
 fn main() {
     prepare_worker();
+    widen_pipes();
     if arg_count() != 2 || wtime_aot_abi_version() != 1 || wtime_aot_import_count() == 0 {
         write_stderr("expected wtime library API 1 and game exchange imports\n"); exit(2);
     }

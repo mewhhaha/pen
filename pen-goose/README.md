@@ -34,15 +34,17 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime v0.18.39](https://github.com/mewhhaha/wtime/tree/8fa07ea47f44a44ac0118159b0477c73b1f927a3). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime v0.18.40](https://github.com/mewhhaha/wtime/tree/842267c0368a9bf7a3881a284f8f2ea1a7fc252f). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
-Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-18. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
+Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-20. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
 
-[The returns patch](platform/wtime-returns.patch) rewrites the few wtime
-runtime functions that returned out of an outer function. A single such
-return makes goosew check for one after every call in the program. The patch
-is part of the cached wtime sources, since the CLI links that runtime. Drop
-it once a wtime release includes the change.
+[The returns patch](platform/wtime-returns.patch) carries the source changes
+of [wtime 60](https://github.com/mewhhaha/wtime/pull/60): runtime functions
+that no longer return out of an outer function, which made goosew check for
+such a return after every call, larger reads from standard input, and more
+values kept in registers. The patch is part of the cached wtime sources,
+since the CLI links that runtime. Drop it once a wtime release includes the
+change.
 
 Two source rules keep goosew's Direct Wasm output fast. Both are properties
 of the whole program, so one function can slow down every other:

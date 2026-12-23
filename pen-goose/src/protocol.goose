@@ -72,31 +72,29 @@ fn key_code(key: const u8[:]) -> f32 {
     return 0.0;
 }
 
+// The integer nearest to v, for 0 <= v < 2^23. Adding 2^23 leaves it in the
+// low bits, which costs much less than a general float conversion.
+fn small_whole(v: f32) -> i64 {
+    return (binary::bits_of_f32(v+8388608.0) & 0x7fffff) as i64;
+}
+
 fn whole_nonneg(v: f32) -> i64, bool {
-    if !is_finite_f32(v) || v < 0.0 || v > 16777215.0 {
-        return 0, false;
-    }
-    let iv = v as! i64;
-    if (iv as f32) != v {
-        return 0, false;
-    }
+    // A NaN fails both comparisons.
+    if !(v >= 0.0 && v <= 16777215.0) { return 0, false; }
+    if v >= 8388608.0 { return v as! i64, true; }
+    let iv = small_whole(v);
+    if (iv as f32) != v { return 0, false; }
     return iv, true;
 }
 
 fn check_count(packet: const f32[:], idx: i64, max_val: i64) -> i64, bool {
     if idx < 0 || idx >= packet.len { return 0,false; }
     let v = packet[idx];
-    if !is_finite_f32(v) || v < 0.0 || v > (max_val as f32) {
-        return 0, false;
-    }
-    if v < 8388608.0 {
-        let iv = v as! i64;
-        if (iv as f32) != v {
-            return 0, false;
-        }
-        return iv, true;
-    }
-    return v as! i64, true;
+    if !(v >= 0.0 && v <= (max_val as f32)) { return 0, false; }
+    if v >= 8388608.0 { return v as! i64, true; }
+    let iv = small_whole(v);
+    if (iv as f32) != v { return 0, false; }
+    return iv, true;
 }
 
 // Leave the current depth convention in place for orthographic views.
@@ -109,11 +107,25 @@ fn camera_reversed(proj: const f32[:], current: bool) -> bool {
     return current;
 }
 
+// Adding one to an exponent of all ones carries into the sign bit, so the
+// carries can be collected eight lanes at a time.
 fn all_f32_finite(vals: const f32[:]) -> bool {
-    for v in vals {
-        if !is_finite_f32(v) { return false; }
+    const EXPONENT: u64 = 0x7f80_0000_7f80_0000;
+    const ONE: u64 = 0x0080_0000_0080_0000;
+    var rest = bytes_of(vals);
+    var carry: u64 = 0;
+    while rest.len >= 32 {
+        carry |= (binary::u64le(rest,0) & EXPONENT)+ONE;
+        carry |= (binary::u64le(rest,8) & EXPONENT)+ONE;
+        carry |= (binary::u64le(rest,16) & EXPONENT)+ONE;
+        carry |= (binary::u64le(rest,24) & EXPONENT)+ONE;
+        rest = rest[32..];
     }
-    return true;
+    while rest.len >= 4 {
+        carry |= ((binary::u32le(rest,0) & 0x7f80_0000) as u64)+0x0080_0000;
+        rest = rest[4..];
+    }
+    return (carry & 0x8000_0000_8000_0000) == 0;
 }
 
 fn validate_schema_f32(v: f32) -> i64, bool {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.39).
+# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.40).
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=8fa07ea47f44a44ac0118159b0477c73b1f927a3
+rev=842267c0368a9bf7a3881a284f8f2ea1a7fc252f
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -17,8 +17,9 @@ exec 9>"$root/wtime.lock"
 flock 9
 tmp=$(mktemp -d "$root/.wtime-XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-# The CLI links these runtime sources too, so this change is part of the
-# cached checkout. Drop it once a wtime release includes it.
+# The changes of wtime pull request 60. The CLI links these runtime sources
+# too, so they are part of the cached checkout. Drop the patch once a wtime
+# release includes them.
 returns="$here/platform/wtime-returns.patch"
 change=$(sha256sum <"$returns")
 sources="$root/wtime-src-$rev-${change:0:12}"

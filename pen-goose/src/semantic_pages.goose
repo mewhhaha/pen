@@ -2,6 +2,7 @@
 // rows, bounded independently of the size of the producer's observations.
 import std;
 import json;
+import json_parse;
 import protocol;
 import packets;
 import semantic_data;
@@ -129,7 +130,7 @@ fn sem_decision_rows(h: Observations&, pos: u64, last: u64, only: json::Node?, p
         if at < 0 { return false; }
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let sample,_ = json::parse(sem_payload(h,at),doc,decoded);
+        let sample,_ = parse_json(sem_payload(h,at),doc,decoded);
         let events = json::member(sample,"decisions");
         if !events || sem_absent(events) { sem_error(reply,"decisions_disabled",false); return false; }
         omitted += sem_id(sample,"omitted_decisions");

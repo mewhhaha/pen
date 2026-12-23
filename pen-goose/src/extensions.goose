@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import packets;
 import protocol;
 import text_util;
@@ -85,7 +86,7 @@ fn read_declarations(d: Declarations&, dir: const u8[:], err: u8[>..]&) -> bool 
     if !read_file(path,raw) { format(err,"cannot read ",path); return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,msg = json::parse(raw,nodes,decoded);
+    let root,msg = parse_json(raw,nodes,decoded);
     if !root { format(err,path,": ",msg); return false; }
     let declared = json::member(root,"protocol");
     guard declared else { return true; }

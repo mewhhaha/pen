@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import binary;
 import assets;
 import launcher;
@@ -189,7 +190,7 @@ fn apply_patch(path: const u8[:], dir: const u8[:]) -> bool {
     if read_file(path,20,begin-20,bytes) != begin-20 { return patch_error("invalid patch header"); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(bytes,doc,decoded);
+    let root,_ = parse_json(bytes,doc,decoded);
     let from,ok = json::as_string(json::member(root,"from"));
     let files = json::member(root,"files");
     var before = PackageVersion {};

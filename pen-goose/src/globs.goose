@@ -159,14 +159,17 @@ fn walk_globs(root: const u8[:], globs: const PathSet&, paths: PathSet&) {
             }
             if covered { continue; }
         }
-        let full = if dir.len == 0 { str(root) } else { str(root,"/",dir) };
+        var full = str(root);
+        if dir.len > 0 { format(full,"/",dir); }
         var canonical: u8[>..] = [];
         if !resolve_path(full,canonical) || canonical[..] != full[..] { continue; }
         var entries: u8[>..] = [];
         if !list_dir(full,entries) { continue; }
         for item in split(entries,'\n') {
             if item.len == 0 || item[0] == '.' || item == "__pycache__" || contains(item,'/') { continue; }
-            let key = if dir.len == 0 { str(item) } else { str(dir,"/",item) };
+            var key = str(dir);
+            if dir.len > 0 { key.push('/'); }
+            key.append(item);
             if !safe_relative(key) { continue; }
             let want = !pipeline_temporary(item) && any_glob(globs,key);
             if !want && !deep { continue; }

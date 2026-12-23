@@ -114,8 +114,8 @@ impl Display {
                 let _ = window.request_inner_size(size);
                 if mode == 1 {
                     let mut pos = monitor.position();
-                    pos.x += ((bounds.width - x) / 2) as i32;
-                    pos.y += ((bounds.height - y) / 2) as i32;
+                    pos.x += ((bounds.width - x) / 2).cast_signed();
+                    pos.y += ((bounds.height - y) / 2).cast_signed();
                     window.set_outer_position(pos);
                 }
             }

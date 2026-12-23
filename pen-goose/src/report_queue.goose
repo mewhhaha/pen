@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import assets;
 import protocol;
 import packets;
@@ -44,7 +45,7 @@ fn report_consent(dir: const u8[:]) -> i64 {
     if dir.len == 0 || !read_file(str(dir,"/consent.json"),raw) { return 0; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if err.len > 0 || !root || !json_is_obj(root) { return 0; }
     // Like serde, reject duplicate known fields, even if they agree.
     var seen: i64 = 0;

@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import assets;
 import asset_data;
 import geometry;
@@ -63,7 +64,7 @@ fn editor_ready(dir: const u8[:], key: const u8[:], version: AssetVersion&) -> b
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     var why: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !inspect_material(root,why) { return false; }
     version.values = [0.0;8];
     material_values(root,"color",version.values[..4]);

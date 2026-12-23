@@ -5,6 +5,7 @@ import engine;
 import game_identity;
 import os;
 import json;
+import json_parse;
 import math_ext;
 import text_util;
 import packets;
@@ -39,7 +40,7 @@ fn settings_directory(dir: const u8[:], checkout: bool, out: u8[>..]&) {
     if bundled || read_file(str(dir,"/pen.json"),raw) {
         var doc: json::Node[>..] = [];
         var dec: u8[>..] = [];
-        let root,err = json::parse(raw,doc,dec);
+        let root,err = parse_json(raw,doc,dec);
         if err.len == 0 && root {
             var game .= json::member(root,"game");
             if bundled { game .= root; }
@@ -148,7 +149,8 @@ extern fn page_reduce_motion() -> bool = "pen_reduce_motion";
 
 // The browser keeps the three JSON values in the origin's localStorage.
 fn setting_key(file: const u8[:]) -> u8[>..] {
-    return str("pen.",file[..file.len-5]);
+    let key = str("pen.",file[..file.len-5]);
+    return key;
 }
 
 // A stale choice (for example after unplugging a monitor) leaves the new
@@ -160,7 +162,7 @@ fn restore_display(dir: const u8[:], s: HostServices&) {
     if !read_file(path,raw) { return; }
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
-    let root,err = json::parse(raw,doc,dec);
+    let root,err = parse_json(raw,doc,dec);
     if err.len > 0 || !root || !json_is_arr(root) { return; }
     var field .= root.first;
     var values: u32[3] = [0;3];
@@ -194,7 +196,7 @@ fn load_settings(s: HostServices&, dir: const u8[:]) {
         } else { if !read_file(path, raw) { continue; } }
         var doc: json::Node[>..] = [];
         var dec: u8[>..] = [];
-        let root, err = json::parse(raw, doc, dec);
+        let root, err = parse_json(raw, doc, dec);
         if err.len > 0 || !root { continue; }
         if index == 0 {
             if !json_read_f32_array(root, s.game_preferences) || s.game_preferences.len > PREFERENCE_FLOATS {

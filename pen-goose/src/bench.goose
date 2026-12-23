@@ -5,6 +5,7 @@ import version;
 import build_label;
 import os;
 import json;
+import json_parse;
 import text_util;
 import sha256;
 import math_ext;
@@ -81,7 +82,7 @@ fn bench_read(best: BenchMetrics&, path: const u8[:], first: bool, game: const u
     if !read_file(path,raw) { write_stderr(str("error: reading ",path,"\n")); return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,nodes,decoded);
+    let root,err = parse_json(raw,nodes,decoded);
     if !root { write_stderr(str("error: parsing ",path,": ",err,"\n")); return false; }
     let version,vok = json::as_i64(json::member(root,"format"));
     if !vok || version != 1 {

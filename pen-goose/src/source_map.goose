@@ -2,6 +2,7 @@
 // Keep encoded maps with the module and expand them only for diagnostics.
 import std;
 import json;
+import json_parse;
 import base64;
 import text_util;
 import protocol;
@@ -94,7 +95,7 @@ fn read_source_map(raw: u8[:], locations: SourceMap&) -> bool {
     if !valid_utf8_bytes(raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if !root || err.len != 0 { return false; }
     let version,number = json::as_i64(json::member(root,"version"));
     if !number || version != 3 { return false; }

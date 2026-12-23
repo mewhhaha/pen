@@ -30,7 +30,7 @@ def packet(lanes):
 
 
 def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), sounds=(), buses=(), voices=(),
-               second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0), declarations=""):
+               second_frame="", haptics=(), live_tick="", ui=(), clear=(0, 0, 0), declarations="", exchange="exchange"):
     header = frame_header()
     header[52:55] = clear
     header[7] = len(sounds)
@@ -47,6 +47,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
     header[161:163] = [len(requests), len(body)]
     source = Path(__file__).with_suffix(".wat").read_text()
     source = source.replace("EXTRA_DECLARATIONS", declarations)
+    source = source.replace("(call $exchange", f"(call ${exchange}")
     source = source.replace("LIVE_TICK", live_tick)
     source = source.replace("FINISH", finish).replace("SECOND_LIVE_FRAME", second_frame)
     source = source.replace("HANDSHAKE", packet([4670544, 2, 1, int(14 in flags or 15 in flags)]))
@@ -58,7 +59,7 @@ def make_guest(game, requests, finish="i32.const 0", preferences=(), flags=(), s
     wat = game / "services.wat"
     wasm = game / "game.wasm"
     wat.write_text(source)
-    subprocess.run(["wat2wasm", wat, "-o", wasm], check=True)
+    subprocess.run(["wat2wasm", "--enable-tail-call", wat, "-o", wasm], check=True)
 
     # One fixed-width f32 kernel with a variable-length f32 context.
     fixed = bytes([1, 6, 1, 3]) + bytes(8)
@@ -447,6 +448,27 @@ def check_worker_slots(pen, tmp):
     subprocess.run([pen, "run", game, "--size", "8x8", "--replay", rec],
                    env=dict(os.environ, PEN_KERNEL_WORKERS="3"), timeout=15, check=True)
     print("[PASS] isolated kernel slots, shared context, ordered replies and recorded playback")
+
+
+def check_tail_exchange(pen, tmp):
+    # The host's reply to a tail call belongs to the caller's caller. Extra
+    # locals separate the wrapper's window from its operands.
+    game = Path(tmp) / "tail-exchange"
+    (game / "assets").mkdir(parents=True)
+    (game / "assets/catalog.json").write_text('{"meshes":[],"materials":[],"sounds":[]}')
+    wrapper = """(type $host (func (param externref i32) (result i32)))
+      (table 1 funcref) (elem (i32.const 0) $exchange)
+      (func $wrapper (type $host) (local v128 i64)
+        local.get 0 local.get 1 %s)"""
+    calls = ("call $exchange", "return_call $exchange", "i32.const 0 return_call_indirect (type $host)")
+    packets = []
+    for i, call in enumerate(calls):
+        make_guest(game, [], clear=(.25, .5, .75), declarations=wrapper % call, exchange="wrapper")
+        out = Path(tmp) / f"tail-packets-{i}"
+        subprocess.run([pen, "packets", "--frames", "4", "--out", out], cwd=game, check=True, timeout=15)
+        packets.append([file.read_bytes() for file in sorted(out.rglob("*")) if file.is_file()])
+    assert packets[0] and packets[0] == packets[1] == packets[2]
+    print("[PASS] direct and indirect tail calls to the host")
 
 
 def check_worker_package(pen, tmp):

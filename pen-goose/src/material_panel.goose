@@ -2,6 +2,7 @@
 // panel's fields here. The renderer reports its own loading result.
 import std;
 import json;
+import json_parse;
 import os;
 import protocol;
 import packets;
@@ -107,7 +108,7 @@ fn panel_edit(path: const u8[:], field: i64, value: f32, reply: f32[>..]&) -> bo
         body.append(raw[panel.last..]);
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let root,_ = json::parse(body,doc,decoded);
+        let root,_ = parse_json(body,doc,decoded);
         if !root || !write_json_value(root,out,0,true) { return false; }
         out.push('\n');
     }

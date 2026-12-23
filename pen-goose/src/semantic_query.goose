@@ -2,6 +2,7 @@
 // replies are JSON code points. The frame extension itself carries bytes.
 import std;
 import json;
+import json_parse;
 import protocol;
 import packets;
 import semantic_data;
@@ -96,10 +97,10 @@ fn sem_query(h: Observations&, req: json::Node?, op: const u8[:], reply: f32[>..
     if at < 0 { return; }
     var spec: json::Node[>..] = [];
     var labels: u8[>..] = [];
-    let schema,_ = json::parse(h.schema,spec,labels);
+    let schema,_ = parse_json(h.schema,spec,labels);
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let sample,_ = json::parse(sem_payload(h,at),doc,decoded);
+    let sample,_ = parse_json(sem_payload(h,at),doc,decoded);
     if op == "schema" { sem_describe(schema,p,meta); }
     else if op == "objects" { sem_list(sample,h.frames[at].restored,p,meta); }
     else if op == "values" {
@@ -114,7 +115,7 @@ fn sem_query(h: Observations&, req: json::Node?, op: const u8[:], reply: f32[>..
         if end < 0 { return; }
         var doc_b: json::Node[>..] = [];
         var decoded_b: u8[>..] = [];
-        let after,_ = json::parse(sem_payload(h,end),doc_b,decoded_b);
+        let after,_ = parse_json(sem_payload(h,end),doc_b,decoded_b);
         format(meta,"{\"before\":\"",a,"\",\"after\":\"",b,"\",\"omitted_before\":",sem_id(sample,"omitted_objects"),
                ",\"omitted_after\":",sem_id(after,"omitted_objects"),",\"restored\":",h.frames[end].restored);
         sem_diff(schema,sample,after,only,p);
@@ -134,7 +135,7 @@ fn semantic_answer(h: Observations&, data: const f32[:], reply: f32[>..]&, earli
     }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let req,_ = json::parse(raw,doc,decoded);
+    let req,_ = parse_json(raw,doc,decoded);
     let op = sem_text(req,"op");
     if raw.len > 4096 || !sem_shape(req,op) { sem_error(reply,"invalid_semantic_request",true); return -1; }
     if op == "capture" {

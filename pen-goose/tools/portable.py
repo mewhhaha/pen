@@ -5,11 +5,11 @@ from pathlib import Path
 import argparse
 import fcntl
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 
+import native_c
 from player_libs import opus_device, sdl_device
 from player_access import access_device
 from player_gpu import gpu_window
@@ -22,35 +22,13 @@ TARGETS = {"windows": "x86_64-windows-gnu", "macos-arm64": "aarch64-macos.11.0",
 
 
 # LLVM spends minutes on the generated _start and the two session
-# specializations. This bound applies to each body and its wrappers.
-LARGE_FUNCTION = 2_000_000
-
-
-def units(source):
-    """Split only at complete functions. Each outlined body stays with its wrappers."""
-    yield source / "sh0.c"
-    yield source / "rt_exports.c"
-    code = (source / "sc0.c").read_bytes()
-    boundary = re.compile(rb'(?m)^(?:#include "f\d+_st.h"\n)?static (?:NOINLINE )?uint8_t body\d+\(')
-    # Keep unusually large functions in their own translation units.
-    # This leaves neighbouring hot functions eligible for optimization
-    # regardless of the order in which the guest was linked.
-    points = [m.start() for m in boundary.finditer(code)] + [len(code)]
-    start = 0
-    for i, end in enumerate(points):
-        if start == end or (i + 1 < len(points) and points[i + 1] - start <= LARGE_FUNCTION):
-            continue
-        file = source / f"part{start}.c"
-        file.write_bytes((b'#include "types.h"\n' if start else b"") + code[start:end])
-        yield file
-        start = end
+# specializations. wtime gives such functions a unit of their own, and
+# keeps the other units near one megabyte.
+LARGE_UNIT = 2_000_000
 
 
 def translate(args, source, cc, jobs):
-    # Let wtime emit scalar temporaries even for the largest functions.
-    # This keeps the Windows player small after Zig optimizes each unit.
     compact = not args.cli and args.platform == "windows" and not args.baseline
-    options = ["--c-opt", "O2"] if compact or args.cli else []
     if args.cli:
         # The complete CLI includes the Component Model interpreter. Its
         # generated C can exceed the compiler launcher's 256 MiB budget.
@@ -59,7 +37,7 @@ def translate(args, source, cc, jobs):
     else:
         compiler = [args.compiler]
     module = args.out / ("pen.wasm" if args.cli else "player.wasm")
-    subprocess.run([*compiler, module, "--backend", "c", *options, "-o", source], check=True)
+    subprocess.run([*compiler, module, "--backend", "c", "-o", source], check=True)
     return compile_objects(source, args.out / ".objects", cc, jobs, args.baseline, compact=compact)
 
 
@@ -73,7 +51,7 @@ def compile_objects(source, objects, cc, jobs, baseline, *, compact=False):
         if compact:
             flags = ["-Oz"]
         else:
-            flags = ["-O0" if fast or file.stat().st_size > LARGE_FUNCTION else "-O1"]
+            flags = ["-O0" if fast or file.stat().st_size > LARGE_UNIT else "-O1"]
         digest = build.copy()
         digest.update(repr(flags).encode() + file.read_bytes())
         obj = objects / (digest.hexdigest() + ".o")
@@ -83,7 +61,7 @@ def compile_objects(source, objects, cc, jobs, baseline, *, compact=False):
             pending.replace(obj)
         return obj
 
-    files = sorted(units(source), key=lambda f: -f.stat().st_size)
+    files = sorted((f for f in source.glob("*.c") if f.stat().st_size), key=lambda f: (-f.stat().st_size, f.name))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         built = list(pool.map(compile_unit, files))
         if baseline and TARGETS["macos-arm64"] in cc:
@@ -91,7 +69,7 @@ def compile_objects(source, objects, cc, jobs, baseline, *, compact=False):
             # a stub at the far end of __text depending on object order.
             # Bound the text by the total object size, leaving room for
             # the platform host and stubs. Keep the giant bodies at -O0.
-            eligible = [i for i, f in enumerate(files) if f.stat().st_size <= LARGE_FUNCTION]
+            eligible = [i for i, f in enumerate(files) if f.stat().st_size <= LARGE_UNIT]
             eligible.sort(key=lambda i: -built[i].stat().st_size)
             # Fixed batches keep the same objects regardless of job count.
             for start in range(0, len(eligible), 4):
@@ -108,7 +86,7 @@ def goose(args, src, dest, host=False):
         subprocess.run([args.goosew, "--check", src], check=True)
         return
     flags = ["--shared", "--standalone"] if host else []
-    subprocess.run([args.goosew, src, "--target", "c", "-O1", *flags, "-o", dest], check=True)
+    native_c.translate(args.goosew, src, dest, ["-O1", *flags])
 
 
 def link(args, root, cc, files, role, mark):

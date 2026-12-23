@@ -49,8 +49,8 @@ if ((ray_query)); then
   bash "$here/platform/wgpu-ray-query.sh" "$cache" "$src" "$arch"
 fi
 echo "pen-goose: building the WebGPU device with wgpu-native $version"
-"$GOOSEW" "$src/gpu_callbacks.goose" --target c "$opt_flag" --shared --standalone \
-  --header "$src/callbacks.h" -o "$src/callbacks.c"
+native_c "$src/gpu_callbacks.goose" "$src/callbacks.c" "$opt_flag" --shared --standalone \
+  --header "$src/callbacks.h"
 "${device_cc[@]}" "$opt_flag" -fPIC -shared "$src/callbacks.c" -ldl -lm -pthread -o "$out/libpen-gpu-callbacks.so.new"
 publish_device libpen-gpu-callbacks.so gpu-callbacks
 mv -f "$src/libwgpu_native.so" "$out/libwgpu_native.so"
@@ -58,7 +58,7 @@ cp "$here/LICENSE.WGPU" "$out/"
 for name in "${devices[@]}"; do
   target=pen-gpu
   if [[ $name == window_gpu ]]; then target=pen-window-gpu; fi
-  "$GOOSEW" "$src/$name.goose" --target c "$opt_flag" -o "$src/$name.c"
+  native_c "$src/$name.goose" "$src/$name.c" "$opt_flag"
   # Bind standard entry points at startup. Dynamic lookup per draw
   # would repeat dlopen and dlsym thousands of times on large scenes.
   "${device_cc[@]}" "$opt_flag" -ffp-contract=off "$src/$name.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' \

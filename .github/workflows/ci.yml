@@ -71,6 +71,8 @@ jobs:
           bash pen-goose/build.sh --desktop --guest-aot --gpu --http
           bash pen-goose/build.sh --session
           bash pen-goose/build.sh --web
+          # Tracked array headers would double this. See pen-goose/README.md.
+          bash scripts/size-budget.sh pen-goose/out/pen-bin 24
           QEMU_X86_64="$RUNNER_TEMP/usr/bin/qemu-x86_64-static" python3 pen-goose/tests/test_pen_goose.py --sessions
           /usr/bin/python3 pen-goose/tests/test_atspi.py
           /usr/bin/python3 pen-goose/tests/test_desktop.py

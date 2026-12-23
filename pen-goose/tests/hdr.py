@@ -3,7 +3,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import native_c
 from images import shot_pixels
 from mesh import moving_shadow
 from services import make_guest
@@ -16,8 +19,7 @@ def check_hdr(tmp, pen, example):
     src = out / "gpu-src"
     for f in [*src.glob("*.goose"), src / "decode.wgsl", Path(__file__).with_name("display_device.goose")]:
         shutil.copyfile(f, root / f.name)
-    subprocess.run([(src / "goosew").resolve(), root / "display_device.goose", "--target", "c",
-                    "-O0", "-o", root / "display.c"], check=True)
+    native_c.translate((src / "goosew").resolve(), root / "display_device.goose", root / "display.c", ["-O0"])
     subprocess.run(["cc", root / "display.c", "-ldl", "-lm", "-pthread", f"-Wl,-rpath,{out}",
                     f"-L{out}", "-lwgpu_native", "-lpen-gpu-callbacks", "-o", root / "pen-gpu"], check=True)
     shutil.copyfile(pen, root / "pen")

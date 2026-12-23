@@ -278,8 +278,10 @@ fn session_tests(root: const u8[:], output: const u8[:], update: bool) -> i64 {
         return 1;
     }
     if !run_plugin(root,"","",false,true) { return 1; }
-    let base = if output.len > 0 { str(output) } else { str(root,"/.pen/session-tests") };
-    let golden = if tests_request.golden.len > 0 { str(tests_request.golden) } else { str(root,"/tests/scenarios/golden") };
+    var base = str(output);
+    if base.len == 0 { format(base,root,"/.pen/session-tests"); }
+    var golden = str(tests_request.golden);
+    if golden.len == 0 { format(golden,root,"/tests/scenarios/golden"); }
     let out = str(base,"/run-",random_seed(),"-",time_ns());
     if is_dir(out) || !ensure_directory(out) { write_stderr("cannot create session output directory\n"); return 1; }
     var bundle = Package {loose: true};

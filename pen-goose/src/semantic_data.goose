@@ -3,6 +3,7 @@
 import std;
 import binary;
 import json;
+import json_parse;
 import text_util;
 import protocol;
 import math_ext;
@@ -307,7 +308,7 @@ fn sem_decode(values: const f32[:], descriptor: u8[>..]&, sample: u8[>..]&) -> b
     }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(bytes,doc,decoded);
+    let root,_ = parse_json(bytes,doc,decoded);
     if !root || !sem_keys(root,"version schema tick objects decisions omitted_objects omitted_decisions") ||
        sem_id(root,"version") != 1 { return false; }
     let schema = json::member(root,"schema");

@@ -1546,13 +1546,13 @@ def check_compiler(pen, tmp, game):
     if Path(pen).resolve().with_name("test-aot").is_file():
         modes.append(("--aot",))
 
-    def trial(tag, words, message, *, fails=False, trap=False, extra=()):
+    def trial(tag, words, message, *, fails=False, trap="", extra=()):
         # Real Wasm guest with Unit parameter and an ABI-declared return value.
         # Both passing and failing report functions return the same pointer.
         packed = struct.pack("<I", len(words))
         packed += struct.pack("<" + ("f" if tag == 6 else "I") * len(words), *words)
         raw = "".join(f"\\{b:02x}" for b in packed)
-        code = "(loop br 0) unreachable" if trap else "i32.const 16"
+        code = f"{trap} unreachable" if trap else "i32.const 16"
         wat = f'''(module (memory 1) (data (i32.const 16) "{raw}")
                     (func (export "spec_trial") (param i32) (result i32) {code}))'''
         # Ubuntu 24.04's WABT requires a real output path.
@@ -1579,7 +1579,8 @@ def check_compiler(pen, tmp, game):
     trial(5, [magic, 1, 0, 1, 3, 98, 97, 100, 0, 0, 0, 0], "bad", fails=True)
     trial(5, [magic, 1, 0, 1], "malformed check report", fails=True)
     trial(6, [1, 1, 1, 1, 42, 1, 7], "expected 42.0 got 7.0", fails=True)
-    trial(2, [], "execution deadline exceeded", fails=True, trap=True, extra=("--deadline", "1"))
+    for loop in ("(loop br 0)", "(loop local.get 0 br_table 0 0)"):
+        trial(2, [], "execution deadline exceeded", fails=True, trap=loop, extra=("--deadline", "1"))
     print("[PASS] project discovery, overlays, typed check reports and trap deadlines")
 
     source.unlink()

@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import protocol;
 import text_util;
 import launcher;
@@ -51,7 +52,8 @@ fn version_digest(files: const VersionEntry[:], pool: const u8[:]) -> u8[>..] {
         format(text,entry_text(pool,file.name)," ",entry_text(pool,file.digest)," ",file.size,
                if file.executable { " 1\n" } else { " 0\n" });
     }
-    return asset_digest(text);
+    let digest = asset_digest(text);
+    return digest;
 }
 
 fn encode_manifest(game: const u8[:], version: const u8[:], files: const VersionEntry[:],
@@ -71,7 +73,8 @@ fn encode_manifest(game: const u8[:], version: const u8[:], files: const Version
 }
 
 fn version_record(store: const u8[:], version: const u8[:]) -> u8[>..] {
-    return str(store,"/records/packages/",version,".json");
+    let path = str(store,"/records/packages/",version,".json");
+    return path;
 }
 
 // The portable CLI already has a native Goose file service. Send the
@@ -181,7 +184,7 @@ fn open_version(v: PackageVersion&, source: const u8[:], store: const u8[:]) -> 
     if !read_file(path,raw) { return patch_error(str("cannot read ",path)); }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,nodes,decoded);
+    let root,_ = parse_json(raw,nodes,decoded);
     return read_version(v,root) && (!v.stored || v.version[..] == key[..]);
 }
 
@@ -198,6 +201,8 @@ fn entry_index(v: const PackageVersion&, name: const u8[:]) -> i64 {
 
 fn entry_path(v: const PackageVersion&, i: i64) -> u8[>..] {
     let file = v.files[i];
-    if v.stored { return object_path(v.source,entry_text(v.pool,file.digest)); }
-    return str(v.source,"/",entry_text(v.pool,file.name));
+    var path: u8[>..] = [];
+    if v.stored { path.append(object_path(v.source,entry_text(v.pool,file.digest))); }
+    else { format(path,v.source,"/",entry_text(v.pool,file.name)); }
+    return path;
 }

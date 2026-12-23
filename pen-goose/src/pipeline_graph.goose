@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import globs;
 import protocol;
 import text_util;
@@ -61,7 +62,7 @@ fn pipeline_list(g: AssetPipeline&, node: json::Node?, paths: bool) -> StrSpan {
 fn parse_steps(g: AssetPipeline&, raw: const u8[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if !root { return pipeline_error(err); }
     let recipes = json::member(root,"recipes");
     if !recipes || !json_is_arr(recipes) { return pipeline_error("expected a recipes array in pipeline.json"); }

@@ -236,8 +236,9 @@ fn cli_allows(scope: const u8[:], command: const u8[:]) -> bool {
 }
 
 fn cli_invocation(command: const u8[:]) -> u8[>..] {
-    if command == "-" { return str("pen"); }
-    return str("pen ",command);
+    var words = str("pen");
+    if command != "-" { format(words," ",command); }
+    return words;
 }
 
 fn cli_bad_option(command: const u8[:], flag: const u8[:]) {
@@ -307,9 +308,9 @@ fn cli_check(argv: u8[:][:], command: const u8[:], usage: const u8[:], start: i6
                 most = 1;
             }
             if found >= most {
-                let allowed = if most == 0 { str("no operands") }
-                              else if usage.len == 0 { str("[DIR] and options") }
-                              else { str(usage," and options") };
+                var allowed: u8[>..] = [];
+                if most == 0 { allowed.append("no operands"); }
+                else { format(allowed,if usage.len == 0 { "[DIR]" } else { usage }," and options"); }
                 write_stderr(str("error: ",cli_invocation(command)," takes ",allowed,", not ",item,"\n"));
                 return CLI_INVALID;
             }

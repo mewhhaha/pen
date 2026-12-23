@@ -101,8 +101,11 @@ if [[ $entry == main || $entry == player ]]; then max_pages=4718592; fi
 # Zig can optimize a smaller module much more effectively. Avoid full
 # wasm-opt -Oz here (it slows Gdev's 437-frame run by about half).
 compact_player=()
+# LLVM takes over ten minutes on the stack interpreter when every push
+# carries its own growth code. Share that code in the C builds.
+outline=()
+if [[ -n $portable ]]; then outline=(--wasm-outline); fi
 wasm_opt="${opt_flag:--O2}"
-if [[ -z "$opt_flag" && "$entry" == main && -z $portable ]]; then wasm_opt=-O1; fi
 if ((developer)) && [[ -z $opt_flag ]]; then
   wasm_opt=-O0
   if command -v wasm-opt >/dev/null; then
@@ -111,15 +114,12 @@ if ((developer)) && [[ -z $opt_flag ]]; then
   fi
 fi
 if [[ $entry == player && -z $opt_flag && ( -z $portable || $portable == windows ) ]]; then
-  if [[ -z $portable ]]; then wasm_opt=-O1; fi
   if (( ${#aot_extra[@]} == 0 )); then
     if [[ $portable == windows ]]; then wasm_opt=-O0; fi
     if command -v wasm-opt >/dev/null; then
       compact_player=(--duplicate-function-elimination --remove-unused-module-elements --dce --optimize-instructions)
       if [[ $portable == windows ]]; then
         compact_player+=(--precompute --simplify-locals)
-      else
-        wasm_opt=-O2
       fi
     fi
   fi
@@ -147,7 +147,7 @@ resolve_goosew() {
     return 0
   fi
   # Fetch pinned goose-to-wasm release if none found locally.
-  local ver="${GOOSEW_VERSION:-v2026.6-2}"
+  local ver="${GOOSEW_VERSION:-v2026.6-18}"
   local os arch asset
   os="$(uname -s)"
   arch="$(uname -m)"
@@ -163,8 +163,8 @@ resolve_goosew() {
   mkdir -p "$here/toolchain"
   local tmp="$here/toolchain/$asset"
   curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
-  if [[ "$asset" == goose-to-wasm-v2026.6-2-linux-x64.tar.gz ]]; then
-    echo "657e8b1a0c5cda9d3ee6511df7162bd46efd991dbfda9a17d563f0ebea4c1228  $tmp" | sha256sum --check --quiet >&2
+  if [[ "$asset" == goose-to-wasm-v2026.6-18-linux-x64.tar.gz ]]; then
+    echo "39083d4f19847448574878d76729a34098663450b2c7aaeeaa92371bdce6963c  $tmp" | sha256sum --check --quiet >&2
   fi
   mkdir -p "$here/toolchain/goosew"
   tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"
@@ -262,6 +262,8 @@ if [[ "$entry" == main && -z $portable ]]; then
   fi
 fi
 
+native_c() { python3 "$here/tools/native_c.py" "$GOOSEW" "$@"; }
+
 publish_device() {
   # The packaged ARM devices and the optional CLI asset checker must match the host.
   if [[ $backend == aarch64 || $1 == pen-gpu ]]; then
@@ -276,14 +278,14 @@ if [[ "$guest_aot" == 1 && "$entry" == main && -z $portable ]]; then
     "$GOOSEW" --check "$here/src/aot_callback.goose"
     "$GOOSEW" --check "$here/src/guest_aot.goose"
   else
-    "$GOOSEW" "$here/src/test_aot.goose" --target c "$opt_flag" -o "$bin/test_aot.c"
+    native_c "$here/src/test_aot.goose" "$bin/test_aot.c" "$opt_flag"
     "${device_cc[@]}" "$opt_flag" "$bin/test_aot.c" -lm -ldl -pthread -o "$bin/test-aot.new"
     mv "$bin/test-aot.new" "$bin/test-aot"
-    "$GOOSEW" "$here/src/aot_callback.goose" --target c "$opt_flag" --shared --standalone \
-      --header "$bin/aot_callback.h" -o "$bin/aot_callback.c"
+    native_c "$here/src/aot_callback.goose" "$bin/aot_callback.c" "$opt_flag" --shared --standalone \
+      --header "$bin/aot_callback.h"
     "${device_cc[@]}" "$opt_flag" -fPIC -shared "$bin/aot_callback.c" -ldl -lm -pthread -o "$bin/libpen-aot-callback.so.new"
     publish_device libpen-aot-callback.so callback
-    "$GOOSEW" "$here/src/guest_aot.goose" --target c "$opt_flag" -o "$bin/guest_aot.c"
+    native_c "$here/src/guest_aot.goose" "$bin/guest_aot.c" "$opt_flag"
     "${device_cc[@]}" "$opt_flag" "$bin/guest_aot.c" -ldl -lm -pthread -Wl,-rpath,'$ORIGIN' -o "$bin/pen-guest.new"
     publish_device pen-guest guest
   fi
@@ -299,7 +301,7 @@ if [[ "$entry" == main && -z $portable ]]; then
     fi
     flags=()
     if [[ $device == window ]]; then flags=('-Wl,-rpath,$ORIGIN'); fi
-    "$GOOSEW" "$here/src/${device}_device.goose" --target c "$opt_flag" -o "$bin/$device.c"
+    native_c "$here/src/${device}_device.goose" "$bin/$device.c" "$opt_flag"
     "${device_cc[@]}" "$opt_flag" "$bin/$device.c" -lm -ldl -pthread "${flags[@]}" -o "$bin/pen-$device.new"
     publish_device "pen-$device" "$device"
   done
@@ -331,10 +333,11 @@ if [[ "$entry" == browser ]]; then
   mkdir -p "$dest"
   for profile in "" "_compact" "_2d"; do
     "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-      --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/player$profile.wasm"
+      --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/player$profile.wasm"
   done
+  # goosew v2026.6-18 emits an invalid byte comparison for this module at -O2.
   "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
-    --wasm-memory64 --wasm-max-pages "$max_pages" "$opt_flag" -o "$dest/pen_web_bg.wasm"
+    --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions -O1 -o "$dest/pen_web_bg.wasm"
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
   exit 0
@@ -349,7 +352,7 @@ if [[ $entry == main ]]; then
   if [[ ! -f $stdlib/std.goose ]]; then stdlib="$(dirname "$stdlib")/../stdlib"; fi
   module_dir=$(mktemp -d "$here/out/.modules-XXXXXXXX")
   trap 'rm -rf "$module_dir"' EXIT
-  ln -s "$stdlib"/* "$sources"/{types,validate,decode,runtime,wasi,component,aot} "$module_dir/"
+  ln -s "$stdlib"/* "$sources"/{types,validate,decode,runtime,wasi,component,aot,http2,tls} "$module_dir/"
   modules=(--stdlib "$module_dir")
 fi
 
@@ -391,7 +394,9 @@ echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
   --wasm-bundled-host \
   --wasm-memory64 \
   --wasm-max-pages "$max_pages" \
+  --wasm-fixed-regions \
   --cache-dir "$bin/.goose-cache" \
+  "${outline[@]}" \
   "$wasm_opt" \
   -o "$bin/${output}.wasm"
 

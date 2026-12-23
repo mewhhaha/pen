@@ -3,6 +3,7 @@
 // Only the first mapped segment changes because later lines are relative.
 import std;
 import json;
+import json_parse;
 import text_util;
 import source_map;
 
@@ -43,7 +44,7 @@ fn shift_mapping(text: const u8[:], delta: i64, out: u8[>..]&) -> bool {
 fn shift_map(raw: u8[:], delta: i64, out: u8[>..]&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if !root || err.len != 0 || !json_is_obj(root) { return false; }
     let mapping,ok = json::as_string(json::member(root,"mappings"));
     var shifted: u8[>..] = [];

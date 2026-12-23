@@ -4,6 +4,7 @@ import std;
 import dev_log;
 import os;
 import json;
+import json_parse;
 import assets;
 import wasm_dec;
 import wasm_vm;
@@ -252,8 +253,11 @@ fn plugin_list(mem: const u8[:], p: i64, stride: i64) -> i64, i64, bool {
 }
 
 fn plugin_text(mem: const u8[:], encoding: u8, p: i64) -> u8[>..],bool {
-    if p < 0 || p+8 > mem.len { return [],false; }
-    return read_string(mem,mem_r32(mem,p) as i64,mem_r32(mem,p+4) as i64,encoding);
+    var text: u8[>..] = [];
+    if p < 0 || p+8 > mem.len { return text,false; }
+    let raw,ok = read_string(mem,mem_r32(mem,p) as i64,mem_r32(mem,p+4) as i64,encoding);
+    text.append(raw);
+    return text,ok;
 }
 
 // Copy before post-return. Validate the entire change set before writing.
@@ -390,7 +394,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     if !read_file(path,manifest) { return plugin_error(str("cannot read ",path)); }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, err = json::parse(manifest,nodes,decoded);
+    let root, err = parse_json(manifest,nodes,decoded);
     if !root { return plugin_error(err); }
     let name, selected = json::as_string(json::member(json::member(root,"compiler"),"plugin"));
     if !selected || !safe_relative(name) || contains(name,'/') { return plugin_error("missing or invalid compiler.plugin"); }
@@ -673,9 +677,12 @@ fn plugin_post(vm: WasmVm&, m: const WasmModule&, name: const u8[:], result: i64
 }
 
 fn diagnostic_option(mem: const u8[:], encoding: u8, at: i64) -> u8[>..],bool {
-    if mem[at] == 0 { return [],true; }
-    if mem[at] != 1 { return [],false; }
-    return plugin_text(mem,encoding,at+4);
+    var text: u8[>..] = [];
+    if mem[at] == 0 { return text,true; }
+    if mem[at] != 1 { return text,false; }
+    let raw,ok = plugin_text(mem,encoding,at+4);
+    text.append(raw);
+    return text,ok;
 }
 
 // Test overlays are owned copies made before post-return. The compiler
@@ -766,14 +773,14 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: c
     if graph.component.len > 0 {
         reset_plugin_resources(compiler.timeout);
         let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
-            if !graph_open(engine,store,inst,graph,rt,settings) { return false; }
-            let built = if compiler.watch {
+            let opened = graph_open(engine,store,inst,graph,rt,settings);
+            let built = if !opened { false } else if compiler.watch {
                 watch_project(path) { bytes,messages,watch =>
                     graph_build(engine,store,inst,graph,rt,bytes,messages,empty,-1) &&
                     graph_watched(engine,store,inst,graph,rt,watch)
                 }
             } else { graph_build(engine,store,inst,graph,rt,wasm,diagnostics,empty,-1) };
-            graph_close(engine,store,inst,graph,rt) && built
+            opened && graph_close(engine,store,inst,graph,rt) && built
         };
         if !ok || compiler.watch { return ok; }
     } else {
@@ -1100,7 +1107,7 @@ fn return_names(encoding: u8, vm: WasmVm&, m: const WasmModule&, at: i64, lines:
 fn configure_read_roots() -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root, _ = json::parse(compiler.grants,nodes,decoded);
+    let root, _ = parse_json(compiler.grants,nodes,decoded);
     let read = json::member(root,"read");
     if !read { return true; }
     if !json_is_arr(read) { return plugin_error("plugin read must be an array of paths"); }
@@ -1238,7 +1245,9 @@ fn lower_text(options: CanonicalOptions, vm: WasmVm&, m: const WasmModule&, at: 
 
 fn test_file_path(span: StrSpan, full: u8[>..]&) -> bool {
     let path = tests_request.names[span.start..span.start+span.len];
-    let local = if file_exists(path) || starts_with(path,"/") { str(path) } else { str(compiler.root_dir,"/",path) };
+    var local: u8[>..] = [];
+    if !file_exists(path) && !starts_with(path,"/") { format(local,compiler.root_dir,"/"); }
+    local.append(path);
     if !resolve_path(local,full) || !file_exists(full) {
         return plugin_error(str("there is no test module ",path));
     }
@@ -1390,11 +1399,11 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: 
         if graph.component.len > 0 {
             reset_plugin_resources(compiler.timeout);
             let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
-                if !graph_open(engine,store,inst,graph,rt,options) { return false; }
-                let done = test_group(plan,first,end,passed,failed) { index,wasm,diagnostics =>
+                let opened = graph_open(engine,store,inst,graph,rt,options);
+                let done = opened && test_group(plan,first,end,passed,failed) { index,wasm,diagnostics =>
                     graph_build(engine,store,inst,graph,rt,wasm,diagnostics,plan,index)
                 };
-                graph_close(engine,store,inst,graph,rt) && done
+                opened && graph_close(engine,store,inst,graph,rt) && done
             };
             if !ok { return false; }
         } else {

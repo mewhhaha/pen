@@ -2,6 +2,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import assets;
 import text_util;
 import math_ext;
@@ -93,7 +94,7 @@ fn gl_command(scene: bool) -> i64 {
     if text.len == 0 { return gl_error("invalid GLB header or chunks"); }
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
-    let root,err = json::parse(raw[text.start..text.start+text.len],doc,strings);
+    let root,err = parse_json(raw[text.start..text.start+text.len],doc,strings);
     if !root || !json_is_obj(root) || gl_text(json::member(root,"asset"),"version") != "2.0" {
         return gl_error(str("expected glTF 2.0 ",err));
     }

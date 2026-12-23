@@ -4,6 +4,7 @@ import std;
 import os;
 import binary;
 import json;
+import json_parse;
 import text_util;
 import sha256;
 import launcher;
@@ -57,7 +58,7 @@ fn read_offer(v: PackageVersion&, raw: u8[>..]&, token: const u8[:], allow_run: 
               play: PlayOffer&) -> const u8[:] {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return "invalid offer"; }
     let kind,k = json::as_string(json::member(root,"pen"));
     let version,r = json::as_i64(json::member(root,"version"));

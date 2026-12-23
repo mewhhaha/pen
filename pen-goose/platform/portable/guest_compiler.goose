@@ -158,6 +158,8 @@ fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) ->
         args.push("-s");
         args.push(if guest_compiler.zig { "-Wl,/Brepro" } else { "-Wl,--no-insert-timestamp" });
     } else { args.push("-Wl,-install_name,@rpath/libguest.dylib"); }
+    // process.S includes guest.bin by name. Zig does not look beside it.
+    args.push("-Icode");
     args.push("code/library.c");
     args.push("code/process.S");
     args.push("-o");

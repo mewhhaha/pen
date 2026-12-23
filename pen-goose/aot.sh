@@ -25,6 +25,10 @@ aot_cache_path() (
   elif [[ -f $guest_compiler.elf ]]; then
     digest+=$(sha256sum <"$guest_compiler.elf") || return 1
   fi
+  # A guest for Windows or macOS comes from the cross compiler.
+  if [[ -f $dir/guest-compiler ]]; then
+    digest+=$(sha256sum <"$dir/guest-compiler") || return 1
+  fi
   digest=$(printf '%s\n' "$guest_backend" "$features" "$digest" | sha256sum) || return 1
   [[ -w $cache/pen/wasm/$leaf ]] || return 1
   printf '%s/%.64s' "$cache/pen/wasm/$leaf" "$digest"

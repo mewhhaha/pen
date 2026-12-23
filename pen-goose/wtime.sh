@@ -51,8 +51,17 @@ stage_sources() {
         patch -s -d "$1" -p1 --fuzz=0 <"$file" >&2
     done
 }
+# Pen's own tools link the machine-code backends with a bridge that lets
+# Windows and macOS hosts serve the process imports and system requests.
+bridge="$here/platform/wtime-bridge.patch"
+portable="$here/platform/portable"
+stage_tools() {
+    stage_sources "$1"
+    patch -s -d "$1" -p1 --fuzz=0 <"$bridge" >&2
+    cp "$portable"/{image,library,emit}.goose "$portable"/{library.c,memory.h,process.S} "$1/src/"
+}
 if [[ ${2:-} == --stage ]]; then
-    stage_sources "${3:?missing private staging directory}"
+    stage_tools "${3:?missing private staging directory}"
     exit 0
 fi
 key=$({
@@ -95,16 +104,15 @@ if [[ ${2:-} != --image ]]; then
     exit 0
 fi
 # Compile the portable image linker with the compiler it wraps.
-# Its bridge lets Pen's Windows and macOS hosts serve the process imports.
-bridge="$here/platform/wtime-bridge.patch"
-linker=$dest/pen-image-$(cat "$bridge" "$here/platform/portable/image.goose" | sha256sum | cut -c1-16)
+linker=$dest/pen-image-$(cat "$bridge" "$portable"/{image,library}.goose "$portable"/{library.c,memory.h,process.S} | sha256sum | cut -c1-16)
 if [[ ! -x $linker ]]; then
-    stage_sources "$tmp/image"
-    patch -s -d "$tmp/image" -p1 --fuzz=0 <"$bridge" >&2
-    cp "$here/platform/portable/image.goose" "$tmp/image/src/"
+    stage_tools "$tmp/image"
     "$goosew" "$tmp/image/src/image.goose" --target wasm-direct --wasm-bundled-host --wasm-memory64 \
         --wasm-max-pages 4718592 --wasm-fixed-regions -O2 -o "$tmp/image.wasm" >&2
-    "$dest/wtime-aot" "$tmp/image.wasm" --backend "$backend" -o "$tmp/pen-image" >&2
+    # It also ships as the guest compiler, so do not require this machine's CPU.
+    target=()
+    if [[ $backend == x64 ]]; then target=(--target-cpu x86-64-v2); fi
+    "$dest/wtime-aot" "$tmp/image.wasm" --backend "$backend" "${target[@]}" -o "$tmp/pen-image" >&2
     mv "$tmp/pen-image" "$linker"
 fi
 printf '%s\n' "$linker"

@@ -6,16 +6,15 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #define SYSV __attribute__((sysv_abi))
 #else
 #include <signal.h>
-#include <sys/mman.h>
 #include <unistd.h>
 #define SYSV
 #endif
+#include "memory.h"
 #include "imports.h"
 
 /* The pinned guest registers at an import. The layout follows image.goose
@@ -56,34 +55,7 @@ static void quit(int code) {
     exit(code);
 }
 
-/* The x86-64 code runs on the thread's stack and has no depth check. */
-static const char overflow[] = "Trap: call depth exhausted\n";
-
-#ifdef _WIN32
-/* Goose regions can be far apart. Match mmap's sparse backing without
-   charging Windows for every untouched page between them. */
-static struct { uintptr_t base; size_t size; } ranges[8];
-static size_t range_count;
-static LONG CALLBACK demand_page(EXCEPTION_POINTERS *fault) {
-    const EXCEPTION_RECORD *r = fault->ExceptionRecord;
-    if (r->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
-        DWORD written;
-        WriteFile(GetStdHandle(STD_ERROR_HANDLE), overflow, sizeof overflow - 1, &written, NULL);
-        TerminateProcess(GetCurrentProcess(), 1);
-    }
-    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r->NumberParameters < 2 ||
-        r->ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
-    uintptr_t addr = r->ExceptionInformation[1];
-    for (size_t i = 0; i < range_count; i++) {
-        if (addr - ranges[i].base >= ranges[i].size) continue;
-        size_t at = (addr - ranges[i].base) & ~(size_t)65535;
-        size_t left = ranges[i].size - at;
-        return VirtualAlloc((void *)(ranges[i].base + at), left < 65536 ? left : 65536, MEM_COMMIT, PAGE_READWRITE)
-            ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
-    }
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#elif !defined(__aarch64__)
+#if !defined(_WIN32) && !defined(__aarch64__)
 static uintptr_t stack_top;
 static void stack_fault(int number, siginfo_t *info, void *context) {
     (void)context;
@@ -107,31 +79,6 @@ static void watch_stack(void) {
     }
 }
 #endif
-
-static int64_t map(size_t size) {
-#ifdef _WIN32
-    if (range_count == sizeof ranges / sizeof *ranges) return -12;
-    void *base = VirtualAlloc(NULL, size, MEM_RESERVE, PAGE_READWRITE);
-    if (!base) return -12;
-    ranges[range_count].base = (uintptr_t)base;
-    ranges[range_count++].size = size;
-#else
-    int flags = MAP_ANON | MAP_PRIVATE;
-#ifdef MAP_NORESERVE
-    flags |= MAP_NORESERVE;
-#endif
-    size_t below = 0;
-#ifdef __aarch64__
-    /* The guest may stop within 128 bytes of its stack's end, and an import
-       still saves its registers there. */
-    below = 16384;
-#endif
-    uint8_t *base = mmap(NULL, size + below, PROT_READ | PROT_WRITE, flags, -1, 0);
-    if (base == MAP_FAILED) return -12;
-    base += below;
-#endif
-    return (int64_t)(uintptr_t)base;
-}
 
 static uint64_t call_import(uint32_t index, const uint64_t *args, State *state) {
     if (index >= sizeof imports / sizeof *imports) quit(1);

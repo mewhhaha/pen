@@ -117,67 +117,6 @@ fn guest_identity() -> bool {
     return true;
 }
 
-// Schedule complete translation units across a bounded group of processes.
-// Start the largest files first to avoid one large link dependency at the end.
-struct GuestUnit { order: i64, size: i64 }
-fn build_units(dir: const u8[:], args: const u8[:][:], parts: const u8[:], units: GuestUnit[>..]&, testing: bool) -> bool {
-    let sources = split(parts,'\n');
-    for source,i in sources {
-        if source.len == 0 { continue; }
-        let size = tool_file_size(str(dir,"/code/",source));
-        if size < 0 { return false; }
-        if size == 0 { continue; } // A module without shared data has an empty sh0.c.
-        var k = units.len;
-        units.push(GuestUnit { order: i, size: size });
-        while k > 0 && units[k-1].size < size {
-            units[k] = units[k-1];
-            k -= 1;
-        }
-        units[k] = GuestUnit { order: i, size: size };
-    }
-    let capacity = if testing { 1 } else { clamp(available_cpus(),1,4) };
-    var workers: Connection[4] = [Connection {};4];
-    var running = 0;
-    var issued = 0;
-    var ok = true;
-    while issued < units.len || running > 0 {
-        while ok && running < capacity && issued < units.len {
-            let item = units[issued];
-            var cmd: const u8[:][>..] = [];
-            for s in args { cmd.push(s); }
-            cmd.push(if item.size > 2000000 { "-O0" } else { "-O1" });
-            cmd.push("-w");
-            cmd.push("-c");
-            let file = str("code/",sources[item.order]);
-            cmd.push(file);
-            cmd.push("-o");
-            let obj = str("code/u",issued,".o");
-            cmd.push(obj);
-            if !program_spawn(workers[running],guest_compiler.cc,cmd,dir,"",false,true) {
-                ok = false;
-                break;
-            }
-            issued += 1;
-            running += 1;
-        }
-        if running == 0 { break; }
-        var ready = false;
-        for i in running {
-            let status = tool_wait(workers[i],0);
-            if status < 0 { continue; }
-            program_close(workers[i]);
-            if status != 0 { ok = false; }
-            running -= 1;
-            workers[i] = workers[running];
-            workers[running] = Connection {};
-            ready = true;
-            break;
-        }
-        if !ready { sleep_ms(3); }
-    }
-    return ok;
-}
-
 fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) -> bool {
     let desired,cpu,_ = split_once(request,' ');
     let windows = PROGRAM_SUFFIX.len > 0;
@@ -187,10 +126,10 @@ fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) ->
         write_stderr(str("guest compiler requires a ",target," player\n"));
         return false;
     }
-    var empty: const u8[:][>..] = [];
-    if checkout_command(dir,guest_compiler.emitter,empty,"",false,true) != 0 { return false; }
-    var raw: u8[>..] = [];
-    if !read_file(str(dir,"/code/parts"),raw) { return false; }
+    var job: const u8[:][>..] = [];
+    job.push(if arm { "aarch64" } else { "x86_64" });
+    if cpu.len > 0 { job.push(cpu); }
+    if checkout_command(dir,guest_compiler.emitter,job,"",false,true) != 0 { return false; }
     var args: const u8[:][>..] = [];
     if guest_compiler.zig {
         args.push("cc");
@@ -201,31 +140,28 @@ fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) ->
         args.push("-arch");
         args.push(if arm { "arm64" } else { "x86_64" });
     }
-    if cpu.len > 0 {
-        if cpu == "native" { args.push(if guest_compiler.zig { "-mcpu=native" } else { "-march=native" }); }
-        else if cpu == "generic" || cpu == "x86-64-v2" {
-            args.push(if guest_compiler.zig { "-mcpu=x86_64_v2" } else { "-march=x86-64-v2" });
-        } else if cpu == "x86-64-v3" {
-            args.push(if guest_compiler.zig { "-mcpu=x86_64_v3" } else { "-march=x86-64-v3" });
-        } else if cpu == "x86-64-v4" {
-            args.push(if guest_compiler.zig { "-mcpu=x86_64_v4" } else { "-march=x86-64-v4" });
-        } else { write_stderr("unsupported --cpu for a portable guest\n"); return false; }
-    }
     args.push("-g0");
     args.push("-DNDEBUG");
     args.push("-fno-sanitize=all");
     args.push("-fno-strict-aliasing");
     args.push("-ffp-contract=off");
-    var units: GuestUnit[>..] = [];
-    if !build_units(dir,args,raw,units,testing) { return false; }
+    // Zig's cache does not notice a change in the file process.S includes.
+    var image: u8[>..] = [];
+    if !read_file(str(dir,"/code/guest.bin"),image) { return false; }
+    let hash = sha256_bytes(image);
+    var key = str("-DGUEST_");
+    append_sha256_hex(key,hash);
+    args.push(key);
+    args.push("-O2");
     args.push("-shared");
     if windows {
         args.push("-s");
         args.push(if guest_compiler.zig { "-Wl,/Brepro" } else { "-Wl,--no-insert-timestamp" });
     } else { args.push("-Wl,-install_name,@rpath/libguest.dylib"); }
-    var names: u8[>..] = [];
-    for i in units.len { format(names,"code/u",i,".o\n"); }
-    for file in split(names,'\n') { if file.len > 0 { args.push(file); } }
+    // process.S includes guest.bin by name. Zig does not look beside it.
+    args.push("-Icode");
+    args.push("code/library.c");
+    args.push("code/process.S");
     args.push("-o");
     args.push(GUEST_LIBRARY);
     return checkout_command(dir,guest_compiler.cc,args,"",false,true) == 0 &&

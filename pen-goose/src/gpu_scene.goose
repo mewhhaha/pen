@@ -2115,7 +2115,7 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
         if s.tracing.active || needs_history(p) {
             // Extra cameras can skip pictures, so only the main view infers.
             var inferred: InstanceMotion[>..] = [];
-            if g.camera == 0 { moved_draws(s.placed_keys,s.placed_models,original,lay,s.temporal.valid,inferred); }
+            if g.camera == 0 { moved_draws(s.placed_keys,s.placed_models,original,lay,s.meshes,s.temporal.valid,inferred); }
             velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
                           s.meshes,s.uniforms,s.palettes,assets,inferred,s.tracing.active);
         } else { s.placed_keys.clear(); }

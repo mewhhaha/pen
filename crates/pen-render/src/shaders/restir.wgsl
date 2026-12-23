@@ -11,8 +11,7 @@ struct RestirUniform {
   sky_horizon: vec4f,
   scene_counts_and_mask: vec4u,
   size_lights_frame: vec4u,
-  // x = DI history, y = GI history, z = has motion, w = enabled (DI bit 0, GI bit 1),
-  // and bit 2 when DI writes the part of the unshadowed light that arrives.
+  // x = DI history, y = GI history, z = has motion, w = enabled (DI bit 0, GI bit 1).
   flags: vec4u,
 };
 
@@ -364,16 +363,6 @@ fn restir_di_temporal(@builtin(global_invocation_id) id: vec3u) {
   di_output[index] = result;
 }
 
-// What every light would bring without a shadow. Dividing by it leaves the
-// visibility alone, which is exact with one light and bounded with many.
-fn unshadowed(geometry: Geometry, material: vec4f) -> vec3f {
-  var sum = vec3f(0.0);
-  for (var i = 0u; i < u.size_lights_frame.z; i++) {
-    sum += eval_local_light_brdf(geometry, material, i);
-  }
-  return sum;
-}
-
 @compute @workgroup_size(8, 8, 1)
 fn restir_di_spatial(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= extent())) { return; }
@@ -419,9 +408,6 @@ fn restir_di_spatial(@builtin(global_invocation_id) id: vec3u) {
       rgb = safe_rgb(eval_local_light_brdf(g, mat, result.light_idx) * result.weight);
     } else {
       result.weight = 0.0;
-    }
-    if ((u.flags.w & 4u) != 0u) {
-      rgb = min(rgb / max(unshadowed(g, mat), vec3f(1e-6)), vec3f(4.0));
     }
   }
   di_output[index] = result;

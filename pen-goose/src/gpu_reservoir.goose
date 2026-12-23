@@ -1,4 +1,4 @@
-// ReSTIR DI, GI and specular reuse. Sparse layouts keep the portable
+// ReSTIR GI and specular reuse, and the traced shadows of point and spot lights. Sparse layouts keep the portable
 // passes within eight storage buffers per compute stage.
 import std;
 import os;
@@ -31,12 +31,12 @@ struct RadianceCache {
 
 struct Reservoirs {
     cache: RadianceCache = RadianceCache {},
-    di: ReservoirSet = ReservoirSet {}, gi: ReservoirSet = ReservoirSet {}, spec: ReservoirSet = ReservoirSet {},
+    shadows: ReservoirPass = ReservoirPass {}, gi: ReservoirSet = ReservoirSet {}, spec: ReservoirSet = ReservoirSet {},
     store: ReservoirPass = ReservoirPass {},
     shader: u32 = 0, lighting: u32 = 0, transforms: u32 = 0, points: u32 = 0, lights: u32 = 0, casters: u32 = 0,
     uniform: u32 = 0, shadowing: u32 = 0, direct: u32 = 0, indirect: u32 = 0, reflection: u32 = 0, motion: u32 = 0,
     diffuse_geometry: u32[2] = [0;2], spec_geometry: u32[2] = [0;2],
-    eye: f32[3] = [0.0;3], ids: f32[256] = [0.0;256], count: i64 = 0, has_direct: bool = false,
+    eye: f32[3] = [0.0;3], has_direct: bool = false,
 }
 
 fn sample_pass(g: GpuFrame&, shader: u32, name: const u8[:], kinds: const u32[:], slots: const u32[:]) -> ReservoirPass {
@@ -103,7 +103,7 @@ fn reservoir_image(g: GpuFrame&, w: u32, h: u32, format: u32) -> u32 {
     return g_texture(g,w,h,format,G_TEX_STORAGE|G_TEX_SAMPLE);
 }
 
-fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, direct: bool, indirect: bool) {
+fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, indirect: bool) {
     let t = G_BIND_FLOAT;
     let u = G_BIND_UNIFORM;
     let s = G_BIND_STORAGE;
@@ -122,6 +122,7 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, direct: bool, in
         code.append(cache[..find(cache,"// __SHARC_LOOKUP__")]);
         code.append(embed_file("sharc_read.wgsl"));
         code.append(embed_file("../../crates/pen-render/src/shaders/restir_specular.wgsl"));
+        code.append(embed_file("trace_shadows.wgsl"));
         r.shader = g_shader(g,code);
         r.uniform = g_buffer(g,288,G_BUF_UNIFORM);
         r.lighting = g_buffer(g,288,G_BUF_UNIFORM);
@@ -138,17 +139,12 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, direct: bool, in
             r.diffuse_geometry[i] = reservoir_image(g,w,h,o);
             r.spec_geometry[i] = reservoir_image(g,w,h,G_RGBA32F);
         }
+        r.shadows = sample_pass(g,r.shader,"trace_shadows",kinds,[0,1,2,3,4,5,6,7,9,16]);
         r.store = sample_pass(g,r.shader,"restir_store_geometry",kinds,[0,5,6,12,16,20]);
         reservoir_buffers(g,r.spec,pixels*64);
         r.spec.initial = sample_pass(g,r.shader,"spec_initial",kinds,[0,1,2,3,4,5,6,7,10,22,27,30,31,32]);
         r.spec.temporal = sample_pass(g,r.shader,"spec_temporal",kinds,[0,5,6,7,8,21,23,24,25,26,27]);
         r.spec.spatial = sample_pass(g,r.shader,"spec_spatial_resolve",kinds,[0,1,2,3,4,5,6,7,8,21,25,27,28,29]);
-    }
-    if direct && r.di.buffers[0] == 0 {
-        reservoir_buffers(g,r.di,pixels*32);
-        r.di.initial = sample_pass(g,r.shader,"restir_di_initial",kinds,[0,1,2,3,4,5,6,7,9,15]);
-        r.di.temporal = sample_pass(g,r.shader,"restir_di_temporal",kinds,[0,5,6,7,8,9,11,13,14,15]);
-        r.di.spatial = sample_pass(g,r.shader,"restir_di_spatial",kinds,[0,1,2,3,4,5,6,7,9,13,15,16]);
     }
     if indirect && r.gi.buffers[0] == 0 {
         reservoir_buffers(g,r.gi,pixels*64);
@@ -185,21 +181,16 @@ fn reservoir_uniform(g: GpuFrame&, target: u32, r: const Reservoirs&, pool: cons
 
 // Trace the lights that ask for shadows, before the material pass. The image
 // holds the part of their light that arrives.
-fn shadow_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: const RayPool&,
-              data: const f32[:], previous: const f32[:], jitter: const f32[:], frame: u32, valid: bool,
-              depth: u32, normal: u32, albedo: u32, velocity: u32, points: const f32[:], light_ids: const f32[:]) {
-    let same_lights = r.ids[..r.count] == light_ids;
-    reservoir_init(g,r,w,h,true,false);
+fn shadow_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, pool: const RayPool&, data: const f32[:],
+              previous: const f32[:], frame: u32, depth: u32, normal: u32, albedo: u32, points: const f32[:]) {
+    reservoir_init(g,r,w,h,false);
     g_upload(g,r.casters,0,bytes_of(points));
-    reservoir_uniform(g,r.shadowing,r,pool,data,previous,jitter,0.0,w,h,
-                      [(points.len/12) as u32,frame,if valid && same_lights { 1 } else { 0 },0,1,5]);
-    r.count = light_ids.len;
-    copy_lanes(r.ids,0,light_ids);
+    reservoir_uniform(g,r.shadowing,r,pool,data,previous,[0.0,0.0],0.0,w,h,[(points.len/12) as u32,frame,0,0,0,0]);
     var ids: u32[33] = [0;33];
-    for id,k in [r.shadowing,pool.tree,pool.instances,pool.geometry,pool.triangles,
-        depth,normal,albedo,velocity,r.casters,0,r.diffuse_geometry[1-i],0,0,0,r.di.buffers[2],r.direct] { ids[k] = id; }
-    sample_run(g,r.di.initial,ids,(w+7)/8,(h+7)/8);
-    reservoir_reuse(g,r.di,ids,13,i,(w+7)/8,(h+7)/8);
+    for id,k in [r.shadowing,pool.tree,pool.instances,pool.geometry,pool.triangles,depth,normal,albedo] { ids[k] = id; }
+    ids[9] = r.casters;
+    ids[16] = r.direct;
+    sample_run(g,r.shadows,ids,(w+7)/8,(h+7)/8);
 }
 
 fn reservoir_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: const RayPool&,
@@ -207,7 +198,7 @@ fn reservoir_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: con
                  valid: bool, probes: bool, depth: u32, normal: u32, albedo: u32, velocity: u32,
                  packed: u32, lights: const f32[:], fallback: u32) {
     let indirect = !probes;
-    reservoir_init(g,r,w,h,false,indirect);
+    reservoir_init(g,r,w,h,indirect);
     let x = (w+7)/8;
     let y = (h+7)/8;
     if lights.len > 0 {
@@ -229,7 +220,7 @@ fn reservoir_run(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, i: i64, pool: con
     for k in 3 { r.eye[k] = data[16+k]; }
     var ids: u32[33] = [r.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
         depth,normal,albedo,velocity,r.points,packed,r.diffuse_geometry[1-i],r.diffuse_geometry[i],
-        0,0,r.di.buffers[2],r.direct,0,0,r.gi.buffers[2],r.indirect,
+        0,0,0,r.direct,0,0,r.gi.buffers[2],r.indirect,
         r.transforms,r.lights,r.spec_geometry[1-i],r.spec_geometry[i],0,0,r.spec.buffers[2],r.reflection,r.motion,
         fallback,fallback,fallback];
     if indirect {

@@ -309,11 +309,8 @@ fn ray_direct(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Velo
     ray_sync(g,r,r.early_sync,v,data,v.normal);
     ray_prepare(g,r,r.early_prep,data,previous,jitter,valid,velocity,r.reflection);
     var points: f32[>..] = [];
-    var ids: f32[>..] = [];
     ray_local_lights(p,lay,points,true);
-    traced_ids(p,lay,ids);
-    shadow_run(g,r.reservoirs,r.w,r.h,r.side,pool,data,previous,jitter,frame,valid,
-               r.depth,r.normal,r.diffuse,velocity,points,ids);
+    shadow_run(g,r.reservoirs,r.w,r.h,pool,data,previous,frame,r.depth,r.normal,r.diffuse,points);
     let index = ray_filter(g,r.shadows,r,FilterKind.Shadows,!valid,valid && still);
     return r.shadows.colors[index];
 }

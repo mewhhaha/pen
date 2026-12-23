@@ -11,7 +11,10 @@ var<private> traced_visibility: vec4f;
 // How far the fragment at `position`, `depth` ahead of the eye, is from it.
 fn eye_distance(position: vec4f, depth: f32) -> f32 {
   let ndc = position.xy * cluster_grid.scale.xy / vec2f(cluster_grid.counts.xy) * 2.0 - 1.0;
-  let across = ndc * cluster_grid.options.zw;
+  // The slope of the view across the picture, and where its axis lies.
+  let slope = vec2f(unpack2x16float(bitcast<u32>(cluster_grid.options.z)).x, unpack2x16float(bitcast<u32>(cluster_grid.options.w)).x);
+  let shift = vec2f(unpack2x16float(bitcast<u32>(cluster_grid.options.z)).y, unpack2x16float(bitcast<u32>(cluster_grid.options.w)).y);
+  let across = (vec2f(ndc.x, -ndc.y) + shift) * slope;
   if (cluster_grid.options.x > 0.5) {
     return length(vec3f(across, depth));
   }
@@ -50,7 +53,9 @@ fn locate_visibility(position: vec4f, depth: f32) {
 }
 
 fn light_visibility(light: ClusterLight, world: vec3f, normal: vec3f, way: vec3f, distance: f32) -> vec3f {
-  if (light.shadow.w > 0.5 && traced_visibility.w > 0.5) {
+  // The trace starts on the lit side of the surface. Light through its back
+  // still takes the shadow map.
+  if (light.shadow.w > 0.5 && traced_visibility.w > 0.5 && dot(normal, way) > 0.0) {
     return traced_visibility.rgb;
   }
   return vec3f(local_shadow(light, world, normal, way, distance));

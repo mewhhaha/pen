@@ -975,6 +975,7 @@ def check_motion(tmp, run):
                 assert b == a, b
             else:
                 assert all(110 < v < 145 for v in b), (kind, b)
+    check_inferred(tmp, run)
     print("[PASS] rigid, inferred, skeletal and camera motion, stopping, cuts and depth of field")
 
     game = tmp / "temporal"
@@ -990,6 +991,34 @@ def check_motion(tmp, run):
     result = run(*development_steps(game, 2))
     assert "rejected=1" in result.stdout, result
     print("[PASS] jittered camera, skipped readbacks and replay preserve temporal history")
+
+
+def check_inferred(tmp, run):
+    # Two draws share a mesh and material. A move must blur only its own
+    # draw, whatever the order, and a wrap across the scene must not blur.
+    game = tmp / "motion-pairs"
+    first, _ = motion_fixture(game, "inferred")
+
+    def picture(*places):
+        packet = first[:266]
+        packet[3] = len(places)
+        for x in places:
+            model = IDENTITY.copy()
+            model[0], model[5], model[12] = 0.2, 0.3, x
+            packet += [0, 0, *model, *([0]*6)]
+        return packet
+
+    def stripes(before, after, x):
+        make_frames(game, picture(*before), picture(*after), save_clock=True)
+        run(game, "--script", "shot=a shot=b", "--shots", str(game))
+        start = (120*320+x)*4
+        row = shot_pixels(game / "b.png")[start:start+128:4]
+        return max(row)-min(row)
+
+    assert stripes((-0.6, 0.3), (-0.6, 0.5), 224) < 60
+    assert stripes((-0.6, 0.3), (0.5, -0.6), 224) < 60
+    assert stripes((-0.6, 0.3), (0.5, -0.6), 48) > 220
+    assert stripes((0.95,), (-0.6,), 48) > 220
 
 
 def scale_fixture(game):
@@ -1627,6 +1656,34 @@ def check_rays(tmp, run):
             assert green(image, 44) > 2*green(a, 44)
             for x in (252, 268):
                 assert green(image, x) <= green(a, x)+1 < green(off, x)-10, (x, green(image, x))
+        # Lights of different colors overlap without dimming each other, and
+        # light through the back of a surface keeps its shadow map.
+        block, lamp = lit[-38:-14], lit[-14:]
+        open_view = lit[:-38] + [*block[:14], 50, *block[15:]]
+        colors = open_view + lamp + [*lamp[:4], 0, 0, 3.0, *lamp[7:-1], 2]
+        colors[168] = 2
+        shader = game / "assets/mesh.wgsl"
+        plain = shader.read_text()
+        back = plain.replace("let light = clustered_light(c.world,vec3f(0.0,0.0,-1.0),c.position,c.world.z);",
+                             "let cell = cluster_ranges[cluster_of(c.position,c.world.z)];"
+                             "let light = cluster_light_sample(cluster_lights[cluster_indices[cell.x]],"
+                             "c.world,vec3f(0.0,0.0,-1.0),true).radiance;")
+        assert back != plain
+        behind = open_view + [-0.5, 0.3, 2.5, 4, *lamp[4:]]
+        for name, code, packet in (("colors", plain, colors), ("behind", back, behind)):
+            shader.write_text(code)
+            flat = packet.copy()
+            flat[260] = 0
+            make_frames(game, flat, flat, startup=flat, save_clock=True)
+            run(game, "--script", "shot=flat", "--shots", game)
+            make_frames(game, packet, packet, startup=packet, save_clock=True)
+            run(game, "--script", "wait=20 shot=traced", "--shots", game)
+            flat, traced = [shot_pixels(game / (n+".png")) for n in ("flat", "traced")]
+            for x in (36, 44, 100, 236, 268):
+                at = (120*320+x)*4
+                assert max(abs(p-q) for p, q in zip(flat[at:at+3], traced[at:at+3])) <= 1, (name, x)
+            assert flat[(120*320+44)*4+1] > 45
+        shader.write_text(plain)
         # Only 256 lights are traced. The rest keep their own shadows and take
         # nothing from the traced ones.
         crowd = lit.copy()

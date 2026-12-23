@@ -221,16 +221,6 @@ fn traced_light(light: const f32[:]) -> bool {
     return light[LANE_LIGHT_RADIUS] > 0.0001 && light[LANE_LIGHT_SHADOW] != 0.0;
 }
 
-// Reservoirs name lights by their place in this list.
-fn traced_ids(p: const f32[:], lay: const PacketLayout&, out: f32[>..]&) {
-    for i in lay.lights_count {
-        let at = lay.lights_start+i*LIGHT_FLOATS;
-        if !traced_light(p[at..at+LIGHT_FLOATS]) { continue; }
-        if out.len == TRACED_LIGHTS { break; }
-        out.push(p[at+LANE_LIGHT_ID]);
-    }
-}
-
 fn casts_local(p: const f32[:], lay: const PacketLayout&) -> bool {
     for i in lay.lights_count {
         let at = lay.lights_start+i*LIGHT_FLOATS;

@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import text_util;
 import wasm_dec;
 import wasm_vm;
@@ -19,7 +20,7 @@ fn worker_deadlines(dir: const u8[:]) -> bool, bool {
     if !read_file(path,raw) { return false,false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root || !json_is_obj(root) { return false,false; }
     let field = json::member(root,"worker_deadlines");
     if !field { return false,true; }

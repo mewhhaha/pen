@@ -4,8 +4,9 @@ import std;
 
 struct VmFrame {
     func_idx: i64,
-    pc: i64,
+    pc: i64,        // stack bytecode, exact when the frame stops
     fp: i64,
+    ip: i64,        // register code, or -1 when running stack bytecode
 }
 
 const SAMPLE_NS: i64 = 1000000;

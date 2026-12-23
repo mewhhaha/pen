@@ -2,6 +2,7 @@
 // suggested change and the link to its language documentation.
 import std;
 import json;
+import json_parse;
 import text_util;
 
 fn diagnostic_leaf(file: const u8[:]) -> const u8[:] {
@@ -11,10 +12,10 @@ fn diagnostic_leaf(file: const u8[:]) -> const u8[:] {
 }
 
 fn diagnostic_code(raw: const u8[:]) -> u8[>..] {
-    if raw == "unknown_name" { return str("UNKNOWN_VALUE"); }
-    if raw == "GPU_FRONTEND_MALFORMED_DELIMITER" { return str("UNMATCHED_DELIMITER"); }
-    let prefix = "GPU_FRONTEND_";
     var result: u8[>..] = [];
+    if raw == "unknown_name" { result.append("UNKNOWN_VALUE"); return result; }
+    if raw == "GPU_FRONTEND_MALFORMED_DELIMITER" { result.append("UNMATCHED_DELIMITER"); return result; }
+    let prefix = "GPU_FRONTEND_";
     let start = if starts_with(raw,prefix) { prefix.len } else { 0 };
     each_utf8(raw[start..]) {
         if it >= 97 && it <= 122 { result.push((it-32) as u8); }
@@ -114,7 +115,7 @@ fn diagnostic_excerpt(text: const u8[:], main_span: DiagnosticSpan, label: const
     }
     let gutter = max(2,str(last.line).len);
     diagnostic_row(text,first.first,first.last,first.line,gutter,out);
-    let note = if kind == "moved" || kind == "borrowed" || kind == "aliased" { str(kind," here") } else { str("related here") };
+    let note = str(if kind == "moved" || kind == "borrowed" || kind == "aliased" { kind } else { "related" }," here");
     if related && last.line == main_span.line { diagnostic_mark(first,gutter,'-',note,out); }
     if first.line == main_span.line { diagnostic_mark(main_span,gutter,'^',label,out); }
     if last.line == first.line { return; }
@@ -152,7 +153,7 @@ fn describe_problem(file: const u8[:], source: const u8[:], found: bool, code: c
                     fix: const u8[:], doc: const u8[:], squid: bool, out: u8[>..]&) {
     var nodes: json::Node[>..] = [];
     var pool: u8[>..] = [];
-    let root,_ = json::parse(details,nodes,pool);
+    let root,_ = parse_json(details,nodes,pool);
     let generated,virtual = json::as_string(json::member(root,"virtual_source"));
     let key = diagnostic_code(code);
     if found || virtual {

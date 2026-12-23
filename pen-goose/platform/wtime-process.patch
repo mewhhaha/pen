@@ -1,77 +1,67 @@
---- a/src/wtime_aot.goose
-+++ b/src/wtime_aot.goose
-@@ -229,5 +229,5 @@
-             if !env("WTIME_C_STAGE",dir) || dir.len==0 { fail_aot(1,"missing C staging directory"); }
-         } else { dir.append(out_path); }
--        ce=waot::compile_c99(m,dir,guards,spectre);
-+        ce=waot::compile_c99(m,dir,guards,spectre,!cdylib,!cdylib && options.c_opt=='2');
-         if !wtype::err_is_ok(ce) {
-             if is_build {
-@@ -460,5 +460,5 @@
-         read_module(input_path,native,is_build,launcher,raw);
-         waot::check_time(options,start,input_path);
--        if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
-+        if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
-         if options.generate != 0 {
-             var pgo = waot::Pgo {};
-@@ -520,5 +520,5 @@
-     read_module(input_path,native,is_build,launcher,raw);
-     waot::check_time(options,start,input_path);
--    if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
-+    if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
-     if is_build {
-         run_with_cache(options, argv, start, backend, native, launcher, input_path, cpu, c_opt, init_export, profile, raw, profile_data, &pgo);
+diff --git a/src/aot/c_codegen.goose b/src/aot/c_codegen.goose
+index e8e8ceb..e5a0a03 100644
 --- a/src/aot/c_codegen.goose
 +++ b/src/aot/c_codegen.goose
-@@ -15,4 +15,5 @@
+@@ -15,6 +15,7 @@ let C_HEADER = embed_file("templates/c_header.in");
+ let C_SIMD = embed_file("templates/c_simd.in");
  let C_TYPES = embed_file("templates/c_types.in");
  let C_EXPORTS = embed_file("templates/c_exports.in");
 +let C_PROCESS = embed_file("templates/c_process.in");
-
+ 
  fn c_string(out: u8[>..]&, bytes: const u8[:]) {
-@@ -86,5 +87,5 @@
+     out.push('"');
+@@ -88,7 +89,7 @@ fn c_initialization(m: const wdec::Module&, rt: u8[>..]&, out: u8[>..]&) -> bool
+     return true;
  }
-
+ 
 -fn c_metadata(m: const wdec::Module&, roles: const u8[:], slots: const u32[:], rt: u8[>..]&, out: u8[>..]&) -> bool {
 +fn c_metadata(m: const wdec::Module&, process: bool, roles: const u8[:], slots: const u32[:], rt: u8[>..]&, out: u8[>..]&) -> bool {
-     rt.append("#include \"types.h\"\nstatic const char *const messages[]={\n");
-     for message in LIBRARY_TRAPS { format(rt,"    \"",message,"\",\n"); }
-@@ -110,4 +111,11 @@
-         let ft=m.subtypes[imp.type_idx];
-         let token=ft.len1>0 && m.val_types[ft.start1].kind==wtype::ValKind.Ref;
-+        if process {
-+            if (module!="goose" && module!="env") || ft.len1>5 || ft.len2>1 { return false; }
-+            format(out,"uint8_t f",i,"(Ctx *ctx,V *a) { return wt_import(ctx,ctx->mem[0].base,ctx->mem[0].len,");
-+            c_string(out,field);
-+            format(out,",",field.len,",a,",ft.len1,"); }\n");
-+            continue;
-+        }
-         if callback_mismatch(m,imp,false).len!=0 { return false; }
-         let narrow=ft.len2>0 && library_narrow(m.val_types[ft.start2].kind);
-@@ -157,5 +165,5 @@
- fn c_error(msg: const u8[:]) -> wtype::Error { return wtype::err_new(wtype::ErrorKind.Link,msg); }
-
--fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool) -> wtype::Error {
-+fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool, process: bool, scalar: bool) -> wtype::Error {
+     rt.append("#include \"types.h\"\nstatic const char *trap_text(uint8_t code) {\n    switch (code) {\n");
+     for message,i in LIBRARY_TRAPS { format(rt,"    case ",i+1,": return \"",message,"\";\n"); }
+     rt.append("    default: return NULL;\n    }\n}\n");
+@@ -118,6 +119,13 @@ fn c_metadata(m: const wdec::Module&, roles: const u8[:], slots: const u32[:], r
+             rt.append("},\n");
+             let ft=m.subtypes[imp.type_idx];
+             let token=ft.len1>0 && m.val_types[ft.start1].kind==wtype::ValKind.Ref;
++            if process {
++                if (module!="goose" && module!="env") || ft.len1>5 || ft.len2>1 { return false; }
++                format(out,"uint8_t f",i,"(Ctx *ctx,V *a) { return wt_import(ctx,ctx->mem[0].base,ctx->mem[0].len,");
++                c_string(out,field);
++                format(out,",",field.len,",a,",ft.len1,"); }\n");
++                continue;
++            }
+             if callback_mismatch(m,imp).len!=0 { return false; }
+             let narrow=ft.len2>0 && library_narrow(m.val_types[ft.start2].kind);
+             let par=module=="squid:par" && field=="dispatch";
+@@ -253,7 +261,7 @@ fn c_write_unit(dir: const u8[:], prefix: const u8[:], index: i64, data: const u
+ }
+ 
+ fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre: bool,
+-               start: i64, budget_ns: i64, split: bool, adaptive: bool) -> wtype::Error {
++               start: i64, budget_ns: i64, split: bool, adaptive: bool, process: bool) -> wtype::Error {
      if m.imports.len!=(m.imported_funcs as i64) { return c_error("unsupported non-function import"); }
      if m.memories.len>0 && (m.memories[0].shared || m.memories[0].page_size_log2!=16) {
-@@ -207,4 +215,5 @@
+         return c_error("unsupported C memory layout");
+@@ -310,6 +318,7 @@ fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre:
+     let mem0_min_bytes: u64 = if minimum <= 0xFFFFFFFFFFFF { minimum * 65536 } else { 0xFFFFFFFFFFFFFFFF };
      let use_guard_pages = guards && !mem0_is64 && !spectre && m.memories.len > 0;
      if spectre { header.append("#define WT_SPECTRE_MITIGATIONS 1\n"); }
 +    if process { header.append("#define WT_PROCESS 1\n"); }
      if use_guard_pages { header.append("#define WT_GUARD_PAGES 1\n"); }
      format(header, "#define WT_MEM0_MIN_BYTES ", mem0_min_bytes, "ULL\n");
-@@ -222,11 +231,37 @@
-     types.append("#endif\n");
-     code.append("#include \"types.h\"\n");
+     header.append(C_HEADER);
+@@ -354,9 +363,31 @@ fn compile_c99(m: const wdec::Module&, dir: const u8[:], guards: bool, spectre:
+             }
+         }
+     }
 -    if !c_metadata(m,roles,slots,rt,code) { return c_error("unsupported C import signature"); }
 +    if !c_metadata(m,process,roles,slots,rt,code) { return c_error("unsupported C import signature"); }
      if !c_initialization(m,rt,code) { return c_error("unsupported C constant expression"); }
 -    rt.append(C_EXPORTS);
 +    if process {
 +        if m.memories.len!=1 || !mem0_is64 || maximum>4718592 { return c_error("expected bounded memory64 program"); }
-+        var start=false;
-+        var reserve=false;
++        var starts=false;
++        var reserves=false;
 +        for ex in m.exports {
 +            if ex.kind!=wtype::ExternalKind.Func { continue; }
 +            let name=wdec::mod_slice(m,ex.name);
@@ -79,105 +69,24 @@
 +            let ft=m.subtypes[idx];
 +            if name=="_start" && ft.len1==0 && ft.len2==0 {
 +                format(rt,"#define WT_START f",ex.index,"\n");
-+                start=true;
++                starts=true;
 +            }
 +            if name=="goose.reserve" && ft.len1==2 && ft.len2==1 &&
 +                m.val_types[ft.start1].kind==wtype::ValKind.I64 && m.val_types[ft.start1+1].kind==wtype::ValKind.I64 &&
 +                m.val_types[ft.start2].kind==wtype::ValKind.I64 {
 +                format(rt,"#define WT_RESERVE f",ex.index,"\n");
-+                reserve=true;
++                reserves=true;
 +            }
 +        }
-+        if !start || !reserve { return c_error("missing bundled-host entry points"); }
++        if !starts || !reserves { return c_error("missing bundled-host entry points"); }
 +        rt.append(C_PROCESS);
 +    } else { rt.append(C_EXPORTS); }
+     var unit: i64=0;
+     var helper: i64=0;
      if !make_dir(dir) { return c_error("failed to create C output directory"); }
-     for i in m.bodies.len {
-         var frame: u8[>..]=[];
--        let e=c_function(m,i,roles,spectre,code,chunks,frame);
-+        // The large player functions use scalar locals to avoid emitting
-+        // a stack update for every operand. Guest libraries keep wtime's
-+        // normal size cutoff for splitting very large functions.
-+        let e=if scalar { c_function_ssa(m,i,roles,spectre,code) }
-+              else { c_function(m,i,roles,spectre,code,chunks,frame) };
-         if !wtype::err_is_ok(e) { return e; }
-         if frame.len>0 {
---- a/src/aot/c_functions.goose
-+++ b/src/aot/c_functions.goose
-@@ -433,4 +433,13 @@
-         b.st_c[lhs] = nc;
-         b.st_m[lhs] = nm;
-+        return true;
-+    }
-+    if (op>=0x8b && op<=0x91) || (op>=0x99 && op<=0x9f) || op==0x98 || op==0xa6 {
-+        if op==0x98 || op==0xa6 {
-+            let _, _ = c_ssa_b_pop(st,b);
-+            c_copy_sign(out,op,str("su",st.len-1),str("su",st.len));
-+        } else { c_float_unary(out,op,str("su",st.len-1)); }
-+        b.st_c[st.len-1] = -1;
-+        b.st_m[st.len-1] = -1;
-         return true;
-     }
---- a/src/aot/c_ops.goose
-+++ b/src/aot/c_ops.goose
-@@ -50,4 +50,19 @@
- // Operands are normalized when produced. Keep all integer arithmetic
- // unsigned except signed comparisons, shifts, and checked division.
-+fn c_float_unary(out: u8[>..]&, op: u16, slot: const u8[:]) {
-+    let n=if op>=0x99 { op-0x99 } else { op-0x8b };
-+    let wide=op>=0x99;
-+    if n==0 { format(out,"    ",slot,"&=",if wide { "0x7fffffffffffffffULL" } else { "0x7fffffffu" },";\n"); }
-+    else if n==1 { format(out,"    ",slot,"^=",if wide { "0x8000000000000000ULL" } else { "0x80000000u" },";\n"); }
-+    else {
-+        let ops: const u8[:][5]=["ceil","floor","trunc","nearbyint","sqrt"];
-+        let w=if wide { "64" } else { "32" };
-+        format(out,"    ",slot,"=bits",w,"(",ops[n-2],if wide { "" } else { "f" },"(wt_f",w,"_bits(",slot,")));\n");
-+    }
-+}
-+fn c_copy_sign(out: u8[>..]&, op: u16, lhs: const u8[:], rhs: const u8[:]) {
-+    let bit=if op==0xa6 { "0x8000000000000000ULL" } else { "0x80000000u" };
-+    format(out,"    ",lhs,"=(",lhs,"&~",bit,")|(",rhs,"&",bit,");\n");
-+}
- fn c_numeric(out: u8[>..]&, op: u16) -> bool {
-     if op == 0x45 || op == 0x50 { out.append("    s[sp-1].u=!s[sp-1].u;\n"); return true; }
-@@ -91,4 +106,13 @@
-             format(out,"    s[sp-1].u=",narrow,"(a",ops[kind],"b);\n");
-         }
-+        return true;
-+    }
-+    if (op>=0x8b && op<=0x91) || (op>=0x99 && op<=0x9f) {
-+        c_float_unary(out,op,"s[sp-1].u");
-+        return true;
-+    }
-+    if op==0x98 || op==0xa6 {
-+        out.append("    --sp;\n");
-+        c_copy_sign(out,op,"s[sp-1].u","s[sp].u");
-         return true;
-     }
---- a/src/aot/templates/c_header.in
-+++ b/src/aot/templates/c_header.in
-@@ -8,6 +8,8 @@
- #include <stdlib.h>
- #include <string.h>
-+#ifndef WT_PROCESS
- #include <pthread.h>
- #include <sys/mman.h>
-+#endif
- #include <math.h>
-
---- a/src/aot/templates/c_types.in
-+++ b/src/aot/templates/c_types.in
-@@ -24,7 +24,10 @@
- PRIVATE uint8_t host_call(Ctx *,uint32_t,uint64_t,uint64_t,V *,int,int);
-
-+#ifdef WT_PROCESS
-+extern uint8_t wt_import(Ctx *, uint8_t *, size_t, const char *, size_t, V *, size_t);
-+#endif
- static inline uint64_t grow(Ctx *ctx, uint64_t extra) {
-     uint64_t old = ctx->mem[0].len >> 16;
-     if (extra > ctx->max_pages-old) return UINT64_MAX;
- #ifdef WT_GUARD_ACTIVE
-     if (extra && mprotect(ctx->mem[0].base + ctx->mem[0].len, (size_t)(extra << 16), PROT_READ | PROT_WRITE) != 0)
+diff --git a/src/aot/templates/c_process.in b/src/aot/templates/c_process.in
+new file mode 100644
+index 0000000..021d8a1
 --- /dev/null
 +++ b/src/aot/templates/c_process.in
 @@ -0,0 +1,69 @@
@@ -250,3 +159,56 @@
 +    return trap ? 1 : 0;
 +}
 +const void *host_address(const void *src) { return src; }
+diff --git a/src/aot/templates/c_types.in b/src/aot/templates/c_types.in
+index 0557102..eaf9bbf 100644
+--- a/src/aot/templates/c_types.in
++++ b/src/aot/templates/c_types.in
+@@ -26,10 +26,13 @@ PRIVATE extern const Segment segments[ND+1];
+ PRIVATE uint8_t initialize(Ctx *,V *);
+ PRIVATE uint8_t host_call(Ctx *,uint32_t,uint64_t,uint64_t,V *,int,int);
+ 
++#ifdef WT_PROCESS
++extern uint8_t wt_import(Ctx *, uint8_t *, size_t, const char *, size_t, V *, size_t);
++#endif
+ static inline uint64_t grow(Ctx *ctx, uint64_t extra) {
+     uint64_t old = ctx->mem[0].len >> 16;
+     if (extra > ctx->max_pages-old) return UINT64_MAX;
+-#ifdef _WIN32
++#if defined(_WIN32) && !defined(WT_PROCESS)
+     if (extra && !VirtualAlloc(ctx->mem[0].base + ctx->mem[0].len, (size_t)(extra << 16), MEM_COMMIT, PAGE_READWRITE))
+         return UINT64_MAX;
+ #elif defined(WT_GUARD_ACTIVE)
+diff --git a/src/wtime_aot.goose b/src/wtime_aot.goose
+index 003accc..f98cb70 100644
+--- a/src/wtime_aot.goose
++++ b/src/wtime_aot.goose
+@@ -370,9 +370,9 @@ fn run_aot_compile(
+             if tools { dir.append(tools.stage); }
+             else if !env("WTIME_C_STAGE",dir) || dir.len==0 { fail_aot(1,"missing C staging directory"); }
+         } else { dir.append(out_path); }
+-        var split = is_build;
++        var split = is_build || !cdylib;
+         if tools { split = false; }
+-        ce=waot::compile_c99(m,dir,guards,spectre,start,options.budget_ns,split,c_opt=='a');
++        ce=waot::compile_c99(m,dir,guards,spectre,start,options.budget_ns,split,c_opt=='a',!cdylib);
+         if !wtype::err_is_ok(ce) {
+             if is_build {
+                 if tools { wbuild::cleanup(tools); }
+@@ -639,7 +639,7 @@ fn main() {
+         waot::check_time(options,start,input_path);
+         read_module(input_path,native,is_build,launcher,raw);
+         waot::check_time(options,start,input_path);
+-        if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
++        if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
+         if options.generate != 0 {
+             var pgo = waot::Pgo {};
+             pgo.path.append(argv[options.generate]);
+@@ -693,7 +693,7 @@ fn main() {
+     waot::check_time(options,start,input_path);
+     read_module(input_path,native,is_build,launcher,raw);
+     waot::check_time(options,start,input_path);
+-    if backend=="c" && !options.cdylib { fail_aot(2,"--backend c currently requires --cdylib"); }
++    if backend=="c" && !options.cdylib && is_build { fail_aot(2,"--backend c currently requires --cdylib"); }
+     if is_build {
+         run_with_cache(options, argv, start, backend, native, launcher, input_path, cpu, c_opt, init_export, profile, raw, profile_data, &pgo);
+     } else {

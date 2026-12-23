@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Goose compiler from mewhhaha/wtime's rewrite/goose branch.
+# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.39).
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=160d93173f8b5067013de6901a7e3cde5453629e
+rev=8fa07ea47f44a44ac0118159b0477c73b1f927a3
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -17,7 +17,11 @@ exec 9>"$root/wtime.lock"
 flock 9
 tmp=$(mktemp -d "$root/.wtime-XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-sources="$root/wtime-src-$rev"
+# The CLI links these runtime sources too, so this change is part of the
+# cached checkout. Drop it once a wtime release includes it.
+returns="$here/platform/wtime-returns.patch"
+change=$(sha256sum <"$returns")
+sources="$root/wtime-src-$rev-${change:0:12}"
 if [[ ! -d $sources ]]; then
     # Export only committed files, even when the sibling tree has local edits.
     source_dir=${WTIME_REPO:-"$HOME/src/wtime"}
@@ -28,20 +32,21 @@ if [[ ! -d $sources ]]; then
     fi
     mkdir "$tmp/archive"
     git -C "$source_dir" archive "$rev" src scripts/build.py scripts/wtime-aot.sh | tar xf - -C "$tmp/archive"
+    patch -s -d "$tmp/archive" -p1 --fuzz=0 <"$returns" >&2
     mv "$tmp/archive" "$sources"
 fi
 if [[ ${2:-} == --sources ]]; then
     printf '%s\n' "$sources/src"
     exit 0
 fi
-patches=("$here/wtime.patch" "$here/platform/wtime-simd.patch" "$here/platform/wtime-round.patch" "$here/platform/wtime-scalar.patch")
+patches=("$here/wtime.patch")
 if [[ ${2:-} == --portable || ${2:-} == --stage-portable ]]; then
     # Extend only the portable compiler's C emitter. Native ELF and
-    # Linux guest builds use the ordinary rewrite/goose backend.
-    patches+=("$here/platform/wtime-process.patch" "$here/platform/wtime-guest.patch")
+    # Linux guest builds use the ordinary backends.
+    patches+=("$here/platform/wtime-process.patch")
 fi
 stage_sources() {
-    # Never patch the cached checkout. Both the cross-compiler and
+    # Never patch the shared checkout further. Both the cross-compiler and
     # the native CLI emitter use this same private copy of wtime.
     mkdir "$1"
     cp -R "$sources/." "$1"
@@ -58,11 +63,11 @@ key=$({
     printf '%s\n' "$backend"
     sha256sum <"$goosew"
     sha256sum <"$here/wtime.sh"
-    for file in "${patches[@]}"; do sha256sum <"$file"; done
+    for file in "$returns" "${patches[@]}"; do sha256sum <"$file"; done
 } | sha256sum)
 dest="$root/wtime-$rev-${key%% *}"
 if [[ ! -x $dest/wtime-aot || ! -x $dest/wtime-aot.elf ]]; then
-    echo "pen-goose: bootstrapping wtime rewrite/goose at $rev" >&2
+    echo "pen-goose: bootstrapping wtime at $rev" >&2
     stage_sources "$tmp/src"
     # Reuse wtime's staging of embedded number and process support. The
     # native bootstrap only compiles wtime-aot.wasm, never Pen or a guest.

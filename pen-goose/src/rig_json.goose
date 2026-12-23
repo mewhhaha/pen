@@ -2,6 +2,7 @@
 // The same validation in rig.goose applies to authored and packed files.
 import std;
 import json;
+import json_parse;
 import binary;
 import text_util;
 import math_ext;
@@ -74,7 +75,7 @@ fn write_rig_array(raw: const u8[:], kind: i64, data: u8[>..]&) -> bool {
     if kind == 2 && raw.len == 0 { binary::write_u32le(data,0); return true; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let list,_ = json::parse(raw,doc,decoded);
+    let list,_ = parse_json(raw,doc,decoded);
     let count = rig_count(list);
     if !list || count < 0 || (kind < 2 && (count == 0 || count > 1024)) { return false; }
     binary::write_u32le(data,count as! u32);

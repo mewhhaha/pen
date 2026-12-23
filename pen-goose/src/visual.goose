@@ -7,6 +7,7 @@ import gpu;
 import gpu_scene;
 import os;
 import json;
+import json_parse;
 import math_ext;
 import text_util;
 import protocol;
@@ -246,7 +247,7 @@ fn run_visual_suite(s: VisualOptions&, opts: const RunOpts&, path: const u8[:]) 
     if !read_file(path,raw) { return visual_error(str("cannot read ",path)); }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if !root || !json_is_obj(root) { return visual_error(str("invalid scenario file ",path," ",err)); }
     if !visual_settings(s,root) { return false; }
     let scenarios = json::member(root,"scenarios");

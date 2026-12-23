@@ -25,9 +25,9 @@ root struct FrameIssue {
 // Large integral f32 values may round-trip with fewer significant
 // digits than their exact integer spelling. Keep plain decimal notation.
 fn packet_decimal(value: f32) -> u8[>..] {
-    var exact = lane_decimal(value);
-    if value > -16777216.0 && value < 16777216.0 { return exact; }
-    var rounded: u8[>..] = [];
+    let exact = lane_decimal(value);
+    var rounded = str(exact);
+    if value > -16777216.0 && value < 16777216.0 { return rounded; }
     let sign: i64 = if value < 0.0 { 1 } else { 0 };
     for digits in 1..min(10,exact.len-sign) {
         let end = sign+digits;
@@ -48,7 +48,9 @@ fn packet_decimal(value: f32) -> u8[>..] {
         let v,ok = parse_flt(rounded);
         if ok && v as! f32 == value { return rounded; }
     }
-    return exact;
+    rounded.clear();
+    rounded.append(exact);
+    return rounded;
 }
 
 fn packet_issue(d: FrameIssue&, p: const f32[:], field: const u8[:], at: i64,

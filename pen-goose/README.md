@@ -22,7 +22,7 @@ comes from [the Goose CLI](src/version.goose).
 
 ```text
 pen-goose/src/*.goose
-  ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O1)──▶ pen-goose/out/pen.wasm
+  ──(goosew --target wasm-direct --wasm-bundled-host --wasm-memory64 -O2)──▶ pen-goose/out/pen.wasm
   ──(wtime-aot --backend x64)───────────────────────────────────────────────▶ pen-goose/out/pen-bin (static ELF)
 ```
 
@@ -34,23 +34,34 @@ bash pen-goose/build.sh --baseline   # fast cold x64 baseline AOT build
 bash pen-goose/build.sh --check      # type- and lifetime-check only
 ```
 
-The native build uses [wtime’s `rewrite/goose` branch at 160d9317](https://github.com/mewhhaha/wtime/tree/160d93173f8b5067013de6901a7e3cde5453629e). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
+The native build uses [wtime v0.18.39](https://github.com/mewhhaha/wtime/tree/8fa07ea47f44a44ac0118159b0477c73b1f927a3). The Goose `wtime-aot` compiles Pen, the session worker, the player and AOT guests. On the first build, `goosew` emits C for a temporary bootstrap compiler from the pinned Goose sources. The host C compiler builds that tool, which compiles `wtime-aot.wasm` from the same sources. Pen caches the resulting self-hosted compiler and launcher under `pen-goose/toolchain/`. No previous wtime installation or Rust toolchain is required. The CLI also imports the core Wasm runtime from this revision. A CLI type check needs those sources and `goosew`, and skips the compiler bootstrap. Web builds only need `goosew`.
 
-Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-2. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
+Install Git, curl, tar, patch, flock, Python 3.10+ and a C compiler (`cc`) for the native build. `build.sh` finds `goosew` via `GOOSEW_BIN`, a sibling checkout, the toolchain directory or `PATH`, or downloads v2026.6-18. To build offline with a local `goosew`, set `WTIME_REPO` to a Git repository containing the pinned revision (default `~/src/wtime`). The build caches the committed sources and applies build patches in a temporary directory, leaving local changes untouched. If the commit is missing, it fetches that exact revision from GitHub.
 
-[The x64 compiler patch](platform/wtime-simd.patch) preserves vector
-locals across branches after local coalescing. It also keeps the
-16-byte operand width for SIMD `drop` and `select` when validating
-functions in parallel. [The rounding patch](platform/wtime-round.patch)
-tells the register allocator which scalar values to save while rounding
-SIMD lanes. [The scalar patch](platform/wtime-scalar.patch) keeps x64
-floating-point results in XMM registers through consecutive additions,
-subtractions, multiplications and divisions. It recognizes a NaN check
-that selects a constant while preserving the original local for later
-reads. These optimizations stop at control-flow boundaries. The patches
-apply to a private copy of wtime's Goose sources.
+[The returns patch](platform/wtime-returns.patch) rewrites the few wtime
+runtime functions that returned out of an outer function. A single such
+return makes goosew check for one after every call in the program. The patch
+is part of the cached wtime sources, since the CLI links that runtime. Drop
+it once a wtime release includes the change.
 
-[The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The larger allocation regions let it compile the full CLI with `bash pen-goose/build.sh --O2`. The default CLI uses `-O1` to keep its size down. The game’s memory limits stay unchanged.
+Two source rules keep goosew's Direct Wasm output fast. Both are properties
+of the whole program, so one function can slow down every other:
+
+- Return an owned array through one named local (`let out = str(a,b); return
+  out;`), never as a constructed value, a call or a conditional. Otherwise
+  every memory access searches a list of tracked array headers. The CLI
+  doubles in size and the interpreter runs at half speed.
+- Do not use `return` inside a closure block or `return .. from`. Set a flag
+  and check it after the call.
+
+`src/json_parse.goose` replaces `json::parse` for the first reason. The size
+budget for `out/pen-bin` in CI catches a violation of the first rule.
+
+`tools/native_c.py` translates the native devices to C. It opens their
+libraries on first use, since goosew otherwise requires every named library
+and symbol, including Steam and optional wgpu extensions, at startup.
+
+[The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The game’s memory limits stay unchanged.
 
 The native CLI and player reserve 288 GiB of **virtual address space**.
 Goose partitions this range between allocation regions, including the
@@ -94,11 +105,10 @@ pen-goose/out/pen build --target aarch64-unknown-linux-gnu --desktop --gpu --net
 Omit `--aot` to interpret the guest. Use `--network` when building the player and the game to ship the socket device. The Linux build flag `--http` also enables it. The desktop uses SDL2 and can use libopusfile for sound and libdbus for accessibility. Use `./play --gpu` with a Vulkan driver, or `./play --headless --gpu` for offscreen rendering. Zig targets glibc 2.28 for devices. If you supply `--runtime`, keep the matching devices beside `player-bin`. The packager checks the target, device roles and source fingerprints before publication.
 
 Both Linux targets use the standard Goose directory listing and atomic write imports.
-The CLI defaults to `goosew -O1`. For a shipping build, put Binaryen's `wasm-opt`
-on the build machine's `PATH` (tested with version 133). The player then uses
-`goosew -O2` followed by duplicate function removal, dead code removal and
-local instruction simplification before native compilation. Without Binaryen,
-or with `--baseline`, the player defaults to `-O1`. An explicit `--O0`, `--O1`
+The CLI and player default to `goosew -O2`. For a shipping build, put Binaryen's `wasm-opt`
+on the build machine's `PATH` (tested with version 133). The player then gets
+duplicate function removal, dead code removal and local instruction
+simplification before native compilation. An explicit `--O0`, `--O1`
 or `--O2` selects that Goose optimization level and skips the extra passes.
 These settings are separate from optimization of a game's Wasm at export.
 
@@ -151,7 +161,7 @@ pen-goose/out/pen build --game "$GAME" --desktop --gpu --aot --target x86_64-app
 All three targets start from Direct Wasm64 compiled by `goosew`. The Goose version of `wtime-aot` emits C and Zig links the result with a native Goose host for arguments, files, clocks and device pipes. See [the portable backend changes](platform/wtime-process.patch). Set `PEN_PORTABLE_JOBS` to change the default of four parallel compiles.
 
 - Windows starts with `goosew -O0` to keep the Wasm small. When installed, Binaryen folds constants, simplifies locals and removes unused code. The player uses `wtime-aot --backend c --c-opt O2` to keep intermediate values in scalar locals even in large functions. Zig optimizes each unit with `-Oz` and keeps the Windows unwind tables. Guest libraries retain the compiler's usual cutoff for large functions.
-- macOS uses `goosew -O2`. Zig compiles groups of whole functions up to 2 MB at `-O1`. Larger functions and their wrappers compile alone at `-O0` to limit build time.
+- macOS uses `goosew -O2`. wtime writes translation units of about 1 MB, with large functions in units of their own. Zig compiles them at `-O1`, and units over 2 MB at `-O0` to limit build time.
 - Use `--baseline` for a quicker build and larger executable. On Apple Silicon this build optimizes batches of the largest eligible objects when their combined size risks exceeding the 128 MiB branch range.
 
 The CLI finds `out/windows/player.exe`, `out/macos-arm64/player` or `out/macos-x64/player` by target. Use `--runtime PATH` to supply a matching binary and its sibling libraries. Windows packages contain a game-named executable. macOS packages contain an application bundle with the game under `Contents/Resources`. The output is ready for local testing. Distribution signing and notarization are separate steps. Omit `--gpu` for SDL alone, or omit both device flags to ship a headless game. The build downloads SHA-256-checked SDL2, Ogg, Opus, opusfile and optional wgpu-native dependencies.

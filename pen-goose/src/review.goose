@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import text_util;
 import globs;
 import assets;
@@ -77,7 +78,7 @@ fn review_entry(item: json::Node&, html: u8[>..]&) -> bool,bool {
 fn review_page(out: const u8[:], results: const u8[:], ids: PathSet&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(results,doc,decoded);
+    let root,_ = parse_json(results,doc,decoded);
     let threshold,valid = json::as_f64(json::member(root,"threshold"));
     let shots = json::member(root,"shots");
     if !valid || !(threshold >= 0.0 && threshold <= 1.0) || !shots || !json_is_arr(shots) {
@@ -114,7 +115,7 @@ fn review_page(out: const u8[:], results: const u8[:], ids: PathSet&) -> bool {
 fn accept_shots(body: const u8[:], ids: const PathSet&, out: const u8[:], golden: const u8[:]) {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(body,doc,decoded);
+    let root,_ = parse_json(body,doc,decoded);
     let list = json::member(root,"shots");
     if !list || !json_is_arr(list) {
         http_text("400 Bad Request","expected an array of shots");

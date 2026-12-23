@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import game_identity;
 import launcher;
 import protocol;
@@ -25,7 +26,7 @@ fn deliver_reports(game: const u8[:], data: const u8[:]) {
     if !game_identity(game,false,name,metadata,config) || config.len == 0 { return; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(config,doc,decoded);
+    let root,_ = parse_json(config,doc,decoded);
     let endpoint,ok = json::as_string(json::member(root,"endpoint"));
     if !ok { return; }
     let dir = str(data,"/reports");

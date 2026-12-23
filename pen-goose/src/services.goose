@@ -2,6 +2,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import math_ext;
 import protocol;
 import text_util;
@@ -157,7 +158,7 @@ fn services_load_captions(svcs: HostServices&, path: const u8[:]) {
     if !read_file(path, raw) { return; }
     var doc: json::Node[>..] = [];
     var dec: u8[>..] = [];
-    let root, perr = json::parse(raw, doc, dec);
+    let root, perr = parse_json(raw, doc, dec);
     if perr.len > 0 || !root || !json_is_obj(root) { return; }
     var cur = root.first;
     while cur {

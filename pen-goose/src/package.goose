@@ -371,9 +371,10 @@ fn package_launcher(out: Package&, host: const u8[:], name: const u8[:]) -> bool
 // A cross package must never pick up the builder's host devices.
 // Check the role, architecture and build of every sibling of the player.
 fn package_arm_device(out: Package&, cli: const u8[:], role: const u8[:]) -> bool {
-    let name = if role == "callback" { str("libpen-aot-callback.so") }
-               else if role == "gpu-callbacks" { str("libpen-gpu-callbacks.so") }
-               else { str("pen-",role) };
+    var name: u8[>..] = [];
+    if role == "callback" { name.append("libpen-aot-callback.so"); }
+    else if role == "gpu-callbacks" { name.append("libpen-gpu-callbacks.so"); }
+    else { format(name,"pen-",role); }
     let mark = str("pen-goose-",role,"-v1:");
     var device: u8[>..] = [];
     if !read_file(str(path_dir(out.runtime),"/",name),device) ||

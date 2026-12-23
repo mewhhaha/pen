@@ -2,6 +2,7 @@
 // GDEVSAVE container do not assume any particular state format.
 import std;
 import json;
+import json_parse;
 import os;
 import protocol;
 import packets;
@@ -192,7 +193,7 @@ fn declare_persist_type(a: StateAdapter&, entry: json::Node&, err: u8[>..]&) -> 
 fn adapter_config(a: StateAdapter&, raw: u8[:], err: u8[>..]&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,reason = json::parse(raw,doc,decoded);
+    let root,reason = parse_json(raw,doc,decoded);
     if !root { err.append(reason); return false; }
     let name,explicit = json::as_string(json::member(root,"format"));
     if !explicit { err.append("saved.json needs an explicit format"); return false; }

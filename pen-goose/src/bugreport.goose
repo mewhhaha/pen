@@ -8,6 +8,7 @@ import sha256;
 import dev_log;
 import game_identity;
 import json;
+import json_parse;
 import capture_paths;
 import report_queue;
 
@@ -199,7 +200,7 @@ fn report_title(dir: const u8[:], checkout: bool, out: u8[>..]&) {
     out.append(name);
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(metadata,doc,decoded);
+    let root,_ = parse_json(metadata,doc,decoded);
     let title,ok = json::as_string(json::member(root,"title"));
     if ok && title.len > 0 && title != name[..] { format(out," (",title,")"); }
 }

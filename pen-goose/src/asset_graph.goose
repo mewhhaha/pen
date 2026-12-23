@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import wgsl;
 import protocol;
 import text_util;
@@ -74,7 +75,7 @@ fn asset_links(dir: const u8[:], key: const u8[:], paths: AssetPaths&) -> bool {
     } else {
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let root,_ = json::parse(raw,doc,decoded);
+        let root,_ = parse_json(raw,doc,decoded);
         if root {
             for i in doc.len {
                 match doc[i].val {

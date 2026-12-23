@@ -3,6 +3,7 @@ import std;
 import os;
 import math;
 import json;
+import json_parse;
 import text_util;
 import assets;
 import asset_data;
@@ -71,7 +72,7 @@ fn bake_mesh(file: const u8[:], pos: f32[>..]&, normals: f32[>..]&, uv: f32[>..]
     if !read_file(file,raw) { write_stderr(str("cannot read mesh ",file,"\n")); return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     guard root else { return false; }
     if !bake_vectors(json::member(root,"positions"),3,pos) ||
        !bake_vectors(json::member(root,"normals"),3,normals) ||
@@ -192,7 +193,7 @@ fn bake_load(scene: BakeScene&, file: const u8[:]) -> bool {
     if !read_file(file,raw) { write_stderr(str("cannot read bake job ",file,"\n")); return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let job,_ = json::parse(raw,doc,decoded);
+    let job,_ = parse_json(raw,doc,decoded);
     guard job else { return false; }
     if !bake_count(job,"width",scene.width) || !bake_count(job,"height",scene.height) ||
        !bake_count(job,"samples",scene.samples) || !bake_count(job,"bounces",scene.bounces) ||

@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import binary;
 import gpu_wire;
 import window_wire;
@@ -43,7 +44,7 @@ fn adapter_tier(gpu: bool, deck: bool, name: u8[>..]&) -> const u8[:] {
 fn read_graphics_presets(raw: u8[:], tier: const u8[:], name: const u8[:], out: EventRecord[>..]&) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(raw,doc,decoded);
+    let root,err = parse_json(raw,doc,decoded);
     if err.len > 0 || !root { return false; }
     let lanes = json::member(root,"lanes");
     let presets = json::member(root,"presets");

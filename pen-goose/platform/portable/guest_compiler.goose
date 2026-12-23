@@ -120,14 +120,11 @@ fn guest_identity() -> bool {
 // Schedule complete translation units across a bounded group of processes.
 // Start the largest files first to avoid one large link dependency at the end.
 struct GuestUnit { order: i64, size: i64 }
-fn build_units(dir: const u8[:], args: const u8[:][:], count: i64, units: GuestUnit[>..]&, testing: bool) -> bool {
-    var files: u8[>..] = [];
-    files.append("code/sh0.c\ncode/rt_exports.c\n");
-    for i in count { format(files,"code/part",i,".c\n"); }
-    let sources = split(files,'\n');
+fn build_units(dir: const u8[:], args: const u8[:][:], parts: const u8[:], units: GuestUnit[>..]&, testing: bool) -> bool {
+    let sources = split(parts,'\n');
     for source,i in sources {
         if source.len == 0 { continue; }
-        let size = tool_file_size(str(dir,"/",source));
+        let size = tool_file_size(str(dir,"/code/",source));
         if size < 0 { return false; }
         if size == 0 { continue; } // A module without shared data has an empty sh0.c.
         var k = units.len;
@@ -151,7 +148,8 @@ fn build_units(dir: const u8[:], args: const u8[:][:], count: i64, units: GuestU
             cmd.push(if item.size > 2000000 { "-O0" } else { "-O1" });
             cmd.push("-w");
             cmd.push("-c");
-            cmd.push(sources[item.order]);
+            let file = str("code/",sources[item.order]);
+            cmd.push(file);
             cmd.push("-o");
             let obj = str("code/u",issued,".o");
             cmd.push(obj);
@@ -193,8 +191,6 @@ fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) ->
     if checkout_command(dir,guest_compiler.emitter,empty,"",false,true) != 0 { return false; }
     var raw: u8[>..] = [];
     if !read_file(str(dir,"/code/parts"),raw) { return false; }
-    let count,ok = parse_int(raw);
-    if !ok || count < 1 || count > 1000 { return false; }
     var args: const u8[:][>..] = [];
     if guest_compiler.zig {
         args.push("cc");
@@ -221,7 +217,7 @@ fn guest_build(dir: const u8[:], request: const u8[:], testing: bool = false) ->
     args.push("-fno-strict-aliasing");
     args.push("-ffp-contract=off");
     var units: GuestUnit[>..] = [];
-    if !build_units(dir,args,count,units,testing) { return false; }
+    if !build_units(dir,args,raw,units,testing) { return false; }
     args.push("-shared");
     if windows {
         args.push("-s");

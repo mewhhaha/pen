@@ -51,7 +51,8 @@ fn page_ran(h: PageHooks&, input: const f32[:]) {
 fn page_quality(p: const f32[:]) -> u8[>..] {
     let msaa = if p[HDR_QUALITY_MSAA] == 4.0 { 4 } else { 1 };
     let scale = p[HDR_QUALITY_SCALE];
-    return str("msaa=",msaa," scale=",scale);
+    let quality = str("msaa=",msaa," scale=",scale);
+    return quality;
 }
 
 // DOM qualification commands enter the same numeric service path as

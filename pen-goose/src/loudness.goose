@@ -5,6 +5,7 @@ import os;
 import math;
 import binary;
 import json;
+import json_parse;
 import math_ext;
 import text_util;
 import audio_source;
@@ -69,18 +70,21 @@ fn scale_wav(raw: u8[:], gain: f64) -> bool {
 
 fn scale_recipe(raw: const u8[:], gain: f64, out: u8[>..]&) -> bool {
     var r = json::reader(raw);
+    var valid = true;
     json::each_member(r) {
         if it == "peak" {
             let _ = json::peek(r);
             let start = r.pos;
             let peak = json::read_number(r)*gain;
-            if peak <= 0.0 || peak > 1.0 || !is_finite_f64(peak) || out.len > 0 { return false; }
-            out.append(raw[..start]);
-            json::format_number(out,peak);
-            out.append(raw[r.pos..]);
+            if peak <= 0.0 || peak > 1.0 || !is_finite_f64(peak) || out.len > 0 { valid = false; }
+            else {
+                out.append(raw[..start]);
+                json::format_number(out,peak);
+                out.append(raw[r.pos..]);
+            }
         } else { json::skip(r); }
     }
-    return json::finish(r) && out.len > 0 && out.len <= 65536;
+    return json::finish(r) && valid && out.len > 0 && out.len <= 65536;
 }
 
 fn save_level(path: const u8[:], raw: u8[:], db: f64) -> bool {
@@ -214,7 +218,7 @@ fn loudness_run(device: bool, report: u8[>..]&) -> i64 {
         write_stderr(str("cannot read ",targets,"\n")); return 1;
     }
     if targets.len == 0 { raw.append("{}"); }
-    let root,err = json::parse(raw,nodes,decoded);
+    let root,err = parse_json(raw,nodes,decoded);
     if !root || !json_is_obj(root) { write_stderr(str("invalid loudness targets ",targets," ",err,"\n")); return 1; }
     let configured,t = json::as_f64(json::member(root,"target"));
     let ceiling,p = json::as_f64(json::member(root,"peak"));

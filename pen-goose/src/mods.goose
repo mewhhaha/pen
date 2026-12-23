@@ -4,6 +4,7 @@ import std;
 import os;
 import binary;
 import json;
+import json_parse;
 import math_ext;
 import guest;
 import wasm_vm;
@@ -50,7 +51,7 @@ fn mod_manifest(mods: Mods&, item: ModEntry&, dir: const u8[:]) -> bool {
     if !read_file(str(dir,"/mod.json"),raw) { return false; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     guard root else { return false; }
     let node = json::member(root,"name");
     guard node else { return false; }

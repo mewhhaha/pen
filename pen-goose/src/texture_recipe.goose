@@ -2,6 +2,7 @@
 // complete graph before allocating any image or evaluating its operations.
 import std;
 import json;
+import json_parse;
 import math;
 import binary;
 import jpeg;
@@ -91,7 +92,7 @@ fn image_step(n: json::Node?, prev: const ImageStep[:], s: ImageStep&) -> bool {
 fn image_graph(raw: const u8[:], area: i64, channels: i64, steps: ImageStep[>..]&, sizes: i64[:]) -> bool {
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return false; }
     match root.val { Obj o => { if o.count != 1 { return false; } }, _ => { return false; }, }
     let nodes = json::member(root,"nodes");

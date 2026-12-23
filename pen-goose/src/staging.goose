@@ -5,6 +5,7 @@ import os;
 import assets;
 import game_identity;
 import json;
+import json_parse;
 import protocol;
 import launcher;
 import text_util;
@@ -120,7 +121,7 @@ fn previous_app(dir: const u8[:]) -> bool {
     if !read_file(str(dir,"/game/files.json"),raw) { return false; }
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,nodes,decoded);
+    let root,_ = parse_json(raw,nodes,decoded);
     let name,ok = json::as_string(json::member(root,"game"));
     if !ok || !valid_game_name(name) { return false; }
     if file_exists(str(dir,"/",name,".exe")) && file_exists(str(dir,"/game/game.wasm")) { return true; }

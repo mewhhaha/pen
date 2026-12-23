@@ -3,6 +3,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import globs;
 import pipeline_graph;
 import text_util;
@@ -31,7 +32,7 @@ struct AtlasSource {
 fn atlas_settings(raw: const u8[:], config: AtlasSettings&, stem: u8[>..]&, module: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,nodes,decoded);
+    let root,_ = parse_json(raw,nodes,decoded);
     if !root || !json_is_obj(root) { return false; }
     var opt .= root.first;
     while opt {
@@ -235,7 +236,9 @@ fn build_atlas(g: const AssetPipeline&, step: AssetStep, root: const u8[:]) -> b
     var used: i64 = 0;
     var report = str("atlas: ",cells.len," sprites in ",pages.len,if pages.len == 1 { " page (" } else { " pages (" });
     for page,i in pages {
-        let file = if i == 0 { str(stem,".png") } else { str(stem,"_",i,".png") };
+        var file = str(stem);
+        if i > 0 { format(file,"_",i); }
+        file.append(".png");
         var rgba: u8[>..] = [];
         rgba.resize(page.w*page.h*4,0);
         area += page.w*page.h;

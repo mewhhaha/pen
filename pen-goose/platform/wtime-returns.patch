@@ -1,0 +1,400 @@
+diff --git a/src/runtime/gc.goose b/src/runtime/gc.goose
+index 6fc0ca5..e32d2d1 100644
+--- a/src/runtime/gc.goose
++++ b/src/runtime/gc.goose
+@@ -339,11 +339,17 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+     var remaining = cap;
+     var providers = cap;
+     var registrations = cap;
+-    fn charge(work: i64) {
++    // The helpers answer false to end the trace with this result. A nonlocal
++    // return here would add an unwind check after every call in the program.
++    let none = CollectionStats {};
++    var ended = wtype::err_ok();
++    fn charge(work: i64) -> bool {
+         if work > remaining {
+-            return CollectionStats {}, wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC mark work limit") from trace_store;
++            ended = wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC mark work limit");
++            return false;
+         }
+         remaining -= work;
++        return true;
+     }
+     // Rollback has one budget for roots and pending references. Count
+     // attempts before deduplication, even when a prior visit marked the
+@@ -352,49 +358,53 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+     fn pending_ref(r: wtype::RefVal) -> bool {
+         gc_ref(r) || r.kind == wtype::RefKind.Cont || r.kind == wtype::RefKind.Exn
+     }
+-    fn enqueue(r: wtype::RefVal) {
+-        if cp.exposed && pending_ref(r) { charge(1); }
++    fn enqueue(r: wtype::RefVal) -> bool {
++        if cp.exposed && pending_ref(r) && !charge(1) { return false; }
+         if cp.exposed && r.kind == wtype::RefKind.Func && r.idx >= cp.funcs {
+             escaped = true;
+-            return CollectionStats {}, wtype::err_ok() from trace_store;
++            return false;
+         }
+         if r.kind == wtype::RefKind.Extern {
+             if !external_valid(s, r) {
+-                return CollectionStats {}, wtype::err_new(wtype::ErrorKind.Host, "foreign or stale handle") from trace_store;
++                ended = wtype::err_new(wtype::ErrorKind.Host, "foreign or stale handle");
++                return false;
+             }
+-            if external[r.idx] != 0 { return; }
++            if external[r.idx] != 0 { return true; }
+             external[r.idx] = 1;
+             if waiting.len > 0 && waiting[objects.len+r.idx] >= 0 { pending.push(r); }
+-            return;
++            return true;
+         }
+         if gc_ref(r) {
+             let valid = gc_check(s, r);
+-            if !wtype::err_is_ok(valid) { return CollectionStats {}, valid from trace_store; }
+-            if objects[r.idx] != 0 { return; }
+-            if !cp.exposed { charge(1); }
++            if !wtype::err_is_ok(valid) { ended = valid; return false; }
++            if objects[r.idx] != 0 { return true; }
++            if !cp.exposed && !charge(1) { return false; }
+             objects[r.idx] = 1;
+         } else if r.kind == wtype::RefKind.Exn {
+             if !exception_valid(s, r) {
+-                return CollectionStats {}, wtype::err_new(wtype::ErrorKind.Host, "foreign or stale handle") from trace_store;
++                ended = wtype::err_new(wtype::ErrorKind.Host, "foreign or stale handle");
++                return false;
+             }
+-            if exceptions[r.idx] != 0 { return; }
++            if exceptions[r.idx] != 0 { return true; }
+             exceptions[r.idx] = 1;
+         } else if r.kind == wtype::RefKind.Cont {
+             if !continuation_valid(s, r) {
+-                return CollectionStats {}, wtype::err_new(wtype::ErrorKind.Host, "stale continuation") from trace_store;
++                ended = wtype::err_new(wtype::ErrorKind.Host, "stale continuation");
++                return false;
+             }
+-            if continuations[r.idx] != 0 { return; }
+-            if !cp.exposed { charge(1); }
++            if continuations[r.idx] != 0 { return true; }
++            if !cp.exposed && !charge(1) { return false; }
+             continuations[r.idx] = 1;
+             objects[s.conts[r.idx].gc_slot] = 1;
+-        } else { return; }
++        } else { return true; }
+         pending.push(r);
++        return true;
+     }
+-    fn child(r: wtype::RefVal) {
++    fn child(r: wtype::RefVal) -> bool {
+         // A function in a root is checked immediately. A function
+         // reached via a payload is a separate pending reference.
+-        if cp.exposed && r.kind == wtype::RefKind.Func { charge(1); }
+-        enqueue(r);
++        if cp.exposed && r.kind == wtype::RefKind.Func && !charge(1) { return false; }
++        return enqueue(r);
+     }
+     fn marked(r: wtype::RefVal) -> bool {
+         if gc_ref(r) { return objects[r.idx] != 0; }
+@@ -404,55 +414,57 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+     fn mark_slot(r: wtype::RefVal) -> i64 {
+         return if r.kind == wtype::RefKind.Extern { objects.len+r.idx } else { r.idx as i64 };
+     }
+-    fn conditional(owner: wtype::RefVal, key: wtype::RefVal, value: wtype::RefVal) {
+-        if key.kind == wtype::RefKind.Null || value.kind == wtype::RefKind.Null || value.kind == wtype::RefKind.I31 { return; }
++    fn conditional(owner: wtype::RefVal, key: wtype::RefVal, value: wtype::RefVal) -> bool {
++        if key.kind == wtype::RefKind.Null || value.kind == wtype::RefKind.Null || value.kind == wtype::RefKind.I31 { return true; }
+         let missing = if !marked(owner) { owner } else { key };
+-        if marked(missing) { enqueue(value); return; }
++        if marked(missing) { return enqueue(value); }
+         if waiting.len == 0 { waiting.resize(objects.len+external.len,-1); }
+         let slot = mark_slot(missing);
+         edges.push(ConditionalEdge { waiting[slot],key,value });
+         waiting[slot] = edges.len-1;
++        return true;
+     }
+-    fn provider(v: wtype::Value) {
+-        if cp.exposed { charge(1); }
+-        if v.kind != wtype::ValKind.Ref { return; }
++    fn provider(v: wtype::Value) -> bool {
++        if cp.exposed && !charge(1) { return false; }
++        if v.kind != wtype::ValKind.Ref { return true; }
+         if providers == 0 {
+-            return CollectionStats {}, wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC root provider work limit") from trace_store;
++            ended = wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC root provider work limit");
++            return false;
+         }
+         providers -= 1;
+-        enqueue(v.ref_val);
++        return enqueue(v.ref_val);
+     }
+-    for v in s.active_roots { provider(v); }
+-    for v in s.published { provider(v); }
++    for v in s.active_roots { if !provider(v) { return none, ended; } }
++    for v in s.published { if !provider(v) { return none, ended; } }
+     for root in s.roots {
+         if root.object_only {
+             if registrations == 0 {
+-                return CollectionStats {}, wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC root work limit") from trace_store;
++                return none, wtype::err_new(wtype::ErrorKind.ResourceLimit, "GC root work limit");
+             }
+             registrations -= 1;
+-        } else { provider(root.value); }
++        } else if !provider(root.value) { return none, ended; }
+     }
+     let globals = if cp.exposed { cp.globals } else { s.globals.len };
+     let tables = if cp.exposed { cp.tables } else { s.tables.len };
+     let elems = if cp.exposed { cp.elems } else { s.elems.len };
+-    for i in globals { provider(s.globals[i].val); }
++    for i in globals { if !provider(s.globals[i].val) { return none, ended; } }
+     for i in tables {
+         let t = s.tables[i];
+-        for j in 0..t.ty.limits.min as i64 { provider(wtype::val_ref(s.table_slots[t.slots_start + j])); }
++        for j in 0..t.ty.limits.min as i64 { if !provider(wtype::val_ref(s.table_slots[t.slots_start + j])) { return none, ended; } }
+     }
+     for i in elems {
+         let e = s.elems[i];
+         if e.dropped { continue; }
+-        for j in e.len { provider(wtype::val_ref(s.elem_vals[e.start + j])); }
++        for j in e.len { if !provider(wtype::val_ref(s.elem_vals[e.start + j])) { return none, ended; } }
+     }
+     for w in s.waiters {
+-        for j in w.parked_len { provider(s.parked_values[w.parked_start + j]); }
++        for j in w.parked_len { if !provider(s.parked_values[w.parked_start + j]) { return none, ended; } }
+     }
+     // Only references from guest stacks and locals are active roots.
+-    for v in s.stack { if v.kind == wtype::ValKind.Ref { provider(v); } }
+-    for v in s.locals { if v.kind == wtype::ValKind.Ref { provider(v); } }
++    for v in s.stack { if v.kind == wtype::ValKind.Ref && !provider(v) { return none, ended; } }
++    for v in s.locals { if v.kind == wtype::ValKind.Ref && !provider(v) { return none, ended; } }
+     for root in s.roots {
+-        if root.object_only { charge(1); enqueue(root.value.ref_val); }
++        if root.object_only && !(charge(1) && enqueue(root.value.ref_val)) { return none, ended; }
+     }
+     if minor {
+         for j in s.gc_promoted {
+@@ -460,7 +472,7 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+             let obj = s.gc_objs[idx];
+             if obj.continuation { objects[idx] = 1; continue; }
+             let kind = if obj.is_array { wtype::RefKind.Array } else { wtype::RefKind.Struct };
+-            enqueue(wtype::RefVal { kind: kind, idx: idx, gen: obj.gen, owner: s.store_id, .. });
++            if !enqueue(wtype::RefVal { kind: kind, idx: idx, gen: obj.gen, owner: s.store_id, .. }) { return none, ended; }
+         }
+         // Oversized byte arrays bypass the nursery on allocation.
+         for j in s.gc_promoted..s.gc_order.len {
+@@ -470,14 +482,14 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+         }
+         for c,i in s.conts {
+             if c.alive && objects[c.gc_slot] != 0 {
+-                enqueue(wtype::RefVal { kind: wtype::RefKind.Cont, idx: i as u32, gen: c.gen, owner: s.store_id, .. });
++                if !enqueue(wtype::RefVal { kind: wtype::RefKind.Cont, idx: i as u32, gen: c.gen, owner: s.store_id, .. }) { return none, ended; }
+             }
+         }
+     }
+     for entry in s.weak_entries {
+         if !entry.live { continue; }
+-        charge(1);
+-        if !entry.weak { conditional(entry.owner,entry.key,entry.value); }
++        if !charge(1) { return none, ended; }
++        if !entry.weak && !conditional(entry.owner,entry.key,entry.value) { return none, ended; }
+     }
+     while pending.len > 0 {
+         let r = pending.pop();
+@@ -488,7 +500,7 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+             while head >= 0 {
+                 let edge = edges[head];
+                 head = edge.next;
+-                conditional(r,edge.key,edge.value);
++                if !conditional(r,edge.key,edge.value) { return none, ended; }
+             }
+         }
+         if r.kind == wtype::RefKind.Extern { continue; }
+@@ -500,7 +512,7 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+             }
+             for j in ex.vals_len {
+                 let v = s.exn_vals[ex.vals_start + j];
+-                if v.kind == wtype::ValKind.Ref { child(v.ref_val); }
++                if v.kind == wtype::ValKind.Ref && !child(v.ref_val) { return none, ended; }
+             }
+         } else if r.kind == wtype::RefKind.Cont {
+             let c = s.conts[r.idx];
+@@ -516,30 +528,30 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+                 }
+             }
+             let roots = s.gc_objs[c.gc_slot];
+-            if !cp.exposed { charge(roots.fields_len); }
++            if !cp.exposed && !charge(roots.fields_len) { return none, ended; }
+             for j in roots.fields_len {
+                 let ref = s.gc_vals[roots.fields_start + j].ref_val;
+                 // The continuation registry and its GC wrapper both
+                 // expose the captured references to the rollback walk.
+                 if cp.exposed {
+-                    if pending_ref(ref) || ref.kind == wtype::RefKind.Func { charge(1); }
+-                } else if gc_ref(ref) || ref.kind == wtype::RefKind.Cont { charge(1); }
+-                child(ref);
++                    if (pending_ref(ref) || ref.kind == wtype::RefKind.Func) && !charge(1) { return none, ended; }
++                } else if (gc_ref(ref) || ref.kind == wtype::RefKind.Cont) && !charge(1) { return none, ended; }
++                if !child(ref) { return none, ended; }
+             }
+         } else {
+             let obj = s.gc_objs[r.idx];
+             if obj.byte_handle != 0 {
+-                if obj.byte_handle == BYTE_GUEST && !cp.exposed { charge(obj.fields_len); }
++                if obj.byte_handle == BYTE_GUEST && !cp.exposed && !charge(obj.fields_len) { return none, ended; }
+                 continue;
+             }
+-            if !cp.exposed { charge(obj.fields_len); }
++            if !cp.exposed && !charge(obj.fields_len) { return none, ended; }
+             // The mark budget still accounts for every slot.
+             if obj.numeric_array { continue; }
+             if obj.weak_table {
+                 maps.push(r.idx);
+                 for j in (obj.fields_len/2) {
+                     let pos = obj.fields_start+2*j;
+-                    conditional(r,s.gc_vals[pos].ref_val,s.gc_vals[pos+1].ref_val);
++                    if !conditional(r,s.gc_vals[pos].ref_val,s.gc_vals[pos+1].ref_val) { return none, ended; }
+                 }
+                 continue;
+             }
+@@ -549,12 +561,12 @@ fn trace_store(s: Store&, cp: InstantiationCheckpoint, escaped: bool&, minor: bo
+                 let kind = s.gc_vals[at].ref_val.kind;
+                 if kind == wtype::RefKind.Null || kind == wtype::RefKind.I31 { continue; }
+                 let child_ref = s.gc_vals[at].ref_val;
+-                if !cp.exposed && (gc_ref(child_ref) || kind == wtype::RefKind.Cont) { charge(1); }
+-                child(child_ref);
++                if !cp.exposed && (gc_ref(child_ref) || kind == wtype::RefKind.Cont) && !charge(1) { return none, ended; }
++                if !child(child_ref) { return none, ended; }
+             }
+             if obj.has_desc {
+-                if !cp.exposed { charge(1); }
+-                child(obj.desc_ref);
++                if !cp.exposed && !charge(1) { return none, ended; }
++                if !child(obj.desc_ref) { return none, ended; }
+             }
+         }
+     }
+diff --git a/src/wasi/http_types.goose b/src/wasi/http_types.goose
+index a8bb6b3..a522ed9 100644
+--- a/src/wasi/http_types.goose
++++ b/src/wasi/http_types.goose
+@@ -78,9 +78,10 @@ let HTTP_CLONE_OPTIONS: u32 = 253;
+ fn add_http(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentError {
+     let g = wcomp::linker_instance(l, 0, "wasi:http/types@0.2.0");
+     let handler = wcomp::linker_instance(l, 0, "wasi:http/outgoing-handler@0.2.0");
++    // The first failure is kept and stops later registrations.
++    var failed = wcomp::ComponentError {};
+     fn resource(group: i64, name: const u8[:], rid: u32) {
+-        let r = wcomp::linker_resource(l, group, name, rid);
+-        if r.kind != wcomp::ComponentErrorKind.None { return r from add_http; }
++        if failed.kind == wcomp::ComponentErrorKind.None { failed = wcomp::linker_resource(l, group, name, rid); }
+     }
+     ctx.http.wait = wcomp::fresh_resource_type_id();
+     resource(g, "pollable", ctx.pollable);
+@@ -136,9 +137,9 @@ fn add_http(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentError
+     let trailers = unary_type(l, 0x6b, result_type(l, result_type(l, maybeFields, code), 0));
+     let future = unary_type(l, 0x6b, result_type(l, result_type(l, own[HR_RESPONSE], code), 0));
+     fn declare(group: i64, name: const u8[:], params: const i64[:], ty: i64, id: u32) {
++        if failed.kind != wcomp::ComponentErrorKind.None { return; }
+         ctx.http.results[id-HTTP_ERR] = ty;
+-        let e = wcomp::linker_func(l, group, name, params, ty, id);
+-        if e.kind != wcomp::ComponentErrorKind.None { return e from add_http; }
++        failed = wcomp::linker_func(l, group, name, params, ty, id);
+     }
+     declare(g, "http-error-code", [ioerr], optErr, HTTP_ERR);
+     declare(g, "[constructor]fields", unit, own[HR_FIELDS], HTTP_FIELDS);
+@@ -192,7 +193,7 @@ fn add_http(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentError
+     declare(g, "[method]future-incoming-response.subscribe", [borrow[HR_FUTURE]], ctx.own_poll, HTTP_FUTURE_SUB);
+     declare(g, "[method]future-incoming-response.get", [borrow[HR_FUTURE]], future, HTTP_FUTURE_GET);
+     declare(handler, "handle", [own[HR_REQUEST], maybeOptions], started, HTTP_HANDLE);
+-    return wcomp::ComponentError {};
++    return failed;
+ }
+ 
+ fn http_error_type(l: wcomp::ComponentLinker&, g: i64, text: i64, small: i64, duration: i64) -> i64 {
+diff --git a/src/wasi/net_types.goose b/src/wasi/net_types.goose
+index 9ca256a..c6d6845 100644
+--- a/src/wasi/net_types.goose
++++ b/src/wasi/net_types.goose
+@@ -57,9 +57,10 @@ fn add_sockets(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentEr
+     let tcp = wcomp::linker_instance(l, 0, "wasi:sockets/tcp@0.2.0");
+     let udp = wcomp::linker_instance(l, 0, "wasi:sockets/udp@0.2.0");
+     let dns = wcomp::linker_instance(l, 0, "wasi:sockets/ip-name-lookup@0.2.0");
++    // The first failure is kept and stops later registrations.
++    var failed = wcomp::ComponentError {};
+     fn resource(group: i64, name: const u8[:], rid: u32) {
+-        let r = wcomp::linker_resource(l, group, name, rid);
+-        if r.kind != wcomp::ComponentErrorKind.None { return r from add_sockets; }
++        if failed.kind == wcomp::ComponentErrorKind.None { failed = wcomp::linker_resource(l, group, name, rid); }
+     }
+     ctx.net.network = wcomp::fresh_resource_type_id();
+     ctx.net.tcp = wcomp::fresh_resource_type_id();
+@@ -112,11 +113,11 @@ fn add_sockets(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentEr
+     ctx.net.addr = addr;
+     ctx.net.ip = ip;
+     fn declare(g: i64, name: const u8[:], params: const i64[:], ok: i64, id: u32) {
++        if failed.kind != wcomp::ComponentErrorKind.None { return; }
+         let direct = id == NET_INSTANCE || id == TCP_IS_LISTENING || id == TCP_FAMILY || id == UDP_FAMILY || ok == ctx.own_poll;
+         let ty = if direct { ok } else { result_type(l, ok, code) };
+         ctx.net.results[id-NET_INSTANCE] = ty;
+-        let e = wcomp::linker_func(l, g, name, params, ty, id);
+-        if e.kind != wcomp::ComponentErrorKind.None { return e from add_sockets; }
++        failed = wcomp::linker_func(l, g, name, params, ty, id);
+     }
+     declare(instance, "instance-network", unit, own_network, NET_INSTANCE);
+     declare(tc, "create-tcp-socket", [fam], own_t, TCP_CREATE);
+@@ -153,7 +154,7 @@ fn add_sockets(l: wcomp::ComponentLinker&, ctx: Preview2&) -> wcomp::ComponentEr
+     declare(dns, "resolve-addresses", [network,wcomp::STRING], own_resolver, NET_RESOLVE);
+     declare(dns, "[method]resolve-address-stream.resolve-next-address", [resolver], next, NET_NEXT);
+     declare(dns, "[method]resolve-address-stream.subscribe", [resolver], ctx.own_poll, NET_SUBSCRIBE);
+-    return wcomp::ComponentError {};
++    return failed;
+ }
+ 
+ fn address_types(l: wcomp::ComponentLinker&, net: i64) -> i64, i64, i64 {
+@@ -171,11 +172,12 @@ fn address_types(l: wcomp::ComponentLinker&, net: i64) -> i64, i64, i64 {
+ }
+ 
+ fn socket_options(l: wcomp::ComponentLinker&, ctx: Preview2&, tcp: i64, udp: i64, t: i64, u: i64) -> wcomp::ComponentError {
++    var failed = wcomp::ComponentError {};
+     fn declare(g: i64, name: const u8[:], params: const i64[:], ok: i64, id: u32) {
++        if failed.kind != wcomp::ComponentErrorKind.None { return; }
+         let ty = result_type(l, ok, ctx.net.err);
+         ctx.net.results[id-NET_INSTANCE] = ty;
+-        let e = wcomp::linker_func(l, g, name, params, ty, id);
+-        if e.kind != wcomp::ComponentErrorKind.None { return e from socket_options; }
++        failed = wcomp::linker_func(l, g, name, params, ty, id);
+     }
+     let opts = ["keep-alive-enabled","keep-alive-idle-time","keep-alive-interval","keep-alive-count","hop-limit","receive-buffer-size","send-buffer-size"];
+     let types = [wcomp::BOOL,wcomp::U64,wcomp::U64,wcomp::U32,wcomp::U8,wcomp::U64,wcomp::U64];
+@@ -193,5 +195,5 @@ fn socket_options(l: wcomp::ComponentLinker&, ctx: Preview2&, tcp: i64, udp: i64
+         declare(group, name, [ty], types[j], id);
+         declare(group, set, [ty, types[j]], 0, id+1);
+     }
+-    return wcomp::ComponentError {};
++    return failed;
+ }
+diff --git a/src/wasi/preview1.goose b/src/wasi/preview1.goose
+index c3e8e37..b023ac8 100644
+--- a/src/wasi/preview1.goose
++++ b/src/wasi/preview1.goose
+@@ -96,9 +96,11 @@ fn wasi_register_imports(eng: wrt::Engine&, s: wrt::Store&) -> wtype::Error {
+     let p_stat: wtype::ValType[5] = [i32_t, i32_t, i32_t, i32_t, i32_t];
+     let p_times: wtype::ValType[7] = [i32_t, i32_t, i32_t, i32_t, i64_t, i64_t, i32_t];
+     let modn: const u8[:] = "wasi_snapshot_preview1";
++    // The first failure is kept and stops later registrations.
++    var failed = wtype::err_ok();
+     fn bind(name: const u8[:], id: u32, params: const wtype::ValType[:], results: const wtype::ValType[:]) {
+-        let err = wrt::store_add_host_func(eng, s, modn, name, wrt::HOST_WASI, id, params, results);
+-        if !wtype::err_is_ok(err) { return err from wasi_register_imports; }
++        if !wtype::err_is_ok(failed) { return; }
++        failed = wrt::store_add_host_func(eng, s, modn, name, wrt::HOST_WASI, id, params, results);
+     }
+     let p_link: wtype::ValType[7] = [i32_t, i32_t, i32_t, i32_t, i32_t, i32_t, i32_t];
+     bind("proc_raise", WASI_NOSYS_BASE + 1, p1, r1);
+@@ -147,7 +149,7 @@ fn wasi_register_imports(eng: wrt::Engine&, s: wrt::Store&) -> wtype::Error {
+     bind("proc_exit", WASI_PROC_EXIT, p1, r0);
+     bind("random_get", WASI_RANDOM_GET, p2, r1);
+     bind("sched_yield", WASI_SCHED_YIELD, p0, r1);
+-    return wtype::err_ok();
++    return failed;
+ }
+ 
+ fn wasi_attach_instance(s: wrt::Store&, inst_id: i64) -> wtype::Error {

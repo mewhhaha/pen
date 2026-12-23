@@ -2,6 +2,7 @@
 import std;
 import os;
 import json;
+import json_parse;
 import assets;
 import asset_graph;
 import asset_checks;
@@ -49,7 +50,7 @@ fn lint_catalog(c: AssetChecks&, dir: const u8[:], paths: const AssetPaths&, mat
     if !read_file(str(dir,"/catalog.json"),raw) { return; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     let kinds: const u8[:][3] = ["meshes","materials","sounds"];
     for kind in kinds {
         let list = json::member(root,kind);
@@ -90,7 +91,7 @@ fn lint_material_links(c: AssetChecks&, dir: const u8[:], paths: const AssetPath
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     var error: u8[>..] = [];
-    let obj,_ = json::parse(raw,doc,decoded);
+    let obj,_ = parse_json(raw,doc,decoded);
     if !inspect_material(obj,error) { return; }
     let source,is_key = json::as_string(json::member(obj,"fieldSource"));
     if is_key && !has_path(materials,source) {
@@ -142,7 +143,7 @@ fn inspect_asset(device: bool, key: const u8[:], raw: u8[:], error: u8[>..]&) ->
     } else if ends_with(key,".json") {
         var doc: json::Node[>..] = [];
         var decoded: u8[>..] = [];
-        let root,reason = json::parse(raw,doc,decoded);
+        let root,reason = parse_json(raw,doc,decoded);
         if !root { error.append(reason); }
         else if ends_with(key,".material.json") { let _ = inspect_material(root,error); }
     } else if ends_with(key,".sound") {
@@ -207,7 +208,7 @@ fn lint_project(root: const u8[:], gpu: bool, device: bool) -> i64, i64 {
     }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let obj,reason = json::parse(manifest,doc,decoded);
+    let obj,reason = parse_json(manifest,doc,decoded);
     if !obj || !json_is_obj(obj) {
         write_stderr(str("error: invalid game manifest in ",root,": ",reason,"\n"));
         return 0,1;

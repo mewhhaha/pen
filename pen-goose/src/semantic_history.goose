@@ -3,6 +3,7 @@
 // the game branches. Retention charges the shared schema once.
 import std;
 import json;
+import json_parse;
 import protocol;
 import semantic_data;
 
@@ -109,9 +110,9 @@ fn sem_transition(h: Observations&, previous: i64, data: u8[:]) -> bool {
     var old_dec: u8[>..] = [];
     var new_dec: u8[>..] = [];
     var rule_dec: u8[>..] = [];
-    let before,_ = json::parse(sem_payload(h,previous),old_doc,old_dec);
-    let after,_ = json::parse(data,new_doc,new_dec);
-    let rule,_ = json::parse(h.watch,rule_doc,rule_dec);
+    let before,_ = parse_json(sem_payload(h,previous),old_doc,old_dec);
+    let after,_ = parse_json(data,new_doc,new_dec);
+    let rule,_ = parse_json(h.watch,rule_doc,rule_dec);
     let id = json::member(rule,"object");
     let a = sem_object(before,id);
     let b = sem_object(after,id);

@@ -5,6 +5,7 @@ import gpu_web;
 
 import std;
 import json;
+import json_parse;
 import os;
 import gpu;
 import asset_data;
@@ -51,7 +52,7 @@ fn warm_plan(queue: WarmQueue&, catalog: const Catalog&, assets: const AssetStor
     if !read_file("preload.json",bytes) { return; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse(bytes,doc,decoded);
+    let root,err = parse_json(bytes,doc,decoded);
     if !root || err.len != 0 { return; }
     let materials = json::member(root,"preloadMeshMaterials");
     let insets = json::member(root,"preloadInsetShaders");

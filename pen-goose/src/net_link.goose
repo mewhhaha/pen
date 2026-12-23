@@ -7,6 +7,7 @@ import socket_stream;
 import window_wire;
 import text_util;
 import json;
+import json_parse;
 
 root struct NetLink {
     me: i64 = 0,
@@ -86,7 +87,7 @@ fn net_declared(dir: const u8[:],checkout: bool) -> i64 {
     if !bundled && !read_file(str(dir,"/pen.json"),raw) { return 1; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
-    let root,_ = json::parse(raw,doc,decoded);
+    let root,_ = parse_json(raw,doc,decoded);
     if !root { return 1; }
     var game .= json::member(root,"game");
     if bundled { game .= root; }

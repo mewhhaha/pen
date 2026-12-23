@@ -10,6 +10,17 @@ import decode.decoder;
 import validate.validator;
 import aot.c_codegen;
 
+// Unit names depend on the module, so a rebuild in the same directory must
+// not find the units of the last one. The first build has no directory yet.
+fn clear_parts() -> bool {
+    var names: u8[>..] = [];
+    if !list_dir("code",names) { return true; }
+    for name in split(names,'\n') {
+        if ends_with(name,".c") && !delete_file(str("code/",name)) { return false; }
+    }
+    return true;
+}
+
 // List the generated translation units for the native compiler.
 fn write_parts() -> bool {
     var names: u8[>..] = [];
@@ -22,6 +33,7 @@ fn write_parts() -> bool {
 }
 
 fn main() {
+    if !clear_parts() { write_stderr("could not clear old guest translation units\n"); exit(1); }
     var raw:u8[>..]=[];
     if !read_file("game.wasm",raw) { write_stderr("cannot read staged game.wasm\n"); exit(1); }
     let features=wtype::features_all_phase3_core();

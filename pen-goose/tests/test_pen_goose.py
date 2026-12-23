@@ -45,7 +45,7 @@ from guest_symbols import check_guest_symbols
 from dev import check_deadline, check_dev, check_recovery
 from retained import check_retained
 from packets import check_packet_errors, check_packets_and_bench
-from services import check_services, check_worker_package, check_worker_slots, fnv, make_guest, recorded_events
+from services import check_services, check_tail_exchange, check_worker_package, check_worker_slots, fnv, make_guest, recorded_events
 from shipping import check_optimization
 from scenarios import check_scenarios
 from visual import check_visual
@@ -911,6 +911,7 @@ def main():
         check_reports(PEN_GOOSE, tmp)
         check_services(PEN_GOOSE, tmp)
         check_worker_slots(PEN_GOOSE, tmp)
+        check_tail_exchange(PEN_GOOSE, tmp)
         check_worker_package(PEN_GOOSE, tmp)
         check_retained(PEN_GOOSE, tmp)
         check_plain_abi(PEN_GOOSE, tmp)

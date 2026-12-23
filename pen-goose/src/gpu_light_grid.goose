@@ -195,6 +195,15 @@ fn light_lists(boxes: const LightBox[:], spans: LightSpan[:], ids: u32[>..]&) {
     }
 }
 
+// Two half floats: the view's slope along an axis of the picture and the
+// offset of its centre. Traced shadows measure eye distance with them.
+fn view_slope(p: const f32[:], axis: i64) -> f32 {
+    let at = HDR_PROJECTION;
+    let shift = if p[at+11] == 0.0 { -p[at+12+axis] } else { p[at+8+axis] };
+    let slope: u32 = field_half(1.0/p[at+5*axis]);
+    return binary::f32_of_bits(((field_half(shift) as u32) << 16) | slope);
+}
+
 // The shader needs the current slicing and target size even if the
 // occupied boxes are unchanged. Return true when the group needs rebinding.
 fn light_grid(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, uniform: u32, ranges: u32, indices: u32,
@@ -219,7 +228,8 @@ fn light_grid(g: GpuFrame&, p: const f32[:], lay: const PacketLayout&, uniform: 
     let s = light_slices(proj,farthest);
     g_words(g,[G_UPLOAD,uniform,0,48,LIGHT_X as u32,LIGHT_Y as u32,LIGHT_Z as u32,n as u32]);
     g_floats(g,[(LIGHT_X as f32)/(g.scene_w as f32),(LIGHT_Y as f32)/(g.scene_h as f32),
-                s.scale as! f32,s.bias as! f32,if s.linear { 1.0 } else { 0.0 },area,0.0,0.0]);
+                s.scale as! f32,s.bias as! f32,if s.linear { 1.0 } else { 0.0 },area,
+                view_slope(p,0),view_slope(p,1)]);
     var boxes: LightBox[>..] = [];
     for sphere in spheres { boxes.push(light_box(sphere,proj,s)); }
     g.stats.cluster_input = ids.len*4+LIGHT_CELLS*8;

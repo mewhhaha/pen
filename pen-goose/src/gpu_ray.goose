@@ -21,13 +21,14 @@ struct VarianceFilter {
     temporal: LightingStage = LightingStage {},
     wavelet: LightingStage[3] = [LightingStage {};3],
     colors: u32[3] = [0;3], moments: u32[2] = [0;2],
-    direct: u32[3] = [0;3],
     shadows: u32[3] = [0;3], bounce: u32[3] = [0;3],
     history: i64 = 0,
 }
 
 struct RayLighting {
     w: u32 = 0, h: u32 = 0,
+    // The same passes over the thin G-buffer, before the scene is drawn.
+    early_sync: LightingStage = LightingStage {}, early_prep: LightingStage = LightingStage {},
     sync: LightingStage = LightingStage {}, trace: LightingStage = LightingStage {},
     prep: LightingStage = LightingStage {}, composite: LightingStage = LightingStage {},
     lights: u32 = 0, empty_cache: u32 = 0, cache_params: u32 = 0,
@@ -35,10 +36,11 @@ struct RayLighting {
     visibility: u32 = 0, reflection: u32 = 0, indirect: u32 = 0,
     z: u32[2] = [0;2], normals: u32[2] = [0;2], motion: u32 = 0,
     reservoirs: Reservoirs = Reservoirs {},
-    direct: bool = false, previous_direct: bool = false,
+    direct: bool = false,
     surfels: bool = false, neural_enabled: bool = false,
     use_neural: bool = false, neural: NeuralFilter = NeuralFilter {},
     filter: VarianceFilter = VarianceFilter {}, gloss: VarianceFilter = VarianceFilter {},
+    shadows: VarianceFilter = VarianceFilter {},
     shader: u32 = 0, side: i64 = 0,
     active: bool = false, remembered: bool = false, probes: bool = false,
     tier: i64 = 0, occlusion: bool = false,
@@ -84,8 +86,6 @@ fn filter_init(g: GpuFrame&, f: VarianceFilter&, shader: u32, w: u32, h: u32, mu
         f.colors[i] = ray_image(g,w,h,multi);
         if i < 2 { f.moments[i] = ray_image(g,w,h,multi); }
         if multi {
-            f.direct[i] = g_id(g);
-            g_words(g,[G_VIEW,f.direct[i],f.colors[i],G_RGBA16F,G_D2,1,0,1,2,1]);
             f.shadows[i] = g_id(g);
             f.bounce[i] = g_id(g);
             g_words(g,[G_VIEW,f.shadows[i],f.colors[i],G_RGBA16F,G_D2,1,0,1,0,1,
@@ -160,10 +160,13 @@ fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
     r.cache_params = g_buffer(g,64,G_BUF_UNIFORM);
     let sync = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gbuf_sync.wgsl"));
     r.sync = ray_stage(g,sync,"sync_gbuf",96,[u,t,z,t,t,o,o,G_R32F],0);
+    r.early_sync = ray_stage(g,sync,"sync_thin",96,[u,t,z,t,t,o,o,G_R32F],0);
     let trace = ray_shader(g);
     r.trace = ray_stage(g,trace,"trace_scene",208,[u,traversal_binding(g.ray_query),s,s,s,t,o,o,o,s,s,t,t,s,s,u],0);
     let prep = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf_prep.wgsl"));
     r.prep = ray_stage(g,prep,"prep",176,[u,t,o,o,o,t,t,t,t],0);
+    r.early_prep = LightingStage { layout: r.prep.layout, pipeline: r.prep.pipeline,
+                                   group: g_id(g), uniform: g_buffer(g,176,G_BUF_UNIFORM) };
     r.shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf.wgsl"));
     filter_init(g,r.filter,r.shader,w,h,true);
     let comp = g_shader(g,embed_file("../../crates/pen-render/src/shaders/rt_combined.wgsl"));
@@ -181,7 +184,15 @@ fn ray_dispatch(g: GpuFrame&, stage: const LightingStage&, w: u32, h: u32, ids: 
     g_words(g,[G_DISPATCH,stage.pipeline,1,stage.group,(w+7)/8,(h+7)/8,1]);
 }
 
-fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bool, reset: bool, stable: bool) -> i64 {
+enum FilterKind {
+    Diffuse,
+    Gloss,
+    Shadows,
+}
+
+fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, kind: FilterKind, reset: bool, stable: bool) -> i64 {
+    let multi = kind == FilterKind.Diffuse;
+    let shadows = kind == FilterKind.Shadows;
     let a = r.side;
     let b = 1-a;
     let hist = f.history;
@@ -190,39 +201,36 @@ fn ray_filter(g: GpuFrame&, f: VarianceFilter&, r: const RayLighting&, multi: bo
     let w = r.w;
     let h = r.h;
     let reuse = r.tier >= 3;
-    let direct = if reuse { r.reservoirs.direct } else { r.indirect };
     let indirect = if reuse { r.reservoirs.indirect } else { r.indirect };
-    let glossy = if reuse { r.reservoirs.reflection } else { r.reflection };
-    let motion = if reuse { r.reservoirs.motion } else { r.motion };
+    let glossy = if shadows { r.reservoirs.direct } else if reuse { r.reservoirs.reflection } else { r.reflection };
+    let motion = if reuse && !shadows { r.reservoirs.motion } else { r.motion };
     var flags: u32 = if reset { 3 } else { 2 };
     if reuse { flags |= 4; }
-    let direct_alpha: f32 = if reuse { if stable { 0.045 } else { 0.10 } } else { 0.12 };
-    let gloss_alpha: f32 = if reuse && stable { 0.065 } else { 0.12 };
+    if shadows { flags = if reset { 9 } else { 8 }; }
+    let gloss_alpha: f32 = if shadows { if stable { 0.045 } else { 0.10 } } else if reuse && stable { 0.065 } else { 0.12 };
     let alpha: f32 = if stable { 0.025 } else { 0.05 };
     let limit: f32 = if stable { 48.0 } else { 32.0 };
     if multi {
         var mask: u32 = if r.tier >= 2 && !r.probes { 3 } else { 1 };
-        if r.direct { mask |= 4; }
         if reuse && r.use_neural { mask = 1; }
         flags = mask << 4;
-        if r.direct && !r.previous_direct { flags |= 4; }
         if reset { flags |= mask & 3; }
     }
     for i in 4 {
         var stage = f.temporal;
         var step: u32 = 1;
-        if multi && i == 3 { flags &= 0xffffffbf; }
+        if shadows && i == 3 { flags |= 16; }
         if i > 0 { stage = f.wavelet[i-1]; step = 1 << ((i-1) as u32); }
         if multi {
             g_words(g,[G_UPLOAD,stage.uniform,0,80,w,h,step,flags]);
-            g_floats(g,[limit,0.015,0.9,4.0,alpha,alpha,direct_alpha,0.0,4.0,4.5,4.0,0.0,128.0,1.0,0.0,0.0]);
+            g_floats(g,[limit,0.015,0.9,4.0,alpha,alpha,alpha,0.0,4.0,4.5,4.0,0.0,128.0,1.0,0.0,0.0]);
         } else {
             g_words(g,[G_UPLOAD,stage.uniform,0,48,w,h,step,flags]);
             g_floats(g,[gloss_alpha,32.0,0.015,0.9,4.0,128.0,1.0,4.0]);
         }
         if i == 0 {
             if multi {
-                ray_dispatch(g,stage,w,h,[stage.uniform,r.visibility,indirect,direct,f.colors[hist],f.moments[b],
+                ray_dispatch(g,stage,w,h,[stage.uniform,r.visibility,indirect,indirect,f.colors[hist],f.moments[b],
                                           r.z[a],r.z[b],r.normals[a],r.normals[b],r.motion,f.colors[first],f.moments[a]]);
             } else {
                 ray_dispatch(g,stage,w,h,[stage.uniform,glossy,f.colors[hist],f.moments[b],
@@ -247,32 +255,86 @@ fn use_indirect_probes(g: const GpuFrame&, p: const f32[:]) -> bool {
     return p[HDR_QUALITY_DDGI] > 0.0 && !(g.surfels && p[HDR_QUALITY_RAY_TRACING] >= 3.0);
 }
 
+// The camera as every ray pass reads it: its inverse, eye and clear depth.
+fn ray_camera(g: const GpuFrame&, p: const f32[:], data: f32[:], vp: f32[:]) {
+    let view = mat4_from_f32(p,HDR_VIEW);
+    let projection = mat4_from_f32(p,HDR_PROJECTION);
+    let clip = gpu_view_projection(projection,view);
+    let eye = mat4_inverse(view);
+    write_matrix(vp,0,clip);
+    let inverse = mat4_inverse(clip);
+    write_matrix(data,0,inverse);
+    for k in 3 { data[16+k] = eye.m[12+k] as! f32; }
+    data[19] = 1.0-g_reverse_flag(g);
+}
+
+fn ray_history(g: const GpuFrame&, r: const RayLighting&, p: const f32[:]) -> bool {
+    return r.remembered && p[HDR_EXPOSURE_CUT] == 0.0 && r.probes == use_indirect_probes(g,p) &&
+           r.tier == p[HDR_QUALITY_RAY_TRACING] as i64 && r.occlusion == (p[HDR_QUALITY_OCCLUSION] > 0.0);
+}
+
+fn ray_sync(g: GpuFrame&, r: const RayLighting&, stage: const LightingStage&, v: const VelocityPass&,
+            data: const f32[:], depth: u32) {
+    g_words(g,[G_UPLOAD,stage.uniform,0,96]);
+    g_floats(g,data[..20]);
+    g_words(g,[r.w,r.h,0,0]);
+    ray_dispatch(g,stage,r.w,r.h,[stage.uniform,depth,v.depth,v.normal,v.albedo,r.normal,r.diffuse,r.depth]);
+}
+
+fn ray_prepare(g: GpuFrame&, r: const RayLighting&, stage: const LightingStage&, data: const f32[:],
+               previous: const f32[:], jitter: const f32[:], valid: bool, velocity: u32, specular: u32) {
+    g_words(g,[G_UPLOAD,stage.uniform,0,176]);
+    g_floats(g,data[..16]);
+    g_floats(g,previous);
+    g_floats(g,data[16..20]);
+    g_floats(g,[jitter[0],jitter[1],0.0,0.0]);
+    g_words(g,[r.w,r.h,if valid { 1 } else { 0 },3]);
+    ray_dispatch(g,stage,r.w,r.h,[stage.uniform,r.depth,r.z[r.side],r.normals[r.side],r.motion,velocity,
+                                 r.visibility,specular,r.normal]);
+}
+
+// The visibility of the lights that ask for shadows, for the material pass
+// to read. The thin G-buffer stands in for the scene, which is not drawn yet.
+fn ray_direct(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const VelocityPass&, velocity: u32,
+              p: const f32[:], lay: const PacketLayout&, offset: const f32[:], still: bool, frame: u32) -> u32 {
+    if r.w == 0 { ray_init(g,r,p[HDR_QUALITY_RAY_TRACING] as i64); }
+    if r.shadows.temporal.pipeline == 0 { filter_init(g,r.shadows,r.shader,r.w,r.h,false); }
+    var data: f32[52] = [0.0;52];
+    var vp: f32[16] = [0.0;16];
+    ray_camera(g,p,data,vp);
+    let valid = ray_history(g,r,p) && r.direct;
+    let previous = if valid { r.previous } else { vp };
+    var jitter: f32[2] = [0.0;2];
+    if valid { jitter = [offset[0]-r.offset[0],offset[1]-r.offset[1]]; }
+    ray_sync(g,r,r.early_sync,v,data,v.normal);
+    ray_prepare(g,r,r.early_prep,data,previous,jitter,valid,velocity,r.reflection);
+    var points: f32[>..] = [];
+    ray_local_lights(p,lay,points,true);
+    shadow_run(g,r.reservoirs,r.w,r.h,pool,data,previous,frame,r.depth,r.normal,r.diffuse,points);
+    let index = ray_filter(g,r.shadows,r,FilterKind.Shadows,!valid,valid && still);
+    return r.shadows.colors[index];
+}
+
 fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const VelocityPass&, velocity: u32,
-             p: const f32[:], lay: const PacketLayout&, offset: const f32[:], frame: u32,
-             probe_data: u32, depth: u32, color: u32, samples: u32) {
+             p: const f32[:], lay: const PacketLayout&, offset: const f32[:], still: bool, frame: u32,
+             probe_data: u32, depth: u32, color: u32) {
     let tier = p[HDR_QUALITY_RAY_TRACING] as i64;
     if r.w == 0 { ray_init(g,r,tier); }
     let w = r.w;
     let h = r.h;
     let probes = use_indirect_probes(g,p);
     let ao = p[HDR_QUALITY_OCCLUSION] > 0.0;
-    let view = mat4_from_f32(p,HDR_VIEW);
-    let projection = mat4_from_f32(p,HDR_PROJECTION);
-    let clip = gpu_view_projection(projection,view);
-    let eye = mat4_inverse(view);
-    var vp: f32[16] = [0.0;16];
-    write_matrix(vp,0,clip);
-    let valid = r.remembered && p[HDR_EXPOSURE_CUT] == 0.0 && r.probes == probes && r.tier == tier && r.occlusion == ao;
-    let stable = valid && samples > 1 && r.previous[..] == vp[..];
     var data: f32[52] = [0.0;52];
-    let inverse = mat4_inverse(clip);
-    write_matrix(data,0,inverse);
-    for k in 3 { data[16+k] = eye.m[12+k] as! f32; }
-    data[19] = 1.0-g_reverse_flag(g);
-    g_words(g,[G_UPLOAD,r.sync.uniform,0,96]);
-    g_floats(g,data[..20]);
-    g_words(g,[w,h,0,0]);
-    ray_dispatch(g,r.sync,w,h,[r.sync.uniform,depth,v.depth,v.normal,v.albedo,r.normal,r.diffuse,r.depth]);
+    var vp: f32[16] = [0.0;16];
+    ray_camera(g,p,data,vp);
+    let valid = ray_history(g,r,p);
+    let previous = if valid { r.previous } else { vp };
+    var jitter: f32[2] = [0.0;2];
+    if valid { jitter = [offset[0]-r.offset[0],offset[1]-r.offset[1]]; }
+    // Jitter moves the projection every frame. Compare the cameras without
+    // it, so a still view accumulates as long under TAA and FSR as with MSAA.
+    let stable = valid && still;
+    ray_sync(g,r,r.sync,v,data,depth);
 
     var lights: f32[>..] = [];
     indirect_lights(p,lay,lights);
@@ -316,50 +378,37 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
                                keys,values,params]);
 
     let i = r.side;
-    r.previous_direct = valid && r.direct;
     r.direct = r.reservoirs.has_direct;
     if reuse {
-        var points: f32[>..] = [];
-        ray_local_lights(p,lay,points,true);
-        var jitter: f32[2] = [0.0;2];
-        if valid { jitter = [offset[0]-r.offset[0],offset[1]-r.offset[1]]; }
         let packed = if probes { probe_data } else { r.empty_cache };
         reservoir_run(g,r.reservoirs,w,h,i,pool,data,vp,r.previous,jitter,frame,valid,probes,
-                      r.depth,r.normal,r.diffuse,velocity,packed,lights,points,r.empty_cache);
+                      r.depth,r.normal,r.diffuse,velocity,packed,lights,r.empty_cache);
     }
     let specular = if reuse { r.reservoirs.reflection } else { r.reflection };
-    g_words(g,[G_UPLOAD,r.prep.uniform,0,176]);
-    g_floats(g,data[..16]);
-    if valid { g_floats(g,r.previous); } else { g_floats(g,vp); }
-    g_floats(g,data[16..20]);
-    if valid { g_floats(g,[offset[0]-r.offset[0],offset[1]-r.offset[1],0.0,0.0]); }
-    else { g_words(g,[0,0,0,0]); }
-    g_words(g,[w,h,if valid { 1 } else { 0 },3]);
-    ray_dispatch(g,r.prep,w,h,[r.prep.uniform,r.depth,r.z[i],r.normals[i],r.motion,velocity,r.visibility,specular,r.normal]);
+    ray_prepare(g,r,r.prep,data,previous,jitter,valid,velocity,specular);
     r.probes = probes;
     r.tier = tier;
     r.occlusion = ao;
-    let index = ray_filter(g,r.filter,r,true,!valid || cut,stable);
+    let index = ray_filter(g,r.filter,r,FilterKind.Diffuse,!valid || cut,stable);
     var reflection = r.reflection;
     let neural = reuse && r.use_neural;
     if neural {
         if r.neural.output == 0 { neural_init(g,r.neural,w,h); }
         neural_run(g,r.neural,w,h,i,r.z,r.normals,r.motion,r.diffuse,r.reservoirs,
-                   !valid || cut || r.direct != r.previous_direct,probes,p[HDR_PROJECTION+5]);
+                   !valid || cut,probes,p[HDR_PROJECTION+5]);
         reflection = r.neural.output;
     } else if bounce {
         if r.gloss.temporal.pipeline == 0 { filter_init(g,r.gloss,r.shader,w,h,false); }
-        let spec = ray_filter(g,r.gloss,r,false,!valid,stable);
+        let spec = ray_filter(g,r.gloss,r,FilterKind.Gloss,!valid,stable);
         reflection = r.gloss.colors[spec];
     }
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;
     g_words(g,[G_UPLOAD,r.composite.uniform,0,32]);
     g_floats(g,[data[19],if bounce { 1.0 } else { 0.0 },if bounce && !probes && !neural { 0.85 } else { 0.0 },
                 if csm { 0.84 } else { 0.25 },if reuse && !probes { 1.0 } else { 0.0 },
-                if r.direct && !neural { 3.14159265 } else { 0.0 },1.0,0.0]);
-    let direct = r.filter.direct[(index+1)%3];
+                0.0,1.0,0.0]);
     g_bind(g,r.composite.group,r.composite.layout,[depth,reflection,r.filter.bounce[index],r.filter.shadows[index],
-                                                  r.composite.uniform,v.albedo,direct,v.depth]);
+                                                  r.composite.uniform,v.albedo,r.filter.bounce[index],v.depth]);
     g_words(g,[G_BEGIN,1,color,0,1,0,0,0,0,0,G_SET_PIPELINE,r.composite.pipeline,
                G_SET_GROUP,0,r.composite.group,0,G_DRAW,3,1,0,0,G_END]);
     r.side = 1-i;

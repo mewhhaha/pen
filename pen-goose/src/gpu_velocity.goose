@@ -100,14 +100,14 @@ fn packet_draw(index: i64, lay: const PacketLayout&, retained: const RetainedSce
 
 fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[:], lay: const PacketLayout&,
                  retained: const RetainedScene&, draws: const MeshDraw[:], meshes: const MeshBuffers[:],
-                 uniforms: const f32[:], palettes: SkinSlot[:], assets: const AssetStore&, thin: bool) {
+                 uniforms: const f32[:], palettes: SkinSlot[:], assets: const AssetStore&, inferred: const InstanceMotion[:], thin: bool) {
     if t.motion_map == 0 {
         t.motion_map = g_texture(g,g.scene_w,g.scene_h,G_RG16F,G_TEX_DRAW|G_TEX_SAMPLE);
         v.dirty = true;
     }
     let count = p[HDR_MOTION_COUNT] as! i64;
     let generated = min(retained.motions.len,MAX_MOTIONS-count);
-    var moving = count+generated > 0;
+    var moving = count+generated+inferred.len > 0;
     for draw in draws {
         if draw.skin_group == 0 || draw.translucent { continue; }
         let index = packet_draw(draw.source,lay,retained);
@@ -173,12 +173,16 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
         let b = if t.valid && earlier_skin(slot) { slot.before } else { a };
         g_words(g,[G_GROUP,slot.motion,v.skin_layout,2,0,a.buffer,a.offset,a.size,1,b.buffer,b.offset,b.size]);
     }
+    for motion in inferred {
+        let index = if motion.draw < lay.retained_after { motion.draw } else { motion.draw+retained.order.len };
+        if index < n { write_matrix(models,index*64+16,motion.previous); }
+    }
     for i in count {
         let at = lay.ribbons_start-(count-i)*MOTION_FLOATS;
         var index = p[at+LANE_MOTION_DRAW] as! i64;
         if index >= lay.retained_after { index += retained.order.len; }
         let prev = p[at+LANE_MOTION_PREVIOUS..at+MOTION_FLOATS];
-        if models[index*64..index*64+16] != prev { copy_lanes(models,index*64+16,prev); }
+        copy_lanes(models,index*64+16,prev);
     }
     for i in generated {
         let motion = retained.motions[i];

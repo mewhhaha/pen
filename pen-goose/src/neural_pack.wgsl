@@ -9,7 +9,6 @@ struct Frame {
 @group(0) @binding(3) var motion: texture_2d<f32>;
 @group(0) @binding(4) var diffuse: texture_2d<f32>;
 @group(0) @binding(5) var indirect: texture_2d<f32>;
-@group(0) @binding(6) var direct: texture_2d<f32>;
 @group(0) @binding(7) var specular: texture_2d<f32>;
 @group(0) @binding(8) var<storage, read_write> image: array<u32>;
 
@@ -37,7 +36,6 @@ fn pack_inputs(@builtin(global_invocation_id) id: vec3u) {
     let factor = max(color+mix(vec3f(0.04),albedo,metal),vec3f(0.04));
     let spec = textureLoad(specular,p,0);
     var bounce = max(spec.rgb,vec3f(0));
-    if (cfg.channels & 2u) != 0u { bounce += 3.14159265*max(textureLoad(direct,p,0).rgb,vec3f(0)); }
     if (cfg.channels & 1u) != 0u { bounce += 0.85*color*max(textureLoad(indirect,p,0).rgb,vec3f(0)); }
     let light = clamp(bounce/factor,vec3f(0),vec3f(59873));
     let y = vec3f(pu(light.x),pu(light.y),pu(light.z))/pu(65504.0);

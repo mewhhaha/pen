@@ -52,7 +52,7 @@ fn neural_init(g: GpuFrame&, n: NeuralFilter&, w: u32, h: u32) {
     }
     n.uniform = g_buffer(g,32,G_BUF_UNIFORM);
     n.pack = sample_pass(g,g_shader(g,embed_file("neural_pack.wgsl")),"pack_inputs",
-                         [u,t,t,t,t,t,t,t,m],[0,1,2,3,4,5,6,7,8]);
+                         [u,t,t,t,t,t,t,t,m],[0,1,2,3,4,5,7,8]);
     n.resolve = sample_pass(g,g_shader(g,embed_file("neural_resolve.wgsl")),"resolve",
                             [u,t,t,t,t,t,t,s,t,t,o,o,o],[0,1,2,3,4,5,6,7,8,9,10,11,12]);
     for i in 2 {
@@ -69,8 +69,7 @@ fn neural_run(g: GpuFrame&, n: const NeuralFilter&, w: u32, h: u32, i: i64,
     let pw = (w+15)/16*16;
     let ph = (h+15)/16*16;
     // Reservoir images retain their last values when a pass is skipped.
-    var channels: u32 = if probes { 0 } else { 1 };
-    if rays.has_direct { channels |= 2; }
+    let channels: u32 = if probes { 0 } else { 1 };
     g_words(g,[G_UPLOAD,n.uniform,0,32,w,h,pw,ph,if reset { 1 } else { 0 },channels]);
     g_floats(g,[INPUT_SCALE,abs(focal)*(h as f32)*0.5]);
     sample_run(g,n.pack,[n.uniform,z[i],normals[i],motion,albedo,rays.indirect,rays.direct,rays.reflection,n.input],

@@ -8,7 +8,20 @@ import text_util;
 
 fn builtin_shader(name: const u8[:]) -> const u8[:] {
     if name == "pen/shadows.wgsl" { return embed_file("../../crates/pen-render/src/shaders/shadows.wgsl"); }
-    if name == "pen/lights.wgsl" { return embed_file("../../crates/pen-render/src/shaders/lights.wgsl"); }
+    // Ultra's materials take ray traced visibility between the shadow maps
+    // and the sums that use them.
+    if name == "pen/lights.wgsl" {
+        return "#include \"pen/light_maps.wgsl\"\n#include \"pen/traced_shadows.wgsl\"\n#include \"pen/light_sums.wgsl\"\n";
+    }
+    if name == "pen/light_maps.wgsl" {
+        let lights = embed_file("../../crates/pen-render/src/shaders/lights.wgsl");
+        return lights[..find(lights,"// __LIGHT_VISIBILITY__")];
+    }
+    if name == "pen/traced_shadows.wgsl" { return embed_file("traced_shadows.wgsl"); }
+    if name == "pen/light_sums.wgsl" {
+        let lights = embed_file("../../crates/pen-render/src/shaders/lights.wgsl");
+        return lights[find(lights,"// __END_LIGHT_VISIBILITY__")..];
+    }
     if name == "pen/area_lights.wgsl" { return embed_file("../../crates/pen-render/src/shaders/area_lights.wgsl"); }
     if name == "pen/environment.wgsl" { return embed_file("../../crates/pen-render/src/shaders/environment.wgsl"); }
     if name == "pen/surface_lobes.wgsl" { return embed_file("../../crates/pen-render/src/shaders/surface_lobes.wgsl"); }

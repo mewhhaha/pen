@@ -55,7 +55,7 @@ budget for `out/pen-bin` in CI catches a violation of the first rule.
 libraries on first use, since goosew otherwise requires every named library
 and symbol, including Steam and optional wgpu extensions, at startup.
 
-[The build patch](wtime.patch) supplies bounded file reads, path resolution and stdout flushing for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 64 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The game’s memory limits stay unchanged.
+[The build patch](wtime.patch) supplies bounded file reads and path resolution for the bundled host. The upstream x64 compiler now supplies sparse memory mappings and reserves 256 GiB of virtual address space for its own allocations. On x64 the build installs the parallel compiler as `wtime-aot.elf`. The launcher and this executable both contribute to the guest cache key. The game’s memory limits stay unchanged.
 
 The native CLI and player reserve 288 GiB of **virtual address space**.
 Goose partitions this range between allocation regions, including the

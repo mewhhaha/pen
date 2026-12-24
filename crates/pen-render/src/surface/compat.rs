@@ -110,19 +110,46 @@ fn bits(floats: &[f32]) -> Vec<u32> {
     floats.iter().map(|f| f.to_bits()).collect()
 }
 
+/// How far apart, relative to the larger, two results of the same formula may
+/// be. Metal compiles shaders with fast math, which may regroup the factors of
+/// two inlined copies differently, so there the last bits are the compiler's.
+/// Everywhere else the copies have to agree to the bit.
+const TOLERANCE: f64 = 0.0;
+
 fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32]) {
     // Each row is the old result then the library's, `width` floats each.
-    let mut different = 0;
+    let (mut different, mut worst) = (0, (0.0, 0, 0.0, 0.0));
     for (index, row) in out.chunks(2 * width).enumerate() {
         let (old, new) = row.split_at(width);
-        if bits(old) != bits(new) {
+        if TOLERANCE == 0.0 && bits(old) == bits(new) {
+            continue;
+        }
+        let mut apart = false;
+        for (&a, &b) in old.iter().zip(new) {
+            let (a, b) = (f64::from(a), f64::from(b));
+            let relative = if a == b { 0.0 } else { (a - b).abs() / a.abs().max(b.abs()) };
+            // Written so that a NaN on either side counts as different.
+            let same = relative <= TOLERANCE;
+            apart |= !same;
+            if relative.is_nan() || relative > worst.0 {
+                worst = (relative, index, a, b);
+            }
+        }
+        if apart || TOLERANCE == 0.0 {
             different += 1;
             if different <= 3 {
                 eprintln!("{what}: case {index} {:?}: old {old:?}, new {new:?}", cases[index]);
             }
         }
     }
-    assert_eq!(different, 0, "{what}: {different} of {} cases differ in bits", out.len() / (2 * width));
+    let (relative, index, old, new) = worst;
+    assert_eq!(
+        different,
+        0,
+        "{what}: {different} of {} cases differ, by {relative:e} at most: case {index} {:?}, {old:e} and {new:e}",
+        out.len() / (2 * width),
+        cases[index % cases.len()]
+    );
 }
 
 fn worlds(gpu: &Gpu) -> Vec<(&'static str, World)> {

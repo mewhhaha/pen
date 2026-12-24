@@ -1,9 +1,10 @@
 //! The library's base lobe against what it replaced: the frozen
 //! `surface_ambient` and `clustered_surface` of the parent commit
 //! (baseline.wgsl) and the library's, on the real sky and lights of a mesh
-//! pipeline, over grids of inputs, compared bit for bit. Where the two files'
-//! own text is wanted whole (`PEN_BASELINE_SHADERS` names a directory holding
-//! the parent's environment.wgsl and lights.wgsl), they are compared too.
+//! pipeline, over grids of inputs, compared bit for bit (on Metal, to the last
+//! bits: see `INLINED`). Where the two files' own text is wanted whole
+//! (`PEN_BASELINE_SHADERS` names a directory holding the parent's
+//! environment.wgsl and lights.wgsl), they are compared too.
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -110,19 +111,30 @@ fn bits(floats: &[f32]) -> Vec<u32> {
     floats.iter().map(|f| f.to_bits()).collect()
 }
 
-fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32]) {
+/// How many units of the last place two inlined copies of the same formula may
+/// differ by. wgpu compiles for Metal with fast math, which regroups the factors
+/// of each copy by what surrounds it. That moved no result by more than two
+/// units on an Apple GPU; elsewhere the copies agree to the bit.
+const INLINED: u32 = if cfg!(target_vendor = "apple") { 4 } else { 0 };
+
+fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32], units: u32) {
     // Each row is the old result then the library's, `width` floats each.
     let mut different = 0;
     for (index, row) in out.chunks(2 * width).enumerate() {
         let (old, new) = row.split_at(width);
-        if bits(old) != bits(new) {
+        if bits(old).iter().zip(bits(new)).any(|(a, b)| a.abs_diff(b) > units) {
             different += 1;
             if different <= 3 {
                 eprintln!("{what}: case {index} {:?}: old {old:?}, new {new:?}", cases[index]);
             }
         }
     }
-    assert_eq!(different, 0, "{what}: {different} of {} cases differ in bits", out.len() / (2 * width));
+    assert_eq!(
+        different,
+        0,
+        "{what}: {different} of {} cases differ by more than {units} units of the last place",
+        out.len() / (2 * width)
+    );
 }
 
 fn worlds(gpu: &Gpu) -> Vec<(&'static str, World)> {
@@ -150,7 +162,7 @@ fn kernel(i: u32) {
 }";
     for (name, world) in worlds(&gpu) {
         let out = compute(&gpu, &library(), kernel, &input, 14, 6, Some(&world), None);
-        assert_same(&format!("surface_ambient under {name}"), &cases, 3, &out);
+        assert_same(&format!("surface_ambient under {name}"), &cases, 3, &out, INLINED);
         // The light is there to be compared: not every result is zero.
         assert!(name == "no sky" || out.chunks(6).any(|r| r[0] > 0.1), "the sky lights nothing: {:?}", &out[..6]);
     }
@@ -175,7 +187,7 @@ fn kernel(i: u32) {
 }";
     let (_, world) = worlds(&gpu).remove(0);
     let out = compute(&gpu, &library(), kernel, &input, 14, 12, Some(&world), None);
-    assert_same("clustered_surface", &cases, 6, &out);
+    assert_same("clustered_surface", &cases, 6, &out, INLINED);
     let lit = out.chunks(12).filter(|r| r[0] > 0.0 && r[3] > 0.0).count();
     assert!(lit > cases.len() / 4, "the lights reach {lit} of {} cases", cases.len());
 }
@@ -201,7 +213,7 @@ fn kernel(i: u32) {
 }";
     let (_, world) = worlds(&gpu).remove(0);
     let out = compute(&gpu, &library(), kernel, &input, 14, 6, Some(&world), None);
-    // The two halves are each the same to the bit; their sum is the shader's
+    // The two halves are each the same (`INLINED`); their sum is the shader's
     // own two additions, which a compiler may contract differently in two places
     // (a final fused multiply-add), so this one is held to two units of the last place.
     let mut bit_differences = 0;
@@ -442,7 +454,7 @@ fn kernel(i: u32) {
     for (name, world) in worlds(&gpu) {
         let out = compute(&gpu, &library(), kernel, &input, 15, 3, Some(&world), None);
         let (zeroed, coated) = out.split_at(cases.len() * 6);
-        assert_same(&format!("standard_surface with every lobe at weight 0 under {name}"), &cases, 3, zeroed);
+        assert_same(&format!("standard_surface with every lobe at weight 0 under {name}"), &cases, 3, zeroed, 0);
         let (pairs, rest) = coated.as_chunks::<6>();
         assert!(rest.is_empty());
         assert!(pairs.iter().any(|row| row[..3] != row[3..]), "a coat should change the light under {name}");

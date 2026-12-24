@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.46).
+# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.47).
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=f34b5b1f869e22fda4bc90aedb0f03c4dcd75ebe
+rev=877a6b26641ce9ba735f92807185c2c0024a8e1a
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"

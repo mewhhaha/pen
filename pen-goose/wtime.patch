@@ -1,8 +1,8 @@
 diff --git a/src/aot/a64_host.goose b/src/aot/a64_host.goose
-index f1ff577..6aec729 100644
+index d368a00..7247b7d 100644
 --- a/src/aot/a64_host.goose
 +++ b/src/aot/a64_host.goose
-@@ -722,7 +722,8 @@ fn a64_init_memory(a: A64Asm&, m: const wdec::Module&, trap: i64, library: bool,
+@@ -729,7 +729,8 @@ fn a64_init_memory(a: A64Asm&, m: const wdec::Module&, trap: i64, library: bool,
          let mem = m.memories[0];
          let shift = mem.page_size_log2;
          limit = if mem.index_type == wtype::IndexType.I64 {
@@ -13,7 +13,7 @@ index f1ff577..6aec729 100644
          if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
          if mem.limits.min > (limit>>shift) { return false; }
 diff --git a/src/aot/standalone_imports.goose b/src/aot/standalone_imports.goose
-index 2df4d62..1123d47 100644
+index c3cd093..a46eb8f 100644
 --- a/src/aot/standalone_imports.goose
 +++ b/src/aot/standalone_imports.goose
 @@ -94,6 +94,7 @@ fn standalone_signature(m: const wdec::Module&, imp: wdec::ImportRec) -> bool {
@@ -23,9 +23,9 @@ index 2df4d62..1123d47 100644
 +    if name == "gs_os_read_file_range" { return n == 5; }
      if name == "gs_os_is_terminal" { return n == 1; }
      if name == "wt_snapshot" { return integer_result && (n == 1 || n == 2); }
-     if name == "wt_fork" { return integer_result && n == 0; }
+     if name == "wt_lanes_open" || name == "wt_lanes_enter" || name == "wt_lanes_save" { return integer_result && n == 1; }
 diff --git a/src/aot/support/process.goose b/src/aot/support/process.goose
-index f7e640a..4346472 100644
+index 82b3d43..5c2b448 100644
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
 @@ -152,6 +152,23 @@ export fn gs_os_read_stdin(control: i64) {
@@ -61,16 +61,17 @@ index f7e640a..4346472 100644
          if size > 255 || pos + size + 1 >= path.len { return -1; }
          if pos > 1 { path[pos] = '/'; pos += 1; }
          for j in size { path[pos + j] = raw[start + j]; }
-@@ -226,7 +243,7 @@ fn open_quick(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
-         before = c;
-     }
-     QUICK[len - 1] = 0;
--    var how: i64[3] = [flags, mode, 8]; // RESOLVE_BENEATH
+@@ -234,8 +251,7 @@ fn quick_name(ptr: i64, len: i64) -> i64 {
+ fn open_quick(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
+     let root = quick_name(ptr, len);
+     if root < 0 { return -2; }
+-    // RESOLVE_IN_ROOT: an absolute link stays below this grant.
+-    var how: i64[3] = [flags, mode, 16];
 +    var how: i64[3] = [flags, mode, 18]; // the full root, as in open_granted
      for _ in 8 {
          let opened = sys_openat2(root, QUICK, how, 24);
          if opened >= 0 { return opened; }
-@@ -262,11 +279,14 @@ fn below_grant(fd: i64, path: const u8[4096]&, length: i64, parent: bool, relati
+@@ -271,11 +287,14 @@ fn below_grant(fd: i64, path: const u8[4096]&, length: i64, parent: bool, relati
  
  fn open_granted(path: const u8[4096]&, length: i64, flags: i64, mode: i64, parent: bool) -> i64 {
      var relative: u8[4096] = [0; 4096];
@@ -86,7 +87,7 @@ index f7e640a..4346472 100644
          let opened = open_beneath(fd, relative, how);
          if opened >= 0 { return opened; }
      }
-@@ -364,6 +384,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
+@@ -373,6 +392,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
      return n;
  }
  
@@ -127,10 +128,10 @@ index f7e640a..4346472 100644
      let fd = open_path(ptr, len, false, 0x80000, 0);
      if fd < 0 { return 0; }
 diff --git a/src/aot/x64_process.goose b/src/aot/x64_process.goose
-index c251265..161a9a4 100644
+index ff7e23c..4b9c307 100644
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
-@@ -40,7 +40,7 @@ fn process_import(name: const u8[:]) -> bool {
+@@ -42,7 +42,7 @@ fn process_import(name: const u8[:]) -> bool {
          name == "gs_os_random_u64" || name == "gs_os_random_bytes" || name == "gs_os_sleep_ms" ||
          name == "gs_trim_memory" || name == "gs_os_read_line" || name == "gs_os_read_stdin" ||
          name == "gs_os_read_stdin_max" || name == "gs_os_rename_file" ||

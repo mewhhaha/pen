@@ -1,8 +1,8 @@
 diff --git a/src/aot/a64_host.goose b/src/aot/a64_host.goose
-index 7f1d51d..ab63eff 100644
+index d368a00..7247b7d 100644
 --- a/src/aot/a64_host.goose
 +++ b/src/aot/a64_host.goose
-@@ -680,7 +680,8 @@ fn a64_init_memory(a: A64Asm&, m: const wdec::Module&, trap: i64, library: bool,
+@@ -729,7 +729,8 @@ fn a64_init_memory(a: A64Asm&, m: const wdec::Module&, trap: i64, library: bool,
          let mem = m.memories[0];
          let shift = mem.page_size_log2;
          limit = if mem.index_type == wtype::IndexType.I64 {
@@ -13,34 +13,38 @@ index 7f1d51d..ab63eff 100644
          if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
          if mem.limits.min > (limit>>shift) { return false; }
 diff --git a/src/aot/standalone_imports.goose b/src/aot/standalone_imports.goose
-index c477654..d1b1f36 100644
+index c3cd093..a46eb8f 100644
 --- a/src/aot/standalone_imports.goose
 +++ b/src/aot/standalone_imports.goose
-@@ -93,6 +93,7 @@ fn standalone_signature(m: const wdec::Module&, imp: wdec::ImportRec) -> bool {
+@@ -94,6 +94,7 @@ fn standalone_signature(m: const wdec::Module&, imp: wdec::ImportRec) -> bool {
      }
      if name == "gs_os_write_file" || name == "gs_os_write_file_atomic" || name == "gs_os_append_file" ||
         name == "gs_os_rename_file" || name == "gs_os_realpath" { return n == 2 || n == 4; }
 +    if name == "gs_os_read_file_range" { return n == 5; }
-     if name == "gs_find_pair" { return n == 4 || n == 5; }
-     return name == "system" && n <= 2;
- }
+     if name == "gs_os_is_terminal" { return n == 1; }
+     if name == "wt_snapshot" { return integer_result && (n == 1 || n == 2); }
+     if name == "wt_lanes_open" || name == "wt_lanes_enter" || name == "wt_lanes_save" { return integer_result && n == 1; }
 diff --git a/src/aot/support/process.goose b/src/aot/support/process.goose
-index 5372fa4..3d7f04b 100644
+index 82b3d43..5c2b448 100644
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
-@@ -168,6 +168,19 @@ fn descriptor_path(fd: i64, buf: u8[:]) -> i64 {
-     return n;
+@@ -152,6 +152,23 @@ export fn gs_os_read_stdin(control: i64) {
+     let _ = gs_os_read_stdin_max(control, 0x7fffffffffffffff);
  }
  
++fn is_root(fd: i64) -> bool {
++    var name: u8[64] = [0; 64];
++    return descriptor_path(fd, name) == 1 && name[0] == '/';
++}
++
 +// Developer launchers explicitly grant the full root. Only these
 +// paths may contain parent components. Pass them to the kernel so a
 +// preceding symlink is resolved before the parent is selected.
 +fn full_root() -> bool {
-+    var root: u8[4096] = [0; 4096];
 +    for i in 32 {
 +        let fd = grant_fd(i);
 +        if fd < 0 { break; }
-+        if descriptor_path(fd, root) == 1 && root[0] == '/' { return true; }
++        if is_root(fd) { return true; }
 +    }
 +    return false;
 +}
@@ -48,7 +52,7 @@ index 5372fa4..3d7f04b 100644
  fn normalize(ptr: i64, len: i64, directory: bool, path: u8[4096]&) -> i64 {
      guest_check(ptr, len);
      if len <= 0 || len >= path.len { return -1; }
-@@ -190,7 +203,7 @@ fn normalize(ptr: i64, len: i64, directory: bool, path: u8[4096]&) -> i64 {
+@@ -174,7 +191,7 @@ fn normalize(ptr: i64, len: i64, directory: bool, path: u8[4096]&) -> i64 {
          }
          let size = i - start;
          if size == 1 && raw[start] == '.' { continue; }
@@ -57,26 +61,33 @@ index 5372fa4..3d7f04b 100644
          if size > 255 || pos + size + 1 >= path.len { return -1; }
          if pos > 1 { path[pos] = '/'; pos += 1; }
          for j in size { path[pos + j] = raw[start + j]; }
-@@ -203,7 +216,6 @@ fn normalize(ptr: i64, len: i64, directory: bool, path: u8[4096]&) -> i64 {
+@@ -234,8 +251,7 @@ fn quick_name(ptr: i64, len: i64) -> i64 {
+ fn open_quick(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
+     let root = quick_name(ptr, len);
+     if root < 0 { return -2; }
+-    // RESOLVE_IN_ROOT: an absolute link stays below this grant.
+-    var how: i64[3] = [flags, mode, 16];
++    var how: i64[3] = [flags, mode, 18]; // the full root, as in open_granted
+     for _ in 8 {
+         let opened = sys_openat2(root, QUICK, how, 24);
+         if opened >= 0 { return opened; }
+@@ -271,11 +287,14 @@ fn below_grant(fd: i64, path: const u8[4096]&, length: i64, parent: bool, relati
+ 
  fn open_granted(path: const u8[4096]&, length: i64, flags: i64, mode: i64, parent: bool) -> i64 {
-     var root: u8[4096] = [0; 4096];
      var relative: u8[4096] = [0; 4096];
 -    var how: i64[3] = [flags, mode, 8]; // RESOLVE_BENEATH
      for i in 32 {
          let fd = grant_fd(i);
          if fd < 0 { break; }
-@@ -212,6 +224,10 @@ fn open_granted(path: const u8[4096]&, length: i64, flags: i64, mode: i64, paren
-         var matched = true;
-         for j in n { if root[j] != path[j] { matched = false; break; } }
-         if !matched || (length > n && n > 1 && path[n] != '/') { continue; }
+         if !below_grant(fd, path, length, parent, relative) { continue; }
 +        // For / use RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS. An absolute
 +        // asset link then has the same root as its lexical path. Keep
 +        // RESOLVE_BENEATH for every scoped file grant.
-+        var how: i64[3] = [flags, mode, if n == 1 && root[0] == '/' { 18 } else { 8 }];
-         var start = n;
-         if length > n && path[n] == '/' { start += 1; }
-         var end = length;
-@@ -331,6 +347,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
++        var how: i64[3] = [flags, mode, if is_root(fd) { 18 } else { 8 }];
+         let opened = open_beneath(fd, relative, how);
+         if opened >= 0 { return opened; }
+     }
+@@ -373,6 +392,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
      return n;
  }
  
@@ -116,46 +127,11 @@ index 5372fa4..3d7f04b 100644
  export fn gs_os_read_file(ptr: i64, len: i64, control: i64) -> i32 {
      let fd = open_path(ptr, len, false, 0x80000, 0);
      if fd < 0 { return 0; }
-diff --git a/src/aot/x64_codegen.goose b/src/aot/x64_codegen.goose
-index 85f41f6..67ea443 100644
---- a/src/aot/x64_codegen.goose
-+++ b/src/aot/x64_codegen.goose
-@@ -3931,7 +3931,7 @@ fn x64_init_memory(a: X64Asm&, m: const wdec::Module&, guards: bool, trap_lbl: i
-             // need larger regions for Store images and native component frames.
-             if m.memories[0].limits.has_max {
-                 max_pages = m.memories[0].limits.max;
--                let cap = (if private_host { 549755813888 as u64 } else { 274877906944 as u64 })>>shift;
-+                let cap = (if private_host { 549755813888 as u64 } else { (288 as u64) << 30 })>>shift;
-                 if max_pages > cap { max_pages = cap; }
-             }
-             let init_lim: u64 = if a.implicit_guards64 { ((0xffffffffffffffff as u64) - 131072 - MEM64_GUARD_TAIL) >> shift }
-@@ -4650,7 +4650,7 @@ fn compile_x64_emit_all(
-         var mp: u64 = (67108864 as u64) >> sh;
-         if m.memories[0].limits.has_max {
-             mp = m.memories[0].limits.max;
--            let cap = (if sparse_host { 549755813888 as u64 } else { 274877906944 as u64 }) >> sh;
-+            let cap = (if sparse_host { 549755813888 as u64 } else { (288 as u64) << 30 }) >> sh;
-             if mp > cap { mp = cap; }
-         }
-         if m.memories[0].limits.min > mp { mp = m.memories[0].limits.min; }
-diff --git a/src/aot/x64_parallel.goose b/src/aot/x64_parallel.goose
-index 321b8b9..28693f6 100644
---- a/src/aot/x64_parallel.goose
-+++ b/src/aot/x64_parallel.goose
-@@ -732,7 +732,7 @@ fn try_compile_x64_parallel(
-         var mp: u64 = (67108864 as u64) >> sh;
-         if m_out.memories[0].limits.has_max {
-             mp = m_out.memories[0].limits.max;
--            let cap = (if sparse_host { 549755813888 as u64 } else { 274877906944 as u64 }) >> sh;
-+            let cap = (if sparse_host { 549755813888 as u64 } else { (288 as u64) << 30 }) >> sh;
-             if mp > cap { mp = cap; }
-         }
-         if m_out.memories[0].limits.min > mp { mp = m_out.memories[0].limits.min; }
 diff --git a/src/aot/x64_process.goose b/src/aot/x64_process.goose
-index 6cbb026..9a8e938 100644
+index ff7e23c..4b9c307 100644
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
-@@ -33,7 +33,7 @@ fn process_import(name: const u8[:]) -> bool {
+@@ -42,7 +42,7 @@ fn process_import(name: const u8[:]) -> bool {
          name == "gs_os_random_u64" || name == "gs_os_random_bytes" || name == "gs_os_sleep_ms" ||
          name == "gs_trim_memory" || name == "gs_os_read_line" || name == "gs_os_read_stdin" ||
          name == "gs_os_read_stdin_max" || name == "gs_os_rename_file" ||

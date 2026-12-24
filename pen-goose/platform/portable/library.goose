@@ -27,7 +27,7 @@ fn compile_library(m: const wdec::Module&, arch: const u8[:], cpu: const u8[:], 
         let near = waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix);
         if near.kind != wtype::ErrorKind.ResourceLimit { return near; }
         out.clear();
-        return waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix,false,null,-1,true);
+        return waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix,false,null,false,-1,true);
     }
     let isa = if cpu.len == 0 { 2 } else { waot::x64_profile(cpu) };
     if isa == 0 { return library_error("unsupported --cpu"); }

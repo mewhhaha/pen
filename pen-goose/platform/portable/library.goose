@@ -24,10 +24,7 @@ fn compile_library(m: const wdec::Module&, arch: const u8[:], cpu: const u8[:], 
         if cpu.len > 0 { return library_error("--cpu is only for x86-64 games"); }
         let prefix: u32[1] = [0x14000000]; // replaced by the external branch
         var pgo = waot::Pgo {};
-        let near = waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix);
-        if near.kind != wtype::ErrorKind.ResourceLimit { return near; }
-        out.clear();
-        return waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix,false,null,false,-1,true);
+        return waot::compile_aarch64_elf(m,true,"","",pgo,out,false,false,false,prefix);
     }
     let isa = if cpu.len == 0 { 2 } else { waot::x64_profile(cpu) };
     if isa == 0 { return library_error("unsupported --cpu"); }

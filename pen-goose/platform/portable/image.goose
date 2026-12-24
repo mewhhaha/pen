@@ -87,12 +87,7 @@ fn compile_x64(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::
 fn compile_arm(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::Error {
     let prefix: u32[1] = [0x14000000]; // replaced by the external branch
     var pgo = waot::Pgo {};
-    let near = waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,false,reserve as i64);
-    if near.kind != wtype::ErrorKind.ResourceLimit { return near; }
-    // A function over 1 MiB outgrows the reach of a conditional branch.
-    // Branch around an unconditional one instead.
-    image.clear();
-    return waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,false,reserve as i64,true);
+    return waot::compile_aarch64_elf(m,false,"","",pgo,image,false,false,false,prefix,false,null,false,reserve as i64);
 }
 
 fn main() {

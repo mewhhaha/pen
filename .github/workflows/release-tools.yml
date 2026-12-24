@@ -86,12 +86,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: mewhhaha/squid-lang
-          ref: 6fdb171d4662bb1c3915569a7d3650c6eb77cb3c
+          ref: 4645c0293909b290594fb7055567162c1b4ee2ee # v0.21.0
           path: .release-squid
           persist-credentials: false
       - name: Test the extracted archive with a fresh Squid game
         run: |
-          GOOSEW_BIN="$PWD/pen-goose/toolchain/goosew/bin/goosew" sh .release-squid/compiler-goose/build.sh --release
+          sh .release-squid/compiler-goose/build.sh --release
           bash pen-goose/tools/release-linux.sh \
             plugins/target/wasm32-wasip2/release/pen_plugin_squid.wasm .release-squid "$RUNNER_TEMP/dist"
       - uses: actions/upload-artifact@v7

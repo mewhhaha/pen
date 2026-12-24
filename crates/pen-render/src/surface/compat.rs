@@ -114,17 +114,15 @@ fn bits(floats: &[f32]) -> Vec<u32> {
 /// be. Metal compiles shaders with fast math, which may regroup the factors of
 /// two inlined copies differently, so there the last bits are the compiler's.
 /// Everywhere else the copies have to agree to the bit.
-const TOLERANCE: f64 = 0.0;
+const TOLERANCE: f64 = if cfg!(target_vendor = "apple") { 1e-5 } else { 0.0 };
 
 fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32]) {
     // Each row is the old result then the library's, `width` floats each.
     let (mut different, mut worst) = (0, (0.0, 0, 0.0, 0.0));
     for (index, row) in out.chunks(2 * width).enumerate() {
         let (old, new) = row.split_at(width);
-        if TOLERANCE == 0.0 && bits(old) == bits(new) {
-            continue;
-        }
-        let mut apart = false;
+        // Bits, unlike floats, tell a zero's sign and a NaN's payload apart.
+        let mut apart = TOLERANCE == 0.0 && bits(old) != bits(new);
         for (&a, &b) in old.iter().zip(new) {
             let (a, b) = (f64::from(a), f64::from(b));
             let relative = if a == b { 0.0 } else { (a - b).abs() / a.abs().max(b.abs()) };
@@ -135,7 +133,7 @@ fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32]) {
                 worst = (relative, index, a, b);
             }
         }
-        if apart || TOLERANCE == 0.0 {
+        if apart {
             different += 1;
             if different <= 3 {
                 eprintln!("{what}: case {index} {:?}: old {old:?}, new {new:?}", cases[index]);
@@ -143,6 +141,16 @@ fn assert_same(what: &str, cases: &[[f32; 14]], width: usize, out: &[f32]) {
         }
     }
     let (relative, index, old, new) = worst;
+    // Past the test harness's capture, while the tolerance is being chosen.
+    std::io::Write::write_all(
+        &mut std::io::stderr(),
+        format!(
+            "{what}: at most {relative:e} apart: case {index} {:?}, {old:e} and {new:e}\n",
+            cases[index % cases.len()]
+        )
+        .as_bytes(),
+    )
+    .unwrap();
     assert_eq!(
         different,
         0,

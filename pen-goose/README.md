@@ -193,12 +193,12 @@ For Squid projects that use `use … <~`, set `"parallelDispatch": false` under 
 
 Squid revision `0aed3090` rejects Windows drive paths in its native asset reader. For that revision, apply [the compiler path fix](../plugins/squid/compiler-goose-windows.patch) in a separate Squid checkout before building the Windows compiler. From the Pen repository root, `git -C ../squid-lang apply --check "$PWD/plugins/squid/compiler-goose-windows.patch"` checks whether the patch fits. Remove `--check` to apply it. Point `plugins.squid.run.squidc` in an existing project's `pen.json` at that compiler. The Wasm plugin and Pen runtime need no changes for this fix.
 
-Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid 0.21.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.21.0) (revision `4645c029`), built with `goosew` v2026.6-21. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
+Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid 0.22.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.22.0) (revision `b0efcf61`), built with `goosew` v2026.6-21. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
 
 ```sh
 work=$(mktemp -d /var/tmp/pen-starter.XXXXXX)
 mkdir "$work/squid" "$work/plugins"
-git -C ../squid-lang archive 4645c0293909b290594fb7055567162c1b4ee2ee | tar -xf - -C "$work/squid"
+git -C ../squid-lang archive b0efcf618ff3bede42566231b68c8c512d98669a | tar -xf - -C "$work/squid"
 (cd "$work/squid" && sh compiler-goose/build.sh --release)
 CARGO_TARGET_DIR="$work/target" just plugins
 cp "$work/target/wasm32-wasip2/release/pen_plugin_squid.wasm" "$work/plugins/squid.wasm"

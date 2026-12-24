@@ -63,7 +63,7 @@ same script gives the same pixels every time.
 ```squid
 import { run } from "./game"
 
-io const main = func host => return run host
+io const main = func host => return use run host
 ```
 
 `run` creates the game's world once: the `World` value and its event, draw,

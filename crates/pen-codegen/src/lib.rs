@@ -288,7 +288,7 @@ mod tests {
         assert!(rust.contains(" sky.environment as f32,\n"));
         let sources = squid::emit_with_tests(&model, HEADER);
         let canonical = &sources.iter().find(|(name, _)| *name == "protocol_canonical.sq").unwrap().1;
-        assert!(canonical.contains("  if present == 1:"));
+        assert!(canonical.contains("  if sky_present == 1:"));
         let environment = model.header.iter().find(|field| field.key == "sky.environment").unwrap().laid.offset;
         assert!(canonical.contains(&format!("    stream.output[{environment}] := canonical[at] + 1.0")));
         assert!(canonical.contains("    output := @storage.push self 0.0"));

@@ -342,8 +342,8 @@ func emit_kernels_fn (own access) -> (canonical_count: U32) -> (admitted: own #[
         access.kernel_transport := next_kt2
     if access.kernel_transport.requests.length > 0:
       let base_floats = host.measure_access access
-      let (next_kt, next_admitted) = host.admit_kernel_requests base_floats canonical_count access.kernel_transport admitted
-      access.kernel_transport := next_kt
+      let (admitted_kt, next_admitted) = host.admit_kernel_requests base_floats canonical_count access.kernel_transport admitted
+      access.kernel_transport := admitted_kt
       admitted := next_admitted
       for i in 0 .. access.kernel_transport.payload.length:
         payload_out := @storage.push self access.kernel_transport.payload[i]
@@ -384,7 +384,7 @@ const application = {{
   decode_scene: decode_telemetry,
 }}
 
-io main (h: #[F32] -> #[F32] ! {{Foreign}}): Unit ! {{Foreign}} => return
+io main (h: #[F32] -> #[F32] ! {{Foreign}}): Unit ! {{Foreign}} => return use
   host.run application (fresh_world ()) h
 "#
     )

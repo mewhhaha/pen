@@ -40,7 +40,7 @@ func run execute -> acknowledge -> (own access) -> (schema: U32) -> (scenes: Boo
     use following <- host outgoing
     lanes.require (following.length >= 2)
     let published = lanes.integer following[0] 1 == 1
-    acknowledge access published
+    use acknowledge access published
     incoming := @storage.truncate self 0
     incoming := append following self
     let operation = lanes.integer incoming[1] 6
@@ -50,7 +50,7 @@ func run execute -> acknowledge -> (own access) -> (schema: U32) -> (scenes: Boo
     lanes.require (scenes or (operation != scene and operation != load_scene))
     outgoing := @storage.truncate self 0
     outgoing := @storage.push self (U32.to_f32 operation)
-    let (next_access, next_outgoing) = execute (own access) operation (&incoming[2..incoming.length]) (own outgoing)
+    use (next_access, next_outgoing) <- execute (own access) operation (&incoming[2..incoming.length]) (own outgoing)
     access := next_access
     outgoing := next_outgoing
     if operation == create or operation == restore:

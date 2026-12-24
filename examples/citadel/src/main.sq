@@ -14,4 +14,4 @@ import { run } from "./game"
   run: kernel_kits.terrain_eval_cell,
 }
 
-io const main = func host => run steer_crowd host
+io const main = func host => return use run steer_crowd host

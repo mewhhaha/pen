@@ -327,12 +327,14 @@ pub fn rust(model: &Model) -> Vec<String> {
 /// Copy a fixed-width canonical value into its schema-defined packet offset.
 fn stream_field(out: &mut Vec<String>, field: &Laid, pool: &str, indent: &str) {
     let offset = field.offset;
+    // A function names each local once, so they carry the field's name.
+    let name = field.name.replace('.', "_");
     match kind(&field.field) {
         "optional" => {
             let width = n(&field.field["count"]);
-            out.push(format!("{indent}let present = lanes.integer canonical[at] 1"));
+            out.push(format!("{indent}let {name}_present = lanes.integer canonical[at] 1"));
             out.push(format!("{indent}at := at + 1"));
-            out.push(format!("{indent}if present == 1:"));
+            out.push(format!("{indent}if {name}_present == 1:"));
             out.push(format!("{indent}  stream.{pool}[base + {offset}] := {width}.0"));
             for index in 0..width {
                 out.push(format!("{indent}  stream.{pool}[base + {}] := canonical[at + {index}]", offset + index + 1));
@@ -341,25 +343,25 @@ fn stream_field(out: &mut Vec<String>, field: &Laid, pool: &str, indent: &str) {
         }
         "tail" => {
             let unit = n(&field.field["unit"]);
-            out.push(format!("{indent}let present = lanes.integer canonical[at] 1"));
+            out.push(format!("{indent}let {name}_present = lanes.integer canonical[at] 1"));
             out.push(format!("{indent}at := at + 1"));
-            out.push(format!("{indent}if present == 1:"));
-            out.push(format!("{indent}  let count = lanes.integer canonical[at] lanes.max_integer"));
-            out.push(format!("{indent}  lanes.require (count % {unit} == 0)"));
+            out.push(format!("{indent}if {name}_present == 1:"));
+            out.push(format!("{indent}  let {name}_count = lanes.integer canonical[at] lanes.max_integer"));
+            out.push(format!("{indent}  lanes.require ({name}_count % {unit} == 0)"));
             out.push(format!("{indent}  at := at + 1"));
-            out.push(format!("{indent}  stream.{pool}[base + {offset}] := U32.to_f32 (count / {unit})"));
-            out.push(format!("{indent}  for index in 0 .. count:"));
+            out.push(format!("{indent}  stream.{pool}[base + {offset}] := U32.to_f32 ({name}_count / {unit})"));
+            out.push(format!("{indent}  for index in 0 .. {name}_count:"));
             out.push(format!("{indent}    stream.extras := @storage.push self canonical[at + index]"));
-            out.push(format!("{indent}  at := at + count"));
+            out.push(format!("{indent}  at := at + {name}_count"));
         }
         "children" => {
             // The schema currently has one child-record section, inset_draws.
             let child = snake(&singular(s(&field.field["section"])));
-            out.push(format!("{indent}let count = lanes.integer canonical[at] lanes.max_integer"));
+            out.push(format!("{indent}let {name}_count = lanes.integer canonical[at] lanes.max_integer"));
             out.push(format!("{indent}at := at + 1"));
-            out.push(format!("{indent}stream.{pool}[base + {offset}] := U32.to_f32 count"));
+            out.push(format!("{indent}stream.{pool}[base + {offset}] := U32.to_f32 {name}_count"));
             out.push(format!("{indent}stream.at := at"));
-            out.push(format!("{indent}for 0 .. count:"));
+            out.push(format!("{indent}for 0 .. {name}_count:"));
             out.push(format!("{indent}  stream := {child}_into canonical stream"));
             out.push(format!("{indent}at := stream.at"));
         }
@@ -461,9 +463,10 @@ fn render_stream(model: &Model) -> Vec<String> {
             Member::Group(group) => {
                 let fields = group_lanes(model, group);
                 let indent = if presence(&fields).is_some() {
-                    out.push("  let present = lanes.integer canonical[at] 1".to_owned());
+                    let name = group;
+                    out.push(format!("  let {name}_present = lanes.integer canonical[at] 1"));
                     out.push("  at := at + 1".to_owned());
-                    out.push("  if present == 1:".to_owned());
+                    out.push(format!("  if {name}_present == 1:"));
                     "    "
                 } else {
                     "  "
@@ -492,9 +495,9 @@ fn render_stream(model: &Model) -> Vec<String> {
             "lanes" => {
                 out.push(format!("  let {name}_count: U32 = 0"));
                 let indent = if entry.section["nullable"] == true {
-                    out.push("  let present = lanes.integer canonical[at] 1".to_owned());
+                    out.push(format!("  let {name}_present = lanes.integer canonical[at] 1"));
                     out.push("  at := at + 1".to_owned());
-                    out.push("  if present == 1:".to_owned());
+                    out.push(format!("  if {name}_present == 1:"));
                     "    "
                 } else {
                     "  "

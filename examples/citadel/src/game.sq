@@ -1351,7 +1351,7 @@ func emit_arena_acoustics (world: own World) -> (physics: scene.Scene) -> (frame
       }
       let s_taps: #[acoustics.ReflectionTap] = #[]
       let (res, _) = acoustics.trace_source acoustics.light_config listener s_src physics 4294967295 0 (acoustics.uniform_material acoustics.stone) (307 + i * 41) s_taps
-      break res
+      return res
     let updated = acoustics.apply_to_panner traced p
     audio.panners[i] := updated
     if p.voice == 0 and p.sound < audio.sounds.length:

@@ -20,12 +20,12 @@ func text value =>
   for i in 0 .. length:
     packet := @storage.push self (U32.to_f32 (at i))
   return packet
-func call (driver: #[F32] -> #[F32] ! { Foreign }) -> op -> values => return
-  driver (array.concat #[1.0, from op] values)
+func call (driver: #[F32] -> #[F32] ! { Foreign }) -> op -> values =>
+  return use driver (array.concat #[1.0, from op] values)
 
 func run driver -> body =>
   use body driver
-  return call driver protocol.test_driver_op_finish #[]
+  return use call driver protocol.test_driver_op_finish #[]
 
 // initial.state is the game's ordinary payload, not a saved Wasm stack.
 func launch driver -> initial -> width -> height =>
@@ -44,10 +44,10 @@ func locate driver -> op -> selector -> ticks =>
   return ()
 
 // Waits advance at 60 ticks/second, with a bounded number of ticks.
-func click_within driver -> selector -> ticks => locate driver protocol.test_driver_op_click selector ticks
-func click driver -> selector => click_within driver selector 300
-func expect_visible driver -> selector => locate driver protocol.test_driver_op_visible selector 300
-func expect_hidden driver -> selector => locate driver protocol.test_driver_op_hidden selector 300
+func click_within driver -> selector -> ticks => return use locate driver protocol.test_driver_op_click selector ticks
+func click driver -> selector => return use click_within driver selector 300
+func expect_visible driver -> selector => return use locate driver protocol.test_driver_op_visible selector 300
+func expect_hidden driver -> selector => return use locate driver protocol.test_driver_op_hidden selector 300
 
 func press driver -> key =>
   use call driver protocol.test_driver_op_press (text key)
@@ -78,6 +78,6 @@ func picture driver -> name -> compare -> tolerance =>
   use call driver protocol.test_driver_op_screenshot
     (array.concat #[if compare then 1.0 else 0.0, tolerance] (text name))
   return ()
-func screenshot driver -> name => picture driver name false 0.0
+func screenshot driver -> name => return use picture driver name false 0.0
 // RGB RMSE is normalized to 0..1. A missing golden fails unless --update is set.
-func expect_screenshot driver -> name -> tolerance => picture driver name true tolerance
+func expect_screenshot driver -> name -> tolerance => return use picture driver name true tolerance

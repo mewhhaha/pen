@@ -73,7 +73,7 @@ io const test_combat_slash_hitstop_shake_shard_and_skinned_bones = func () =>
   let palette = compute_hero_skin_palette bones
   let frame = render.begin_frame (render.empty_frame ())
   let audio = sound.begin_frame (sound.empty_access ())
-  let (frame, audio) = populate_frame w frame audio
+  (frame, audio) := populate_frame w frame audio
 
   // Move hero onto shard[0] at (0, 0, 0) to collect it.
   w.hero_pos := math.vec3 0.0 0.42 0.0
@@ -106,7 +106,7 @@ io const test_pause_ui_tree_and_save_restore_roundtrip = func () =>
   let w1 = step w0 phys 0.016 1280.0 720.0 (&evs[0..3])
   let lbls: #[U32] = #[]
   let unodes: #[tree.StoredNode] = #[]
-  let (lbls, unodes) = emit_ui_tree w1 lbls unodes
+  (lbls, unodes) := emit_ui_tree w1 lbls unodes
   let saved = save w1
   let w2 = restore (&saved[0..saved.length])
   let saved2 = save w2
@@ -128,8 +128,8 @@ io const test_echo_vault_acoustics_occlusion_and_toggle = func () =>
   w.sfx_beacon := true
   let frame1 = render.begin_frame (render.empty_frame ())
   let audio1 = sound.begin_frame (sound.empty_access ())
-  let (frame1, audio1) = populate_frame w frame1 audio1
-  let (w, frame1, audio1) = emit_arena_acoustics w phys_scene frame1 audio1
+  (frame1, audio1) := populate_frame w frame1 audio1
+  (w, frame1, audio1) := emit_arena_acoustics w phys_scene frame1 audio1
   let outdoor_courtyard = w.room_acoustics.outdoor
   let occ_behind_wall = w.beacon_acoustics.occlusion
   let ext_count_on = frame1.extensions.length
@@ -140,8 +140,8 @@ io const test_echo_vault_acoustics_occlusion_and_toggle = func () =>
   w.sfx_beacon := true
   let frame2 = render.begin_frame (render.empty_frame ())
   let audio2 = sound.begin_frame (sound.empty_access ())
-  let (frame2, audio2) = populate_frame w frame2 audio2
-  let (w, frame2, audio2) = emit_arena_acoustics w phys_scene frame2 audio2
+  (frame2, audio2) := populate_frame w frame2 audio2
+  (w, frame2, audio2) := emit_arena_acoustics w phys_scene frame2 audio2
   let outdoor_vault = w.room_acoustics.outdoor
   let occ_inside_vault = w.beacon_acoustics.occlusion
   let decay_vault = w.room_acoustics.decay
@@ -153,8 +153,8 @@ io const test_echo_vault_acoustics_occlusion_and_toggle = func () =>
   w.sfx_beacon := true
   let frame3 = render.begin_frame (render.empty_frame ())
   let audio3 = sound.begin_frame (sound.empty_access ())
-  let (frame3, audio3) = populate_frame w frame3 audio3
-  let (w, frame3, audio3) = emit_arena_acoustics w phys_scene frame3 audio3
+  (frame3, audio3) := populate_frame w frame3 audio3
+  (w, frame3, audio3) := emit_arena_acoustics w phys_scene frame3 audio3
   let ext_count_off = frame3.extensions.length
   let panner_occ_off = if audio3.panners.length > 0 then audio3.panners[audio3.panners.length - 1].occlusion else 1.0
 

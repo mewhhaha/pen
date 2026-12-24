@@ -60,7 +60,7 @@ io const test_feature_toggles_and_frame_emission = func () =>
   let w1 = step w0 0.016 1280.0 720.0 (&evs[0..2])
   let frame = render.begin_frame (render.empty_frame ())
   let audio = sound.begin_frame (sound.empty_access ())
-  let (frame, audio) = populate_frame w1 frame audio
+  (frame, audio) := populate_frame w1 frame audio
   let s = frame.settings[0]
   return check.report #[
     check.equal #[1.0, 3.0, 1.0, 1.0] #[
@@ -117,7 +117,7 @@ io const test_authoring_hotkeys_hud_and_scene_codec = func () =>
   // Accessibility UI tree emits toolbar + list + 10 visible hierarchy items = 12 nodes.
   let lbls: #[U32] = #[]
   let unodes: #[tree.StoredNode] = #[]
-  let (lbls, unodes) = emit_ui_tree w6 lbls unodes
+  (lbls, unodes) := emit_ui_tree w6 lbls unodes
   // Scene codec round-trip preserves exact node count and IDs.
   let scene_lanes = editor.encode_scene (&w6.nodes[0..w6.nodes.length])
   let dec_len = case editor.decode_scene (&scene_lanes[0..scene_lanes.length]) of
@@ -143,14 +143,14 @@ io const test_night_64_lights_toggle_and_roundtrip = func () =>
   let w1 = step w0 0.016 1280.0 720.0 (&ev_night[0..1])
   let frame = render.begin_frame (render.empty_frame ())
   let audio = sound.begin_frame (sound.empty_access ())
-  let (frame, audio) = populate_frame w1 frame audio
+  (frame, audio) := populate_frame w1 frame audio
   let saved = save w1
   let w_restored = restore (&saved[0..saved.length])
   let restored_night = w_restored.night_lights
   let w2 = step w_restored 0.016 1280.0 720.0 (&ev_night[0..1])
   let frame2 = render.begin_frame (render.empty_frame ())
   let audio2 = sound.begin_frame (sound.empty_access ())
-  let (frame2, audio2) = populate_frame w2 frame2 audio2
+  (frame2, audio2) := populate_frame w2 frame2 audio2
   return check.report #[
     check.equal #[1.0, 64.0, 1.0, 0.0] #[
       if w1.night_lights then 1.0 else 0.0,

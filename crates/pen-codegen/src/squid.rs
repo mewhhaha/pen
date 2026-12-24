@@ -41,6 +41,8 @@ fn encode(field: &Value, path: &str, local: &str) -> (Vec<String>, Vec<String>) 
             array(&field["type"]["components"]).iter().map(|component| format!("{path}.{}", s(component))).collect(),
         ),
         "matrix" => {
+            // A function names each local once, and several items have a `view`.
+            let local = path.strip_prefix("packet.").unwrap_or(path).replace('.', "_");
             let columns: Vec<_> = xyzw.iter().map(|column| format!("{local}_{column}")).collect();
             let bindings = xyzw
                 .iter()

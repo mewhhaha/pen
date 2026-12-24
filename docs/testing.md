@@ -42,7 +42,7 @@ io const test_continue = func (driver: Array F32 -> Array F32 ! { Foreign }) => 
     use saved <- test.snapshot session
     use test.equal session "stored salt" #[31.0] (fixtures.inventory saved)
     use test.expect_screenshot session "continued" 0.01
-    break ()
+    return ()
 ```
 
 The example's `fixtures` is application code: `colony` returns

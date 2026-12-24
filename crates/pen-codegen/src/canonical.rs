@@ -399,7 +399,7 @@ fn stream_record(entry: &Section) -> Vec<String> {
         }
         out.push("  for 0 .. count:".to_owned());
         if let Some(layout) = &entry.item {
-            out.push(format!("    let base = stream.{pool}.length"));
+            out.push(format!("    base := stream.{pool}.length"));
             out.push(format!("    for 0 .. {}:", layout.lanes));
             out.push(format!("      stream.{pool} := @storage.push self 0.0"));
             for field in &layout.fields {

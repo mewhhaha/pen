@@ -235,23 +235,23 @@ pub fn emit(model: &Model, header: &[String]) -> String {
             "variable" => {
                 let width = section.head_lanes;
                 let length = if let Some(item) = &section.item {
-                    format!("F32.to_u32 packet[at + {}] * {}", width - 1, item.lanes)
+                    format!("F32.to_u32 packet[{name}_at + {}] * {}", width - 1, item.lanes)
                 } else {
                     array(&section.section["record"]["rest"]["of"])
                         .iter()
                         .map(|field| {
                             let offset = section.head.iter().find(|entry| entry.name == s(field)).unwrap().offset;
-                            format!("F32.to_u32 packet[at + {offset}]")
+                            format!("F32.to_u32 packet[{name}_at + {offset}]")
                         })
                         .collect::<Vec<_>>()
                         .join(" * ")
                 };
                 out.extend([
                     format!("  let {name}: #[U32] = #[]"),
-                    format!("  let at = {name}_start"),
+                    format!("  let {name}_at = {name}_start"),
                     format!("  for 0 .. {name}_count:"),
-                    format!("    {name} := @storage.push self at"),
-                    format!("    at := at + {width} + {length}"),
+                    format!("    {name} := @storage.push self {name}_at"),
+                    format!("    {name}_at := {name}_at + {width} + {length}"),
                 ]);
             }
             _ => out.push(format!(

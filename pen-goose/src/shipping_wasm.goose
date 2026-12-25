@@ -173,7 +173,7 @@ fn ship_optimize(source: const u8[:], selected: u8[>..]&) -> bool {
     }
     var version: u8[>..] = [];
     if count < 0 || count > 4096 || !child_payload(version,count) { return false; }
-    let settings = str(trim(version),"; -O3 --all-features --debuginfo");
+    let settings = str(trim(version),"; -O3 --all-features --disable-gc --debuginfo");
     var bytes: u8[>..] = [];
     var sections: ShipSection[>..] = [];
     if !read_file(source,bytes) || !ship_sections(bytes,sections) { return false; }

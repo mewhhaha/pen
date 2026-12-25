@@ -8,6 +8,7 @@ on:
       - .github/workflows/release-tools.yml
       - pen-goose/tools/release-linux.sh
       - pen-goose/src/version.goose
+      - pen-goose/release-notes.md
   workflow_dispatch:
     inputs:
       tag:
@@ -94,10 +95,18 @@ jobs:
           sh .release-squid/compiler-goose/build.sh --release
           bash pen-goose/tools/release-linux.sh \
             plugins/target/wasm32-wasip2/release/pen_plugin_squid.wasm .release-squid "$RUNNER_TEMP/dist"
+      - name: Check that the notes are for this version
+        run: |
+          version=$(pen-goose/out/pen --version | cut -d' ' -f2)
+          if [[ $(head -1 pen-goose/release-notes.md) != "<!-- Pen $version -->" ]]; then
+            echo "::error::pen-goose/release-notes.md is not for Pen $version"
+            exit 1
+          fi
+          tail -n +2 pen-goose/release-notes.md > "$RUNNER_TEMP/dist/notes.md"
       - uses: actions/upload-artifact@v7
         with:
           name: linux-tools
-          path: ${{ runner.temp }}/dist/pen-tools-*
+          path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
           compression-level: 0
 
@@ -123,5 +132,5 @@ jobs:
           if [[ -n $COMMIT ]]; then ref=(--target "$COMMIT"); else ref=(--verify-tag); fi
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "${ref[@]}" \
             --title "Pen $version" \
-            --notes 'Goose Pen CLI, native player, guest AOT compiler, Squid Wasm plugin and browser hosts for Ubuntu 24.04 x86_64. Extract the entire archive and add its directory to PATH. For desktop play install libsdl2-2.0-0, libopusfile0, libvulkan1 and a Vulkan driver. Squid projects require a separate Squid compiler checkout.' \
+            --notes-file notes.md \
             "$archive" "$archive.sha256"

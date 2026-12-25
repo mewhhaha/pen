@@ -297,7 +297,7 @@ run_cli() {
                 --output-source-map-url pen-optimized.map)
         fi
         status=0
-        wasm-opt -O3 --all-features --debuginfo "$work/input.wasm" -o "$work/output.wasm" \
+        wasm-opt -O3 --all-features --disable-gc --debuginfo "$work/input.wasm" -o "$work/output.wasm" \
           "${maps[@]}" 3<&- 4>&- >&2 || status=$?
         reply "$status" ;;
       cargo)

@@ -34,7 +34,7 @@ mkdir "$bundle/test-compiler.d"
 install -m755 "$compiler" "$compiler.elf" "$bundle/test-compiler.d/"
 ln -s test-compiler.d/wtime-aot "$bundle/test-compiler"
 install -m755 "$(realpath "$out/guest-compiler")" "$bundle/guest-compiler"
-install -m644 pen-goose/tools/{guest,portable,player_access,player_gpu,player_libs,webgpu_abi}.py "$bundle/"
+install -m644 pen-goose/tools/{guest,native_c,portable,player_access,player_gpu,player_libs,webgpu_abi}.py "$bundle/"
 install -m644 "$out"/browser/{LICENSE,index.html,*.js,player.wasm,player_2d.wasm,player_compact.wasm,pen_web_bg.wasm} "$bundle/browser/"
 install -m644 "$plugin" "$bundle/plugins/squid.wasm"
 install -m644 LICENSE THIRD_PARTY_NOTICES.md pen-goose/LICENSE-* "$bundle/"
@@ -88,6 +88,15 @@ SQUID
 grep -q 'PASS test_local_sparks' guest.log
 "$pen" build --project demo --desktop --gpu --network --aot --out demo/dist/native
 ./demo/dist/native/play --headless --frames 2 --data "$work/save"
+# Players for other systems are built from source, but this archive
+# compiles their guests, from the module that wasm-opt has optimized.
+mkdir guests
+cp demo/dist/native/game/game.wasm guests/
+for platform in windows macos-x64 macos-arm64; do
+    (cd guests && python3 ../extracted/guest.py "$platform" ../extracted/guest-compiler)
+done
+test -s guests/guest.dll
+test -s guests/libguest.dylib
 "$pen" build --project demo --web --out demo/dist/site
 cmp extracted/LICENSE-RayDenoiser demo/dist/native/LICENSE-RayDenoiser
 test -s demo/dist/site/index.html

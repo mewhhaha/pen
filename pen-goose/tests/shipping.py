@@ -79,7 +79,7 @@ def check_optimization(pen, tmp):
     mapped = json.loads(base64.b64decode(map_section.split(url)[1]))
     assert mapped["sources"] == ["src/test.sq"] and mapped["mappings"].split(",")[0] == "mCAAA", mapped
     version = subprocess.check_output(["wasm-opt", "--version"]).strip()
-    prefix = version + b"; -O3 --all-features --debuginfo\n"
+    prefix = version + b"; -O3 --all-features --disable-gc --debuginfo\n"
     marker = custom(b"pen:optimization", prefix + b"0" * 64)
     assert optimized.endswith(
         custom(b"pen:optimization", prefix + hashlib.sha256(optimized[: -len(marker)]).hexdigest().encode())

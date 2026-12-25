@@ -312,7 +312,7 @@ fn checkout_run(data: const u8[:], c: RequestCursor&, op: const u8[:], id: i64) 
         }
         if capture { words.push("--version"); }
         else {
-            words.push("-O3"); words.push("--all-features"); words.push("--debuginfo");
+            words.push("-O3"); words.push("--all-features"); words.push("--disable-gc"); words.push("--debuginfo");
             words.push(input[..]); words.push("-o"); words.push(output[..]);
             if id == 2 {
                 words.push("--input-source-map"); words.push(source[..]);

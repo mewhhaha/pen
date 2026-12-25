@@ -128,7 +128,7 @@ resolve_goosew() {
     return 0
   fi
   # Fetch pinned goose-to-wasm release if none found locally.
-  local ver="${GOOSEW_VERSION:-v2026.6-24}"
+  local ver="${GOOSEW_VERSION:-v2026.6-25}"
   local os arch asset
   os="$(uname -s)"
   arch="$(uname -m)"
@@ -144,8 +144,8 @@ resolve_goosew() {
   mkdir -p "$here/toolchain"
   local tmp="$here/toolchain/$asset"
   curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
-  if [[ "$asset" == goose-to-wasm-v2026.6-24-linux-x64.tar.gz ]]; then
-    echo "f7b77b426273f05e1e5e1770f23d1cf6910ba47cdbbda015a4072328cbe762d3  $tmp" | sha256sum --check --quiet >&2
+  if [[ "$asset" == goose-to-wasm-v2026.6-25-linux-x64.tar.gz ]]; then
+    echo "ba5cd0b5590651c7c8708f4aad5e3de1ab466642d9e9b05a7cb65f87812c4d77  $tmp" | sha256sum --check --quiet >&2
   fi
   mkdir -p "$here/toolchain/goosew"
   tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"

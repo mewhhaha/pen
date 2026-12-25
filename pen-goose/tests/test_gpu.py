@@ -20,12 +20,37 @@ import subprocess
 import tempfile
 
 from cameras import check_cameras
-from mesh import check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
+from mesh import ray_fixture, check_loose_clusters, check_cluster, check_detail, check_swarm, check_radiance, check_world, check_shapes, check_outlines, check_lines, check_diffusion, check_rays, check_indirect, check_particles, check_solids, check_reflections, check_depth_and_insets, check_mesh, check_transmission, check_post, check_lighting_layers, check_outdoors, check_decals, check_area_lights, check_oit, check_motion, check_render_scale, check_animation
 from services import make_guest, recorded_events
 from mesh import check_scene_sprites, check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
 from video import check_video
 from images import VERTEX, check_images, shot_pixels
 from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
+
+
+def check_profile(tmp):
+    game = tmp / "profile-rays"
+    ray_fixture(game, reservoirs=True)
+    args = [PEN_GOOSE, "run", game, "--gpu", "--headless", "--no-settle", "--size", "320x240",
+            "--frames", "24", "--screenshot"]
+    subprocess.run([*args, game / "plain.png"], check=True, capture_output=True)
+    result = subprocess.run(
+        [*args, game / "timed.png"], check=True, capture_output=True, text=True,
+        env=dict(os.environ, PEN_PROFILE_WARMUP="4", PEN_PROFILE_FRAMES="20", PEN_TRACE_OUT=str(game / "trace.json")),
+    )
+    log = result.stderr
+    assert "Frame (20 samples" in log and "Submission (20 samples" in log, log
+    assert (game / "plain.png").read_bytes() == (game / "timed.png").read_bytes()
+    trace = json.loads((game / "trace.json").read_text())
+    frames = sorted(event["dur"] / 1000 for event in trace["traceEvents"] if event["name"] == "frame")
+    assert len(frames) == 20
+    median, p95 = re.search(r"^  total +([0-9.]+) / ([0-9.]+)", log, re.M).groups()
+    assert abs(float(median) - frames[10]) < .001 and abs(float(p95) - frames[18]) < .001
+    if "GPU timestamps unavailable" not in log:
+        # The device reports the previous picture, omitting the warm-up reply.
+        assert "GPU (19 samples" in log, log
+        assert "  ray_trace " in log and "  denoise " in log and "  geometry " in log, log
+    print("[PASS] frame percentiles, submission and GPU pass timings, unchanged ray-traced output")
 
 
 def lightmap_jobs(tmp):
@@ -445,6 +470,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        check_profile(tmp)
         check_offline_wgsl(tmp, PEN_GOOSE)
         check_hdr(tmp, PEN_GOOSE, bundle)
         # Observe both device setup and the accepted first picture over

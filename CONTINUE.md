@@ -2,6 +2,12 @@
 
 ## Current status
 
+Native `PEN_PROFILE_FRAMES` reports median and p95 timings for frame phases,
+synchronous submissions and individual GPU passes. See
+[the profiling notes](pen-goose/README.md)
+and `check_profile` in `pen-goose/tests/test_gpu.py`. Rebuild both the player
+and native GPU device together when changing the private timing packet.
+
 Pen's interpreter lowers each guest function to 64-bit register words on its
 first call (`wasm_reg.goose`) and runs them in one dispatch loop
 (`wasm_run.goose`). Instructions without a register form still run on the

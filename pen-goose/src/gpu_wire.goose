@@ -128,6 +128,8 @@ const G_DECODED_TEXELS: u32 = 39;
 const G_COPY_BUFFER: u32 = 40;
 // Submit completed views before overwriting shared camera and draw uniforms.
 const G_CAMERA_END: u32 = 41;
+// Bound headless profiling to one outstanding picture.
+const G_WAIT_PREVIOUS: u32 = 42;
 const G_SHADOW_MS: u32 = 0;
 const G_CULL_MS: u32 = 1;
 const G_SCENE_MS: u32 = 2;
@@ -144,7 +146,20 @@ const G_PROBE_RELOCATE_MS: u32 = 10;
 const G_PROBE_PACK_MS: u32 = 11;
 const G_SUBSURFACE_MS: u32 = 12;
 const G_OPAQUE_MS: u32 = 13;
-const G_TIME_COUNT: i64 = 14;
+// Optional subdivisions of scene time. Keep the public frame lanes unchanged.
+const G_REFLECTIONS_MS: u32 = 14;
+const G_VELOCITY_MS: u32 = 15;
+const G_DIRECT_MS: u32 = 16;
+const G_GEOMETRY_MS: u32 = 17;
+const G_DEPTH_MS: u32 = 18;
+const G_DECALS_MS: u32 = 19;
+const G_RAY_TRACE_MS: u32 = 20;
+const G_RESERVOIRS_MS: u32 = 21;
+const G_DENOISE_MS: u32 = 22;
+const G_COMPOSITE_MS: u32 = 23;
+const G_TRANSPARENT_MS: u32 = 24;
+const G_OUTLINE_MS: u32 = 25;
+const G_TIME_COUNT: i64 = 26;
 
 const G_R8: u32 = 1;
 const G_R8UINT: u32 = 3;

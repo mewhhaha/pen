@@ -4,6 +4,7 @@ import std;
 import os;
 import assets;
 import gpu;
+import gpu_wire;
 import protocol;
 import packets;
 
@@ -18,6 +19,9 @@ root struct FrameProfile {
     previous: i64 = 0,
     samples: f32[>..] = [],
     trace: u8[>..] = [],
+    submissions: f32[>..] = [],
+    gpu: f32[>..] = [],
+    last_gpu: i64 = 0,
 }
 
 fn frame_count_env(name: const u8[:], out: i64&) -> bool {
@@ -44,18 +48,9 @@ fn configure_profile(p: FrameProfile&) -> bool {
     return true;
 }
 
-fn phase_name(i: i64) -> const u8[:] {
-    if i == DEVTOOLS_FRAME_GUEST { return "guest"; }
-    if i == DEVTOOLS_FRAME_WAIT { return "wait"; }
-    if i == DEVTOOLS_FRAME_DECODE { return "decode"; }
-    if i == DEVTOOLS_FRAME_VALIDATE { return "validate"; }
-    if i == DEVTOOLS_FRAME_RENDER { return "render"; }
-    if i == DEVTOOLS_FRAME_ACQUIRE { return "acquire"; }
-    if i == DEVTOOLS_FRAME_PRESENT { return "present"; }
-    if i == DEVTOOLS_FRAME_PACE { return "pace"; }
-    if i == DEVTOOLS_FRAME_HOUSEKEEPING { return "housekeeping"; }
-    return "total";
-}
+const FRAME_NAMES: const u8[:][SAMPLE_WIDTH] = [
+    "interval","guest","wait","decode","validate","render","acquire","present","pace","housekeeping","total","packet",
+];
 
 fn phase_ms(out: u8[>..]&, value: f32, scale: i64) {
     let n = (value*scale+0.5) as! i64;
@@ -87,7 +82,7 @@ fn profile_trace(p: const FrameProfile&) {
         for j in DEVTOOLS_FRAME_WAIT..DEVTOOLS_FRAME_TOTAL {
             let duration = (row[j] as f64)*1000.0;
             let lane: i64 = if j >= DEVTOOLS_FRAME_RENDER && j <= DEVTOOLS_FRAME_PACE { 3 } else { 2 };
-            trace_phase(out,phase_name(j),lane,i,at,duration);
+            trace_phase(out,FRAME_NAMES[j],lane,i,at,duration);
             at += duration;
         }
         format(out,"{\"name\":\"packet_bytes\",\"cat\":\"counters\",\"ph\":\"C\",\"ts\":",start,
@@ -119,7 +114,7 @@ fn frame_medians(p: const FrameProfile&, overlap: bool) {
     var line = str("profile of ",count,if overlap { " overlapped" } else { "" }," frames (medians, ms):");
     for j in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_TOTAL+1 {
         if j == DEVTOOLS_FRAME_WAIT { line.append(" (waited for "); }
-        else { format(line," ",phase_name(j)," "); }
+        else { format(line," ",FRAME_NAMES[j]," "); }
         phase_ms(line,medians[j],100);
         if j == DEVTOOLS_FRAME_WAIT { line.push(')'); }
         if j != DEVTOOLS_FRAME_GUEST && j != DEVTOOLS_FRAME_TOTAL { line.push(','); }
@@ -131,34 +126,81 @@ fn frame_medians(p: const FrameProfile&, overlap: bool) {
     if p.trace.len > 0 { profile_trace(p); }
 }
 
-fn submission_log(number: i64, stats: const DrawStats&) {
+const SUBMISSION_NAMES: const u8[:][7] = ["setup","batches","items","resources","encode","finish","submit"];
+const GPU_NAMES: const u8[:][G_TIME_COUNT] = [
+    "shadow","culling","scene_other","post","overlay","total","volume","probe_trace","probe_blend",
+    "probe_borders","probe_relocate","probe_pack","subsurface","opaque_resolve","reflections","velocity",
+    "direct_shadows","geometry","depth_pyramid","decals_swarm","ray_trace","reservoirs","denoise",
+    "ray_composite","transparent","outline",
+];
+
+fn submission_times(stats: const DrawStats&) -> f32[7] {
     let b = stats.boundaries;
     let d = stats.device_ms;
-    var line = str("submission ",number,": setup ");
-    phase_ms(line,((b[1]-b[0])/1000000.0) as f32,1000);
-    line.append(" batches ");
-    phase_ms(line,((b[3]-b[2])/1000000.0) as f32,1000);
-    line.append(" items ");
-    phase_ms(line,((b[2]-b[1])/1000000.0) as f32,1000);
-    line.append(" resources ");
-    phase_ms(line,((b[4]-b[3])/1000000.0) as f32,1000);
-    line.append(" encode ");
-    phase_ms(line,((b[5]-b[4])/1000000.0) as f32+d[0],1000);
-    line.append(" finish ");
-    phase_ms(line,d[1],1000);
-    line.append(" submit ");
-    phase_ms(line,d[2],1000);
+    return [((b[1]-b[0])/1000000.0) as f32,((b[3]-b[2])/1000000.0) as f32,
+            ((b[2]-b[1])/1000000.0) as f32,((b[4]-b[3])/1000000.0) as f32,
+            ((b[5]-b[4])/1000000.0) as f32+d[0],d[1],d[2]];
+}
+
+fn submission_log(number: i64, stats: const DrawStats&) {
+    var line = str("submission ",number,":");
+    let values = submission_times(stats);
+    for value,i in values {
+        format(line," ",SUBMISSION_NAMES[i]," ");
+        phase_ms(line,value,1000);
+    }
     format(line," ms shadow_reused ",stats.shadow_reused," shadow_recorded ",stats.shadow_recorded,"\n");
     write_stderr(line);
 }
 
+fn profile_table(out: u8[>..]&, title: const u8[:], rows: const f32[:], names: const u8[:][:], first: i64 = 0, end: i64 = -1) {
+    let width = names.len;
+    let count = rows.len/width;
+    if count == 0 { return; }
+    format(out,title," (",count," samples, median / p95 ms)\n");
+    var column: f32[>..] = [];
+    for j in first..width {
+        if j == end { break; }
+        column.clear();
+        for i in count {
+            let value = rows[i*width+j];
+            if value >= 0.0 { column.push(value); }
+        }
+        if column.len == 0 { continue; }
+        sort(column);
+        if column[column.len-1] == 0.0 { continue; }
+        let name = names[j];
+        format(out,"  ",name);
+        for _ in name.len..19 { out.push(' '); }
+        phase_ms(out,column[column.len/2],1000);
+        out.append(" / ");
+        phase_ms(out,column[column.len-1-column.len/20],1000);
+        out.push('\n');
+    }
+}
+
+fn breakdown(p: const FrameProfile&, timing: const GpuTiming&) {
+    var out: u8[>..] = [];
+    profile_table(out,"Frame",p.samples,FRAME_NAMES[..],DEVTOOLS_FRAME_GUEST,DEVTOOLS_FRAME_PACKET);
+    profile_table(out,"Submission",p.submissions,SUBMISSION_NAMES[..]);
+    if timing.detail {
+        if p.gpu.len == 0 { out.append("GPU: no fresh timestamps available\n"); }
+        else {
+            if p.gpu[G_SHADOW_MS] < 0.0 { out.append("GPU timestamps unavailable. Total measures completion wait.\n"); }
+            profile_table(out,"GPU",p.gpu,GPU_NAMES[..]);
+        }
+        out.append("GPU work overlaps the host. Queue submit can include waiting for the GPU.\n");
+    }
+    write_stderr(out);
+}
+
 fn sample_frame(p: FrameProfile&, number: i64, phases: const f32[:], bytes: i64, overlap: bool,
-                stats: const DrawStats&, layout: const PacketLayout&, queued: bool) -> bool {
+                stats: const DrawStats&, timing: const GpuTiming&, layout: const PacketLayout&, queued: bool) -> bool {
     let now = clock_ns();
     if p.log {
         var line = str("frame ",number,":");
         for j in DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_TOTAL+1 {
-            format(line," ",phase_name(j)," ");
+            format(line," ",FRAME_NAMES[j]," ");
             phase_ms(line,phases[j],1000);
         }
         let texels = layout.fields_lanes-layout.fields_count*FIELD_FLOATS;
@@ -173,9 +215,20 @@ fn sample_frame(p: FrameProfile&, number: i64, phases: const f32[:], bytes: i64,
         p.samples.push((elapsed/1000000.0) as! f32);
         p.samples.append(phases[DEVTOOLS_FRAME_GUEST..DEVTOOLS_FRAME_TOTAL+1]);
         p.samples.push(bytes as f32);
+        if !queued && stats.boundaries[0] != 0 {
+            let values = submission_times(stats);
+            p.submissions.append(values[..]);
+        }
+        // Asynchronous readback can return the same values for several frames.
+        let warm = timing.previous_picture && number == p.warmup+1;
+        if timing.detail && !warm && timing.fresh && timing.frames != p.last_gpu && timing.ms[G_TOTAL_MS] >= 0.0 {
+            p.gpu.append(timing.ms[..]);
+        }
     }
+    p.last_gpu = timing.frames;
     p.previous = now;
     if p.samples.len/SAMPLE_WIDTH < p.wanted { return false; }
     frame_medians(p,overlap);
+    breakdown(p,timing);
     return true;
 }

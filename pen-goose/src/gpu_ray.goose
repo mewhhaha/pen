@@ -376,6 +376,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
     ray_dispatch(g,r.trace,w,h,[r.trace.uniform,pool.tree,pool.instances,pool.geometry,pool.triangles,
                                r.depth,r.visibility,r.reflection,r.indirect,r.lights,probe_data,r.normal,r.diffuse,
                                keys,values,params]);
+    scene_stamp(g,G_RAY_TRACE_MS);
 
     let i = r.side;
     r.direct = r.reservoirs.has_direct;
@@ -383,6 +384,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
         let packed = if probes { probe_data } else { r.empty_cache };
         reservoir_run(g,r.reservoirs,w,h,i,pool,data,vp,r.previous,jitter,frame,valid,probes,
                       r.depth,r.normal,r.diffuse,velocity,packed,lights,r.empty_cache);
+        scene_stamp(g,G_RESERVOIRS_MS);
     }
     let specular = if reuse { r.reservoirs.reflection } else { r.reflection };
     ray_prepare(g,r,r.prep,data,previous,jitter,valid,velocity,specular);
@@ -402,6 +404,7 @@ fn ray_light(g: GpuFrame&, r: RayLighting&, pool: const RayPool&, v: const Veloc
         let spec = ray_filter(g,r.gloss,r,FilterKind.Gloss,!valid,stable);
         reflection = r.gloss.colors[spec];
     }
+    scene_stamp(g,G_DENOISE_MS);
     let csm = p[HDR_SHADOW_TEXELS] > 0.0 && p[HDR_CASCADE_COUNT] > 0.0;
     g_words(g,[G_UPLOAD,r.composite.uniform,0,32]);
     g_floats(g,[data[19],if bounce { 1.0 } else { 0.0 },if bounce && !probes && !neural { 0.85 } else { 0.0 },

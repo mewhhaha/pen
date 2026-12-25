@@ -222,7 +222,7 @@ fn print_usage() {
     print("  PEN_FRAME_TIMES=1             Log frame and GPU submission phases");
     print("  PEN_GPU_TIMES=1               Log draw counts and supported GPU timestamps");
     print("  PEN_GPU_BACKTRACE=1           Trace GPU validation errors");
-    print("  PEN_PROFILE_FRAMES=N          Time N frames, print phase medians and stop");
+    print("  PEN_PROFILE_FRAMES=N          Report median and p95 frame, submission and GPU pass times after N frames");
     print("  PEN_PROFILE_WARMUP=N          Skip N frames before profiling (default 90)");
     print("  PEN_TRACE_SYSTEMS=FILE        Write a Perfetto trace and per-system summary");
     print("  PEN_TRACE_LIMIT=N             Limit trace events without truncating summary counts");

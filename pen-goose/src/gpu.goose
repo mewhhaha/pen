@@ -45,6 +45,8 @@ struct GpuProgram {
 struct GpuTiming {
     poll_ns: i64 = 0,
     submission: bool = false,
+    detail: bool = false,
+    previous_picture: bool = false,
     enabled: bool = false,
     log: bool = false,
     active: bool = false,
@@ -59,6 +61,15 @@ struct GpuTiming {
     // resolution only once if the GPU is still busy on the next picture.
     fresh: bool = false,
     ms: f32[G_TIME_COUNT] = [-1.0;G_TIME_COUNT],
+}
+
+// Keep the coarse scene lane stable for the console and existing logs.
+fn gpu_scene_ms(t: const GpuTiming&) -> f32 {
+    var total = t.ms[G_SCENE_MS];
+    if t.detail && total >= 0.0 {
+        for i in (G_REFLECTIONS_MS as i64)..G_TIME_COUNT { total += t.ms[i]; }
+    }
+    return total;
 }
 
 fn gpu_resolution(t: GpuTiming&) {
@@ -224,6 +235,10 @@ fn g_nearer_equal(g: const GpuFrame&) -> u32 { return if g.reversed_z { G_GEQUAL
 fn g_farther(g: const GpuFrame&) -> u32 { return if g.reversed_z { G_LESS } else { G_GREATER }; }
 fn g_depth_clear(g: const GpuFrame&) -> u32 { return if g.reversed_z { 0 } else { 0x3f800000 }; }
 fn g_reverse_flag(g: const GpuFrame&) -> f32 { return if g.reversed_z { 1.0 } else { 0.0 }; }
+
+fn scene_stamp(g: GpuFrame&, section: u32) {
+    if g.timing.detail { g_stamp(g,section); }
+}
 
 fn g_stamp(g: GpuFrame&, section: u32) {
     if g.timing.active && g.camera == 0 { g_words(g,[G_STAMP,section]); }

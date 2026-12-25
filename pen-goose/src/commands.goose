@@ -950,9 +950,10 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
     if cold && !deferred { load_assets(assets_dir,active.cat,asset_store); }
     if opts.gpu && !opts.browser {
         var value: u8[>..] = [];
+        graphics.timing.detail = profile.wanted > 0;
         graphics.timing.log = env("PEN_GPU_TIMES",value);
         graphics.timing.budget = opts.frame_budget;
-        graphics.timing.enabled = graphics.timing.log || opts.frame_budget > 0.0;
+        graphics.timing.enabled = graphics.timing.detail || graphics.timing.log || opts.frame_budget > 0.0;
     }
     graphics.report_visibility = debugging;
     let overlap_pictures = opts.overlap && opts.headless && opts.gpu && !opts.browser;
@@ -2328,7 +2329,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
                 }
                 services_rendered(svcs, render_pkt, lay, active.cat, input_pkt[0]);
                 graphics.timing.enabled = opts.gpu && !opts.browser &&
-                    (graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
+                    (graphics.timing.detail || graphics.timing.log || opts.frame_budget > 0.0 || debug.measuring);
                 if atlas.taking && atlas.info.levels > 0 {
                     let pos = debug.base+remote_cursor(debug,history)+1;
                     if pos%MOMENT_INTERVAL == 0 { thumbnail = pos; }
@@ -2595,7 +2596,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             // The overlay submission presents the final texture. Preserve the
             // clean target on the GPU so pausing need not re-run the game.
             if opts.browser && overlay && graphics.local_picture { graphics.timing.skip_pixels = true; }
-            graphics.timing.submission = !opts.browser && profile.log && timing.checked != 0;
+            graphics.timing.submission = !opts.browser && (profile.log || (graphics.timing.detail && !overlap_pictures)) && timing.checked != 0;
             if overlap && offscreen_overlap && graphics.native_overlap &&
                graphics.timing.skip_pixels && !pictured && !inspect {
                 graphics.queue_frame = frames_run;
@@ -2639,6 +2640,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             if debugging && graphics.timing.enabled {
                 debug.numbers[DEVTOOLS_FRAME_RENDER_SCALE] = graphics.timing.scale;
                 for i in 6 { debug.numbers[DEVTOOLS_FRAME_GPU_SHADOW+i] = graphics.timing.ms[i]; }
+                debug.numbers[DEVTOOLS_FRAME_GPU_SCENE] = gpu_scene_ms(graphics.timing);
             }
             if picture_due && making_movie && !Display(WINDOW_MOVIE,events,fb.rgba,active.cat,last_pkt,last_lay,assets_dir,
                                      graphics,gpu_scene,asset_store,active.scene) {
@@ -2754,7 +2756,7 @@ fn play_session<Display,Advance,Page>(opts: const RunOpts&, monitor: AudioMonito
             const if !WEB_GUEST {
                 if profile.active && sample_frame(profile,frames_run,debug.numbers,last_pkt.len*4,
                                                   (opts.overlap && live_window) || (offscreen_overlap && graphics.native_overlap),
-                                                  graphics.stats,last_lay,graphics.pending_frame != 0) {
+                                                  graphics.stats,graphics.timing,last_lay,graphics.pending_frame != 0) {
                     exit_requested = true;
                 }
             }

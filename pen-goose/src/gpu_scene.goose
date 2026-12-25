@@ -1532,12 +1532,14 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
         if pass == 1 {
             outdoor_pass(g,s.outdoors);
             g_words(g,[G_END]);
+            scene_stamp(g,G_GEOMETRY_MS);
             if (s.cull.entries > 0 && !g.reversed_z) || s.clusters.used > 0 {
                 pyramid_build(g,s.pyramid,s.depth,s.samples,p);
                 if s.clusters.two_phase {
                     draw_deferred_clusters(g,s,color,resolve);
                     pyramid_build(g,s.pyramid,s.depth,s.samples,p);
                 }
+                scene_stamp(g,G_DEPTH_MS);
             } else { s.pyramid.ready = false; }
             decal_pass(g,decals,color,resolve,s.depth);
             if s.swarm_at != 0 {
@@ -1547,11 +1549,13 @@ fn mesh_pass(g: GpuFrame&, s: GpuScene&, p: const f32[:], lay: const PacketLayou
                 let at = s.swarm_at;
                 swarm_draw(g,s.swarm,p,p[at..at+(p[at-1] as! i64)],color,resolve,s.depth);
             }
+            if decals.len > 0 || s.swarm_at != 0 { scene_stamp(g,G_DECALS_MS); }
             if s.tracing.active {
                 g_fullscreen(g,s.opaque.nearest,s.opaque.depth_pipeline,s.opaque.depth_group);
                 ray_light(g,s.tracing,s.rays,s.velocity,s.temporal.motion_map,p,lay,s.temporal.offset,
                           still_view(s.temporal),
                           s.post.effects.frame,s.environment.probes,s.opaque.nearest,s.color);
+                scene_stamp(g,G_COMPOSITE_MS);
             }
             let resolve_opaque = s.translucent || opaque_enabled(p);
             if s.subsurface || resolve_opaque { g_stamp(g,G_SCENE_MS); }
@@ -1789,6 +1793,7 @@ fn gpu_metrics(g: GpuFrame&, stats: DrawStats&) -> bool {
         if !read_exact(times,(G_TIME_COUNT+1)*4) { return false; }
         g.timing.fresh = binary::u32le(times,G_TIME_COUNT*4) != 0;
         for i in G_TIME_COUNT { g.timing.ms[i] = binary::f32_of_bits(binary::u32le(times,i*4)); }
+        g.timing.previous_picture = g.timing.skip_pixels && g.timing.ms[G_SHADOW_MS] >= 0.0;
         g.timing.frames += 1;
         if g.timing.log {
             let t = g.timing.ms;
@@ -1803,7 +1808,7 @@ fn gpu_metrics(g: GpuFrame&, stats: DrawStats&) -> bool {
                              " instance_upload ",d.instance_upload," render_scale ",d.render_scale,
                              " meshlet_slots ",d.meshlet_slots," multi_draw ",g.multi_draw," ray_query ",g.ray_query,
                              " recent_ms shadow ",t[G_SHADOW_MS]," culling ",t[G_CULL_MS],
-                             " volume ",t[G_VOLUME_MS]," scene ",t[G_SCENE_MS],
+                             " volume ",t[G_VOLUME_MS]," scene ",gpu_scene_ms(g.timing),
                              " probe_trace ",t[G_PROBE_TRACE_MS]," probe_blend ",t[G_PROBE_BLEND_MS],
                              " probe_borders ",t[G_PROBE_BORDERS_MS]," probe_relocate ",t[G_PROBE_RELOCATE_MS],
                              " probe_pack ",t[G_PROBE_PACK_MS]," subsurface ",t[G_SUBSURFACE_MS],
@@ -1895,6 +1900,12 @@ fn gpu_flat(g: GpuFrame&, p: const f32[:]) {
     g_stamp(g,G_SCENE_MS);
 }
 
+fn finish_picture(g: GpuFrame&) {
+    if !g.history_only && !g.timing.skip_pixels { g_picture(g); return; }
+    if g.timing.active && g.timing.detail { g_words(g,[G_WAIT_PREVIOUS]); }
+    g_words(g,[G_SUBMIT]);
+}
+
 fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: const AssetStore&,
                       p: const f32[:], lay: const PacketLayout&) -> bool {
     g_stamp(g,G_POST_MS);
@@ -1912,8 +1923,7 @@ fn gpu_overlay<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: cons
     }
     g_stamp(g,G_OVERLAY_MS);
     if g.camera > 0 { g_words(g,[G_CAMERA_END]); return true; }
-    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
-    else { g_picture(g); }
+    finish_picture(g);
     return true;
 }
 
@@ -2088,6 +2098,7 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
         shadow_passes(g,s,p,lay);
         g_stamp(g,G_SHADOW_MS);
         mesh_reflections(g,s,p,lay,scene,sky);
+        scene_stamp(g,G_REFLECTIONS_MS);
         if !s.tracing.active || p[HDR_QUALITY_RAY_TRACING] < 2.0 {
             screen_light(g,sky,s.temporal,p,s.post.effects.frame);
         }
@@ -2116,8 +2127,10 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             // Extra cameras can skip pictures, so only the main view infers.
             var inferred: InstanceMotion[>..] = [];
             if g.camera == 0 { moved_draws(s.placed_keys,s.placed_models,original,lay,s.meshes,s.temporal.valid,inferred); }
+            scene_stamp(g,G_SCENE_MS);
             velocity_pass(g,s.velocity,s.temporal,p,lay,retained,s.draws[0..s.main_count],
                           s.meshes,s.uniforms,s.palettes,assets,inferred,s.tracing.active);
+            scene_stamp(g,G_VELOCITY_MS);
         } else { s.placed_keys.clear(); }
         // Ultra traces the shadows of point and spot lights before their
         // materials are lit. Transmission, captures and fog use shadow maps.
@@ -2130,8 +2143,10 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             let faces = if s.local.array != 0 { s.local_matrices } else { s.empty_storage };
             g_bind(g,s.traced_lights,s.lights_layout,[s.grid,s.lights,s.light_ranges,s.light_indices,
                                                     atlas,s.comparison,faces,s.area.data,shadows]);
+            scene_stamp(g,G_DIRECT_MS);
         }
         mesh_pass(g,s,p,lay,batches,trails);
+        if s.translucent { scene_stamp(g,G_TRANSPARENT_MS); }
         if outline > 0 {
             outline_draw(g,s.outline,p,lay,retained,p[outline..],targets,s.draws[..s.main_count],
                          s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
@@ -2140,6 +2155,7 @@ fn gpu_view<Flush,Prepare>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets:
             outline_draw(g,s.inspection,p,lay,retained,VIEW_STYLES,inspected,s.draws[..s.main_count],
                          s.meshes,s.uniforms,s.palettes,s.opaque.nearest,s.color);
         }
+        if outline > 0 || inspected.len != 0 { scene_stamp(g,G_OUTLINE_MS); }
         g_stamp(g,G_SCENE_MS);
         if s.post.pipeline == 0 { display_init(g,s.post,s.resolved,s.clear,s.depth,s.samples); }
         if temporal {
@@ -2357,7 +2373,6 @@ fn split_present<Flush>(g: GpuFrame&, s: GpuScene&, dir: const u8[:], assets: As
     if filters { g_words(g,[G_COPY,g.target,g.previous,g.width,g.height,0,0]); }
     mesh_overlay(g,s,p,lay,assets);
     g_stamp(g,G_OVERLAY_MS);
-    if g.history_only || g.timing.skip_pixels { g_words(g,[G_SUBMIT]); }
-    else { g_picture(g); }
+    finish_picture(g);
     return true;
 }

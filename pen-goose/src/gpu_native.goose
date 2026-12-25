@@ -168,7 +168,7 @@ struct DeviceResource {
 
 // A frame can include five compute stages per probe grid and two grids,
 // plus culling, shadow, scene, volume, diffusion and composition passes.
-const G_MARKS: i64 = 32;
+const G_MARKS: i64 = 64;
 
 // Own the callback word and section order until device polling has
 // delivered the map. A busy GPU can skip a sample without blocking play.
@@ -1665,7 +1665,7 @@ fn gpu_submit(d: GpuDevice&) -> bool {
     if d.error == 0 { wgpuQueueSubmit(d.queue,1,command); }
     if start != 0 {
         d.submission[1] = ((finished-start)/1000000.0) as f32;
-        d.submission[2] = ((clock_ns()-finished)/1000000.0) as f32;
+        d.submission[2] += ((clock_ns()-finished)/1000000.0) as f32;
     }
     wgpuCommandBufferRelease(command);
     return d.error == 0;
@@ -1857,6 +1857,19 @@ fn gpu_execute<Read>(d: GpuDevice&, input: const u8[:], finish: bool, stage: Sta
             d.encoding = clock_ns();
         } else if op == G_STAMP {
             if !gpu_stamp(d,next_word(r)) { return false; }
+        } else if op == G_WAIT_PREVIOUS {
+            // The CPU has already encoded this picture. Wait for the previous
+            // submission here so a short profile cannot outrun the GPU.
+            if d.pass != 0 || d.marks == 0 { return false; }
+            if d.serial > 0 {
+                let start = clock_ns();
+                let _ = wgpuDevicePoll(d.device,1,0);
+                if d.encoding != 0 {
+                    let waited = clock_ns()-start;
+                    d.encoding += waited;
+                    d.submission[2] += (waited/1000000.0) as f32;
+                }
+            }
         } else if op == G_CAMERA_END {
             if d.pass != 0 || !gpu_submit(d) { return false; }
             d.encoder = wgpuDeviceCreateCommandEncoder(d.device,0);

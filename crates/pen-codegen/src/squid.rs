@@ -1,6 +1,6 @@
 use crate::model::*;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) fn comment(text: Option<&str>) -> Vec<String> {
     text.map(|text| wrap(text, 78).iter().map(|line| format!("// {line}")).collect()).unwrap_or_default()
@@ -197,16 +197,17 @@ fn input(model: &Model) -> Vec<String> {
         String::new(),
     ]);
     out.extend(comment(Some(&format!("An event's lanes from `start`: its tag, then {}. The {} lane holds a whole number; lanes an event does not use are zero.", input_lanes.iter().map(s).collect::<Vec<_>>().join(", "), s(&input_lanes[0])))));
-    out.push("func decode_event values => func (start: U32) =>".to_owned());
+    out.push("func decode_event (values: &[F32]) => func (start: U32) =>".to_owned());
+    out.push("  use lanes.require (values.has_slice start event_floats)".to_owned());
     out.push(format!(
-        "  let tag = lanes.integer (values.at (start)) {}",
+        "  let tag = lanes.integer values[start] {}",
         model.core_events().iter().map(|event| n(&event["tag"])).max().unwrap_or(0)
     ));
     for (index, lane) in input_lanes.iter().enumerate() {
         if index == 0 {
-            out.push(format!("  let {} = lanes.integer (values.at (start + 1)) lanes.max_integer", s(lane)));
+            out.push(format!("  let {} = lanes.integer values[start + 1] lanes.max_integer", s(lane)));
         } else {
-            out.push(format!("  let {} = (values.at (start + {}))", s(lane), index + 1));
+            out.push(format!("  let {} = values[start + {}]", s(lane), index + 1));
         }
     }
     out.push("  case tag of".to_owned());
@@ -255,42 +256,20 @@ fn input(model: &Model) -> Vec<String> {
     out.push(format!("    _ => @panic {}", quote(&input["messages"]["tag"])));
     out.push(String::new());
     out.extend(comment(Some("The input packet: the seconds since the last frame, the viewport's width and height, the event and state counts, the events and the state. Anything else traps.")));
-    out.extend("func decode_input_into values -> (events: own #[Event]) =>\n  use lanes.require (values.length >= frame_header_floats)\n  use lanes.finite values\n  let elapsed = (values.at (0))\n  use lanes.require (elapsed >= 0.0)\n  let width = (values.at (1))\n  let height = (values.at (2))\n  use lanes.require (width > 0.0)\n  use lanes.require (height > 0.0)".lines().map(str::to_owned));
+    out.extend("func decode_input_into (values: &[F32]) -> (events: own #[Event]) =>\n  use lanes.require (values.length >= frame_header_floats)\n  use lanes.finite values\n  let elapsed = values[0]\n  use lanes.require (elapsed >= 0.0)\n  let width = values[1]\n  let height = values[2]\n  use lanes.require (width > 0.0)\n  use lanes.require (height > 0.0)".lines().map(str::to_owned));
     out.push(format!(
-        "  let event_count = lanes.integer (values.at (3)) {}",
+        "  let event_count = lanes.integer values[3] {}",
         s(&input["maxEvents"]["limit"]).to_lowercase()
     ));
     out.push(format!(
-        "  let state_count = lanes.integer (values.at (4)) {}",
+        "  let state_count = lanes.integer values[4] {}",
         s(&model.protocol["state"]["max"]["limit"]).to_lowercase()
     ));
-    out.extend("  let state_start = frame_header_floats + event_count * event_floats\n  use lanes.require (values.length == state_start + state_count)\n  events := @storage.truncate self 0\n  for index in 0 .. event_count:\n    events := @storage.push self (decode_event values (frame_header_floats + index * event_floats))\n  return $Input {\n    state: values.view state_start (state_start + state_count),\n    elapsed, width, height,\n    events,\n  }".lines().map(str::to_owned));
+    out.extend("  let state_start = frame_header_floats + event_count * event_floats\n  use lanes.require (values.length == state_start + state_count)\n  events := @storage.truncate self 0\n  events := @storage.reserve self event_count\n  for index in 0 .. event_count:\n    events := @storage.push self (decode_event values (frame_header_floats + index * event_floats))\n  return $Input {\n    state: values.view state_start (state_start + state_count),\n    elapsed, width, height,\n    events,\n  }".lines().map(str::to_owned));
     out
 }
-// Emit schema offsets directly into the named packet destination.
-fn direct_fields(out: &mut Vec<String>, fields: &[Laid], variable: &str, indent: &str) {
-    for field in fields {
-        let (locals, values) = encode(&field.field, &field_path(variable, field), &field.name);
-        out.extend(locals.iter().map(|line| format!("{indent}{line}")));
-        for (lane, value) in values.iter().enumerate() {
-            let offset = field.offset + lane;
-            out.push(format!("{indent}encoded[at + {offset}] := {value}"));
-        }
-    }
-}
 
-// Emit lanes in schema order. Only section lengths that depend on the rows
-// need backpatching; all other header values are known before the first row.
-fn append_fields(out: &mut Vec<String>, fields: &[Laid], row: &str, indent: &str) {
-    for field in fields {
-        let (locals, values) = encode(&field.field, &field_path(row, field), &field.name);
-        out.extend(locals.into_iter().map(|line| format!("{indent}{line}")));
-        out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
-    }
-}
-
-// Grow once, then store four consecutive lanes per instruction. The schema
-// determines both the allocation and any remaining scalar lanes.
+// Grow once via a fixed-size zero pad, then store four consecutive lanes per SIMD op.
 fn store_lanes(out: &mut Vec<String>, values: &[String], indent: &str, padding: &str, base: &str) {
     out.push(format!("{indent}encoded := @storage.extend self {padding}"));
     for (group, lanes) in values.chunks(4).enumerate() {
@@ -305,17 +284,57 @@ fn store_lanes(out: &mut Vec<String>, values: &[String], indent: &str, padding: 
     }
 }
 
+// Emit schema fields via a single extend + 4-wide SIMD stores.
+fn store_fields(out: &mut Vec<String>, fields: &[Laid], row: &str, indent: &str, pad: &str, base: &str) {
+    let mut all = Vec::new();
+    for field in fields {
+        let (locals, values) = encode(&field.field, &field_path(row, field), &field.name);
+        out.extend(locals.into_iter().map(|line| format!("{indent}{line}")));
+        all.extend(values);
+    }
+    out.push(format!("{indent}let {base} = encoded.length"));
+    store_lanes(out, &all, indent, pad, base);
+}
+
 fn render_views(model: &Model) -> Vec<String> {
-    let mut out = vec![String::new(),
+    let mut pad_sizes: BTreeSet<usize> = BTreeSet::new();
+    for section in &model.sections {
+        if kind(&section.section) == "trailing" || kind(&section.section) == "lanes" {
+            continue;
+        }
+        if let Some(layout) = &section.fixed {
+            if layout.lanes > 0 {
+                pad_sizes.insert(layout.lanes);
+            }
+        } else {
+            let name = s(&section.section["name"]);
+            if name != "ui" && section.head_lanes > 0 {
+                pad_sizes.insert(section.head_lanes);
+            }
+            if let Some(item) = &section.item {
+                if item.lanes > 0 {
+                    pad_sizes.insert(item.lanes);
+                }
+            }
+        }
+    }
+    let mut out = vec![
+        String::new(),
         "const header_padding: #[F32] = #run (Array.create protocol.packet_header_floats 0.0)".into(),
         "const ui_padding: #[F32] = #run (Array.create protocol.ui_node_floats 0.0)".into(),
+    ];
+    for size in &pad_sizes {
+        out.push(format!("const pad_{size}: #[F32] = #run (Array.create {size} 0.0)"));
+    }
+    out.extend([
         "func encode_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
         "  encoded := @storage.truncate self 0".into(),
         "  return append_render_views packet collections project context encoded".into(),
         "func append_render_views (packet: types.RenderHeader) -> collections -> project -> context -> (encoded: own #[F32]) =>".into(),
         "  return append_render_streams packet collections project context %[] %[] %[] (own encoded)".into(),
         "func append_render_streams (packet: types.RenderHeader) -> collections -> project -> context -> (extra_draws: %[d]) -> (extra_sounds: %[s]) -> (extra_voices: %[v]) -> (encoded: own #[F32]) =>".into(),
-        "  let start = encoded.length".into()];
+        "  let start = encoded.length".into(),
+    ]);
     let streamed = |name: &str| matches!(name, "draws" | "sounds" | "voices");
     for section in &model.sections {
         if kind(&section.section) != "trailing" && section.owner.is_none() {
@@ -371,16 +390,30 @@ fn render_views(model: &Model) -> Vec<String> {
             }
             continue;
         }
+        if kind(&section.section) == "lanes" && section.owner.is_none() {
+            out.push(format!("  encoded := self.extend_view collections.{name}"));
+            if let Some((offset, unit)) = patches.get(name) {
+                let mut size = format!("(encoded.length - {name}_start)");
+                if *unit == "count" {
+                    size.push_str(&format!(" / {}", section.fixed.as_ref().unwrap().lanes));
+                }
+                out.push(format!("  encoded[start + {offset}] := U32.to_f32 ({size})"));
+            }
+            continue;
+        }
         let indent = view_rows(&mut out, section);
         let row_start = out.len();
         if kind(&section.section) == "lanes" {
             out.push(format!("{indent}encoded := @storage.push self source"));
         } else if name == "draws" || name == "inset_draws" {
+            let fixed = section.fixed.as_ref().unwrap();
+            let pad = format!("pad_{}", fixed.lanes);
             out.push(format!("{indent}let (mesh, material) = project.draw_metadata context source"));
             let matrix = (0..16).map(|i| format!("m{i}")).collect::<Vec<_>>();
             out.push(format!("{indent}let ({}) = project.draw_transform context source", matrix.join(", ")));
             out.push(format!("{indent}let (present, p0, p1, p2, p3) = project.draw_parameters context source"));
-            for field in &section.fixed.as_ref().unwrap().fields {
+            let mut lanes = Vec::new();
+            for field in &fixed.fields {
                 let values = match kind(&field.field) {
                     "reference" => vec![format!("U32.to_f32 {}", field.name)],
                     "matrix" => matrix.clone(),
@@ -388,15 +421,20 @@ fn render_views(model: &Model) -> Vec<String> {
                     "tail" => vec!["U32.to_f32 (project.extra_count context source)".into()],
                     _ => unreachable!(),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
+                lanes.extend(values);
             }
+            out.push(format!("{indent}let at = encoded.length"));
+            store_lanes(&mut out, &lanes, indent, &pad, "at");
         } else if name == "sprites" {
+            let fixed = section.fixed.as_ref().unwrap();
+            let pad = format!("pad_{}", fixed.lanes);
             out.push(format!(
                 "{indent}let (x, y, width, height, u0, v0, u1, v1, material) = project.sprite_rect context source"
             ));
             out.push(format!("{indent}let (c0, c1, c2, c3) = project.sprite_color context source"));
             out.push(format!("{indent}let (p0, p1, p2, p3) = project.sprite_parameters context source"));
-            for field in &section.fixed.as_ref().unwrap().fields {
+            let mut lanes = Vec::new();
+            for field in &fixed.fields {
                 let values = match field.name.as_str() {
                     "x" | "y" | "width" | "height" | "u0" | "v0" | "u1" | "v1" => vec![field.name.clone()],
                     "material" => vec!["U32.to_f32 material".into()],
@@ -404,24 +442,31 @@ fn render_views(model: &Model) -> Vec<String> {
                     "parameters" => ["p0", "p1", "p2", "p3"].map(str::to_owned).to_vec(),
                     _ => unreachable!("unexpected sprite field {}", field.name),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
+                lanes.extend(values);
             }
+            out.push(format!("{indent}let at = encoded.length"));
+            store_lanes(&mut out, &lanes, indent, &pad, "at");
         } else if name == "instances" {
+            let fixed = section.fixed.as_ref().unwrap();
+            let pad = format!("pad_{}", fixed.lanes);
             out.push(format!(
                 "{indent}let (id_low, id_high, order, mesh, material) = project.instance_metadata context source"
             ));
             let matrix = (0..16).map(|i| format!("m{i}")).collect::<Vec<_>>();
             out.push(format!("{indent}let ({}) = project.instance_transform context source", matrix.join(", ")));
             out.push(format!("{indent}let (present, p0, p1, p2, p3) = project.instance_parameters context source"));
-            for field in &section.fixed.as_ref().unwrap().fields {
+            let mut lanes = Vec::new();
+            for field in &fixed.fields {
                 let values = match kind(&field.field) {
                     "count" | "reference" => vec![format!("U32.to_f32 {}", field.name)],
                     "matrix" => matrix.clone(),
                     "optional" => ["present", "p0", "p1", "p2", "p3"].map(str::to_owned).to_vec(),
                     _ => unreachable!("unexpected instance field {}", field.name),
                 };
-                out.extend(values.into_iter().map(|value| format!("{indent}encoded := @storage.push self ({value})")));
+                lanes.extend(values);
             }
+            out.push(format!("{indent}let at = encoded.length"));
+            store_lanes(&mut out, &lanes, indent, &pad, "at");
         } else {
             let row = singular(name);
             let nominal = section
@@ -431,34 +476,40 @@ fn render_views(model: &Model) -> Vec<String> {
             let annotation = nominal.map_or(String::new(), |l| format!(": types.{}", s(&l.record["name"])));
             out.push(format!("{indent}let {row}{annotation} = project.{row} context source"));
             if let Some(layout) = &section.fixed {
-                append_fields(&mut out, &layout.fields, &row, indent);
+                let pad = format!("pad_{}", layout.lanes);
+                store_fields(&mut out, &layout.fields, &row, indent, &pad, "at");
             } else {
-                if name == "ui" {
-                    let mut head = Vec::new();
+                let rest = s(&section.section["record"]["rest"]["name"]);
+                if let Some(layout) = &section.item {
+                    let item_pad = format!("pad_{}", layout.lanes);
+                    out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
+                    let mut head_lanes = Vec::new();
                     for field in &section.head {
                         let (locals, values) = encode(&field.field, &field_path(&row, field), &field.name);
                         out.extend(locals.into_iter().map(|line| format!("{indent}{line}")));
-                        head.extend(values);
+                        head_lanes.extend(values);
                     }
+                    head_lanes.push("U32.to_f32 count".into());
+                    let pad = format!("pad_{}", section.head_lanes);
                     out.push(format!("{indent}let at = encoded.length"));
-                    store_lanes(&mut out, &head, indent, "ui_padding", "at");
+                    store_lanes(&mut out, &head_lanes, indent, &pad, "at");
+                    out.push(format!("{indent}for item in {row}.{rest}:"));
+                    store_fields(&mut out, &layout.fields, "item", &format!("{indent}  "), &item_pad, "item_at");
                 } else {
-                    append_fields(&mut out, &section.head, &row, indent);
-                }
-                let rest = s(&section.section["record"]["rest"]["name"]);
-                if let Some(layout) = &section.item {
-                    out.push(format!("{indent}let count: U32 = {row}.{rest}.length"));
-                    out.push(format!("{indent}encoded := @storage.push self (U32.to_f32 count)"));
-                    out.push(format!("{indent}for i in 0 .. count:"));
-                    out.push(format!("{indent}  let item = {row}.{rest}.at i"));
-                    append_fields(&mut out, &layout.fields, "item", &format!("{indent}  "));
-                } else if name == "ui" {
-                    // Text may span several borrowed code point ranges.
-                    out.push(format!("{indent}encoded := project.append_ui_text ui.{rest} (own self)"));
-                } else {
-                    // Scalar tails are already wire lanes. Let Squid specialize the
-                    // borrowed append without staging rows.
-                    out.push(format!("{indent}encoded := self.extend_view {row}.{rest}"));
+                    if name == "ui" {
+                        store_fields(&mut out, &section.head, &row, indent, "ui_padding", "at");
+                    } else if section.head_lanes > 0 {
+                        let pad = format!("pad_{}", section.head_lanes);
+                        store_fields(&mut out, &section.head, &row, indent, &pad, "at");
+                    }
+                    if name == "ui" {
+                        // Text may span several borrowed code point ranges.
+                        out.push(format!("{indent}encoded := project.append_ui_text ui.{rest} (own self)"));
+                    } else {
+                        // Scalar tails are already wire lanes. Let Squid specialize the
+                        // borrowed append without staging rows.
+                        out.push(format!("{indent}encoded := self.extend_view {row}.{rest}"));
+                    }
                 }
             }
         }
@@ -536,9 +587,7 @@ fn view_rows(out: &mut Vec<String>, section: &Section) -> &'static str {
             singular(owners),
             children
         ));
-        out.push("    let count: U32 = children.length".into());
-        out.push("    for i in 0 .. count:".into());
-        out.push("      let source = children.at i".into());
+        out.push("    for source in children:".into());
         "      "
     } else {
         let name = s(&section.section["name"]);
@@ -557,13 +606,19 @@ fn view_rows(out: &mut Vec<String>, section: &Section) -> &'static str {
 fn render_meshes(model: &Model) -> Vec<String> {
     let draws = model.section("draws").fixed.as_ref().unwrap();
     let sounds = model.section("sounds").fixed.as_ref().unwrap();
-    let mut out = vec![String::new(),
+    let mut out = vec![
+        String::new(),
         "// Flat mesh draws (no parameters/extras) and sounds, into the packet it is given and returns.".to_owned(),
         "type MeshDraw = { mesh: U32, material: U32, transform: types.Mat4 }".to_owned(),
         "func encode_mesh_frame (packet: types.RenderHeader) -> (draws: &[MeshDraw]) -> (sounds: &[types.Sound]) -> (encoded: own #[F32]) =>".to_owned(),
         "  encoded := @storage.truncate self 0".to_owned(),
-        format!("  for 0 .. (protocol.packet_header_floats + draws.length * {} + sounds.length * {}):", draws.lanes, sounds.lanes),
-        "    encoded := @storage.push self 0.0".to_owned()];
+        format!(
+            "  encoded := @storage.reserve self (protocol.packet_header_floats + draws.length * {} + sounds.length * {})",
+            draws.lanes, sounds.lanes
+        ),
+        "  let start = encoded.length".to_owned(),
+    ];
+    let mut header = Vec::new();
     for entry in &model.header {
         let field = &entry.laid;
         let values = match kind(&field.field) {
@@ -582,19 +637,24 @@ fn render_meshes(model: &Model) -> Vec<String> {
                 values
             }
         };
-        for (index, value) in values.iter().enumerate() {
-            out.push(format!("  encoded[{}] := {value}", field.offset + index));
+        header.extend(values);
+    }
+    store_lanes(&mut out, &header, "  ", "header_padding", "start");
+    let draw_pad = format!("pad_{}", draws.lanes);
+    let sound_pad = format!("pad_{}", sounds.lanes);
+    out.push("  for draw in draws:".to_owned());
+    let mut mesh_lanes = vec!["0.0".to_owned(); draws.lanes];
+    for field in draws.fields.iter().filter(|field| !matches!(kind(&field.field), "optional" | "tail")) {
+        let (locals, values) = encode(&field.field, &field_path("draw", field), &field.name);
+        out.extend(locals.into_iter().map(|line| format!("    {line}")));
+        for (i, value) in values.into_iter().enumerate() {
+            mesh_lanes[field.offset + i] = value;
         }
     }
-    out.push("  let at: U32 = protocol.packet_header_floats".to_owned());
-    out.push("  for draw in draws:".to_owned());
-    let mesh_fields: Vec<_> =
-        draws.fields.iter().filter(|field| !matches!(kind(&field.field), "optional" | "tail")).cloned().collect();
-    direct_fields(&mut out, &mesh_fields, "draw", "    ");
-    out.push(format!("    at := self + {}", draws.lanes));
+    out.push("    let at = encoded.length".to_owned());
+    store_lanes(&mut out, &mesh_lanes, "    ", &draw_pad, "at");
     out.push("  for sound in sounds:".to_owned());
-    direct_fields(&mut out, &sounds.fields, "sound", "    ");
-    out.push(format!("    at := self + {}", sounds.lanes));
+    store_fields(&mut out, &sounds.fields, "sound", "    ", &sound_pad, "at");
     out.push("  return encoded".to_owned());
     out
 }

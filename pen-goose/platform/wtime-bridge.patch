@@ -51,7 +51,7 @@ index 2e57fb2..a18f684 100644
              a64_number_call(a,m,imp,num,num_labels,trap_lbl) { continue; }
          if extra_labels.len > 0 && wdec::mod_slice(m,imp.module_span) == "env" && host_import(wdec::mod_slice(m,imp.name_span)) &&
 diff --git a/src/aot/a64_process.goose b/src/aot/a64_process.goose
-index 68a81b3..b3eab11 100644
+index fbcce9b..f6da149 100644
 --- a/src/aot/a64_process.goose
 +++ b/src/aot/a64_process.goose
 @@ -268,6 +268,56 @@ fn a64_process_call(a: A64Asm&, m: const wdec::Module&, imp: wdec::ImportRec,
@@ -112,7 +112,7 @@ index 68a81b3..b3eab11 100644
  // The guest must never be able to bind a private pointer or syscall.
  fn a64_process_syscall(a: A64Asm&, nr: u32, pointers: u32) {
 diff --git a/src/aot/x64_asm.goose b/src/aot/x64_asm.goose
-index cd4ea9a..5b5d947 100644
+index 6bed3d4..9e2c37b 100644
 --- a/src/aot/x64_asm.goose
 +++ b/src/aot/x64_asm.goose
 @@ -202,6 +202,7 @@ root struct X64Asm {
@@ -124,10 +124,10 @@ index cd4ea9a..5b5d947 100644
      windows_abi: bool = false,
      tls_table: i64 = -1,
 diff --git a/src/aot/x64_codegen.goose b/src/aot/x64_codegen.goose
-index fe83bf8..9165ed8 100644
+index de48ca1..c4f31f7 100644
 --- a/src/aot/x64_codegen.goose
 +++ b/src/aot/x64_codegen.goose
-@@ -5787,7 +5787,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
+@@ -5794,7 +5794,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      support: const u8[:], process_lib: const u8[:], pgo: Pgo&?, out: u8[>..]&,
      direct_name: const u8[:], direct_code: const u8[:], spectre: bool, debug_info: bool = false, small: bool = false,
      pblobs: X64ParallelBlobs&? = null, pre_hr: const u64[:] = [], isa: i32 = 2,
@@ -136,7 +136,7 @@ index fe83bf8..9165ed8 100644
      // The parallel workers validate the bodies that they compile.
      if !pblobs {
          let known = wval::require_widths(m);
-@@ -5796,7 +5796,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
+@@ -5803,7 +5803,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      let embedding = if object { cdylib } else { false };
      let library = cdylib && !embedding;
      let needs_sup = x64_needs_support(m, cdylib, embedding, library);
@@ -145,7 +145,7 @@ index fe83bf8..9165ed8 100644
      let embedding_object = object;
      if embedding_object { a.windows_abi = embedding_object.windows; }
      // A private tool linker may supply a position-independent host prefix.
-@@ -5933,7 +5933,7 @@ fn compile_x64_with_labels<Finish,Bind>(
+@@ -5940,7 +5940,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      var numbers = SupportCode {};
      var wrappers: i64[>..] = [];
      for imp in m.imports {
@@ -154,7 +154,7 @@ index fe83bf8..9165ed8 100644
              let e = x64_link_support(a, support, traps, exit_lbl, numbers, false, m, func_lbls, wrappers);
              if !wtype::err_is_ok(e) { return e; }
              break;
-@@ -5941,7 +5941,7 @@ fn compile_x64_with_labels<Finish,Bind>(
+@@ -5948,7 +5948,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      }
  
      var has_process_lib = false;
@@ -164,7 +164,7 @@ index fe83bf8..9165ed8 100644
              if wdec::mod_slice(m, imp.module_span) == "env" && process_import(wdec::mod_slice(m, imp.name_span)) {
                  has_process_lib = true;
 diff --git a/src/aot/x64_library.goose b/src/aot/x64_library.goose
-index 2f70423..aacb895 100644
+index 27bea4d..188d840 100644
 --- a/src/aot/x64_library.goose
 +++ b/src/aot/x64_library.goose
 @@ -659,7 +659,8 @@ fn xl_new(a: X64Asm&, init: i64, manifest: i64, length: i64) {

@@ -12,7 +12,7 @@
 
 **Compiled games for Windows and macOS.** `pen build --aot` turns these games into machine code directly instead of going through C. The Linux archive can now compile them. In 0.2.5 it stopped because a file was missing. You still need Zig, and a Windows or macOS player built from the 0.2.6 source, since older players are refused. For Windows and Intel Mac games, `--cpu` no longer takes `native`, `x86-64` or `core2`. Name a level such as `x86-64-v3`, or leave it out for `x86-64-v2`.
 
-**Compiler fixes.** Pen is now built with wtime 0.18.53 and goosew 2026.6-25. Before, ARM64 code could lose a value across a call to the host, and goosew could drop a needed bounds check in some loops. No game is known to have been affected.
+**Compiler fixes.** Pen is now built with wtime 0.18.58 and goosew 2026.6-33. Before, ARM64 code could lose a value across a call to the host, and goosew could drop a needed bounds check in some loops. No game is known to have been affected.
 
 **Profiles show more.** `PEN_PROFILE_FRAMES=120` also prints the 95th percentile of each phase. With `--gpu` it splits GPU time into passes such as shadows, ray tracing and denoising. Headless GPU profiles now wait for the previous picture, so their render times are higher than in 0.2.5 and can't be compared with it. See the [README](https://github.com/mewhhaha/pen/blob/v0.2.6/pen-goose/README.md).
 

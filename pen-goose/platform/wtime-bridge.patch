@@ -1,13 +1,13 @@
 diff --git a/src/aot/a64_codegen.goose b/src/aot/a64_codegen.goose
-index a3f46a8..f482480 100644
+index 2e57fb2..a18f684 100644
 --- a/src/aot/a64_codegen.goose
 +++ b/src/aot/a64_codegen.goose
-@@ -2337,23 +2337,23 @@ fn a64_out_of_range(a: const A64Asm&, far: bool&) -> wtype::Error {
+@@ -2321,23 +2321,23 @@ fn a64_out_of_range(a: const A64Asm&, far: bool&) -> wtype::Error {
  }
  
  fn compile_aarch64_elf(m: const wdec::Module&, cdylib: bool, numbers: const u8[:], process: const u8[:], pgo: Pgo&, out: u8[>..]&, debug_info: bool = false, small: bool = false,
--    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: const A64ParallelBlobs&? = null, macos: bool = false) -> wtype::Error {
-+    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: const A64ParallelBlobs&? = null, macos: bool = false, bridge: i64 = -1) -> wtype::Error {
+-    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: A64ParallelBlobs&? = null, macos: bool = false) -> wtype::Error {
++    spectre: bool = false, platform: const u32[:] = [], compress: bool = false, blobs: A64ParallelBlobs&? = null, macos: bool = false, bridge: i64 = -1) -> wtype::Error {
      // The parallel workers validate the bodies that they compile.
      if !blobs {
          let known = wval::require_widths(m);
@@ -25,12 +25,12 @@ index a3f46a8..f482480 100644
  }
  
  fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[:], process: const u8[:], pgo: Pgo&, out: u8[>..]&, debug_info: bool, small: bool,
--    spectre: bool, platform: const u32[:], compress: bool, blobs: const A64ParallelBlobs&?, macos: bool, far: bool&) -> wtype::Error {
-+    spectre: bool, platform: const u32[:], compress: bool, blobs: const A64ParallelBlobs&?, macos: bool, far: bool&, bridge: i64) -> wtype::Error {
+-    spectre: bool, platform: const u32[:], compress: bool, blobs: A64ParallelBlobs&?, macos: bool, far: bool&) -> wtype::Error {
++    spectre: bool, platform: const u32[:], compress: bool, blobs: A64ParallelBlobs&?, macos: bool, far: bool&, bridge: i64) -> wtype::Error {
      let can_guards = !cdylib && (platform.len == 0 || macos) && !spectre && m.imported_memories == 0
          && m.memories.len > 0 && !m.memories[0].shared && m.memories[0].page_size_log2 == 16;
      let implicit_g32 = can_guards && m.memories[0].index_type == wtype::IndexType.I32;
-@@ -2444,7 +2444,7 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
+@@ -2432,7 +2432,7 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
          }
      }
      for imp in m.imports {
@@ -39,7 +39,7 @@ index a3f46a8..f482480 100644
          let group = wdec::mod_slice(m,imp.module_span);
          if number_import(group,wdec::mod_slice(m,imp.name_span)) {
              if num_labels.len > 0 { continue; }
-@@ -2463,6 +2463,10 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
+@@ -2451,6 +2451,10 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
              }
              continue;
          }
@@ -51,10 +51,10 @@ index a3f46a8..f482480 100644
              a64_number_call(a,m,imp,num,num_labels,trap_lbl) { continue; }
          if extra_labels.len > 0 && wdec::mod_slice(m,imp.module_span) == "env" && host_import(wdec::mod_slice(m,imp.name_span)) &&
 diff --git a/src/aot/a64_process.goose b/src/aot/a64_process.goose
-index 1b2a347..6f03fc1 100644
+index 68a81b3..b3eab11 100644
 --- a/src/aot/a64_process.goose
 +++ b/src/aot/a64_process.goose
-@@ -266,6 +266,56 @@ fn a64_process_call(a: A64Asm&, m: const wdec::Module&, imp: wdec::ImportRec,
+@@ -268,6 +268,56 @@ fn a64_process_call(a: A64Asm&, m: const wdec::Module&, imp: wdec::ImportRec,
      return false;
  }
  
@@ -112,10 +112,10 @@ index 1b2a347..6f03fc1 100644
  // The guest must never be able to bind a private pointer or syscall.
  fn a64_process_syscall(a: A64Asm&, nr: u32, pointers: u32) {
 diff --git a/src/aot/x64_asm.goose b/src/aot/x64_asm.goose
-index a2ec617..b8c8a0d 100644
+index cd4ea9a..5b5d947 100644
 --- a/src/aot/x64_asm.goose
 +++ b/src/aot/x64_asm.goose
-@@ -192,6 +192,7 @@ root struct X64Asm {
+@@ -202,6 +202,7 @@ root struct X64Asm {
      numeric_leaves: X64NumericLeaf[>..] = [],
      numeric_code: u8[>..] = [],
      platform_call: i64 = -1,
@@ -124,10 +124,10 @@ index a2ec617..b8c8a0d 100644
      windows_abi: bool = false,
      tls_table: i64 = -1,
 diff --git a/src/aot/x64_codegen.goose b/src/aot/x64_codegen.goose
-index bb0b010..981ab0d 100644
+index fe83bf8..9165ed8 100644
 --- a/src/aot/x64_codegen.goose
 +++ b/src/aot/x64_codegen.goose
-@@ -5772,7 +5772,7 @@ fn compile_x64_with_linker<Bind>(m: const wdec::Module&, cdylib: bool, guards: b
+@@ -5787,7 +5787,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      support: const u8[:], process_lib: const u8[:], pgo: Pgo&?, out: u8[>..]&,
      direct_name: const u8[:], direct_code: const u8[:], spectre: bool, debug_info: bool = false, small: bool = false,
      pblobs: X64ParallelBlobs&? = null, pre_hr: const u64[:] = [], isa: i32 = 2,
@@ -136,7 +136,7 @@ index bb0b010..981ab0d 100644
      // The parallel workers validate the bodies that they compile.
      if !pblobs {
          let known = wval::require_widths(m);
-@@ -5781,7 +5781,7 @@ fn compile_x64_with_linker<Bind>(m: const wdec::Module&, cdylib: bool, guards: b
+@@ -5796,7 +5796,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      let embedding = if object { cdylib } else { false };
      let library = cdylib && !embedding;
      let needs_sup = x64_needs_support(m, cdylib, embedding, library);
@@ -145,7 +145,7 @@ index bb0b010..981ab0d 100644
      let embedding_object = object;
      if embedding_object { a.windows_abi = embedding_object.windows; }
      // A private tool linker may supply a position-independent host prefix.
-@@ -5935,7 +5935,7 @@ fn compile_x64_with_labels<Bind>(
+@@ -5933,7 +5933,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      var numbers = SupportCode {};
      var wrappers: i64[>..] = [];
      for imp in m.imports {
@@ -154,7 +154,7 @@ index bb0b010..981ab0d 100644
              let e = x64_link_support(a, support, traps, exit_lbl, numbers, false, m, func_lbls, wrappers);
              if !wtype::err_is_ok(e) { return e; }
              break;
-@@ -5943,7 +5943,7 @@ fn compile_x64_with_labels<Bind>(
+@@ -5941,7 +5941,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      }
  
      var has_process_lib = false;
@@ -164,7 +164,7 @@ index bb0b010..981ab0d 100644
              if wdec::mod_slice(m, imp.module_span) == "env" && process_import(wdec::mod_slice(m, imp.name_span)) {
                  has_process_lib = true;
 diff --git a/src/aot/x64_library.goose b/src/aot/x64_library.goose
-index e6222cd..610c9db 100644
+index 2f70423..aacb895 100644
 --- a/src/aot/x64_library.goose
 +++ b/src/aot/x64_library.goose
 @@ -659,7 +659,8 @@ fn xl_new(a: X64Asm&, init: i64, manifest: i64, length: i64) {

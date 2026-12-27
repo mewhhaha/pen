@@ -61,7 +61,7 @@ fn compile_x64(m: const wdec::Module&, reserve: u32, image: u8[>..]&) -> wtype::
     var entry: i64 = -1;
     var index: u32 = 0;
     return waot::compile_x64_with_linker(m,false,false,"","",null,image,
-        "","",false,false,false,null,[],2,null,false,prefix,null,false,false,false,true) {
+        "","",false,false,false,null,[],2,null,false,prefix,null,false,false,false,true,waot::x64_no_pieces) {
         asm, module, imp, trap, init, functions =>
         if entry < 0 { entry = reserve_entry(asm,functions[reserve]); }
         let ty = module.subtypes[imp.type_idx];

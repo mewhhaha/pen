@@ -257,10 +257,7 @@ fn input(model: &Model) -> Vec<String> {
     out.push(String::new());
     out.extend(comment(Some("The input packet: the seconds since the last frame, the viewport's width and height, the event and state counts, the events and the state. Anything else traps.")));
     out.extend("func decode_input_into (values: &[F32]) -> (events: own #[Event]) =>\n  use lanes.require (values.length >= frame_header_floats)\n  use lanes.finite values\n  let elapsed = values[0]\n  use lanes.require (elapsed >= 0.0)\n  let width = values[1]\n  let height = values[2]\n  use lanes.require (width > 0.0)\n  use lanes.require (height > 0.0)".lines().map(str::to_owned));
-    out.push(format!(
-        "  let event_count = lanes.integer values[3] {}",
-        s(&input["maxEvents"]["limit"]).to_lowercase()
-    ));
+    out.push(format!("  let event_count = lanes.integer values[3] {}", s(&input["maxEvents"]["limit"]).to_lowercase()));
     out.push(format!(
         "  let state_count = lanes.integer values[4] {}",
         s(&model.protocol["state"]["max"]["limit"]).to_lowercase()

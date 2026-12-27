@@ -308,10 +308,10 @@ fn render_views(model: &Model) -> Vec<String> {
             if name != "ui" && section.head_lanes > 0 {
                 pad_sizes.insert(section.head_lanes);
             }
-            if let Some(item) = &section.item {
-                if item.lanes > 0 {
-                    pad_sizes.insert(item.lanes);
-                }
+            if let Some(item) = &section.item
+                && item.lanes > 0
+            {
+                pad_sizes.insert(item.lanes);
             }
         }
     }

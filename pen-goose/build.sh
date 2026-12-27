@@ -128,7 +128,7 @@ resolve_goosew() {
     return 0
   fi
   # Fetch pinned goose-to-wasm release if none found locally.
-  local ver="${GOOSEW_VERSION:-v2026.6-34}"
+  local ver="${GOOSEW_VERSION:-v2026.6-35}"
   local os arch asset
   os="$(uname -s)"
   arch="$(uname -m)"
@@ -144,8 +144,8 @@ resolve_goosew() {
   mkdir -p "$here/toolchain"
   local tmp="$here/toolchain/$asset"
   curl -fsSL "https://github.com/mewhhaha/goose-to-wasm/releases/download/${ver}/${asset}" -o "$tmp"
-  if [[ "$asset" == goose-to-wasm-v2026.6-34-linux-x64.tar.gz ]]; then
-    echo "9abc61139cf2efe3eeb2a1800fade9225e68623037ec4792c837dda31b7f15a9  $tmp" | sha256sum --check --quiet >&2
+  if [[ "$asset" == goose-to-wasm-v2026.6-35-linux-x64.tar.gz ]]; then
+    echo "3031d5fd6b13976c18bf4c27ea1fca973a9f5c173fd15617305a548939081695  $tmp" | sha256sum --check --quiet >&2
   fi
   mkdir -p "$here/toolchain/goosew"
   tar -xzf "$tmp" --strip-components=1 -C "$here/toolchain/goosew"
@@ -294,11 +294,6 @@ if [[ "$gpu" == 1 && "$entry" == main && -z $portable ]]; then
   (source "$here/gpu-build.sh")
 fi
 
-# goosew v2026.6-31 to v2026.6-34 can stop with "slice bounds out of range" on
-# the player, or write different Wasm on each run, when it uses several threads.
-jobs=()
-if [[ $entry == browser || $entry == player ]]; then jobs=(--jobs 1); fi
-
 if [[ "$entry" == browser || "$entry" == session ]]; then
   root="$(cd "$(dirname "$(readlink -f "$GOOSEW")")/.." && pwd)"
   if [[ ! -d "$root/stdlib-web" ]]; then root="$(dirname "$root")"; fi
@@ -310,18 +305,18 @@ if [[ "$entry" == browser ]]; then
     exit 1
   fi
   if [[ "$check_only" == 1 ]]; then
-    "$GOOSEW" --stdlib "$root/stdlib-web" "${jobs[@]}" --check "$here/src/browser.goose"
-    "$GOOSEW" --stdlib "$root/stdlib-web" "${jobs[@]}" --check "$here/src/browser_2d.goose"
-    "$GOOSEW" --stdlib "$root/stdlib-web" "${jobs[@]}" --check "$here/src/browser_check.goose"
-    exec "$GOOSEW" --stdlib "$root/stdlib-web" "${jobs[@]}" --check "$here/src/browser_compact.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_2d.goose"
+    "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_check.goose"
+    exec "$GOOSEW" --stdlib "$root/stdlib-web" --check "$here/src/browser_compact.goose"
   fi
   dest="$here/out/browser"
   mkdir -p "$dest"
   for profile in "" "_compact" "_2d"; do
-    "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct "${jobs[@]}" \
+    "$GOOSEW" "$here/src/browser$profile.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
       --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/player$profile.wasm"
   done
-  "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct "${jobs[@]}" \
+  "$GOOSEW" "$here/src/browser_check.goose" --stdlib "$root/stdlib-web" --target wasm-direct \
     --wasm-memory64 --wasm-max-pages "$max_pages" --wasm-fixed-regions "$opt_flag" -o "$dest/pen_web_bg.wasm"
   cp "$root"/host/web/*.js "$root/LICENSE" "$here/web/index.html" "$here/web/pen_web.js" "$here/web/player.js" "$here/web/loose.js" "$here/web/device.js" "$here/web/device_worker.js" "$here/web/calls.js" "$here/web/call_worker.js" "$here/web/webgpu.js" "$here/web/accessibility.js" "$here/web/kernels.js" "$here/web/engine.js" "$here/web/sound.js" "$here/web/speaker.js" "$here/web/storage.js" "$dest/"
   echo "pen-goose: built $dest/player.wasm with the Goose web standard library"
@@ -357,7 +352,7 @@ if [[ -n $portable ]]; then
 fi
 if [[ "$check_only" == 1 ]]; then
   echo "pen-goose: checking with $GOOSEW"
-  "$GOOSEW" "${modules[@]}" "${jobs[@]}" --check "$here/src/$entry.goose"
+  "$GOOSEW" "${modules[@]}" --check "$here/src/$entry.goose"
   if [[ $entry == main && $backend == aarch64 && -z $portable ]]; then bash "$here/build.sh" "$@" --player; fi
   exit 0
 fi
@@ -372,7 +367,7 @@ if [[ $entry == main && $arm == 0 && -z $portable ]]; then
 fi
 
 echo "pen-goose: compiling Goose -> Direct Wasm64 ($wasm_opt) via $GOOSEW"
-"$GOOSEW" "${modules[@]}" "${jobs[@]}" "$here/src/$entry.goose" \
+"$GOOSEW" "${modules[@]}" "$here/src/$entry.goose" \
   --target wasm-direct \
   --wasm-bundled-host \
   --wasm-memory64 \

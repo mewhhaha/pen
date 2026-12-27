@@ -16,26 +16,56 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+fn fixtures_required() -> bool {
+    std::env::var_os("PEN_REQUIRE_FIXTURES").is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+fn missing_fixture(what: &str) {
+    assert!(!fixtures_required(), "{what}, and PEN_REQUIRE_FIXTURES is set");
+    eprintln!("skipped: {what}");
+}
+
 /// The plugin's component, if it is there.
 fn component() -> Option<PathBuf> {
-    [
+    let found = [
         std::env::var_os("PEN_TEST_SQUID_PLUGIN").map(PathBuf::from),
         Some(repository().join("plugins/target/wasm32-wasip2/release/pen_plugin_squid.wasm")),
     ]
     .into_iter()
     .flatten()
-    .find(|path| path.is_file())
+    .find(|path| path.is_file());
+    if found.is_none() {
+        missing_fixture("no Squid plugin component");
+    }
+    found
 }
 
 /// The plugin's component and squid-lang's compiler and std, if they are there.
 fn parts() -> Option<(PathBuf, PathBuf, PathBuf)> {
     let component = component()?;
-    let squid_lang = repository().join("../squid-lang").canonicalize().ok()?;
+    let Some(squid_lang) = repository().join("../squid-lang").canonicalize().ok() else {
+        missing_fixture("no ../squid-lang checkout");
+        return None;
+    };
     let compiler = std::env::var_os("SQUID_TEST_COMPILER")
         .map(PathBuf::from)
         .unwrap_or_else(|| squid_lang.join("compiler-goose/build/squidc-goose"));
     let std = squid_lang.join("std");
-    (compiler.is_file() && std.is_dir()).then_some((component, compiler, std))
+    if !compiler.is_file() || !std.is_dir() {
+        missing_fixture("no ../squid-lang compiler and std");
+        return None;
+    }
+    Some((component, compiler, std))
+}
+
+/// squid-lang's example Stage-0 generators, if they are there.
+fn generator_examples() -> Option<PathBuf> {
+    let examples = repository().join("../squid-lang/examples/generators");
+    if !examples.join("wgsl_gen.sq").is_file() || !examples.join("csv_gen.sq").is_file() {
+        missing_fixture("no ../squid-lang/examples/generators");
+        return None;
+    }
+    Some(examples)
 }
 
 /// An empty checkout in pen's cache, for this test.
@@ -80,10 +110,7 @@ fn plugins(root: &Path) -> (Arc<Plugins>, Arc<Mutex<Vec<String>>>) {
 
 #[test]
 fn builds_and_rejects_through_the_squid_plugin() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     let (plugins, said) = plugins(&root);
     let entry = root.join("main.sq");
@@ -120,10 +147,7 @@ fn builds_and_rejects_through_the_squid_plugin() {
 
 #[test]
 fn refuses_programs_the_checkout_does_not_grant() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     let config = serde_json::json!({
         "plugins": { "squid": { "wasm": component } },
@@ -138,10 +162,7 @@ fn refuses_programs_the_checkout_does_not_grant() {
 
 #[test]
 fn builds_again_when_a_watched_file_changes() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     let (plugins, _) = plugins(&root);
     let (sender, outcomes) = std::sync::mpsc::channel();
@@ -182,10 +203,7 @@ fn granting(root: &Path, component: &Path, run: &Path, timeout: Option<f64>) {
 
 #[test]
 fn lays_out_the_checkouts_tests() {
-    let Some(component) = component() else {
-        eprintln!("skipped: no Squid plugin component");
-        return;
-    };
+    let Some(component) = component() else { return };
     let root = empty();
     for (file, source) in [
         ("src/main.sq", MAIN),
@@ -232,10 +250,7 @@ fn lays_out_the_checkouts_tests() {
 
 #[test]
 fn builds_a_test_module_as_its_entry() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     std::fs::create_dir_all(root.join("tests")).unwrap();
     let test = "import * as lib from \"./lib\"\n\nio const test_base = func () => return lib.base\n";
@@ -253,10 +268,7 @@ fn builds_a_test_module_as_its_entry() {
 
 #[test]
 fn library_tests_compile_relative_helpers_without_a_game() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     std::fs::remove_file(root.join("main.sq")).unwrap();
     std::fs::create_dir_all(root.join("tests")).unwrap();
@@ -293,10 +305,7 @@ fn library_tests_compile_relative_helpers_without_a_game() {
 #[test]
 fn stops_a_compiler_that_hangs_at_the_calls_deadline() {
     use std::os::unix::fs::PermissionsExt;
-    let Some(component) = component() else {
-        eprintln!("skipped: no Squid plugin component");
-        return;
-    };
+    let Some(component) = component() else { return };
     let root = empty();
     std::fs::write(root.join("main.sq"), MAIN).unwrap();
     // A compiler that never says hello.
@@ -319,10 +328,7 @@ fn stops_a_compiler_that_hangs_at_the_calls_deadline() {
 
 #[test]
 fn builds_again_on_the_changes_a_callers_watcher_sends() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
+    let Some((component, compiler, std)) = parts() else { return };
     let root = checkout(&component, &compiler, &std);
     let (plugins, _) = plugins(&root);
     let (outcomes, built) = std::sync::mpsc::channel();
@@ -354,15 +360,8 @@ fn builds_again_on_the_changes_a_callers_watcher_sends() {
 fn stage0_wgsl_and_csv_generators_cache_adapt_and_report_provenance() {
     use std::os::unix::fs::PermissionsExt;
 
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
-    let examples = repository().join("../squid-lang/examples/generators");
-    if !examples.join("wgsl_gen.sq").is_file() {
-        eprintln!("skipped: no squid-lang/examples/generators");
-        return;
-    }
+    let Some((component, compiler, std)) = parts() else { return };
+    let Some(examples) = generator_examples() else { return };
 
     let root = empty();
     std::fs::create_dir_all(root.join("tools")).unwrap();
@@ -527,8 +526,18 @@ io summary (): U32 =>
     let details: serde_json::Value = serde_json::from_str(diags[0].details.as_deref().unwrap()).unwrap();
     assert_eq!(details["provenance"]["phase"], "result");
 
-    // Verify Stage-0 runtime `@panic` and bounds trap provenance (decoded `squid:traps` v1 + exact generator spans).
+    // Verify CSV `$Err` diagnostic provenance too while WGSL is valid again.
     std::fs::write(root.join("assets/salt.wgsl"), wgsl).unwrap();
+    std::fs::write(root.join("raw/units.csv"), "name,hp,speed\nScout,bad,3.5\n").unwrap();
+    let BuildResult::Rejected(diags) = session.build(&[]).unwrap() else { panic!("malformed csv must reject") };
+    assert_eq!(diags[0].stage, "asset");
+    assert_eq!(diags[0].code, "asset_import");
+    assert!(diags[0].message.contains("Expected unsigned integer hp in CSV row"), "{diags:?}");
+    let details: serde_json::Value = serde_json::from_str(diags[0].details.as_deref().unwrap()).unwrap();
+    assert_eq!(details["provenance"]["phase"], "result");
+
+    // Verify Stage-0 runtime `@panic` and bounds trap provenance (decoded `squid:traps` v1 + exact generator spans).
+    std::fs::write(root.join("raw/units.csv"), "name,hp,speed\nScout,25,3.5\nTank,100,1.25\n").unwrap();
     std::fs::write(root.join("tools/bytes_gen.sq"), "io generate (raw: #[U32]): Text =>\n  @panic \"boom stage0\"\n")
         .unwrap();
     let BuildResult::Rejected(diags) = session.build(&[]).unwrap() else { panic!("panicking generator must reject") };
@@ -583,15 +592,8 @@ io summary (): U32 =>
 
 #[test]
 fn stage0_watch_rebuilds_on_asset_edit_and_generator_edit() {
-    let Some((component, compiler, std)) = parts() else {
-        eprintln!("skipped: no Squid plugin component or squid_lang checkout");
-        return;
-    };
-    let examples = repository().join("../squid-lang/examples/generators");
-    if !examples.join("wgsl_gen.sq").is_file() {
-        eprintln!("skipped: no squid-lang/examples/generators");
-        return;
-    }
+    let Some((component, compiler, std)) = parts() else { return };
+    let Some(examples) = generator_examples() else { return };
 
     let root = empty();
     std::fs::create_dir_all(root.join("tools")).unwrap();

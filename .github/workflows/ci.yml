@@ -272,6 +272,50 @@ jobs:
           PEN_SOFTWARE: "1"
         run: cargo test --release -p pen-render -- --test-threads=1
 
+  squid:
+    name: Squid plugin and Stage-0 generator integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: pen
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: pen
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ vars.SQUID_REPOSITORY || 'mewhhaha/squid-lang' }}
+          ref: ${{ vars.SQUID_REF || 'main' }}
+          path: squid-lang
+      - name: System libraries
+        run: bash scripts/ci-ubuntu.sh clang pkg-config cmake libasound2-dev libdbus-1-dev libudev-dev
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            pen
+            pen/plugins
+      - name: Cache goosew toolchain
+        uses: actions/cache@v4
+        with:
+          path: squid-lang/compiler-goose/build/goosew
+          key: goosew-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('squid-lang/compiler-goose/build.sh') }}
+      - name: Build Squid compiler and plugin component
+        run: |
+          sh ../squid-lang/compiler-goose/build.sh --release
+          cargo build --manifest-path plugins/Cargo.toml --release --target wasm32-wasip2
+      - name: Squid plugin and Stage-0 generator tests
+        env:
+          PEN_REQUIRE_FIXTURES: "1"
+        run: |
+          cargo test --manifest-path plugins/Cargo.toml
+          cargo test -p pen-plugins --test squid -- --test-threads=1
+          cargo test -p pen runs_real_stage0_generator_tests -- --test-threads=1
+
   docs:
     name: Docs site (mdBook)
     runs-on: ubuntu-24.04

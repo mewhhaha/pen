@@ -30,7 +30,7 @@ fn compile_library(m: const wdec::Module&, arch: const u8[:], cpu: const u8[:], 
     if isa == 0 { return library_error("unsupported --cpu"); }
     let prefix: u8[5] = [0xe9,0,0,0,0];
     return waot::compile_x64_with_linker(m,true,false,"","",null,out,
-        "","",false,false,false,null,[],isa,null,false,prefix) {
+        "","",false,false,false,null,[],isa,null,false,prefix,waot::x64_no_pieces) {
         asm, module, imp, trap, init, functions => -1 as i64
     };
 }

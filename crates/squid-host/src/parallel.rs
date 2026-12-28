@@ -423,7 +423,7 @@ impl<'a> Batch<'a> {
     }
 }
 
-// Squid SQ1 layout, emitted by direct/function_batch.goose. All offsets are
+// Squid SQ2 layout, emitted by direct/function_batch.goose. All offsets are
 // relative to the suspended descriptor. Resolve handles afresh on each call.
 // Invalid plans leave the parent untouched and take the serial helper.
 struct Transfers {
@@ -433,7 +433,7 @@ struct Transfers {
 
 impl Transfers {
     fn read(bytes: &[u8], base: usize, layout: u32, count: usize) -> Option<Self> {
-        if layout >> 16 != 0x5311 {
+        if layout >> 16 != 0x5312 {
             return None;
         }
         let word = |at: usize| {
@@ -477,11 +477,13 @@ impl Transfers {
                 if stride == 0 || capture < base + 16 || capture.checked_add(if view { 16 } else { 8 })? > offsets[0] {
                     return None;
                 }
-                // SQ1 uses the two-level owner directory. The worker checks
-                // the generation and bounds using these same copied words.
+                // A handle holds the place of its owner entry in bytes: the
+                // directory has the 4 KiB block, which has the 16-byte entry.
+                // The worker checks the generation and bounds using these
+                // same copied words.
                 let slot = word(capture)?;
-                let dir = directory.checked_add((slot >> 8) * 4)?;
-                let owner = word(dir)?.checked_add((slot & 255) * 16)?;
+                let dir = directory.checked_add((slot >> 12) * 4)?;
+                let owner = word(dir)?.checked_add(slot & 0xff0)?;
                 let data = word(owner)?;
                 let length = word(owner + 4)?;
                 if word(owner + 12)? != word(capture + 4)? {
@@ -578,13 +580,13 @@ mod tests {
     #[test]
     fn overlapping_views_transfer_only_required_words_and_distinct_result_slots() {
         let mut bytes = vec![0u8; 65536];
-        // Two views of slot 257, generation 9, with ranges 2..6 and 4..8.
+        // Two views of the entry at byte 257 * 16, generation 9, with ranges 2..6 and 4..8.
         for (addr, value) in [
-            (16, 257u32),
+            (16, 4112u32),
             (20, 9),
             (24, 2),
             (28, 4),
-            (32, 257),
+            (32, 4112),
             (36, 9),
             (40, 4),
             (44, 4),
@@ -603,10 +605,12 @@ mod tests {
         ] {
             bytes[addr..addr + 4].copy_from_slice(&value.to_le_bytes());
         }
-        let layout = 0x5311_0000 | 72;
+        let layout = 0x5312_0000 | 72;
         let plan = Transfers::read(&bytes, 0, layout, 2).unwrap();
         assert_eq!(plan.inputs, [0..72, 1028..1032, 4112..4128, 8200..8224]);
         assert_eq!(plan.results, [48..56, 56..72]);
+        // SQ1 had the number of the entry instead of its place.
+        assert!(Transfers::read(&bytes, 0, 0x5311_0000 | 72, 2).is_none());
         bytes[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Transfers::read(&bytes, 0, layout, 2).is_none());
         assert!(Transfers::read(&bytes[..100], 0, layout, 2).is_none());

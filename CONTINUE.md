@@ -176,6 +176,9 @@ Set
 `SQUID_THREADS=1` for serial or 2–32 to request a specific pool size.
 Fuel, sandbox limits, controlled guests, tracing, profiling and more than
 16 MiB of replicated linear memory select the compiler's serial helper.
+So do guests compiled before Squid PR 263: Pen reads only the transfer layout
+that Squid emits since then (tag `0x5312`), where a handle holds the byte
+place of its owner entry.
 Session protocol 2 and copied host packets are unchanged.
 
 With both workers sharing a busy logical CPU and the caller free on

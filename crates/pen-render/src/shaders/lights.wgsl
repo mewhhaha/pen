@@ -229,60 +229,98 @@ fn area_sample_lut(base_offset: u32, rough: f32, q: f32) -> vec4f {
   return mix(row0, row1, ty);
 }
 
-fn area_integrate_edge(v1: vec3f, v2: vec3f) -> vec3f {
-  let c = cross(v1, v2);
-  let sin_t = length(c);
-  if (sin_t <= 1e-6) {
-    return vec3f(0.0);
-  }
-  let cos_t = clamp(dot(v1, v2), -1.0, 1.0);
-  let theta = atan2(sin_t, cos_t);
-  return c * (theta / (2.0 * area_pi * sin_t));
+// Evaluates the z-component of Heitz & Hill's exact spherical edge integral
+// `cross(v1, v2).z * acos(dot(v1, v2)) / (2 * pi * sin(theta))` for unit
+// directions `v1`, `v2`, using their rational fit (max error 1.6e-7, no atan2).
+fn area_edge_z(v1: vec3f, v2: vec3f) -> f32 {
+  let x = clamp(dot(v1, v2), -1.0, 1.0);
+  let one_m_x2 = 1.0 - x * x;
+  let y = abs(x);
+  let a = 0.8543985 + (0.4965155 + 0.0145206 * y) * y;
+  let b = 3.4175940 + (4.1616724 + y) * y;
+  let v = a / b;
+  let theta_sintheta = select(0.5 * inverseSqrt(max(one_m_x2, 1e-7)) - v, v, x > 0.0);
+  return select(0.0, (v1.x * v2.y - v1.y * v2.x) * theta_sintheta, one_m_x2 > 1e-12);
 }
 
+// Evaluates the horizon-clipped polygonal LTC form factor for quad (p0..p3)
+// using register-only single-pass streaming (zero local arrays / stack spills).
 fn area_eval_quad(p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f) -> f32 {
-  let poly = array<vec3f, 4>(p0, p1, p2, p3);
-  var clipped = array<vec3f, 5>(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
-  var out_n = 0u;
-  for (var i = 0u; i < 4u; i++) {
-    let cur = poly[i];
-    let nxt = poly[(i + 1u) % 4u];
-    let cur_in = cur.z >= 0.0;
-    let nxt_in = nxt.z >= 0.0;
-    if (cur_in && out_n < 5u) {
-      clipped[out_n] = cur;
-      out_n += 1u;
-    }
-    if (cur_in != nxt_in && out_n < 5u) {
-      let denom = cur.z - nxt.z;
-      let t = select(0.5, cur.z / denom, abs(denom) > 1e-7);
-      clipped[out_n] = mix(cur, nxt, clamp(t, 0.0, 1.0));
-      out_n += 1u;
-    }
-  }
-  if (out_n < 3u) {
+  if (p0.z <= 0.0 && p1.z <= 0.0 && p2.z <= 0.0 && p3.z <= 0.0) {
     return 0.0;
   }
-  var dirs = array<vec3f, 5>(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  if (p0.z >= 0.0 && p1.z >= 0.0 && p2.z >= 0.0 && p3.z >= 0.0) {
+    let l0 = dot(p0, p0);
+    let l1 = dot(p1, p1);
+    let l2 = dot(p2, p2);
+    let l3 = dot(p3, p3);
+    if (l0 > 1e-10 && l1 > 1e-10 && l2 > 1e-10 && l3 > 1e-10) {
+      let d0 = p0 * inverseSqrt(l0);
+      let d1 = p1 * inverseSqrt(l1);
+      let d2 = p2 * inverseSqrt(l2);
+      let d3 = p3 * inverseSqrt(l3);
+      let sum_z = area_edge_z(d0, d1) + area_edge_z(d1, d2) + area_edge_z(d2, d3) + area_edge_z(d3, d0);
+      return clamp(abs(sum_z), 0.0, 1.0);
+    }
+  }
+  var first_dir = vec3f(0.0);
+  var prev_dir = vec3f(0.0);
   var valid_n = 0u;
-  for (var i = 0u; i < out_n; i++) {
-    let len2 = dot(clipped[i], clipped[i]);
-    if (len2 > 1e-10) {
-      let d = clipped[i] * inverseSqrt(len2);
-      if (valid_n == 0u || dot(d - dirs[valid_n - 1u], d - dirs[valid_n - 1u]) > 1e-10) {
-        dirs[valid_n] = d;
-        valid_n += 1u;
+  var sum_z = 0.0;
+  var cur = p0;
+  var nxt = p1;
+  for (var e = 0u; e < 4u; e++) {
+    if (e == 1u) {
+      cur = p1;
+      nxt = p2;
+    } else if (e == 2u) {
+      cur = p2;
+      nxt = p3;
+    } else if (e == 3u) {
+      cur = p3;
+      nxt = p0;
+    }
+    let cur_in = cur.z >= 0.0;
+    let nxt_in = nxt.z >= 0.0;
+    if (cur_in) {
+      let len2 = dot(cur, cur);
+      if (len2 > 1e-10) {
+        let d = cur * inverseSqrt(len2);
+        if (valid_n == 0u) {
+          first_dir = d;
+          prev_dir = d;
+          valid_n = 1u;
+        } else if (dot(d - prev_dir, d - prev_dir) > 1e-10) {
+          sum_z += area_edge_z(prev_dir, d);
+          prev_dir = d;
+          valid_n += 1u;
+        }
+      }
+    }
+    if (cur_in != nxt_in) {
+      let denom = cur.z - nxt.z;
+      let t = select(0.5, cur.z / denom, abs(denom) > 1e-7);
+      let clipped = mix(cur, nxt, clamp(t, 0.0, 1.0));
+      let len2 = dot(clipped, clipped);
+      if (len2 > 1e-10) {
+        let d = clipped * inverseSqrt(len2);
+        if (valid_n == 0u) {
+          first_dir = d;
+          prev_dir = d;
+          valid_n = 1u;
+        } else if (dot(d - prev_dir, d - prev_dir) > 1e-10) {
+          sum_z += area_edge_z(prev_dir, d);
+          prev_dir = d;
+          valid_n += 1u;
+        }
       }
     }
   }
   if (valid_n < 3u) {
     return 0.0;
   }
-  var sum = vec3f(0.0);
-  for (var i = 0u; i < valid_n; i++) {
-    sum += area_integrate_edge(dirs[i], dirs[(i + 1u) % valid_n]);
-  }
-  return clamp(abs(sum.z), 0.0, 1.0);
+  sum_z += area_edge_z(prev_dir, first_dir);
+  return clamp(abs(sum_z), 0.0, 1.0);
 }
 
 fn area_basis(n: vec3f, v: vec3f) -> mat3x3f {
@@ -303,6 +341,15 @@ const area_cookie_offset: u32 = 8512u;
 const area_cookie_dim: u32 = 32u;
 const area_cookie_texels: u32 = 1024u;
 const area_max_cookies: u32 = 8u;
+const area_cluster_offset: u32 = 16704u;
+
+fn area_cluster_of(position: vec4f, depth: f32) -> u32 {
+  let counts = cluster_grid.counts;
+  let tile = min(vec2u(max(position.xy * cluster_grid.scale.xy, vec2f(0.0))), counts.xy - 1u);
+  let along = select(log(max(depth, 0.000001)), depth, cluster_grid.options.x > 0.5);
+  let slice = u32(clamp(along * cluster_grid.scale.z + cluster_grid.scale.w, 0.0, f32(counts.z - 1u)));
+  return (slice * counts.y + tile.y) * counts.x + tile.x;
+}
 
 fn area_sample_cookie(slot: u32, uv: vec2f) -> vec3f {
   let c = clamp(uv, vec2f(0.0), vec2f(1.0)) * f32(area_cookie_dim - 1u);
@@ -320,24 +367,27 @@ fn area_sample_cookie(slot: u32, uv: vec2f) -> vec3f {
   return mix(mix(t00, t10, fx), mix(t01, t11, fx), fy);
 }
 
-fn area_range_window(dist: f32, reach: f32) -> f32 {
+fn area_range_window2(dist2: f32, reach: f32) -> f32 {
   if (reach <= 0.0) {
     return 1.0;
   }
-  if (dist >= reach) {
+  let reach2 = reach * reach;
+  if (dist2 >= reach2) {
     return 0.0;
   }
-  let r = dist / reach;
-  let w = clamp(1.0 - r * r * r * r, 0.0, 1.0);
+  let r2 = dist2 / reach2;
+  let w = clamp(1.0 - r2 * r2, 0.0, 1.0);
   return w * w;
 }
 
-// Evaluates all active LTC area lights (Rect, Disk, Tube, CookieSpot) in `area_light_data`
+// Evaluates active LTC area lights (Rect, Disk, Tube, CookieSpot) in `area_light_data`
 // with full Fresnel endpoints (`f0`, `f90`), lobe energy sharing (transmission/sheen/coat),
 // packed RGBA cookies, and directional GGX BRDF for cookie projectors.
+// When `use_cluster` is true and `cluster_grid.options.z > 0.5`, only the lights whose
+// bit is set in the fragment's 64-bit cluster mask at `area_cluster_offset` are evaluated.
 // Emitter `col_reach.rgb` is radiance in scene-linear units (a unit-radiance full hemisphere
 // produces irradiance 1.0 in Pen's pi-scaled Lambert convention).
-fn clustered_area_lights_surface(
+fn clustered_area_lights_surface_at(
   world: vec3f,
   normal: vec3f,
   view: vec3f,
@@ -352,9 +402,26 @@ fn clustered_area_lights_surface(
   coat_roughness: f32,
   coat_normal: vec3f,
   sheen_tint: vec3f,
+  position: vec4f,
+  view_z: f32,
+  use_cluster: bool,
 ) -> vec3f {
   let count = min(u32(max(cluster_grid.options.y, 0.0) + 0.5), area_max_lights);
   if (count == 0u) {
+    return vec3f(0.0);
+  }
+  var rem_lo = 0u;
+  var rem_hi = 0u;
+  if (use_cluster && cluster_grid.options.z > 0.5) {
+    let ci = area_cluster_of(position, -view_z);
+    let raw = area_light_data[area_cluster_offset + ci];
+    rem_lo = u32(raw.x) | (u32(raw.y) << 16u);
+    rem_hi = u32(raw.z) | (u32(raw.w) << 16u);
+  } else {
+    rem_lo = select(0xffffffffu, (1u << (count & 31u)) - 1u, count < 32u);
+    rem_hi = select(0u, select(0xffffffffu, (1u << ((count - 32u) & 31u)) - 1u, count < 64u), count > 32u);
+  }
+  if ((rem_lo | rem_hi) == 0u) {
     return vec3f(0.0);
   }
   let n = normalize(normal);
@@ -373,13 +440,25 @@ fn clustered_area_lights_surface(
   var coat_fresnel = 0.0;
   var total = vec3f(0.0);
 
-  for (var i = 0u; i < count; i++) {
+  while ((rem_lo | rem_hi) != 0u) {
+    var i = 0u;
+    if (rem_lo != 0u) {
+      i = countTrailingZeros(rem_lo);
+      rem_lo = rem_lo & (rem_lo - 1u);
+    } else {
+      i = 32u + countTrailingZeros(rem_hi);
+      rem_hi = rem_hi & (rem_hi - 1u);
+    }
+    if (i >= count) {
+      break;
+    }
     let base = i * 5u;
     let pos_kind = area_light_data[base];
     let col_reach = area_light_data[base + 3u];
     let center = pos_kind.xyz;
-    let dist_center = length(center - world);
-    let atten = area_range_window(dist_center, col_reach.w);
+    let to_center = center - world;
+    let dist2 = dot(to_center, to_center);
+    let atten = area_range_window2(dist2, col_reach.w);
     if (atten <= 0.0) {
       continue;
     }
@@ -388,23 +467,18 @@ fn clustered_area_lights_surface(
     let flags = area_light_data[base + 4u];
 
     let kind = u32(round(pos_kind.w));
-    let right_len = length(right_ext.xyz);
-    let up_len = length(up_ext.xyz);
-    if (right_len <= 1e-5 || up_len <= 1e-5) {
+    let right_len2 = dot(right_ext.xyz, right_ext.xyz);
+    let up_len2 = dot(up_ext.xyz, up_ext.xyz);
+    if (right_len2 <= 1e-10 || up_len2 <= 1e-10) {
       continue;
     }
-    let right = right_ext.xyz / right_len;
-    let up = up_ext.xyz / up_len;
+    let right = right_ext.xyz * inverseSqrt(right_len2);
+    let up = up_ext.xyz * inverseSqrt(up_len2);
     let two_sided = flags.x > 0.5;
 
-    if (kind == 0u || kind == 1u) {
+    if (!two_sided && (kind == 0u || kind == 1u)) {
       let emit_raw = cross(right, up);
-      let emit_len = length(emit_raw);
-      if (emit_len <= 1e-5) {
-        continue;
-      }
-      let emit_n = emit_raw / emit_len;
-      if (!two_sided && dot(emit_n, world - center) <= 0.0) {
+      if (dot(emit_raw, emit_raw) <= 1e-10 || dot(emit_raw, world - center) <= 0.0) {
         continue;
       }
     }
@@ -461,12 +535,12 @@ fn clustered_area_lights_surface(
       let mask = smoothstep(0.0, edge, u) * smoothstep(0.0, edge, 1.0 - u)
         * smoothstep(0.0, edge, v_coord) * smoothstep(0.0, edge, 1.0 - v_coord);
       let cookie_rgb = select(vec3f(1.0), area_sample_cookie(u32(flags.y + 0.5), vec2f(u, v_coord)), flags.y >= 0.0);
-      let to_l = -rel / max(dist_center, 1e-4);
+      let to_l = -rel * inverseSqrt(max(dist2, 1e-8));
       let ndl = max(dot(n, to_l), 0.0);
       if (ndl <= 0.0) {
         continue;
       }
-      let falloff = mask / (dist_center * dist_center + 1.0);
+      let falloff = mask / (dist2 + 1.0);
       let radiance = col_reach.rgb * cookie_rgb * (falloff * atten);
       let h = normalize(v + to_l);
       let nh = clamp(dot(n, h), 0.0, 1.0);
@@ -582,6 +656,48 @@ fn clustered_area_lights_surface(
   return total;
 }
 
+// Unclustered wrapper for callers without fragment coordinates.
+fn clustered_area_lights_surface(
+  world: vec3f,
+  normal: vec3f,
+  view: vec3f,
+  base_color: vec3f,
+  metallic: f32,
+  f0: vec3f,
+  f90: f32,
+  roughness: f32,
+  diff_scale: f32,
+  spec_scale: f32,
+  coat_weight: f32,
+  coat_roughness: f32,
+  coat_normal: vec3f,
+  sheen_tint: vec3f,
+) -> vec3f {
+  return clustered_area_lights_surface_at(
+    world, normal, view, base_color, metallic, f0, f90, roughness,
+    diff_scale, spec_scale, coat_weight, coat_roughness, coat_normal, sheen_tint,
+    vec4f(0.0), 0.0, false,
+  );
+}
+
+// Clustered 9-argument LTC area-light entry point for custom fragment shaders.
+fn clustered_area_lights_at(
+  world: vec3f,
+  normal: vec3f,
+  view: vec3f,
+  base_color: vec3f,
+  metallic: f32,
+  f0: vec3f,
+  roughness: f32,
+  position: vec4f,
+  view_z: f32,
+) -> vec3f {
+  return clustered_area_lights_surface_at(
+    world, normal, view, base_color, metallic, f0, 1.0, roughness, 1.0, 1.0, 0.0, 0.04, normal, vec3f(0.0),
+    position, view_z, true,
+  );
+}
+
 // Convenience wrapper for shaders calling the 7-argument LTC area-light entry point.
 fn clustered_area_lights(
   world: vec3f,
@@ -592,7 +708,8 @@ fn clustered_area_lights(
   f0: vec3f,
   roughness: f32,
 ) -> vec3f {
-  return clustered_area_lights_surface(
+  return clustered_area_lights_surface_at(
     world, normal, view, base_color, metallic, f0, 1.0, roughness, 1.0, 1.0, 0.0, 0.04, normal, vec3f(0.0),
+    vec4f(0.0), 0.0, false,
   );
 }

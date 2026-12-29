@@ -29,9 +29,24 @@ impl ResidentWords {
     }
 
     pub(crate) fn upload(&mut self, queue: &wgpu::Queue, buffer: &wgpu::Buffer, words: &[u32], replaced: bool) -> u64 {
+        self.upload_at(queue, buffer, 0, words, replaced)
+    }
+
+    pub(crate) fn upload_at(
+        &mut self,
+        queue: &wgpu::Queue,
+        buffer: &wgpu::Buffer,
+        base_offset: u64,
+        words: &[u32],
+        replaced: bool,
+    ) -> u64 {
         let patch = self.patch(words, replaced);
         if !patch.is_empty() {
-            queue.write_buffer(buffer, patch.start as u64 * 4, bytemuck::cast_slice(&words[patch.clone()]));
+            queue.write_buffer(
+                buffer,
+                base_offset + patch.start as u64 * 4,
+                bytemuck::cast_slice(&words[patch.clone()]),
+            );
         }
         patch.len() as u64 * 4
     }

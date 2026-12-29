@@ -44,6 +44,11 @@ impl Slicing {
         let slice = (along * self.scale + self.bias).floor().clamp(0.0, f64::from(SLICES - 1)) as u32;
         slice
     }
+
+    fn depth(&self, slice: u32) -> f64 {
+        let t = f64::from(slice) / f64::from(SLICES);
+        if self.linear { self.near + t * (self.far - self.near) } else { self.near * (self.far / self.near).powf(t) }
+    }
 }
 
 /// Each cluster's lights: its first index into `indices` and how many.
@@ -116,8 +121,197 @@ fn reach(light: &Light, view: &Matrix) -> ([f64; 3], f64) {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn assign(lights: &[Light], view: &Matrix, projection: &Matrix) -> Assignment {
     let mut scratch = AssignScratch::default();
-    let slicing = assign_into(lights, view, projection, &mut scratch);
+    let slicing = assign_into(lights, view, projection, 1.0, &mut scratch);
     Assignment { ranges: scratch.ranges, indices: scratch.indices, slicing }
+}
+
+/// Projects a view-space bounding sphere into the cluster grid, returning
+/// `[x0, x1, y0, y1, z0, z1]` inclusive bounds or `None` if outside the frustum.
+fn sphere_box(center: [f64; 3], radius: f64, projection: &Matrix, slicing: &Slicing) -> Option<[u32; 6]> {
+    let (closest, farthest) = (-(center[2] + radius), -(center[2] - radius));
+    if farthest < slicing.near || closest > slicing.far {
+        return None;
+    }
+    // The corners of its box, the near ones no closer than the near plane, on the picture.
+    let near_z = -closest.max(slicing.near);
+    let far_z = center[2] - radius;
+    let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for corner in 0..8 {
+        let x = center[0] + if corner & 1 == 0 { -radius } else { radius };
+        let y = center[1] + if corner & 2 == 0 { -radius } else { radius };
+        let z = if corner & 4 == 0 { near_z } else { far_z };
+        let clip = transform(projection, [x, y, z, 1.0]);
+        let ndc = [clip[0] / clip[3], clip[1] / clip[3]];
+        for axis in 0..2 {
+            low[axis] = low[axis].min(ndc[axis]);
+            high[axis] = high[axis].max(ndc[axis]);
+        }
+    }
+    if high[0] < -1.0 || low[0] > 1.0 || high[1] < -1.0 || low[1] > 1.0 {
+        return None;
+    }
+    // As the shaders find a fragment's tile; picture rows go down while clip-space y goes up.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to the tiles")]
+    let tile = |along: f64, tiles: u32| (along * f64::from(tiles)).floor().clamp(0.0, f64::from(tiles - 1)) as u32;
+    Some([
+        tile(low[0] * 0.5 + 0.5, TILES.0),
+        tile(high[0] * 0.5 + 0.5, TILES.0),
+        tile(0.5 - high[1] * 0.5, TILES.1),
+        tile(0.5 - low[1] * 0.5, TILES.1),
+        slicing.slice(closest.max(slicing.near)),
+        slicing.slice(farthest.min(slicing.far)),
+    ])
+}
+
+/// Packs 64-bit per-cluster area-light bitmasks into `CLUSTERS` `vec4f` words
+/// (16 bits per lane as exact normal `f32` integers `0..=65535`, avoiding subnormal
+/// FTZ or NaN canonicalization across Vulkan/DX12/Metal).
+fn pack_area_cluster_masks(masks: &[u64], out: &mut Vec<u32>) {
+    out.clear();
+    out.reserve(masks.len() * 4);
+    for &mask in masks {
+        for shift in [0u32, 16, 32, 48] {
+            let chunk = ((mask >> shift) & 0xffff) as u32;
+            #[allow(clippy::cast_precision_loss, reason = "16-bit integer fits f32 exactly")]
+            out.push((chunk as f32).to_bits());
+        }
+    }
+}
+
+/// Evaluates the view-space `(vx, vy)` along screen corner ray `q = inv_proj * [nx, ny, 0, 1]`
+/// (with `r = inv_proj * [0, 0, 1, 0]`) at positive view depth `d`.
+fn ray_xy_at_depth(q: [f64; 4], r: [f64; 4], d: f64) -> Option<[f64; 2]> {
+    let denom = r[2] + d * r[3];
+    if denom.abs() < 1e-12 {
+        return None;
+    }
+    let s = -(q[2] + d * q[3]) / denom;
+    let w = q[3] + s * r[3];
+    if w.abs() < 1e-12 {
+        return None;
+    }
+    Some([(q[0] + s * r[0]) / w, (q[1] + s * r[1]) / w])
+}
+
+/// Conservative view-space sphere vs frustum-cluster AABB intersection test.
+fn sphere_hits_cluster(
+    center: [f64; 3],
+    radius2: f64,
+    x: u32,
+    y: u32,
+    d0: f64,
+    d1: f64,
+    rays: &[[f64; 4]],
+    r_col: [f64; 4],
+) -> bool {
+    let stride = (TILES.0 + 1) as usize;
+    let corners = [
+        rays[y as usize * stride + x as usize],
+        rays[y as usize * stride + x as usize + 1],
+        rays[(y as usize + 1) * stride + x as usize],
+        rays[(y as usize + 1) * stride + x as usize + 1],
+    ];
+    let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+    let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &q in &corners {
+        for d in [d0, d1] {
+            let Some([vx, vy]) = ray_xy_at_depth(q, r_col, d) else {
+                return true;
+            };
+            min_x = min_x.min(vx);
+            max_x = max_x.max(vx);
+            min_y = min_y.min(vy);
+            max_y = max_y.max(vy);
+        }
+    }
+    let (min_z, max_z) = (-d1, -d0);
+    let dx = center[0] - center[0].clamp(min_x, max_x);
+    let dy = center[1] - center[1].clamp(min_y, max_y);
+    let dz = center[2] - center[2].clamp(min_z, max_z);
+    dx * dx + dy * dy + dz * dz <= radius2
+}
+
+/// Assigns up to `MAX_AREA_LIGHTS` LTC area lights into `CLUSTERS` 64-bit bitmasks
+/// using each light's exact attenuation sphere (`center`, `reach * 1.001`) tested
+/// conservatively against each candidate cluster's view-space AABB.
+#[allow(clippy::too_many_arguments)]
+fn assign_area_masks(
+    area_lights: &[crate::area_lights::AreaLight],
+    view: &Matrix,
+    projection: &Matrix,
+    slicing: &Slicing,
+    spheres: &mut Vec<([f64; 3], f64)>,
+    previous: &mut Vec<([f64; 3], f64)>,
+    previous_grid: &mut Option<(Matrix, Slicing)>,
+    masks: &mut Vec<u64>,
+) -> bool {
+    std::mem::swap(previous, spheres);
+    spheres.clear();
+    for light in area_lights.iter().take(MAX_AREA_LIGHTS) {
+        let reach = f64::from(light.color_reach[3]);
+        if reach <= 0.0 {
+            spheres.push(([0.0, 0.0, 0.0], 0.0));
+            continue;
+        }
+        let seen = transform(
+            view,
+            [
+                f64::from(light.position_kind[0]),
+                f64::from(light.position_kind[1]),
+                f64::from(light.position_kind[2]),
+                1.0,
+            ],
+        );
+        // Tiny 0.1% margin ensures f64/f32 rounding never drops a boundary cluster.
+        spheres.push(([seen[0], seen[1], seen[2]], reach * 1.001));
+    }
+    let grid_key = (*projection, *slicing);
+    if masks.len() == CLUSTERS && *previous_grid == Some(grid_key) && spheres == previous {
+        return true;
+    }
+    *previous_grid = Some(grid_key);
+    masks.resize(CLUSTERS, 0);
+    masks.fill(0);
+
+    let inv_proj = crate::matrix::invert(projection);
+    let r_col = [f64::from(inv_proj[8]), f64::from(inv_proj[9]), f64::from(inv_proj[10]), f64::from(inv_proj[11])];
+    let mut rays = Vec::with_capacity(((TILES.0 + 1) * (TILES.1 + 1)) as usize);
+    for iy in 0..=TILES.1 {
+        let ny = 1.0 - 2.0 * f64::from(iy) / f64::from(TILES.1);
+        for ix in 0..=TILES.0 {
+            let nx = 2.0 * f64::from(ix) / f64::from(TILES.0) - 1.0;
+            rays.push(transform(&inv_proj, [nx, ny, 0.0, 1.0]));
+        }
+    }
+    let depths: [f64; SLICES as usize + 1] = std::array::from_fn(|k| slicing.depth(k as u32));
+
+    for (light, &(center, radius)) in spheres.iter().enumerate() {
+        let bit = 1u64 << light;
+        if radius <= 0.0 {
+            for mask in masks.iter_mut() {
+                *mask |= bit;
+            }
+            continue;
+        }
+        let Some([x0, x1, y0, y1, z0, z1]) = sphere_box(center, radius, projection, slicing) else {
+            continue;
+        };
+        let r2 = radius * radius;
+        let light_far = (radius - center[2]).max(slicing.far);
+        for z in z0..=z1 {
+            let d0 = if z == 0 { 0.0 } else { depths[z as usize] };
+            let d1 = if z + 1 == SLICES { light_far } else { depths[z as usize + 1] };
+            for y in y0..=y1 {
+                let row = ((z * TILES.1 + y) * TILES.0) as usize;
+                for x in x0..=x1 {
+                    if sphere_hits_cluster(center, r2, x, y, d0, d1, &rays, r_col) {
+                        masks[row + x as usize] |= bit;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 #[derive(Default)]
@@ -179,52 +373,22 @@ impl AssignScratch {
     }
 }
 
-fn assign_into(lights: &[Light], view: &Matrix, projection: &Matrix, scratch: &mut AssignScratch) -> Slicing {
+fn assign_into(
+    lights: &[Light],
+    view: &Matrix,
+    projection: &Matrix,
+    min_farthest: f64,
+    scratch: &mut AssignScratch,
+) -> Slicing {
     scratch.spheres.clear();
     scratch.spheres.extend(lights.iter().map(|light| reach(light, view)));
-    let farthest = scratch.spheres.iter().map(|(center, radius)| radius - center[2]).fold(1.0, f64::max);
+    let farthest = scratch.spheres.iter().map(|(center, radius)| radius - center[2]).fold(min_farthest, f64::max);
     let slicing = slicing(projection, farthest);
     // Each light's box of clusters, if it reaches any.
     std::mem::swap(&mut scratch.previous, &mut scratch.boxes);
     scratch.boxes.clear();
     for &(center, radius) in &scratch.spheres {
-        let (closest, farthest) = (-(center[2] + radius), -(center[2] - radius));
-        if farthest < slicing.near || closest > slicing.far {
-            scratch.boxes.push(None);
-            continue;
-        }
-        // The corners of its box, the near ones no closer than the near
-        // plane, on the picture.
-        let near_z = -closest.max(slicing.near);
-        let far_z = center[2] - radius;
-        let (mut low, mut high) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for corner in 0..8 {
-            let x = center[0] + if corner & 1 == 0 { -radius } else { radius };
-            let y = center[1] + if corner & 2 == 0 { -radius } else { radius };
-            let z = if corner & 4 == 0 { near_z } else { far_z };
-            let clip = transform(projection, [x, y, z, 1.0]);
-            let ndc = [clip[0] / clip[3], clip[1] / clip[3]];
-            for axis in 0..2 {
-                low[axis] = low[axis].min(ndc[axis]);
-                high[axis] = high[axis].max(ndc[axis]);
-            }
-        }
-        if high[0] < -1.0 || low[0] > 1.0 || high[1] < -1.0 || low[1] > 1.0 {
-            scratch.boxes.push(None);
-            continue;
-        }
-        // As the shaders find a fragment's tile; picture rows go down
-        // while clip-space y goes up.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to the tiles")]
-        let tile = |along: f64, tiles: u32| (along * f64::from(tiles)).floor().clamp(0.0, f64::from(tiles - 1)) as u32;
-        scratch.boxes.push(Some([
-            tile(low[0] * 0.5 + 0.5, TILES.0),
-            tile(high[0] * 0.5 + 0.5, TILES.0),
-            tile(0.5 - high[1] * 0.5, TILES.1),
-            tile(0.5 - low[1] * 0.5, TILES.1),
-            slicing.slice(closest.max(slicing.near)),
-            slicing.slice(farthest.min(slicing.far)),
-        ]));
+        scratch.boxes.push(sphere_box(center, radius, projection, &slicing));
     }
     // Identical per-light cluster bounds imply identical packed lists,
     // even with a moving camera or changing light colors. Slicing and the
@@ -426,7 +590,8 @@ pub(crate) const MAX_AREA_COOKIES: usize = 8;
 const AREA_COOKIE_DIM: u32 = 32;
 const AREA_COOKIE_TEXELS: usize = (AREA_COOKIE_DIM * AREA_COOKIE_DIM) as usize;
 const AREA_COOKIE_OFFSET: usize = AREA_AMP_OFFSET + AREA_LUT_TEXELS;
-const AREA_BUFFER_BYTES: u64 = ((AREA_COOKIE_OFFSET + MAX_AREA_COOKIES * AREA_COOKIE_TEXELS) * 16) as u64;
+const AREA_CLUSTER_OFFSET: usize = AREA_COOKIE_OFFSET + MAX_AREA_COOKIES * AREA_COOKIE_TEXELS;
+const AREA_BUFFER_BYTES: u64 = ((AREA_CLUSTER_OFFSET + CLUSTERS) * 16) as u64;
 
 const COOKIE_PACK_WGSL: &str = r#"
 struct PackParams {
@@ -541,8 +706,9 @@ impl CookiePacker {
 }
 
 /// The grid's uniform: its counts, its scales, whether its slices are linear,
-/// and the active LTC area light count in `options.y`.
-fn grid(lights: u32, area_lights: u32, slicing: &Slicing, size: (u32, u32)) -> [u32; 12] {
+/// the active LTC area light count in `options.y`, and `options.z = 1.0` when
+/// area-light cluster masks at `AREA_CLUSTER_OFFSET` are populated.
+fn grid(lights: u32, area_lights: u32, slicing: &Slicing, size: (u32, u32), area_clustered: bool) -> [u32; 12] {
     let float = |value: f64| crate::matrix::narrow(value).to_bits();
     [
         TILES.0,
@@ -555,7 +721,7 @@ fn grid(lights: u32, area_lights: u32, slicing: &Slicing, size: (u32, u32)) -> [
         float(slicing.bias),
         float(if slicing.linear { 1.0 } else { 0.0 }),
         float(f64::from(area_lights)),
-        0,
+        float(if area_clustered { 1.0 } else { 0.0 }),
         0,
     ]
 }
@@ -582,7 +748,8 @@ pub(crate) struct Clusters {
     indices: wgpu::Buffer,
     /// The matrix of each atlas layer's face, as the lights' shadows read it.
     faces: wgpu::Buffer,
-    /// Packed LTC area lights (`0..320` vec4f), 64x64 LTC LUTs (`320..8512`), and 8x 32x32 cookies (`8512..16704`).
+    /// Packed LTC area lights (`0..320` vec4f), 64x64 LTC LUTs (`320..8512`),
+    /// 8x 32x32 cookies (`8512..16704`), and `CLUSTERS` 64-bit area masks (`16704..20160`).
     area: wgpu::Buffer,
     cookie_packer: Option<CookiePacker>,
     cookie_ids: [u64; MAX_AREA_COOKIES],
@@ -596,6 +763,12 @@ pub(crate) struct Clusters {
     data: Vec<f32>,
     face_data: Vec<f32>,
     area_data: Vec<crate::area_lights::AreaLight>,
+    area_spheres: Vec<([f64; 3], f64)>,
+    area_previous: Vec<([f64; 3], f64)>,
+    area_previous_grid: Option<(Matrix, Slicing)>,
+    area_masks: Vec<u64>,
+    area_cluster_words: Vec<u32>,
+    area_cluster_cache: ResidentWords,
     assign_scratch: AssignScratch,
     range_cache: ResidentWords,
     index_cache: ResidentWords,
@@ -715,6 +888,12 @@ impl Clusters {
             data: Vec::new(),
             face_data: vec![0.0; MAX_FACES * 16],
             area_data: Vec::new(),
+            area_spheres: Vec::new(),
+            area_previous: Vec::new(),
+            area_previous_grid: None,
+            area_masks: Vec::new(),
+            area_cluster_words: Vec::new(),
+            area_cluster_cache: ResidentWords::default(),
             assign_scratch: AssignScratch::default(),
             range_cache: ResidentWords::default(),
             index_cache: ResidentWords::default(),
@@ -872,16 +1051,64 @@ impl Clusters {
     ) {
         self.grid_bytes = (0, 0);
         let area_count = self.upload_area_lights(queue, frame, cookie_slots);
-        let mut area_only_words = [0u32; 12];
-        area_only_words[9] = crate::matrix::narrow(f64::from(area_count)).to_bits();
-        queue.write_buffer(&self.area_only_uniform, 0, bytemuck::cast_slice(&area_only_words));
         let count = u32::try_from(frame.lights.len()).unwrap_or(u32::MAX);
+        if count == 0 && area_count == 0 {
+            let zero = [0u32; 12];
+            queue.write_buffer(&self.area_only_uniform, 0, bytemuck::cast_slice(&zero));
+            queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&zero));
+            return;
+        }
+        let area_farthest = self.area_data.iter().fold(1.0f64, |acc, light| {
+            let reach = f64::from(light.color_reach[3]);
+            if reach <= 0.0 {
+                return acc;
+            }
+            let seen = transform(
+                &frame.view,
+                [
+                    f64::from(light.position_kind[0]),
+                    f64::from(light.position_kind[1]),
+                    f64::from(light.position_kind[2]),
+                    1.0,
+                ],
+            );
+            acc.max(reach * 1.001 - seen[2])
+        });
+        let slicing = if count > 0 {
+            assign_into(&frame.lights, &frame.view, &frame.projection, area_farthest, &mut self.assign_scratch)
+        } else {
+            slicing(&frame.projection, area_farthest)
+        };
+        let area_clustered = area_count > 0;
+        if area_clustered {
+            let reused = assign_area_masks(
+                &self.area_data,
+                &frame.view,
+                &frame.projection,
+                &slicing,
+                &mut self.area_spheres,
+                &mut self.area_previous,
+                &mut self.area_previous_grid,
+                &mut self.area_masks,
+            );
+            if !reused || self.area_cluster_words.is_empty() {
+                pack_area_cluster_masks(&self.area_masks, &mut self.area_cluster_words);
+                let _ = self.area_cluster_cache.upload_at(
+                    queue,
+                    &self.area,
+                    (AREA_CLUSTER_OFFSET * 16) as u64,
+                    &self.area_cluster_words,
+                    false,
+                );
+            }
+        }
+        let area_only_words = grid(0, area_count, &slicing, size, area_clustered);
+        queue.write_buffer(&self.area_only_uniform, 0, bytemuck::cast_slice(&area_only_words));
         if count == 0 {
             queue.write_buffer(&self.uniform, 0, bytemuck::cast_slice(&area_only_words));
             return;
         }
-        let slicing = assign_into(&frame.lights, &frame.view, &frame.projection, &mut self.assign_scratch);
-        let words = grid(count, area_count, &slicing, size);
+        let words = grid(count, area_count, &slicing, size, area_clustered);
         let ranges = std::mem::take(&mut self.assign_scratch.ranges);
         let indices = std::mem::take(&mut self.assign_scratch.indices);
         self.upload_parts(device, queue, &frame.lights, shadows, atlas, &ranges, &indices, words);
@@ -1175,7 +1402,7 @@ mod tests {
             lights.push(light);
         }
         let assignment = assign(&lights, &view, &projection);
-        let grid = grid(200, 0, &assignment.slicing, (320, 180));
+        let grid = grid(200, 0, &assignment.slicing, (320, 180), false);
         let scale = (f64::from(f32::from_bits(grid[4])), f64::from(f32::from_bits(grid[5])));
         for _ in 0..4000 {
             let (sx, sy, depth) = (random() * 320.0, random() * 180.0, 0.2 + random() * 55.0);
@@ -1213,7 +1440,7 @@ mod tests {
         lights[63] = point(1.0, 0.0, -6.0, 2.0);
         for x in [0.0, 2.0, -12.0, 0.0] {
             lights[1] = point(x, 0.0, -6.0, 2.0);
-            assign_into(&lights, &IDENTITY, &projection, &mut scratch);
+            assign_into(&lights, &IDENTITY, &projection, 1.0, &mut scratch);
             // An extra light behind the eye forces independent lists.
             let mut reference = lights.clone();
             reference.push(hidden);
@@ -1223,7 +1450,7 @@ mod tests {
                 assert_eq!(&scratch.indices[a as usize..(a + n) as usize], &full.indices[b as usize..(b + m) as usize],);
             }
             if x == 2.0 {
-                assign_into(&reference, &IDENTITY, &projection, &mut scratch);
+                assign_into(&reference, &IDENTITY, &projection, 1.0, &mut scratch);
                 assert_eq!(scratch.indices, full.indices);
             }
         }
@@ -1241,7 +1468,7 @@ mod tests {
                 3 => lights.truncate(3),
                 _ => {}
             }
-            assign_into(&lights, &IDENTITY, &projection, &mut scratch);
+            assign_into(&lights, &IDENTITY, &projection, 1.0, &mut scratch);
             assert_eq!(scratch.reused, reused);
             let fresh = assign(&lights, &IDENTITY, &projection);
             assert_eq!(scratch.ranges, fresh.ranges);
@@ -1277,5 +1504,107 @@ mod tests {
         let mut cone = point(0.0, 0.0, 0.0, 1.0);
         cone.outer = 2.0;
         assert!(validate(&[cone]).is_err());
+    }
+
+    #[test]
+    fn area_cluster_masks_roundtrip_and_cover_every_lit_point() {
+        let projection = perspective(0.1, 60.0);
+        let mut view = IDENTITY;
+        view[13] = -2.0;
+        let mut seed = 13u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 8) / f64::from(1u32 << 24)
+        };
+        let mut areas = Vec::new();
+        for i in 0..MAX_AREA_LIGHTS {
+            #[allow(clippy::cast_possible_truncation, reason = "test coordinates")]
+            let pos = [(random() * 40.0 - 20.0) as f32, (random() * 10.0 - 3.0) as f32, (-random() * 50.0) as f32];
+            #[allow(clippy::cast_possible_truncation, reason = "test reach")]
+            let reach = (1.0 + random() * 5.0) as f32;
+            let light = crate::area_lights::AreaLight::rect(
+                pos,
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                0.5,
+                0.5,
+                [1.0, 1.0, 1.0],
+                reach,
+                i % 2 == 0,
+            );
+            areas.push(light);
+        }
+        let slicing = slicing(&projection, 60.0);
+        let (mut spheres, mut prev, mut prev_grid, mut masks, mut words) =
+            (Vec::new(), Vec::new(), None, Vec::new(), Vec::new());
+        let reused = assign_area_masks(
+            &areas,
+            &view,
+            &projection,
+            &slicing,
+            &mut spheres,
+            &mut prev,
+            &mut prev_grid,
+            &mut masks,
+        );
+        assert!(!reused);
+        pack_area_cluster_masks(&masks, &mut words);
+        assert_eq!(words.len(), CLUSTERS * 4);
+        // Tight sphere-vs-cluster-AABB culling must prune clusters outside the spheres' corners.
+        let active_bits: u64 = masks.iter().map(|m| u64::from(m.count_ones())).sum();
+        let box_bits: u64 = spheres
+            .iter()
+            .filter_map(|&(c, r)| sphere_box(c, r, &projection, &slicing))
+            .map(|[x0, x1, y0, y1, z0, z1]| u64::from((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1)))
+            .sum();
+        assert!(active_bits < box_bits, "expected tight sphere-vs-AABB culling ({active_bits} < {box_bits})");
+        // Verify exact bit roundtrip (no subnormals, no loss) across all 64 bits.
+        for (ci, &expected) in masks.iter().enumerate() {
+            let w0 = f32::from_bits(words[ci * 4]);
+            let w1 = f32::from_bits(words[ci * 4 + 1]);
+            let w2 = f32::from_bits(words[ci * 4 + 2]);
+            let w3 = f32::from_bits(words[ci * 4 + 3]);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "exact 16-bit integer")]
+            let unpacked = u64::from(w0 as u32)
+                | (u64::from(w1 as u32) << 16)
+                | (u64::from(w2 as u32) << 32)
+                | (u64::from(w3 as u32) << 48);
+            assert_eq!(unpacked, expected);
+        }
+        let g = grid(0, MAX_AREA_LIGHTS as u32, &slicing, (320, 180), true);
+        assert_eq!(f32::from_bits(g[10]), 1.0);
+        let scale = (f64::from(f32::from_bits(g[4])), f64::from(f32::from_bits(g[5])));
+        for _ in 0..4000 {
+            let (sx, sy, depth) = (random() * 320.0, random() * 180.0, 0.2 + random() * 55.0);
+            let ndc = (sx / 160.0 - 1.0, 1.0 - sy / 90.0);
+            let seen = [ndc.0 * depth, ndc.1 * depth, -depth];
+            let world = [seen[0], seen[1] + 2.0, seen[2]];
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "test tiles")]
+            let tile = ((sx * scale.0) as u32, (sy * scale.1) as u32);
+            let cluster = ((slicing.slice(depth) * TILES.1 + tile.1) * TILES.0 + tile.0) as usize;
+            let mask = masks[cluster];
+            for (index, light) in areas.iter().enumerate() {
+                let to = [
+                    f64::from(light.position_kind[0]) - world[0],
+                    f64::from(light.position_kind[1]) - world[1],
+                    f64::from(light.position_kind[2]) - world[2],
+                ];
+                let distance = to.iter().map(|v| v * v).sum::<f64>().sqrt();
+                if distance < f64::from(light.color_reach[3]) {
+                    assert_ne!(mask & (1u64 << index), 0, "area light {index} missed point at {world:?}");
+                }
+            }
+        }
+        // Second call with identical state reuses the cached assignment.
+        assert!(assign_area_masks(
+            &areas,
+            &view,
+            &projection,
+            &slicing,
+            &mut spheres,
+            &mut prev,
+            &mut prev_grid,
+            &mut masks
+        ));
     }
 }

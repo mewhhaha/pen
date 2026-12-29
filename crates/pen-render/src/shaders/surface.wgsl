@@ -156,7 +156,7 @@ fn standard_surface(s: StandardSurface) -> vec3f {
     if ((s.lobes & surface_transmission) != 0u && s.transmission > 0.0) {
       diff_scale *= 1.0 - clamp(s.transmission, 0.0, 1.0);
     }
-    light += clustered_area_lights_surface(
+    light += clustered_area_lights_surface_at(
       s.world,
       s.normal,
       s.view,
@@ -171,6 +171,9 @@ fn standard_surface(s: StandardSurface) -> vec3f {
       coat_rough,
       s.coat_normal,
       sheen_tint,
+      s.position,
+      s.view_z,
+      true,
     );
   }
   return light;

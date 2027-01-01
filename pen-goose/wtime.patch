@@ -13,7 +13,7 @@ index aa9a2d8..ef7283b 100644
          if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
          if mem.limits.min > (limit>>shift) { return false; }
 diff --git a/src/aot/standalone_imports.goose b/src/aot/standalone_imports.goose
-index db0e877..e387a3a 100644
+index c1432b8..604b86d 100644
 --- a/src/aot/standalone_imports.goose
 +++ b/src/aot/standalone_imports.goose
 @@ -94,6 +94,7 @@ fn standalone_signature(m: const wdec::Module&, imp: wdec::ImportRec) -> bool {
@@ -23,9 +23,9 @@ index db0e877..e387a3a 100644
 +    if name == "gs_os_read_file_range" { return n == 5; }
      if name == "gs_os_is_terminal" { return n == 1; }
      if name == "wt_snapshot" || name == "wt_snapshot_light" { return integer_result && (n == 1 || n == 2); }
-     if name == "wt_lanes_open" || name == "wt_lanes_settle" || name == "wt_lanes_enter" || name == "wt_lanes_save" { return integer_result && n == 1; }
+     if name == "wt_lanes_open" || name == "wt_lanes_settle" || name == "wt_lanes_renew" || name == "wt_lanes_enter" || name == "wt_lanes_save" { return integer_result && n == 1; }
 diff --git a/src/aot/support/process.goose b/src/aot/support/process.goose
-index 354272f..1712296 100644
+index e5062d5..9370f41 100644
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
 @@ -152,6 +152,23 @@ export fn gs_os_read_stdin(control: i64) {
@@ -87,7 +87,7 @@ index 354272f..1712296 100644
          let opened = open_beneath(fd, relative, how);
          if opened >= 0 { return opened; }
      }
-@@ -397,6 +416,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
+@@ -406,6 +425,39 @@ export fn gs_os_realpath(ptr: i64, len: i64, dst: i64, size: i64) -> i64 {
      return n;
  }
  
@@ -128,7 +128,7 @@ index 354272f..1712296 100644
  extern fn file_buffer() -> i64;
  
 diff --git a/src/aot/x64_process.goose b/src/aot/x64_process.goose
-index e440a11..8fbca4e 100644
+index 3d5feb6..f0bf6ce 100644
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
 @@ -50,7 +50,7 @@ fn process_import(name: const u8[:]) -> bool {

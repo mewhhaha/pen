@@ -199,8 +199,7 @@ fn sphere_hits_cluster(
     radius2: f64,
     x: u32,
     y: u32,
-    d0: f64,
-    d1: f64,
+    [d0, d1]: [f64; 2],
     rays: &[[f64; 4]],
     r_col: [f64; 4],
 ) -> bool {
@@ -283,7 +282,10 @@ fn assign_area_masks(
             rays.push(transform(&inv_proj, [nx, ny, 0.0, 1.0]));
         }
     }
-    let depths: [f64; SLICES as usize + 1] = std::array::from_fn(|k| slicing.depth(k as u32));
+    let mut depths = [0.0; SLICES as usize + 1];
+    for (k, depth) in (0..=SLICES).zip(&mut depths) {
+        *depth = slicing.depth(k);
+    }
 
     for (light, &(center, radius)) in spheres.iter().enumerate() {
         let bit = 1u64 << light;
@@ -304,7 +306,7 @@ fn assign_area_masks(
             for y in y0..=y1 {
                 let row = ((z * TILES.1 + y) * TILES.0) as usize;
                 for x in x0..=x1 {
-                    if sphere_hits_cluster(center, r2, x, y, d0, d1, &rays, r_col) {
+                    if sphere_hits_cluster(center, r2, x, y, [d0, d1], &rays, r_col) {
                         masks[row + x as usize] |= bit;
                     }
                 }
@@ -1571,7 +1573,7 @@ mod tests {
                 | (u64::from(w3 as u32) << 48);
             assert_eq!(unpacked, expected);
         }
-        let g = grid(0, MAX_AREA_LIGHTS as u32, &slicing, (320, 180), true);
+        let g = grid(0, u32::try_from(MAX_AREA_LIGHTS).unwrap(), &slicing, (320, 180), true);
         assert_eq!(f32::from_bits(g[10]), 1.0);
         let scale = (f64::from(f32::from_bits(g[4])), f64::from(f32::from_bits(g[5])));
         for _ in 0..4000 {

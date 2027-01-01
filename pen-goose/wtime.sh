@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.59).
+# Build the Goose compiler from a pinned mewhhaha/wtime release (v0.18.61).
 # The temporary bootstrap and the final compiler use the same Goose source.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-rev=c118bd549944847a07dacbefd1b75d8fac87faef
+rev=1b8ec286c2f3dde52de5f1695e09805a59910c2b
 goosew=$(realpath "$1")
 root="$here/toolchain"
 mkdir -p "$root"
@@ -27,7 +27,7 @@ if [[ ! -d $sources ]]; then
         git -C "$source_dir" fetch -q --depth=1 https://github.com/mewhhaha/wtime.git "$rev" >&2
     fi
     mkdir "$tmp/archive"
-    git -C "$source_dir" archive "$rev" src scripts/build.py scripts/wtime-aot.sh | tar xf - -C "$tmp/archive"
+    git -C "$source_dir" archive "$rev" src scripts/build.py scripts/wtime-aot.sh scripts/x64_context.py | tar xf - -C "$tmp/archive"
     mv "$tmp/archive" "$sources"
 fi
 if [[ ${2:-} == --sources ]]; then

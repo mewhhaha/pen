@@ -17,7 +17,7 @@ from audio import PLAYER, audio_blocks, check_audio_reference, check_opus_stream
 from audio_monitor import check_monitor, check_monitor_pcm
 from dev import check_dev_shaders
 from movie import check_movies
-from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
+from test_pen_goose import ensure_guest_bundle, PEN_GOOSE
 
 
 def check_kernel_sizing(tmp):
@@ -601,7 +601,7 @@ def check_shortcuts(tmp, game):
 def check_device(tmp, gpu=False):
     # Run inside an isolated X server. No interaction with the user's desktop.
     from PIL import Image, ImageChops, ImageGrab
-    game, _ = ensure_rust_guest_bundle(tmp)
+    game, _ = ensure_guest_bundle(tmp)
     archive = tmp / "example.tar"
     flags = ["--gpu"] if gpu else []
     # Replay the compiled guest's recording in the interpreter.

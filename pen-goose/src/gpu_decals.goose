@@ -31,9 +31,9 @@ struct DecalLayer {
 fn decal_pipeline(g: GpuFrame&, layout: u32, samples: u32, pbr: bool, paint: bool) -> u32 {
     var code: u8[>..] = [];
     if pbr {
-        sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/decal_pbr.wgsl"),samples,code);
+        sampled_shader(g,embed_file("../shaders/decal_pbr.wgsl"),samples,code);
     } else {
-        sampled_variant(g,embed_file("../../crates/pen-render/src/shaders/decals.wgsl"),samples,code,if g.reversed_z { "d <= 0.0" } else { "d >= 1.0" },paint);
+        sampled_variant(g,embed_file("../shaders/decals.wgsl"),samples,code,if g.reversed_z { "d <= 0.0" } else { "d >= 1.0" },paint);
     }
     let shader = g_shader(g,code);
     let id = g_id(g);

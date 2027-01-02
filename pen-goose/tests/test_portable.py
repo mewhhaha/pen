@@ -56,7 +56,7 @@ def audio_game(root, opus):
     name = "tone.ogg" if opus else "step.wav"
     (assets / "catalog.json").write_text(json.dumps(dict(meshes=[], materials=[], sounds=[name])))
     if opus:
-        tone = Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus"
+        tone = Path(__file__).resolve().parents[2] / "pen-goose/tests/audio/tone.opus"
         shutil.copyfile(tone, assets / name)
     else:
         with wave.open(str(assets / name), "wb") as stream:
@@ -78,10 +78,10 @@ def audio_game(root, opus):
 
 
 def prepare(root, platform, gpu, aot, network):
-    from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
+    from test_pen_goose import ensure_guest_bundle, PEN_GOOSE
     root.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=root) as scratch:
-        game = Path(ensure_rust_guest_bundle(scratch)[0])
+        game = Path(ensure_guest_bundle(scratch)[0])
         metadata = {"name": NAME, "title": TITLE}
         if network:
             metadata["players"] = 2

@@ -67,7 +67,7 @@ fn outline_mask_pipeline(g: GpuFrame&, shader: u32, layout: u32, skin: bool) -> 
 }
 
 fn outline_init(g: GpuFrame&, o: OutlinePass&, nearest: u32) {
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/jfa_outline.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/jfa_outline.wgsl"));
     let w = g.scene_w;
     let h = g.scene_h;
     o.mask = g_texture(g,w,h,G_R32UINT,G_TEX_DRAW|G_TEX_SAMPLE);

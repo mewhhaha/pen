@@ -662,19 +662,7 @@ def check_plugins(pen, tmp):
     assert not (output / "old").exists()
     invoke("--check")
     subprocess.run([pen, "codegen", "--check"], cwd=output, check=True, timeout=15)
-    rust = Path(tmp) / "host bindings" / "packets.rs"
-    invoke("--rust", rust, "--check", failure="stale generated protocol")
-    assert not rust.parent.exists()
-    invoke("--rust", rust)
-    assert rust.read_bytes() == Path("crates/pen-protocol/src/packets.rs").read_bytes()
-    rust.write_text("stale")
-    invoke("--rust", rust, "--check", failure="stale generated protocol")
-    assert rust.read_text() == "stale"
-    invoke("--rust", rust, "--schema", "custom.json", failure="built-in protocol")
-    assert rust.read_text() == "stale"
-    invoke("--rust", rust)
-    invoke("--rust", rust, "--check")
-    print("[PASS] fixed Rust host bindings, plugin outputs and read-only stale checks")
+    print("[PASS] plugin outputs and read-only stale checks")
 
     private = (wat.replace('"memory"', '"arena"').replace('"cabi_realloc"', '"reserve"')
                .replace('"cabi_post_pen:plugin/codegen@0.4.0#generate"', '"release"')
@@ -1275,8 +1263,8 @@ def check_diagnostics(pen, project, source, expected):
     struct.pack_into("<II", block, 24, start, start + 4)
     string(32, "mismatched types")
     option(52, "Use an integer literal")
-    option(64, "rustc --explain E0308")
-    string(76, "/generated/tile.rs")
+    option(64, "compiler --explain E0308")
+    string(76, "/generated/tile.sq")
     string(76 + 16, "moved")
     struct.pack_into("<II", block, 76 + 24, 18, 19)
     string(76 + 32, "invalid reference")
@@ -1305,7 +1293,7 @@ def check_diagnostics(pen, project, source, expected):
                 assert "let café: u32 = true;" in log and "^^^^ e0308" in log, log
             else:
                 assert "input.bin:1:8:" in log and "1 | overlay" in log and "café" not in log, log
-            assert "fix: Use an integer literal" in log and "doc: rustc --explain E0308" in log, log
+            assert "fix: Use an integer literal" in log and "doc: compiler --explain E0308" in log, log
             assert "from tile.png via tiles.wasm (stage0 generated_source)" in log, log
             assert "1 | let k = 1" in log and "- moved here" in log and "2 | let n = k" in log, log
             assert (project / ".pen/runtime/game.wasm").read_bytes() == expected
@@ -1616,32 +1604,23 @@ def check_checkout_tool(pen, tmp):
     root = Path(tmp) / "library with tools"
     source = root / "tool project/src"
     source.mkdir(parents=True)
-    (source.parent / "Cargo.toml").write_text(
-        '[package]\nname = "echo-test"\nversion = "0.1.0"\nedition = "2021"\n'
-    )
-    (source / "main.rs").write_text(r'''
-fn main() {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.is_empty() { std::process::exit(7); }
-    let project = std::env::current_dir().unwrap();
-    assert_eq!(project.as_os_str(), std::env::var_os("PEN_PROJECT").unwrap());
-    assert!(project.join("pen.json").is_file());
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line).unwrap();
-    println!("{} {}", args.join("|"), line.trim_end());
-    let status = std::process::Command::new(std::env::var_os("PEN_EXECUTABLE").unwrap())
-        .arg("--version").status().unwrap();
-    assert!(status.success());
-}
-''')
-    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=source, check=True)
+    executable = source / "echo"
+    executable.write_text("""#!/usr/bin/env bash
+set -eu
+(($#)) || exit 7
+[[ "$PWD" == "$PEN_PROJECT" && -f pen.json ]]
+IFS= read -r line
+IFS='|'
+echo "$* $line"
+"$PEN_EXECUTABLE" --version
+""")
+    executable.chmod(0o755)
     manifest = root / "pen.json"
-    config = {"tools": {"echo": {"manifest": "tool project/Cargo.toml", "bin": "echo-test"}}}
+    config = {"tools": {"echo": {"executable": "tool project/src/echo"}}}
     manifest.write_text(json.dumps(config))
 
     def tool(*args):
-        env = dict(os.environ, CARGO_TARGET_DIR=str(root / ".pen/target"), CARGO_NET_OFFLINE="true")
-        return subprocess.run([pen, "tool", *args], cwd=source, env=env, input="with input\n",
+        return subprocess.run([pen, "tool", *args], cwd=source, input="with input\n",
                               text=True, capture_output=True, timeout=60)
 
     args = ["a b", "à", "", "--help", "--project", "$(false)"]
@@ -1654,7 +1633,7 @@ fn main() {
     alias = root / "outside"
     alias.symlink_to(Path(tmp), target_is_directory=True)
     (Path(tmp) / "other.toml").write_text("outside")
-    config["tools"]["echo"]["manifest"] = "outside/other.toml"
+    config["tools"]["echo"]["executable"] = "outside/other.toml"
     manifest.write_text(json.dumps(config))
     assert "inside the checkout" in tool("echo").stderr
     print("[PASS] library tool from nested cwd, arguments, stdin, Pen callback, status and manifest boundary")
@@ -1709,32 +1688,22 @@ def check_reference_suite(pen, project, manifest, config, source, modes):
     """The checkout's reference checks run only after a successful full guest suite."""
     native = project / "reference checks"
     native.mkdir()
-    (native / "Cargo.toml").write_text(
-        '[package]\nname = "reference-checks"\nversion = "1.0.0"\nedition = "2021"\n'
-        '[lib]\npath = "suite.rs"\n[workspace]\n')
-    (native / "suite.rs").write_text("""
-#[test]
-fn spec_trial() {
-    let root = std::path::PathBuf::from(std::env::var_os("PEN_TEST_PROJECT").unwrap());
-    assert_eq!(std::env::var("PEN_TEST_DEADLINE_SECONDS").unwrap(), "61");
-    assert!(std::env::args().any(|arg| arg == "--test-threads=3"));
-    let pen = std::env::var_os("PEN_EXECUTABLE").unwrap();
-    assert!(std::process::Command::new(pen).arg("--version").status().unwrap().success());
-    std::fs::write(root.join("ran"), "yes").unwrap();
-}
-#[test]
-fn unselected() { panic!("missing filter") }
+    executable = native / "suite"
+    executable.write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$PEN_TEST_PROJECT" == "$PWD" && "$PEN_PROJECT" == "$PWD" ]]
+[[ "$PEN_TEST_DEADLINE_SECONDS" == 61 && "$PEN_TEST_JOBS" == 3 && "$PEN_TEST_FILTER" == spec_trial ]]
+"$PEN_EXECUTABLE" --version
+printf yes > ran
 """)
-    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=native, check=True)
-    config["tests"] = {"rust": ["reference checks/Cargo.toml"]}
+    executable.chmod(0o755)
+    config["tests"] = {"native": ["reference checks/suite"]}
     manifest.write_text(json.dumps(config))
     marker = project / "ran"
     def suite(mode, *files):
         return subprocess.run([Path(pen).resolve(), "test-guest", *mode, "--filter", "spec_trial",
                                "--jobs", "3", "--deadline", "61", *files],
-                              cwd=source.parent, text=True, capture_output=True, timeout=60,
-                              env={**os.environ, "CARGO_NET_OFFLINE": "true",
-                                   "CARGO_TARGET_DIR": str(native / "target")})
+                              cwd=source.parent, text=True, capture_output=True, timeout=60)
     original = source.read_bytes()
     for mode in modes:
         result = suite(mode)
@@ -1748,7 +1717,7 @@ fn unselected() { panic!("missing filter") }
         source.write_bytes(original)
     (native / "external").symlink_to(project.parent, target_is_directory=True)
     (project.parent / "other.toml").write_text("outside")
-    config["tests"]["rust"] = ["reference checks/external/other.toml"]
+    config["tests"]["native"] = ["reference checks/external/other.toml"]
     manifest.write_text(json.dumps(config))
     result = suite(())
     assert result.returncode == 1 and "inside the checkout" in result.stderr, result

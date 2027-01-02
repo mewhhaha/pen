@@ -117,8 +117,6 @@ fn squid_starter(dir: const u8[:], given: const u8[:], name_in: const u8[:]) -> 
         write_stderr("error: the starter needs an empty project directory\n");
         return 1;
     }
-    var plugin: u8[>..] = [];
-    if !locate_plugin(dir,"squid",null,plugin) { return 1; }
     var root: u8[>..] = [];
     if !ensure_directory(dir) || !resolve_path(dir,root) { return 1; }
     var checkout: u8[>..] = [];
@@ -148,18 +146,18 @@ fn squid_starter(dir: const u8[:], given: const u8[:], name_in: const u8[:]) -> 
     content.append(",\n      \"imports\": { \"pen/\": \"pen/\" },\n      \"nativeAssets\": { \"roots\": [\"src\"] }\n    }\n  }\n}\n");
     if !ensure_directory(str(root,"/src/assets")) || !ensure_directory(str(root,"/tests")) { return 1; }
     var readme: u8[>..] = [];
-    format_replaced(readme,embed_file("../../crates/pen/templates/new/README.md"),"${TITLE}",name);
+    format_replaced(readme,embed_file("../templates/new/README.md"),"${TITLE}",name);
     if !write_scaffold(root,"pen.json",content) ||
-       !write_scaffold(root,".gitignore",embed_file("../../crates/pen/templates/new/.gitignore")) ||
+       !write_scaffold(root,".gitignore",embed_file("../templates/new/.gitignore")) ||
        !write_scaffold(root,"README.md",readme) ||
-       !write_scaffold(root,"AGENTS.md",embed_file("../../crates/pen/templates/new/AGENTS.md")) ||
-       !write_scaffold(root,"src/main.sq",embed_file("../../crates/pen/templates/new/src/main.sq")) ||
-       !write_scaffold(root,"src/game.sq",embed_file("../../crates/pen/templates/new/src/game.sq")) ||
-       !write_scaffold(root,"src/assets/catalog.json",embed_file("../../crates/pen/templates/new/src/assets/catalog.json")) ||
-       !write_scaffold(root,"src/assets/cube.mesh.json",embed_file("../../crates/pen/templates/new/src/assets/cube.mesh.json")) ||
-       !write_scaffold(root,"src/assets/cube.material.json",embed_file("../../crates/pen/templates/new/src/assets/cube.material.json")) ||
-       !write_scaffold(root,"src/assets/lit.wgsl",embed_file("../../crates/pen/templates/new/src/assets/lit.wgsl")) ||
-       !write_scaffold(root,"tests/game.sq",embed_file("../../crates/pen/templates/new/tests/game.sq")) { return 1; }
+       !write_scaffold(root,"AGENTS.md",embed_file("../templates/new/AGENTS.md")) ||
+       !write_scaffold(root,"src/main.sq",embed_file("../templates/new/src/main.sq")) ||
+       !write_scaffold(root,"src/game.sq",embed_file("../templates/new/src/game.sq")) ||
+       !write_scaffold(root,"src/assets/catalog.json",embed_file("../templates/new/src/assets/catalog.json")) ||
+       !write_scaffold(root,"src/assets/cube.mesh.json",embed_file("../templates/new/src/assets/cube.mesh.json")) ||
+       !write_scaffold(root,"src/assets/cube.material.json",embed_file("../templates/new/src/assets/cube.material.json")) ||
+       !write_scaffold(root,"src/assets/lit.wgsl",embed_file("../templates/new/src/assets/lit.wgsl")) ||
+       !write_scaffold(root,"tests/game.sq",embed_file("../templates/new/tests/game.sq")) { return 1; }
     if !run_plugin(root,"","",false,false) { return 1; }
     print("created new Pen project in ",dir," (name=",name,")");
     return 0;

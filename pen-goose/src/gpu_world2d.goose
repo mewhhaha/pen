@@ -153,7 +153,7 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
     var camera: f32[16] = [0.0;16];
     world_camera(g,p[r.start..],camera);
     if r.tiles > 0 && world.tile_pipeline[surface] == 0 {
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_tilemap.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/render2d_tilemap.wgsl"));
         world.tile_pipeline[surface] = world_pipeline(g,world.layout,shader,format);
     }
     for i in r.tiles {
@@ -164,7 +164,7 @@ fn world_draw<Flush>(g: GpuFrame&, world: WorldPass&, bindings: u32[>..]&, dir: 
     var groups: u32[>..] = [];
     if r.sprites > 0 {
         if world.sprite_pipeline[surface] == 0 {
-            let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_sprites.wgsl"));
+            let shader = g_shader(g,embed_file("../shaders/render2d_sprites.wgsl"));
             world.sprite_pipeline[surface] = world_pipeline(g,world.layout,shader,format);
         }
         var order: i64[>..] = [];

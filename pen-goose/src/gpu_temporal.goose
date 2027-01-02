@@ -155,7 +155,7 @@ fn history_image(g: GpuFrame&) -> u32 {
 
 fn temporal_init(g: GpuFrame&, t: TemporalView&, samples: u32) {
     var code: u8[>..] = [];
-    sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/taa.wgsl"),samples,code);
+    sampled_shader(g,embed_file("../shaders/taa.wgsl"),samples,code);
     let shader = g_shader(g,code);
     let ms: u32 = if samples > 1 { 1 } else { 0 };
     t.layout = g_id(g);
@@ -210,11 +210,11 @@ fn lens_draw(g: GpuFrame&, lens: LensPass&, samples: u32, source: u32, depth: u3
         let ms: u32 = if samples > 1 { 1 } else { 0 };
         lens.layout = g_id(g);
         if velocity == 0 {
-            sampled_variant(g,embed_file("../../crates/pen-render/src/shaders/dof.wgsl"),samples,code,if g.reversed_z { "d <= 0.000001" } else { "d >= 0.999999" },false);
+            sampled_variant(g,embed_file("../shaders/dof.wgsl"),samples,code,if g.reversed_z { "d <= 0.000001" } else { "d >= 0.999999" },false);
             g_words(g,[G_LAYOUT,lens.layout,4,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
                        2,G_FS,G_BIND_DEPTH,G_D2,ms,3,G_FS,G_BIND_SAMPLER,0,0]);
         } else {
-            sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/motion_blur.wgsl"),samples,code);
+            sampled_shader(g,embed_file("../shaders/motion_blur.wgsl"),samples,code);
             g_words(g,[G_LAYOUT,lens.layout,5,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
                        2,G_FS,G_BIND_IMAGE,G_D2,0,3,G_FS,G_BIND_DEPTH,G_D2,ms,4,G_FS,G_BIND_SAMPLER,0,0]);
         }

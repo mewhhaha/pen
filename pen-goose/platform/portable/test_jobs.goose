@@ -146,11 +146,7 @@ fn native_checks(base: const u8[:], jobs: i64, exe: const u8[:]) -> bool {
     let path = str(base,"/native");
     if !file_exists(path) { return true; }
     var plan: u8[>..] = [];
-    var cargo: u8[>..] = [];
-    if !read_file(path,plan) || !find_tool("cargo",cargo) {
-        write_stderr("native checkout tests require Cargo\n");
-        return false;
-    }
+    if !read_file(path,plan) { return false; }
     var c = RequestCursor {};
     let project = field_bytes(plan,c);
     let limit = field_bytes(plan,c);
@@ -159,20 +155,13 @@ fn native_checks(base: const u8[:], jobs: i64, exe: const u8[:]) -> bool {
     if !c.ok || !ok || seconds < 1 || seconds > 86400 || project.len == 0 { return false; }
     if !program_variable("PEN_EXECUTABLE",exe,true) || !program_variable("PEN_TEST_PROJECT",project,true) ||
        !program_variable("PEN_TEST_DEADLINE_SECONDS",limit,true) { return false; }
+    if !program_variable("PEN_PROJECT",project,true) || !program_variable("PEN_TEST_FILTER",filter,true) ||
+       !program_variable("PEN_TEST_JOBS",str(jobs),true) { return false; }
     while c.pos < plan.len {
-        let manifest = field_bytes(plan,c);
-        if !c.ok || !starts_with(manifest,str(project,"/")) || tool_stat(manifest).kind != 1 { return false; }
-        var cmd: const u8[:][>..] = [];
-        cmd.push("test");
-        cmd.push("--locked");
-        cmd.push("--manifest-path");
-        cmd.push(manifest);
-        cmd.push("--");
-        if filter.len > 0 { cmd.push(filter); }
-        let threads = str("--test-threads=",jobs);
-        cmd.push(threads);
-        if checkout_command(project,cargo,cmd,"",false,false) != 0 {
-            write_stderr(str("native tests ",manifest," failed\n"));
+        let executable = field_bytes(plan,c);
+        if !c.ok || !starts_with(executable,str(project,"/")) || tool_stat(executable).kind != 1 { return false; }
+        if checkout_command(project,executable,[],"",false,false) != 0 {
+            write_stderr(str("native tests ",executable," failed\n"));
             return false;
         }
     }

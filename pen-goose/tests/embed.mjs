@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import {readFile, readdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {hide, launch} from '../../crates/pen-web/tests/launch.mjs';
-import {serve} from '../../crates/pen-web/tests/serve.mjs';
+import {hide, launch} from '../../pen-goose/web/tests/launch.mjs';
+import {serve} from '../../pen-goose/web/tests/serve.mjs';
 import {observeCanvas} from './canvas.mjs';
 
 const [site, game, image] = process.argv.slice(2);

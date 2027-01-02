@@ -113,7 +113,7 @@ fn site_file(hash: SiteHash&, zip: WebZip&, site: const u8[:], name: const u8[:]
 }
 
 fn prepare_site(site: const u8[:], size: i64, zip: WebZip&) -> bool {
-    let source = embed_file("../../crates/pen-web/service-worker.js");
+    let source = embed_file("../web/service-worker.js");
     let placeholder = "const EXPORT = null;";
     let at = find(source,placeholder);
     if at < 0 || at != rfind(source,placeholder) { return staging_error("invalid service worker template"); }

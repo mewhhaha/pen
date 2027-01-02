@@ -29,7 +29,7 @@ def gpu_window(args, cache, root, device, cc, goose, link):
         if win:
             (root / "wgpu.dll.a").write_bytes(bundle.read("lib/libwgpu_native.dll.a"))
         (root / lib).write_bytes(binary)
-    shaders = Path(__file__).resolve().parents[2] / "crates/pen-render/src/shaders"
+    shaders = Path(__file__).resolve().parents[1] / "shaders"
     shutil.copyfile(shaders / "decode.wgsl", device / "decode.wgsl")
     abi = generate(root / "wgpu.h", (device / "gpu_native.goose").read_text())
     (device / "webgpu_abi.goose").write_text(abi)

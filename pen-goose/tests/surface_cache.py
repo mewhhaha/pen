@@ -4,7 +4,7 @@ from pathlib import Path
 import struct
 import wgpu
 
-SOURCE = Path(__file__).resolve().parents[2] / "crates/pen-render/src/shaders/sharc.wgsl"
+SOURCE = Path(__file__).resolve().parents[2] / "pen-goose/shaders/sharc.wgsl"
 PROBE = """
 @group(0) @binding(4) var<storage, read_write> samples: array<vec4f>;
 const up = vec3f(0,1,0);

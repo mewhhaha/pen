@@ -70,11 +70,11 @@ fn swarm_init(g: GpuFrame&, s: Swarm&) {
     for i in 5 { g_words(g,[(i+1) as u32,G_CS,G_BIND_MUTABLE,0,0]); }
     g_words(g,[6,G_CS,G_BIND_FLOAT,G_D2,0,G_LAYOUT,s.draw_layout,3,0,G_VS|G_FS,G_BIND_UNIFORM,0,0,
                1,G_VS,G_BIND_STORAGE,0,0,2,G_VS,G_BIND_STORAGE,0,0]);
-    let sim = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gpu_particles_sim.wgsl"));
+    let sim = g_shader(g,embed_file("../shaders/gpu_particles_sim.wgsl"));
     s.compute[0] = g_compute(g,sim,"simulate_step",[s.sim_layout]);
     s.compute[1] = g_compute(g,sim,"apply_spawns",[s.sim_layout]);
     s.compute[2] = g_compute(g,sim,"compact_alive",[s.sim_layout]);
-    s.shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gpu_particles_draw.wgsl"));
+    s.shader = g_shader(g,embed_file("../shaders/gpu_particles_draw.wgsl"));
     s.pipeline = g_id(g);
 }
 

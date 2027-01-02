@@ -30,8 +30,8 @@ fn pyramid_stage(g: GpuFrame&,source: const u8[:],samples: u32,depth: bool) -> u
 }
 
 fn pyramid_init(g: GpuFrame&,z: DepthPyramid&,depth: u32,samples: u32) {
-    let base,first = pyramid_stage(g,embed_file("../../crates/pen-render/src/shaders/hiz_base.wgsl"),samples,true);
-    let reduce,rest = pyramid_stage(g,embed_file("../../crates/pen-render/src/shaders/hiz.wgsl"),1,false);
+    let base,first = pyramid_stage(g,embed_file("../shaders/hiz_base.wgsl"),samples,true);
+    let reduce,rest = pyramid_stage(g,embed_file("../shaders/hiz.wgsl"),1,false);
     z.base = first;
     z.reduce = rest;
     var size = max(g.scene_w,g.scene_h);

@@ -181,7 +181,6 @@ fn print_usage() {
     print("  --record-input FILE.penrec    Record inputs to a .penrec file");
     print("  --replay FILE.penrec          Replay inputs from a .penrec file");
     print("  --against DIR                 Compare with a reference bundle in diverge");
-    print("  --rust FILE                   Export or check Rust host bindings for the built-in protocol");
     print("  --schema FILE                 Schema JSON path for codegen (default protocol/schema.json)");
     print("  --out PATH                    Output file/directory for codegen or gltf");
     print("  --check                       Verify generated output freshness in codegen");
@@ -317,7 +316,6 @@ fn cli_main() -> i64 {
     // Each growable owner would consume a separate Wasm data region for
     // the entire lifetime of the CLI, including while a game runs.
     var schema_path: const u8[:] = "";
-    var rust_path: const u8[:] = "";
     var out_path: u8[>..] = [];
     var store: u8[>..] = [];
     var name_arg: const u8[:] = "";
@@ -601,12 +599,6 @@ fn cli_main() -> i64 {
             if i + 1 >= argc { write_stderr("error: missing value for --against\n"); return 1; }
             opts.against.clear();
             arg(i + 1, opts.against);
-            i += 2;
-            continue;
-        }
-        if cmd[..] == "codegen" && cur[..] == "--rust" {
-            rust_path = argv[i+1];
-            if rust_path.len == 0 { write_stderr("error: --rust needs a file\n"); return 1; }
             i += 2;
             continue;
         }
@@ -925,19 +917,14 @@ fn cli_main() -> i64 {
         return if run_plugin(opts.game_dir,"",out_path,false,true) { 0 } else { 1 };
     }
     if str_eq(cmd, "codegen") {
-        if rust_path.len > 0 && (schema_path.len > 0 || out_path.len > 0) {
-            write_stderr("error: --rust exports the built-in protocol, omit --schema and --out\n");
-            return 1;
-        }
         if opts.game_dir.len == 0 { finish_compilation(); }
         if opts.game_dir.len > 0 {
             if out_path.len > 0 { write_stderr("error: plugin codegen writes relative to --project\n"); return 1; }
             if !run_plugin(opts.game_dir,schema_path,"",check_flag,false) { return 1; }
-        } else if rust_path.len == 0 {
+        } else {
             let sp = if schema_path.len > 0 { schema_path[..] } else { "protocol/schema.json" };
             return run_codegen(sp,out_path,check_flag);
         }
-        if rust_path.len > 0 && !rust_protocol(rust_path,check_flag) { return 1; }
         return 0;
     }
 

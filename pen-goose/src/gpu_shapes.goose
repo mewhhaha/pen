@@ -17,7 +17,7 @@ struct ShapePass {
 }
 
 fn shape_init(g: GpuFrame&, s: ShapePass&) {
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_sdf_ui.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/render2d_sdf_ui.wgsl"));
     s.layout = g_id(g);
     s.pipeline = g_id(g);
     s.group = g_id(g);

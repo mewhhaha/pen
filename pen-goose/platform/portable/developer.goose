@@ -239,7 +239,7 @@ fn launch_exchange(data: const u8[:]) -> bool {
         return c.pos == data.len || (c.pos+1 == data.len && data[c.pos] == 0 && dev_ready());
     }
     if op == "wasm-version" || op == "wasm-opt" || op == "show" || op == "recipe" ||
-       op == "cargo" || op == "steamcmd" || op == "butler" { return checkout_run(data,c,op,id); }
+       op == "tool" || op == "steamcmd" || op == "butler" { return checkout_run(data,c,op,id); }
     if op == "player-stop" || op == "player-bundle" || op == "player-loose" {
         let target = field_bytes(data,c);
         if !c.ok || c.pos != data.len { return false; }

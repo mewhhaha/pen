@@ -1,0 +1,26 @@
+    _ => @panic "unknown game event"
+
+// The input packet, as protocol.decode_input_into reads it, with the game's own
+// events.
+func decode_input_into (values: &[F32]) -> (events: own #[Event]) =>
+  use lanes.require (values.length >= protocol.frame_header_floats)
+  use lanes.finite values
+  let elapsed = values[0]
+  use lanes.require (elapsed >= 0.0)
+  let width = values[1]
+  let height = values[2]
+  use lanes.require (width > 0.0)
+  use lanes.require (height > 0.0)
+  let event_count = lanes.integer values[3] protocol.max_events
+  let state_count = lanes.integer values[4] protocol.max_state_floats
+  let state_start = protocol.frame_header_floats + event_count * protocol.event_floats
+  use lanes.require (values.length == state_start + state_count)
+  events := @storage.truncate self 0
+  events := @storage.reserve self event_count
+  for index in 0 .. event_count:
+    events := @storage.push self (decode_event values (protocol.frame_header_floats + index * protocol.event_floats))
+  return $Input {
+    state: values.view state_start (state_start + state_count),
+    elapsed, width, height,
+    events,
+  }

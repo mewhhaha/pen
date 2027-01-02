@@ -13,7 +13,7 @@ for word in "$@"; do
             --fps|--frame-budget|--frames|--game|--golden|--jobs|--label|--listen|--lufs|\
             --mod|--name|--net|--only|--out|--overlay-shot|--package|--plugin|--port|\
             --project|--range|--record|--record-input|--replay|--run|--runs|--runtime|\
-            --rust|--samples|--scale|--scene|--schema|--screenshot|--script|--script-file|\
+            --samples|--scale|--scene|--schema|--screenshot|--script|--script-file|\
             --seed|--shader|--shot|--shots|--size|--spectate|--squid|--store|--target|\
             --targets|--text|--threshold|--token|--trace|--vat|--vat-shader|--web-features|\
             --weight|--width|--zip)

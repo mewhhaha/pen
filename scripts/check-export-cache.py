@@ -11,7 +11,7 @@ import time
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--campaign', type=Path, required=True, help='completed three-pair profile-startup output')
 parser.add_argument('--out', type=Path, required=True)
-parser.add_argument('--pen', type=Path, default=Path('target/release/pen'))
+parser.add_argument('--pen', type=Path, default=Path('pen-goose/out/pen'))
 parser.add_argument('--project', type=Path, required=True)
 args = parser.parse_args()
 campaign, output = args.campaign.resolve(), args.out.resolve()

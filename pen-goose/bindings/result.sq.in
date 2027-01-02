@@ -1,0 +1,3 @@
+  return case generated of
+    $Ok source => @array.concat #[0] source
+    $Err message => @array.concat #[1] message

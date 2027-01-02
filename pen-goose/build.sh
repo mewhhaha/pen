@@ -176,7 +176,7 @@ if ((arm)); then
 fi
 
 if [[ $entry == main || $entry == player ]]; then
-  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl ../crates/pen-render/src/shaders/sharc.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose platform/portable/*.[chS] platform/*.patch access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
+  stamp=$(cd "$here"; export LC_ALL=C; sha256sum src/*.goose shaders/*.wgsl review/*.html bindings/* src/neural_*.wgsl src/neural_model.bin src/sharc_read.wgsl platform/native/*.goose platform/portable/*.goose platform/portable/*/*.goose platform/portable/*.[chS] platform/*.patch access.sh arguments.sh play.sh aot.sh movie.sh link.sh kernel.sh | sha256sum)
 fi
 # Keep the release label as data, including quotes and line breaks.
 # An explicitly empty PEN_BUILD differs from an unlabeled build.
@@ -189,41 +189,8 @@ if [[ -n ${PEN_BUILD+x} ]]; then
 else
   printf 0 > "$generated/build-label"
 fi
-# The offline review page shares the reference player's style and controls.
-for part in STYLE SCRIPT; do
-  awk -v part="$part" '
-    $0 ~ ("^const " part ": &str = r#\"") { emit=1; sub(/^[^"]*"/,"") }
-    emit && /^"#;$/ { found=1; exit }
-    emit {print}
-    END {if (!found) exit 1}
-  ' "$repo_root/crates/pen/src/review.rs" > "$generated/review-$part.html"
-done
-# Some of the shared shaders are literals in the reference renderer.
-# Extract these at build time so only WGSL goes into the player.
-extract_shader() {
-  local name="$1" source="$2" dest="$generated/$3.wgsl"
-  awk -v name="$name" '
-    $0 ~ ("^(pub )?const " name ": .*r#\"$") { emit=1; next }
-    emit && /^"#;$/ { found=1; exit }
-    emit {print}
-    END {if (!found) exit 1}
-  ' "$repo_root/crates/pen-render/src/$source.rs" > "$dest"
-  test -s "$dest"
-}
-extract_shader TONEMAP_SUITE_WGSL tonemap tonemap-suite
-extract_shader PACK_WGSL surface_atlas pack-tile
-extract_shader RC2D_EMITTER_RASTER_WGSL renderer/wired_passes/render2d light-emitters
-extract_shader ALPHA_BLIT_WGSL renderer/wired_passes/render2d light-overlay
-extract_shader COPY_BLIT_WGSL renderer/wired_passes/mod light-copy
-extract_shader COOKIE_PACK_WGSL lights pack-cookie
-extract_shader OIT_SHADER_HELPERS_WGSL oit oit-helpers
-awk '
-  /^const SCENE: .*"struct Scene / { emit=1; sub(/^[^"]*"/, "") }
-  emit && /^";$/ { found=1; exit }
-  emit {print}
-  END {if (!found) exit 1}
-' "$repo_root/crates/pen-render/src/volume.rs" > "$generated/volume-scene.wgsl"
-
+# The native device build stages these shared shader sources in out/.
+cp "$here"/shaders/*.wgsl "$here"/review/*.html "$generated"/
 mv -f "$generated"/* "$here/out/"
 rmdir "$generated"
 trap - EXIT

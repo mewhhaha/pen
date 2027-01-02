@@ -1,0 +1,26 @@
+<script>
+const offline = location.protocol === "file:";
+document.getElementById("offline").hidden = !offline;
+const failing = document.getElementById("failing");
+const filter = () => document.body.classList.toggle("only-failing", failing.checked);
+failing.addEventListener("change", filter);
+filter();
+for (const section of document.querySelectorAll(".shot")) {
+  const button = section.querySelector(".accept");
+  if (offline) { button.remove(); continue; }
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    const response = await fetch("accept", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shots: [section.dataset.id] }) });
+    const status = section.querySelector(".status");
+    if (response.ok) {
+      status.textContent = "accepted";
+      // Still shown under the filter, until the page is loaded again.
+      section.classList.replace("failing", "accepted");
+      for (const image of section.querySelectorAll("img")) image.src = image.src.split("?")[0] + "?" + Date.now();
+    } else {
+      status.textContent = "not accepted: " + await response.text();
+      button.disabled = false;
+    }
+  });
+}
+</script>

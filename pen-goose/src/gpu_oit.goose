@@ -46,7 +46,7 @@ fn oit_init(g: GpuFrame&, t: OitTargets&, samples: u32) {
         t.accum = accum;
         t.reveal = reveal;
     }
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/oit_composite.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/oit_composite.wgsl"));
     let layout = g_id(g);
     t.composite = g_id(g);
     g_words(g,[G_LAYOUT,layout,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_IMAGE,G_D2,0,

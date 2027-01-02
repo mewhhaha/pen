@@ -1,0 +1,15 @@
+
+type Input is data = $Input { elapsed: F32, width: F32, height: F32, events: #[Event], state: &[F32] }
+
+// An event's lanes from `start`: one of pen's, or one of the game's, which
+// travels as pen's Game event: its tag, then its values in the lanes after,
+// those it has no field for zero.
+func decode_event (values: &[F32]) => func (start: U32) =>
+  use lanes.require (values.has_slice start protocol.event_floats)
+  if values[start] != U32.to_f32 protocol.game_tag:
+    return $Pen (protocol.decode_event values start)
+  let tag = lanes.integer values[start + 1] protocol.max_extension_tag
+  let lane_0 = values[start + 2]
+  let lane_1 = values[start + 3]
+  let lane_2 = values[start + 4]
+  case tag of

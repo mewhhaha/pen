@@ -207,7 +207,7 @@ fn mods_load(mods: Mods&, m: WasmModule&, vm: WasmVm&, paths: const u8[:]) -> bo
             }
             if !read_file(str(dir,"/mod.wasm"),wasm) { write_stderr(str("cannot read ",dir,"/mod.wasm\n")); return false; }
         } else {
-            // A bare module, as built by examples/rust-guest, is an
+            // A bare module, as built by examples/gather, is an
             // explicit opt-in to both input capabilities.
             item.input = true;
             item.observe = true;

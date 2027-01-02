@@ -61,7 +61,7 @@ fn radiance_init(g: GpuFrame&, rc: Radiance2d&) {
                4,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F,
                G_LAYOUT,composite,4,4,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F,5,G_CS,G_BIND_IMAGE,G_D2,0,
                6,G_CS,G_BIND_IMAGE,G_D2,0,7,G_CS,G_BIND_UNIFORM,0,0]);
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/render2d_rc2d.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/render2d_rc2d.wgsl"));
     rc.trace = g_compute(g,shader,"trace_cascade",[rc.trace_layout]);
     rc.resolve = g_compute(g,shader,"resolve_cascade",[rc.resolve_layout]);
     rc.composite = g_compute(g,shader,"composite_irradiance",[composite]);

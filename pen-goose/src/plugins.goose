@@ -27,6 +27,8 @@ import component.linker;
 import plugin_wasi;
 import plugin_json;
 import plugin_process;
+import squid_project;
+import squid_bindings;
 
 import launcher;
 
@@ -285,24 +287,6 @@ fn plugin_outputs(encoding: u8, mem: const u8[:], p: i64, pool: u8[>..]&, files:
     return true;
 }
 
-// The Rust host contract is fixed by the same embedded schema passed
-// to the language plugin. Ship the output of just sync-protocol as CLI
-// data. No Rust toolchain or checkout-specific code runs on this path.
-fn rust_protocol(path: const u8[:], check: bool) -> bool {
-    let source = embed_file("../../crates/pen-protocol/src/packets.rs");
-    var old: u8[>..] = [];
-    if read_file(path,old) && old[..] == source { return true; }
-    if check {
-        write_stderr(str("stale generated protocol: ",path,"\n"));
-        return false;
-    }
-    if !ensure_directory(path_dir(path)) || !write_file_atomic(path,source) {
-        write_stderr(str("cannot write Rust protocol: ",path,"\n"));
-        return false;
-    }
-    return true;
-}
-
 fn apply_outputs(dir: const u8[:], pool: const u8[:], files: const Generated[:], check: bool) -> bool {
     var stale = false;
     var path: u8[>..] = [];
@@ -326,7 +310,7 @@ fn apply_outputs(dir: const u8[:], pool: const u8[:], files: const Generated[:],
 }
 
 // A checkout can pin a module. Otherwise search the same installed and
-// development locations as Rust Pen, then the checkout's plugin directory.
+// development locations, then the checkout's plugin directory.
 fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path: u8[>..]&) -> bool {
     let source = json::member(config,"wasm");
     if source {
@@ -347,12 +331,6 @@ fn locate_plugin(dir: const u8[:], name: const u8[:], config: json::Node?, path:
     let bin = path_dir(exe);
     path_join(bin,str("plugins/",file),path);
     if file_exists(path) { return true; }
-    if ends_with(bin,"/pen-goose/out") || bin == "pen-goose/out" {
-        var crate: u8[>..] = [];
-        for ch in name { crate.push(if ch == '-' { '_' } else { ch }); }
-        path_join(path_dir(path_dir(bin)),str("plugins/target/wasm32-wasip2/release/pen_plugin_",crate,".wasm"),path);
-        if file_exists(path) { return true; }
-    }
     path_join(dir,str("plugins/",file),path);
     if file_exists(path) { return true; }
     return plugin_error(str("cannot find ",file,"; set PEN_PLUGINS or plugins.",name,".wasm in pen.json"));
@@ -400,9 +378,16 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     if !selected || !safe_relative(name) || contains(name,'/') { return plugin_error("missing or invalid compiler.plugin"); }
     let config = json::member(json::member(root,"plugins"),name);
     if config && !json_is_obj(config) { return plugin_error(str("invalid plugin configuration for ", name)); }
-    if !locate_plugin(dir,name,config,path) { return false; }
+    var built_in = name == "squid" && !json::member(config,"wasm");
+    var installed: u8[>..] = [];
+    if built_in && env("PEN_PLUGINS",installed) && installed.len > 0 {
+        built_in = !file_exists(str(installed,"/squid.wasm"));
+    }
     var bytes: u8[>..] = [];
-    if !read_file(path,bytes) { return plugin_error(str("cannot read ", path)); }
+    if !built_in {
+        if !locate_plugin(dir,name,config,path) { return false; }
+        if !read_file(path,bytes) { return plugin_error(str("cannot read ", path)); }
+    }
     var schema: u8[>..] = [];
     if !compile {
         if schema_path.len == 0 { schema.append(embed_file("../../protocol/schema.json")); }
@@ -414,7 +399,7 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     var host = wcomp::ComponentLinker {};
     var io = wwasi::Preview2 {};
     var graph = PluginGraph {host:host,io:io,..};
-    if !plugin_decode(bytes,iface,m,graph) { return plugin_error("cannot decode plugin reactor"); }
+    if !built_in && !plugin_decode(bytes,iface,m,graph) { return plugin_error("cannot decode plugin reactor"); }
     var timeout: i64 = 300;
     let limit = json::member(config,"timeout");
     if limit {
@@ -482,7 +467,9 @@ fn run_plugin(dir: const u8[:], schema_path: const u8[:], output: const u8[:], c
     else if !plugin_json(raw_field(manifest,"protocol"),extensions) { return plugin_error("invalid protocol extensions"); }
     var pool: u8[>..] = [];
     var files: Generated[>..] = [];
-    if graph.component.len > 0 {
+    if built_in {
+        if !squid_bindings(dir,root,schema,pool,files) { return false; }
+    } else if graph.component.len > 0 {
         reset_plugin_resources(timeout);
         let ok = graph_scope(bytes,graph,iface) { engine,store,inst,rt =>
             graph_generate(engine,store,inst,graph,rt,schema,extensions,settings,pool,files)
@@ -770,7 +757,17 @@ fn compile_once(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: c
     var diagnostics: u8[>..] = [];
     var empty = TestPlan {};
     let started = clock_ns();
-    if graph.component.len > 0 {
+    if plugin.len == 0 {
+        var project = SquidProject {};
+        if !sq_open(project,settings) { return false; }
+        let built = if compiler.watch {
+            watch_project(path) { bytes,messages,watch =>
+                sq_generators(project,settings) && sq_build(project,bytes,messages,empty,-1) && sq_watch(settings,watch)
+            }
+        } else { sq_generators(project,settings) && sq_build(project,wasm,diagnostics,empty,-1) };
+        if !built || !sq_close(project) { return false; }
+        if compiler.watch { return true; }
+    } else if graph.component.len > 0 {
         reset_plugin_resources(compiler.timeout);
         let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
             let opened = graph_open(engine,store,inst,graph,rt,settings);
@@ -1075,13 +1072,13 @@ fn plan_test_modules(count: i64) {
 }
 
 // This is an explicit checkout command, separate from a plugin's process
-// grants. Never accept a tool or manifest path from guest or plugin output.
+// grants. Never accept a tool or executable path from guest or plugin output.
 fn plan_reference_checks(config: json::Node?) -> bool {
     if !config { return true; }
     if !json_is_obj(config) { return plugin_error("expected a tests object"); }
-    let list = json::member(config,"rust");
-    if !list { return true; }
-    if !json_is_arr(list) { return plugin_error("tests.rust must be an array of Cargo manifests"); }
+    let list = json::member(config,"native");
+    if !list { return plugin_error("expected tests.native"); }
+    if !json_is_arr(list) { return plugin_error("tests.native must be an array of executable paths"); }
     var item .= list.first;
     if !item { return true; }
     if tests_request.directory.len == 0 { return plugin_error("use the pen launcher for checkout reference checks"); }
@@ -1091,12 +1088,12 @@ fn plan_reference_checks(config: json::Node?) -> bool {
     plan.append(tests_request.filter); plan.push(0);
     while item {
         let path,ok = json::as_string(item);
-        var manifest: u8[>..] = [];
-        if !ok || !safe_relative(path) || !resolve_path(str(compiler.root_dir,"/",path),manifest) ||
-           !within_root(manifest,compiler.root_dir) || !file_exists(manifest) {
-            return plugin_error("native test manifest must be a file inside the checkout");
+        var executable: u8[>..] = [];
+        if !ok || !safe_relative(path) || !resolve_path(str(compiler.root_dir,"/",path),executable) ||
+           !within_root(executable,compiler.root_dir) || !file_exists(executable) {
+            return plugin_error("native test executable must be a file inside the checkout");
         }
-        plan.append(manifest); plan.push(0);
+        plan.append(executable); plan.push(0);
         item .= item.next;
     }
     return write_file(str(tests_request.directory,"/native"),plan);
@@ -1374,7 +1371,9 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: 
     var plan = TestPlan {};
     // Only the copied plan is shared with the compiler. In a component
     // tests.find may live in a different core instance with its own memory.
-    if mem_r32(plugin,4) == 0x1000d {
+    if plugin.len == 0 {
+        if !sq_find(settings,plan) { return false; }
+    } else if mem_r32(plugin,4) == 0x1000d {
         var finder = WasmModule {};
         var host = wcomp::ComponentLinker {};
         var io = wwasi::Preview2 {};
@@ -1415,7 +1414,14 @@ fn project_tests(vm: WasmVm&, m: const WasmModule&, plugin: const u8[:], graph: 
         compiler.entry.append(entry);
         var end = first+1;
         while end < plan.modules.len && plan_text(plan,plan.modules[end].entry) == entry { end += 1; }
-        if graph.component.len > 0 {
+        if plugin.len == 0 {
+            var project = SquidProject {};
+            if !sq_open(project,options) || !sq_generators(project,options) { return false; }
+            let done = test_group(plan,first,end,passed,failed) { index,wasm,diagnostics =>
+                sq_build(project,wasm,diagnostics,plan,index)
+            };
+            if !done || !sq_close(project) { return false; }
+        } else if graph.component.len > 0 {
             reset_plugin_resources(compiler.timeout);
             let ok = graph_scope(plugin,graph,"pen:plugin/compiler@0.4.0") { engine,store,inst,rt =>
                 let opened = graph_open(engine,store,inst,graph,rt,options);
@@ -1555,6 +1561,373 @@ fn graph_find(engine: wrt::Engine&, store: wrt::Store&, inst: wcomp::ComponentIn
             plan.overlays.push(TestOverlay {file,text,inst.children[row.first+1].bits != 0});
         }
         plan.modules.push(TestModule {path,entry,prefix,expected,expect.bits as i64,start,overlays.length});
+    }
+    return true;
+}
+
+fn sq_build(p: SquidProject&, wasm: u8[>..]&, diagnostics: u8[>..]&, plan: const TestPlan&, index: i64) -> bool {
+    var fields: u8[>..] = [];
+    var body: u8[>..] = [];
+    if index >= 0 || p.sources.len > 0 {
+        fields.append(",\"sources\":[");
+        fields.append(p.sources);
+        body.append(p.payload);
+    }
+    if index >= 0 {
+        let test = plan.modules[index];
+        for i in test.count {
+            if i > 0 || p.sources.len > 0 { fields.push(','); }
+            let item = plan.overlays[test.start+i];
+            let contents = plan_text(plan,item.contents);
+            if contents.len > 16777216 { return plugin_error("overlay exceeds 16 MiB"); }
+            fields.append("{\"path\":"); json::format_string(fields,plan_text(plan,item.path));
+            format(fields,",\"start\":",body.len,",\"length\":",contents.len,",\"deleted\":",!item.present,"}");
+            body.append(contents);
+        }
+    }
+    if fields.len > 0 { fields.push(']'); }
+    var meta: u8[>..] = [];
+    if !sq_exchange(p,"build",fields,body,meta,wasm) { return false; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = parse_json(meta,nodes,decoded);
+    let success,_ = json::as_bool(json::member(root,"success"));
+    if success {
+        if p.native_assets {
+            let assets = json::member(root,"assets");
+            if !assets || !json_is_arr(assets) || assets.first || sq_number(root,"wasmBytes") != wasm.len {
+                return plugin_error("guest ABI does not support native content handles");
+            }
+        }
+        return (wasm.len >= 8 && mem_r32(wasm,0) == 0x6d736100 && mem_r32(wasm,4) == 1) ||
+            plugin_error("invalid compiler output");
+    }
+    let errors = json::member(root,"diagnostics");
+    if wasm.len > 0 || !errors || !errors.first { return plugin_error("invalid compiler rejection"); }
+    var item .= errors.first;
+    while item {
+        let file = sq_string(item,"filename");
+        let start = sq_number(item,"start");
+        let end = sq_number(item,"end");
+        if start < 0 || end < start || sq_string(item,"offset_encoding") != "utf8_bytes" {
+            return plugin_error("invalid diagnostic offsets");
+        }
+        var shown: u8[>..] = [];
+        var source: u8[>..] = [];
+        let found = diagnostic_source(file,plan,index,shown,source);
+        var details: u8[>..] = [];
+        let info = json::member(item,"details");
+        if info { write_json_value(info,details,0,false); }
+        describe_problem(if shown.len > 0 { shown[..] } else { file },source,found,sq_string(item,"code"),
+            start,end,sq_string(item,"message"),details,sq_string(item,"fix"),sq_string(item,"doc"),true,diagnostics);
+        item .= item.next;
+    }
+    return true;
+}
+
+fn sq_watch_path(watch: WatchPaths&, path: const u8[:]) -> bool {
+    if path.len == 0 { return true; }
+    var full: u8[>..] = [];
+    if path_root(path) == 0 { path_join(compiler.root_dir,path,full); }
+    else { full.append(path); }
+    return watch_path(watch,full) || plugin_error(str("invalid watched path ",full));
+}
+
+fn sq_watch(settings: const u8[:], watch: WatchPaths&) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = parse_json(settings,nodes,decoded);
+    if !watch_path(watch,path_dir(compiler.entry)) { return false; }
+    let keys: const u8[:][3] = ["std","prelude","dependencies"];
+    for key in keys {
+        if !sq_watch_path(watch,sq_string(root,key)) { return false; }
+    }
+    let assets = json::member(root,"nativeAssets");
+    for i in 4 {
+        var list .= json::member(root,"imports");
+        if i == 1 { list .= json::member(assets,"roots"); }
+        if i == 2 { list .= json::member(assets,"imports"); }
+        if i == 3 { list .= json::member(root,"generators"); }
+        if !list { continue; }
+        var item .= list.first;
+        while item {
+            if i < 2 {
+                let path,_ = json::as_string(item);
+                if !sq_watch_path(watch,path) { return false; }
+            } else if i == 2 {
+                if !sq_watch_path(watch,sq_string(item,"path")) { return false; }
+            } else {
+                let pattern = sq_string(item,"match");
+                if !sq_watch_path(watch,path_dir(sq_string(item,"generator"))) ||
+                   !sq_watch_path(watch,sq_string(item,"input")) ||
+                   (pattern.len > 0 && !sq_watch_path(watch,path_dir(pattern))) { return false; }
+            }
+            item .= item.next;
+        }
+    }
+    return true;
+}
+
+fn sq_case(plan: TestPlan&, path: const u8[:], entry: const u8[:]) -> bool {
+    var full: u8[>..] = [];
+    var source: u8[>..] = [];
+    if !resolve_path(path,full) || !under_checkout(full) || !read_file(full,source) || !valid_utf8_bytes(source) {
+        return plugin_error(str("cannot read test module ",path));
+    }
+    let dir = diagnostic_leaf(path_dir(path));
+    let rejected = dir == "rejected";
+    let filter = tests_request.filter[..];
+    var matches = filter.len == 0 || find(if rejected { diagnostic_leaf(path) } else { source[..] },filter) >= 0;
+    var rejection: u8[>..] = [];
+    var traps = false;
+    var legacy = false;
+    var declarations = false;
+    for line in split(source,'\n') {
+        let text = trim(line);
+        if starts_with(text,"// rejects:") && rejection.len == 0 { rejection.append(trim(text[11..])); }
+        if starts_with(text,"test ") { declarations = true; }
+        let visible = if starts_with(text,"private ") { trim_start(text[8..]) } else { text };
+        if !starts_with(visible,"io ") { continue; }
+        let symbol = trim_start(visible[3..]);
+        let name = if starts_with(symbol,"const ") { trim_start(symbol[6..]) }
+            else if starts_with(symbol,"let ") { trim_start(symbol[4..]) } else { symbol };
+        if starts_with(name,"trap_") { traps = true; }
+        if starts_with(name,"test_") { legacy = true; }
+    }
+    if !matches && declarations {
+        var escaped: u8[>..] = [];
+        json::format_string(escaped,filter);
+        matches = find(source,escaped[1..escaped.len-1]) >= 0 || find(filter,"__squid_test_") >= 0;
+    }
+    if !matches { return true; }
+    if rejected && rejection.len == 0 { return plugin_error(str(path," needs a // rejects: TEXT line")); }
+    let kind: i64 = if rejected { 2 } else if dir == "traps" && (!declarations || traps || legacy) { 1 } else { 0 };
+    let file,a = save_plan_string(plan,path,true);
+    let virtual,b = save_plan_string(plan,entry,true);
+    let contents,c = save_plan_string(plan,source,false);
+    let prefix,d = save_plan_string(plan,"test_",false);
+    let expected,e = save_plan_string(plan,rejection,false);
+    if !a || !b || !c || !d || !e { return plugin_error("invalid Squid test plan"); }
+    let start = plan.overlays.len;
+    plan.overlays.push(TestOverlay {virtual,contents,true});
+    plan.modules.push(TestModule {file,virtual,prefix,expected,kind,start,1});
+    if dir != "traps" && !rejected && traps {
+        let extra,ok = save_plan_string(plan,"trap_",false);
+        if !ok { return false; }
+        plan.modules.push(TestModule {file,virtual,extra,expected,1,start,1});
+    }
+    return true;
+}
+
+fn sq_find(settings: const u8[:], plan: TestPlan&) -> bool {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root,_ = parse_json(settings,nodes,decoded);
+    let tests = json::member(root,"tests");
+    let name = sq_string(tests,"entry");
+    var entry: u8[>..] = [];
+    if name.len == 0 { path_join(path_dir(compiler.entry),"test_fixture.sq",entry); }
+    else { path_join(compiler.root_dir,name,entry); }
+    let files = json::member(tests,"files");
+    if tests_request.paths.len > 0 {
+        for span in tests_request.paths {
+            var path: u8[>..] = [];
+            if !test_file_path(span,path) || !sq_case(plan,path,entry) { return false; }
+        }
+    } else if files {
+        if !json_is_arr(files) { return plugin_error("expected tests.files array"); }
+        var item .= files.first;
+        while item {
+            let file,ok = json::as_string(item);
+            if !ok || !safe_relative(file) || !sq_case(plan,str(compiler.root_dir,"/",file),entry) { return false; }
+            item .= item.next;
+        }
+    } else {
+        let dirs: const u8[:][3] = ["tests","tests/traps","tests/rejected"];
+        for dir in dirs {
+            let base = str(compiler.root_dir,"/",dir);
+            if !is_dir(base) { continue; }
+            var listing: u8[>..] = [];
+            if !list_dir(base,listing) { return plugin_error(str("cannot list ",base)); }
+            var names = split(listing,'\n');
+            sort(names) { a,b => compare(a,b) < 0 };
+            for file in names {
+                if ends_with(file,".sq") && !sq_case(plan,str(base,"/",file),entry) { return false; }
+            }
+        }
+    }
+    return true;
+}
+
+// Compile a generator using a separate project. The entry and any
+// wrapper are overlays. Neither the tools nor the game's sources change.
+fn sq_generator(settings: const u8[:], file: const u8[:], name: const u8[:], text: bool,
+                wasm: u8[>..]&, adapter: u8[>..]&, record: bool&, result: bool&) -> bool {
+    var entry: u8[>..] = [];
+    var source: u8[>..] = [];
+    if !safe_relative(file) || !resolve_path(str(compiler.root_dir,"/",file),entry) ||
+        !under_checkout(entry) || !read_file(entry,source) { return plugin_error(str("invalid generator path ",file)); }
+    var stage = SquidProject {};
+    if !sq_open(stage,settings,entry) { return false; }
+    var errors: u8[>..] = [];
+    var plan = TestPlan {};
+    if !sq_build(stage,wasm,errors,plan,-1) { return false; }
+    if errors.len == 0 {
+        adapter.append(name);
+        return sq_close(stage);
+    }
+    // A richer result or input record needs an exported adapter with the
+    // same #[U32] ABI used by the component generator capability.
+    var original: u8[>..] = [];
+    original.append(errors);
+    var demoted: u8[>..] = [];
+    var matched = false;
+    for line in split(source,'\n') {
+        let code = trim_start(line);
+        let visible = if starts_with(code,"private ") { trim_start(code[8..]) } else { code };
+        if !matched && starts_with(visible,"io ") {
+            let declaration = trim_start(visible[3..]);
+            let constant = starts_with(declaration,"const ") || starts_with(declaration,"let ");
+            let symbol = if starts_with(declaration,"const ") { trim_start(declaration[6..]) }
+                else if starts_with(declaration,"let ") { trim_start(declaration[4..]) } else { declaration };
+            if starts_with(symbol,name) && symbol.len > name.len && !diagnostic_word(symbol[name.len]) {
+                format(demoted,if constant { "" } else { "func " },declaration,"\n");
+                matched = true;
+                continue;
+            }
+        }
+        format(demoted,line,"\n");
+    }
+    if !matched { return plugin_error(original); }
+    adapter.append("_squid_stage0");
+    while find(source,adapter[..]) >= 0 { adapter.push('_'); }
+    for i in 3 {
+        record = i > 0;
+        result = i < 2;
+        var wrapper = str(demoted,"\nio ",adapter," (packet: #[U32]): #[U32] =>\n");
+        if record { wrapper.append(embed_file("../bindings/record.sq.in")); }
+        wrapper.append("  let generated");
+        if result { wrapper.append(": Result [#[U32], #[U32]]"); }
+        format(wrapper," = ",name," ");
+        if record { format(wrapper,"{ path: path, ",if text { "text" } else { "bytes" },": input_values }\n"); }
+        else { wrapper.append("packet\n"); }
+        if result { wrapper.append(embed_file("../bindings/result.sq.in")); }
+        else { wrapper.append("  return generated\n"); }
+        let path,a = save_plan_string(plan,entry,true);
+        let contents,b = save_plan_string(plan,wrapper,false);
+        if !a || !b { return false; }
+        let empty = StrSpan {0,0};
+        plan.overlays.push(TestOverlay {path,contents,true});
+        plan.modules.push(TestModule {path,path,empty,empty,0,i,1});
+        errors.clear();
+        if !sq_build(stage,wasm,errors,plan,i) { return false; }
+        if errors.len == 0 { return sq_close(stage); }
+    }
+    return plugin_error(str(original,errors));
+}
+
+fn sq_word(packet: u8[>..]&, value: u32) {
+    let at = packet.len;
+    packet.resize(at+4,0);
+    mem_w32(packet,at,value);
+}
+
+fn sq_generate_one(p: SquidProject&, wasm: const u8[:], adapter: const u8[:], input: const u8[:],
+                   target: const u8[:], text: bool, record: bool, result: bool) -> bool {
+    var file: u8[>..] = [];
+    var bytes: u8[>..] = [];
+    if !safe_relative(input) || !safe_relative(target) || !resolve_path(str(compiler.root_dir,"/",input),file) ||
+        !under_checkout(file) || !read_file(file,bytes) { return plugin_error(str("invalid generator input ",input)); }
+    let path = str(compiler.root_dir,"/",target,if ends_with(target,".sq") { "" } else { ".sq" });
+    if file_exists(path) { return plugin_error(str("generated module would shadow ",path)); }
+    if bytes.len > GENERATOR_WORD_LIMIT { return plugin_error("oversize generator input"); }
+    var packet: u8[>..] = [];
+    if record {
+        sq_word(packet,0);
+        each_utf8(file) { sq_word(packet,it as u32); }
+        mem_w32(packet,0,(packet.len/4-1) as u32);
+    }
+    if text {
+        if !valid_utf8_bytes(bytes) { return plugin_error(str("expected UTF-8 input ",input)); }
+        each_utf8(bytes) { sq_word(packet,it as u32); }
+    } else { for byte in bytes { sq_word(packet,byte as u32); } }
+    var generated = GeneratorResult {};
+    generator_call(wasm,adapter,packet,clock_ns()+compiler.timeout*1000000000,generated);
+    if generated.error_kind >= 0 {
+        return plugin_error(str("generator failed on ",input,": ",generated.data));
+    }
+    if result && (generated.data.len < 4 || mem_r32(generated.data,0) > 1) {
+        return plugin_error("invalid generator result");
+    }
+    let start: i64 = if result { 1 } else { 0 };
+    var contents: u8[>..] = [];
+    for i in start..generated.data.len/4 {
+        let word = mem_r32(generated.data,i*4);
+        if word == 0 || word > 1114111 || (word >= 55296 && word <= 57343) {
+            return plugin_error("invalid Unicode in generator output");
+        }
+        push_utf8(contents,word);
+    }
+    if result && mem_r32(generated.data,0) != 0 { return plugin_error(str(input,": ",contents)); }
+    if contents.len > 0 && !ends_with(contents,"\n") { contents.push('\n'); }
+    if p.sources.len > 0 { p.sources.push(','); }
+    p.sources.append("{\"path\":"); json::format_string(p.sources,path);
+    format(p.sources,",\"start\":",p.payload.len,",\"length\":",contents.len,",\"deleted\":false}");
+    if p.payload.len+contents.len > 67108864 || contents.len > 16777216 { return plugin_error("oversize generator output"); }
+    p.payload.append(contents);
+    return true;
+}
+
+fn sq_generators(p: SquidProject&, settings: const u8[:]) -> bool {
+    p.sources.clear();
+    p.payload.clear();
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let config,_ = parse_json(settings,nodes,decoded);
+    let list = json::member(config,"generators");
+    if !list { return true; }
+    if !json_is_arr(list) { return plugin_error("invalid generators"); }
+    var item .= list.first;
+    while item {
+        let generator = sq_string(item,"generator");
+        let mode = sq_string(item,"inputMode");
+        if (mode.len > 0 && mode != "text" && mode != "bytes") || json::member(item,"reference") {
+            return plugin_error("expected a text or bytes generator without references");
+        }
+        let text = mode == "text";
+        let custom = sq_string(item,"exportName");
+        let name = if custom.len == 0 { "generate" } else { custom };
+        for ch in name { if !diagnostic_word(ch) { return plugin_error("invalid exportName"); } }
+        var wasm: u8[>..] = [];
+        var adapter: u8[>..] = [];
+        var record = false;
+        var result = false;
+        if !sq_generator(settings,generator,name,text,wasm,adapter,record,result) { return false; }
+        let pattern = sq_string(item,"match");
+        let input = sq_string(item,"input");
+        let target = sq_string(item,"module");
+        if pattern.len == 0 {
+            if !sq_generate_one(p,wasm,adapter,input,target,text,record,result) { return false; }
+        } else {
+            let leaf = diagnostic_leaf(pattern);
+            if input.len > 0 || target.len > 0 || !safe_relative(pattern) || !starts_with(leaf,"*.") || leaf.len < 3 {
+                return plugin_error("generator match must have the form dir/*.ext");
+            }
+            let prefix = pattern[..pattern.len-leaf.len];
+            var dir: u8[>..] = [];
+            var listing: u8[>..] = [];
+            if !resolve_path(str(compiler.root_dir,"/",prefix),dir) || !within_root(dir,compiler.root_dir) ||
+                !list_dir(dir,listing) { return plugin_error(str("cannot list ",prefix)); }
+            var names = split(listing,'\n');
+            sort(names) { a,b => compare(a,b) < 0 };
+            for file in names {
+                if !ends_with(file,leaf[1..]) { continue; }
+                let path = str(prefix,file);
+                let module = str(path,".sq");
+                if !sq_generate_one(p,wasm,adapter,path,module,text,record,result) { return false; }
+            }
+        }
+        item .= item.next;
     }
     return true;
 }

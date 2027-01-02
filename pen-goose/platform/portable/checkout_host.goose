@@ -274,9 +274,9 @@ fn program_path(name: const u8[:], key: const u8[:], path: u8[>..]&) -> bool {
     return find_tool(name,path);
 }
 fn checkout_command(cwd: const u8[:], program: const u8[:], words: const u8[:][:],
-                    output: const u8[:], cargo: bool, log: bool) -> i64 {
+                    output: const u8[:], tool: bool, log: bool) -> i64 {
     var conn = Connection {};
-    if !cargo {
+    if !tool {
         if !program_spawn(conn,program,words,cwd,output,false,log) { return 1; }
     } else {
         var exe: u8[>..] = [];
@@ -327,17 +327,12 @@ fn checkout_run(data: const u8[:], c: RequestCursor&, op: const u8[:], id: i64) 
         if name.len == 0 || name[0] == '-' { return false; }
         if capture { words.push("--show"); }
         words.push(name);
-    } else if op == "cargo" {
+    } else if op == "tool" {
         if dev_host.command[..] != "tool" { return false; }
-        if !find_tool("cargo",program) { launch_status(127); return true; }
         cwd.clear(); cwd.append(field_bytes(data,c));
-        let manifest = field_bytes(data,c);
-        let bin = field_bytes(data,c);
+        program.append(field_bytes(data,c));
         let count = field_int(data,c);
-        if !c.ok || count > data.len || !starts_with(manifest,str(cwd,"/")) { return false; }
-        words.push("run"); words.push("--quiet"); words.push("--locked");
-        words.push("--manifest-path"); words.push(manifest);
-        words.push("--bin"); words.push(bin); words.push("--");
+        if !c.ok || count > data.len || !starts_with(program,str(cwd,"/")) { return false; }
         for _ in count { words.push(field_bytes(data,c)); }
     } else if op == "steamcmd" || op == "butler" {
         if dev_host.command[..] != "build" { return false; }
@@ -352,7 +347,7 @@ fn checkout_run(data: const u8[:], c: RequestCursor&, op: const u8[:], id: i64) 
     } else { return false; }
     if !c.ok || c.pos != data.len || cwd.len == 0 { return false; }
     let file = if capture { str(dev_host.work,"/capture") } else { str("") };
-    let code = checkout_command(cwd,program,words,file,op=="cargo",op!="recipe");
+    let code = checkout_command(cwd,program,words,file,op=="tool",op!="recipe");
     if capture && code == 0 {
         var bytes: u8[>..] = [];
         if read_file(file,bytes) { launch_payload(bytes); return true; }

@@ -7,30 +7,30 @@ import protocol;
 import text_util;
 
 fn builtin_shader(name: const u8[:]) -> const u8[:] {
-    if name == "pen/shadows.wgsl" { return embed_file("../../crates/pen-render/src/shaders/shadows.wgsl"); }
+    if name == "pen/shadows.wgsl" { return embed_file("../shaders/shadows.wgsl"); }
     // Ultra's materials take ray traced visibility between the shadow maps
     // and the sums that use them.
     if name == "pen/lights.wgsl" {
         return "#include \"pen/light_maps.wgsl\"\n#include \"pen/traced_shadows.wgsl\"\n#include \"pen/light_sums.wgsl\"\n";
     }
     if name == "pen/light_maps.wgsl" {
-        let lights = embed_file("../../crates/pen-render/src/shaders/lights.wgsl");
+        let lights = embed_file("../shaders/lights.wgsl");
         return lights[..find(lights,"// __LIGHT_VISIBILITY__")];
     }
     if name == "pen/traced_shadows.wgsl" { return embed_file("traced_shadows.wgsl"); }
     if name == "pen/light_sums.wgsl" {
-        let lights = embed_file("../../crates/pen-render/src/shaders/lights.wgsl");
+        let lights = embed_file("../shaders/lights.wgsl");
         return lights[find(lights,"// __END_LIGHT_VISIBILITY__")..];
     }
-    if name == "pen/area_lights.wgsl" { return embed_file("../../crates/pen-render/src/shaders/area_lights.wgsl"); }
-    if name == "pen/environment.wgsl" { return embed_file("../../crates/pen-render/src/shaders/environment.wgsl"); }
-    if name == "pen/surface_lobes.wgsl" { return embed_file("../../crates/pen-render/src/shaders/surface_lobes.wgsl"); }
-    if name == "pen/surface.wgsl" { return embed_file("../../crates/pen-render/src/shaders/surface.wgsl"); }
-    if name == "pen/surface_transmission.wgsl" { return embed_file("../../crates/pen-render/src/shaders/surface_transmission.wgsl"); }
-    if name == "pen/translucency.wgsl" { return embed_file("../../crates/pen-render/src/shaders/translucency.wgsl"); }
-    if name == "pen/transfer.wgsl" { return embed_file("../../crates/pen-render/src/shaders/transfer.wgsl"); }
-    if name == "pen/toned.wgsl" { return embed_file("../../crates/pen-render/src/shaders/toned.wgsl"); }
-    if name == "pen/standard_pbr.wgsl" { return embed_file("../../crates/pen-render/src/shaders/standard_pbr.wgsl"); }
+    if name == "pen/area_lights.wgsl" { return embed_file("../shaders/area_lights.wgsl"); }
+    if name == "pen/environment.wgsl" { return embed_file("../shaders/environment.wgsl"); }
+    if name == "pen/surface_lobes.wgsl" { return embed_file("../shaders/surface_lobes.wgsl"); }
+    if name == "pen/surface.wgsl" { return embed_file("../shaders/surface.wgsl"); }
+    if name == "pen/surface_transmission.wgsl" { return embed_file("../shaders/surface_transmission.wgsl"); }
+    if name == "pen/translucency.wgsl" { return embed_file("../shaders/translucency.wgsl"); }
+    if name == "pen/transfer.wgsl" { return embed_file("../shaders/transfer.wgsl"); }
+    if name == "pen/toned.wgsl" { return embed_file("../shaders/toned.wgsl"); }
+    if name == "pen/standard_pbr.wgsl" { return embed_file("../shaders/standard_pbr.wgsl"); }
     if name == "pen/lighting.wgsl" {
         return "#include \"pen/shadows.wgsl\"\n#include \"pen/lights.wgsl\"\n#include \"pen/environment.wgsl\"\n#include \"pen/surface_lobes.wgsl\"\n#include \"pen/surface.wgsl\"\n";
     }

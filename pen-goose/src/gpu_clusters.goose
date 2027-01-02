@@ -67,8 +67,8 @@ fn cluster_init(g: GpuFrame&, pass: ClusterPass&, kind: i64) {
                3,G_CS,G_BIND_MUTABLE,0,0,4,G_CS,G_BIND_FLOAT,G_D2,0]);
     g_words(g,[5,G_CS,G_BIND_MUTABLE,0,0]);
     if dag { g_words(g,[6,G_CS,G_BIND_MUTABLE,0,0]); }
-    let shader = if dag { g_shader(g,embed_file("../../crates/pen-render/src/shaders/meshlet_dag_cut.wgsl")) }
-                 else { g_shader(g,embed_file("../../crates/pen-render/src/shaders/meshlet_cull.wgsl")) };
+    let shader = if dag { g_shader(g,embed_file("../shaders/meshlet_dag_cut.wgsl")) }
+                 else { g_shader(g,embed_file("../shaders/meshlet_cull.wgsl")) };
     pass.pipeline[kind] = g_compute(g,shader,if dag { "cull_meshlet_dag_phase1" } else { "cull_meshlets_phase1" },[layout]);
     pass.retry[kind] = g_compute(g,shader,if dag { "cull_meshlet_dag_phase2" } else { "cull_meshlets_phase2" },[layout]);
 }

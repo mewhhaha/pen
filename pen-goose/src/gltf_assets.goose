@@ -101,7 +101,7 @@ fn gl_publish(s: const GlImport&, source: const u8[:], dir: const u8[:]) -> bool
         if m.vat < 0 { continue; }
         let shader = str(dir,"/",s.vat_shader);
         if !file_exists(shader) {
-            if !ensure_directory(path_dir(shader)) || !gl_store(shader,embed_file("../../crates/pen-gltf/src/vat.wgsl")) { return false; }
+            if !ensure_directory(path_dir(shader)) || !gl_store(shader,embed_file("../shaders/vat.wgsl")) { return false; }
         }
         break;
     }

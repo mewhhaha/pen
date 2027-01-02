@@ -26,13 +26,13 @@ fn bloom_shader(g: GpuFrame&, source: const u8[:], first: bool) -> u32 {
         let end = find(source[pos..],"}");
         if end < 0 { abort("unterminated bloom shader replacement"); }
         let key = source[pos..pos+end];
-        if key == "bloomVertex" { code.append(embed_file("../../crates/pen-render/src/shaders/bloom_vertex.wgsl")); }
+        if key == "bloomVertex" { code.append(embed_file("../shaders/bloom_vertex.wgsl")); }
         else if key == "weight" {
             if first { code.append("1.0 / (1.0 + brightness(color))"); }
             else { code.append("1.0"); }
         } else if key == "exposure" {
             if first {
-                code.append(embed_file("../../crates/pen-render/src/shaders/transfer.wgsl"));
+                code.append(embed_file("../shaders/transfer.wgsl"));
                 code.append("\n@group(0) @binding(2) var<storage, read> exposure: array<f32,4>;\n");
                 code.append("fn convert(c: vec3f) -> vec3f { return min(srgb_decode(exposed(c,exposure[0])),vec3f(32.0)); }");
             } else { code.append("fn convert(c: vec3f) -> vec3f { return c; }"); }
@@ -47,8 +47,8 @@ fn bloom_init(g: GpuFrame&, b: GpuBloom&, source: u32, exposure: u32) {
     let z = g_id(g);
     g_words(g,[G_LAYOUT,a,3,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0,2,G_FS,G_BIND_STORAGE,0,0,
                G_LAYOUT,z,2,0,G_FS,G_BIND_IMAGE,G_D2,0,1,G_FS,G_BIND_SAMPLER,0,0]);
-    let reduce = embed_file("../../crates/pen-render/src/shaders/bloom_down.wgsl");
-    let expand = embed_file("../../crates/pen-render/src/shaders/bloom_up.wgsl");
+    let reduce = embed_file("../shaders/bloom_down.wgsl");
+    let expand = embed_file("../shaders/bloom_up.wgsl");
     let first = bloom_shader(g,reduce,true);
     let down = bloom_shader(g,reduce,false);
     let up = bloom_shader(g,expand,false);

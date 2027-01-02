@@ -300,17 +300,17 @@ run_cli() {
         wasm-opt -O3 --all-features --disable-gc --debuginfo "$work/input.wasm" -o "$work/output.wasm" \
           "${maps[@]}" 3<&- 4>&- >&2 || status=$?
         reply "$status" ;;
-      cargo)
+      tool)
         # A checkout-owned command, with the original standard streams.
         # It is separate from the compiler plugin's process grants.
         [[ $1 == tool ]] || exit 1
-        field cwd && field output && field value && field count || exit 1
-        [[ $cwd == /* && $output == "$cwd/"* && $count =~ ^[0-9]+$ ]] || exit 1
+        field cwd && field output && field count || exit 1
+        [[ $cwd == /* && $output == "$cwd/"* && $(realpath -e -- "$output") == "$output" && $count =~ ^[0-9]+$ ]] || exit 1
         argv=()
         for ((i=0;i<count;i++)); do field arg; argv+=("$arg"); done
         status=0
         (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" \
-          exec cargo run --quiet --locked --manifest-path "$output" --bin "$value" -- "${argv[@]}") 3<&- 4>&- || status=$?
+          exec "$output" "${argv[@]}") 3<&- 4>&- || status=$?
         reply "$status" ;;
       player-stop|player-loose|player-bundle)
         [[ $1 == serve ]] && field value && [[ $value == /* ]] || exit 1
@@ -540,8 +540,7 @@ run_cli() {
 # and closes the compiler before the module workers or checkout checks run.
 run_checkout_tests() (
   local compiler= backend= jobs next=1 show=1 completed index p f passed=0 failed=0
-  local cwd seconds filter manifest
-  local -a test_args=()
+  local cwd seconds filter executable
   local -A workers=()
   PEN_TEST_PLAN="$(mktemp -d /var/tmp/pen-tests-XXXXXXXX)"
   cleanup_suite() {
@@ -617,13 +616,12 @@ run_checkout_tests() (
     IFS= read -r -d '' seconds <&5
     IFS= read -r -d '' filter <&5
     [[ $cwd == /* && $seconds =~ ^[1-9][0-9]*$ ]] || exit 1
-    if [[ -n $filter ]]; then test_args+=("$filter"); fi
-    test_args+=("--test-threads=$jobs")
-    while IFS= read -r -d '' manifest <&5; do
-      [[ $manifest == "$cwd/"* && $(realpath -e -- "$manifest") == "$manifest" ]] || exit 1
-      (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_TEST_PROJECT="$cwd" PEN_TEST_DEADLINE_SECONDS="$seconds" \
-        exec cargo test --locked --manifest-path "$manifest" -- "${test_args[@]}") 5<&- || {
-        echo "native tests $manifest failed" >&2
+    while IFS= read -r -d '' executable <&5; do
+      [[ $executable == "$cwd/"* && $(realpath -e -- "$executable") == "$executable" ]] || exit 1
+      (cd -- "$cwd" && PEN_EXECUTABLE="$dir/pen" PEN_PROJECT="$cwd" PEN_TEST_PROJECT="$cwd" \
+        PEN_TEST_DEADLINE_SECONDS="$seconds" PEN_TEST_FILTER="$filter" PEN_TEST_JOBS="$jobs" \
+        exec "$executable") 5<&- || {
+        echo "native tests $executable failed" >&2
         exit 1
       }
     done

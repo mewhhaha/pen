@@ -71,7 +71,7 @@ fn velocity_pipeline(g: GpuFrame&, shader: u32, camera: u32, draws: u32, skin: u
 }
 
 fn velocity_init(g: GpuFrame&, v: VelocityPass&) {
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/velocity.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/velocity.wgsl"));
     v.depth = g_texture(g,g.scene_w,g.scene_h,G_DEPTH,G_TEX_DRAW|G_TEX_SAMPLE);
     let camera = g_id(g);
     v.camera_layout = camera;
@@ -122,7 +122,7 @@ fn velocity_pass(g: GpuFrame&, v: VelocityPass&, t: TemporalView&, p: const f32[
     }
     if v.plain == 0 { velocity_init(g,v); }
     if thin && v.plain_rt == 0 {
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/thin_gbuffer.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/thin_gbuffer.wgsl"));
         v.plain_rt = velocity_pipeline(g,shader,v.camera_layout,v.draw_layout,0,true,false);
         v.skinned_rt = velocity_pipeline(g,shader,v.camera_layout,v.draw_layout,v.skin_layout,true,false);
         v.instanced_rt = velocity_pipeline(g,shader,v.camera_layout,v.draw_layout,0,true,true);

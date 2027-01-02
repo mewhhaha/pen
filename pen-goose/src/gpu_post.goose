@@ -44,13 +44,13 @@ fn display_shader(peak: f32, source: const u8[:], samples: u32, code: u8[>..]&) 
             else { code.append("texture_2d<u32>"); }
         }
         else if key == "marks_samples" { code.append(str(samples)); }
-        else if key == "fullscreen" { code.append(embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl")); }
-        else if key == "transfer" { code.append(embed_file("../../crates/pen-render/src/shaders/transfer.wgsl")); }
-        else if key == "grade" { code.append(embed_file("../../crates/pen-render/src/shaders/grade.wgsl")); }
-        else if key == "fxaa" { code.append(embed_file("../../crates/pen-render/src/shaders/fxaa.wgsl")); }
+        else if key == "fullscreen" { code.append(embed_file("../shaders/fullscreen.wgsl")); }
+        else if key == "transfer" { code.append(embed_file("../shaders/transfer.wgsl")); }
+        else if key == "grade" { code.append(embed_file("../shaders/grade.wgsl")); }
+        else if key == "fxaa" { code.append(embed_file("../shaders/fxaa.wgsl")); }
         else if key == "tonedWgsl" {
             if peak <= 1.0 {
-                code.append(embed_file("../../crates/pen-render/src/shaders/toned.wgsl"));
+                code.append(embed_file("../shaders/toned.wgsl"));
             } else {
                 // pen-render's HDR shoulder is expressed in encoded light.
                 let rounded = floor((peak as f64)*100000.0+0.5)/100000.0;
@@ -69,7 +69,7 @@ fn display_shader(peak: f32, source: const u8[:], samples: u32, code: u8[>..]&) 
 
 fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u32, samples: u32) {
     var code: u8[>..] = [];
-    display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/present.wgsl"),samples,code);
+    display_shader(g.peak,embed_file("../shaders/present.wgsl"),samples,code);
     let fs = g_shader(g,code);
     let layout = g_id(g);
     let tables = g_id(g);
@@ -105,7 +105,7 @@ fn display_init(g: GpuFrame&, post: GpuPost&, source: u32, blank: u32, depth: u3
 fn display_tone(g: GpuFrame&, post: GpuPost&, source: u32) {
     if post.tone_pipeline == 0 {
         var code: u8[>..] = [];
-        display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/tonemap.wgsl"),1,code);
+        display_shader(g.peak,embed_file("../shaders/tonemap.wgsl"),1,code);
         let fs = g_shader(g,code);
         let layout = g_id(g);
         g_words(g,[G_LAYOUT,layout,6,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0,
@@ -210,9 +210,9 @@ struct Metering {
 
 fn init_meter(g: GpuFrame&, m: Metering&, image: u32, state: u32) {
     var code: u8[>..] = [];
-    display_shader(g.peak,embed_file("../../crates/pen-render/src/shaders/meter.wgsl"),1,code);
+    display_shader(g.peak,embed_file("../shaders/meter.wgsl"),1,code);
     let measure = g_shader(g,code);
-    let adapt = g_shader(g,embed_file("../../crates/pen-render/src/shaders/adapt.wgsl"));
+    let adapt = g_shader(g,embed_file("../shaders/adapt.wgsl"));
     m.histogram = g_buffer(g,256*4,G_BUF_STORAGE);
     m.parameters = g_buffer(g,16,G_BUF_UNIFORM);
     m.rates = g_buffer(g,48,G_BUF_UNIFORM);

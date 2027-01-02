@@ -37,9 +37,9 @@ struct OutdoorScene {
 
 fn outdoor_pipeline(g: GpuFrame&, tag: i64, layout: u32, samples: u32) -> u32 {
     var shader: u32 = 0;
-    if tag == TERRAIN { shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/terrain.wgsl")); }
-    else if tag == WATER { shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/water.wgsl")); }
-    else { shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/foliage.wgsl")); }
+    if tag == TERRAIN { shader = g_shader(g,embed_file("../shaders/terrain.wgsl")); }
+    else if tag == WATER { shader = g_shader(g,embed_file("../shaders/water.wgsl")); }
+    else { shader = g_shader(g,embed_file("../shaders/foliage.wgsl")); }
     let id = g_id(g);
     let stages = G_VS|G_FS;
     let count: u32 = if tag == WATER { 1 } else if tag == FOLIAGE { 2 } else { 3 };

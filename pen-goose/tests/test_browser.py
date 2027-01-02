@@ -32,7 +32,7 @@ from traps import trap_game
 from guest_symbols import mapped_guest
 from services import frame_header, ONCE, kernel_context, make_guest
 from web_dev import check_web_dev
-from test_pen_goose import ensure_rust_guest_bundle, PEN_GOOSE
+from test_pen_goose import ensure_guest_bundle, PEN_GOOSE
 
 
 def exercise_site(site, expected, mode, *args):
@@ -220,7 +220,7 @@ def check_embedding(tmp, game):
 
 def check_conformance(tmp, game, site):
     packets = tmp / "conformance"
-    tests = Path(__file__).resolve().parents[2] / "crates/pen-web/tests"
+    tests = Path(__file__).resolve().parents[2] / "pen-goose/web/tests"
     subprocess.run([PEN_GOOSE, "packets", packets, "--game", game,
                     "--script", "wait=3 down=ArrowRight wait=12 up=ArrowRight wait=6"], check=True)
     subprocess.run(["node", tests / "services.mjs", site], check=True)
@@ -234,7 +234,7 @@ def check_conformance(tmp, game, site):
 
 def check_export(site, archive):
     names = sorted(f.name for f in site.iterdir())
-    template = Path(__file__).parents[2] / "crates/pen-web/service-worker.js"
+    template = Path(__file__).parents[2] / "pen-goose/web/service-worker.js"
     worker = (site / "service-worker.js").read_text()
     manifest = json.loads(worker.split("const EXPORT = ")[1].split(";")[0])
     digest = hashlib.sha256(template.read_bytes())
@@ -533,16 +533,16 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
         if "--replay-only" in sys.argv:
-            example, _ = ensure_rust_guest_bundle(tmp)
+            example, _ = ensure_guest_bundle(tmp)
             check_linked_replay(tmp, example)
             sys.exit(0)
         if Path(PEN_GOOSE).with_name("pen-socket").exists():
             check_web_dev(PEN_GOOSE, tmp, "--gpu" in sys.argv)
-        example, _ = ensure_rust_guest_bundle(tmp)
+        example, _ = ensure_guest_bundle(tmp)
         check_linked_replay(tmp, example)
         check_conformance(tmp, example, tmp / "replay-site")
         if "--gpu" in sys.argv:
-            tests = Path(__file__).resolve().parents[2] / "crates/pen-web/tests"
+            tests = Path(__file__).resolve().parents[2] / "pen-goose/web/tests"
             host = Path(PEN_GOOSE).parent / "browser"
             for without in ("", "jspi"):
                 subprocess.run(["node", tests / "render_expansion.mjs"], check=True,

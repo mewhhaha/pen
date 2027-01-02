@@ -6,8 +6,7 @@ A standalone rewrite of Pen's runtime, WebAssembly guest host, Session Protocol 
 
 Extract the entire `pen-tools-VERSION-ubuntu-24.04-x86_64.tar.gz` archive
 and add its directory to `PATH`. Keep the launcher, CLI, player, helpers,
-compiler directories, `browser/` and `plugins/` together. The archive
-includes the Squid Wasm plugin. For Squid source projects, also provide
+compiler directories and `browser/` together. The CLI includes the Squid adapter. For Squid source projects, also provide
 a [compatible Squid checkout](#language-plugins). A prebuilt game needs
 no language compiler.
 
@@ -178,7 +177,7 @@ pen-goose/out/pen new demo --plugin sample --entry src/main.demo
 
 Supply the source file, the Wasm plugin and any settings it needs.
 
-For Pen’s Squid starter, use a Squid Wasm plugin built for the same compiler as the checkout. This creates a cube game, tests, assets and generated bindings in an empty directory.
+For Pen’s Squid starter, build the sibling compiler with `sh ../squid-lang/compiler-goose/build.sh --release`. This creates a cube game, tests, assets and generated bindings in an empty directory.
 
 ```sh
 pen-goose/out/pen new demo --squid ../squid-lang
@@ -191,23 +190,14 @@ With `new demo --plugin squid` and no entry, the CLI checks `PEN_SQUID` and then
 
 For Squid projects that use `use … <~`, set `"parallelDispatch": false` under `compiler.settings` in `pen.json`. The plugin passes `--no-parallel-dispatch` to the project server. Pure batches and sparks then run locally without importing `squid:par.dispatch`, which the Goose host does not provide. Omitting the setting keeps the default compiler behavior. Use the compiler revision below or a newer compiler supporting that flag.
 
-Squid revision `0aed3090` rejects Windows drive paths in its native asset reader. For that revision, apply [the compiler path fix](../plugins/squid/compiler-goose-windows.patch) in a separate Squid checkout before building the Windows compiler. From the Pen repository root, `git -C ../squid-lang apply --check "$PWD/plugins/squid/compiler-goose-windows.patch"` checks whether the patch fits. Remove `--check` to apply it. Point `plugins.squid.run.squidc` in an existing project's `pen.json` at that compiler. The Wasm plugin and Pen runtime need no changes for this fix.
+Squid revision `0aed3090` rejects Windows drive paths in its native asset reader. For that revision, apply [the compiler path fix](tools/compiler-goose-windows.patch) in a separate Squid checkout before building the Windows compiler. From the Pen repository root, `git -C ../squid-lang apply --check "$PWD/pen-goose/tools/compiler-goose-windows.patch"` checks whether the patch fits. Remove `--check` to apply it. Point `plugins.squid.run.squidc` in an existing project's `pen.json` at that compiler. The Wasm plugin and Pen runtime need no changes for this fix.
 
-Build the Squid plugin from the same Pen checkout when updating the compiler. This version emits `@panic` and `$Just` and uses owned event arrays. The starter and all three guest tests passed with [Squid 0.22.0](https://github.com/mewhhaha/squid-lang/releases/tag/v0.22.0) (revision `b0efcf61`), built with `goosew` v2026.6-21. To reproduce that pairing without modifying a sibling checkout, run these commands from Pen's repository root.
-
-```sh
-work=$(mktemp -d /var/tmp/pen-starter.XXXXXX)
-mkdir "$work/squid" "$work/plugins"
-git -C ../squid-lang archive b0efcf618ff3bede42566231b68c8c512d98669a | tar -xf - -C "$work/squid"
-(cd "$work/squid" && sh compiler-goose/build.sh --release)
-CARGO_TARGET_DIR="$work/target" just plugins
-cp "$work/target/wasm32-wasip2/release/pen_plugin_squid.wasm" "$work/plugins/squid.wasm"
-export PEN_PLUGINS="$work/plugins"
-pen-goose/out/pen new "$work/demo" --squid "$work/squid"
-pen-goose/out/pen codegen --project "$work/demo" --check
-pen-goose/out/pen check --project "$work/demo"
-pen-goose/out/pen test-squid --project "$work/demo"
-```
+Squid projects use the Goose adapter in the CLI by default. It runs the
+configured `squidc serve-project` process and supports Stage-0 generators,
+test overlays, native assets, imports and compiler flags. To override the
+adapter set `plugins.squid.wasm` or provide `$PEN_PLUGINS/squid.wasm`.
+Run `python3 pen-goose/tests/squid.py` with a sibling Squid checkout to
+exercise text generators, rejection handling and schema overrides.
 
 Both `codegen [--check]` and `compile` look for `pen.json` in the current directory and then its parents. Use `--project DIR` to start the search elsewhere. Binding generation uses the schema embedded in the CLI unless you pass `--schema FILE`. `check` builds the configured game and optional `compiler.devtools` entries before linting. Use `--assets-only` for a check without compilation. `run`, `bench`, `packets`, `test`, `diverge`, `build` and `export` also discover the checkout when you omit the game path.
 
@@ -215,8 +205,7 @@ Set `plugins.NAME.wasm` to an absolute or project-relative path to pin a specifi
 
 1. `$PEN_PLUGINS/NAME.wasm`
 2. `plugins/NAME.wasm` beside the executable
-3. `plugins/target/wasm32-wasip2/release/pen_plugin_NAME.wasm` in a Pen development checkout, with hyphens converted to underscores
-4. `DIR/plugins/NAME.wasm`
+3. `DIR/plugins/NAME.wasm`
 
 Use a plugin built for your language and library versions. For an existing checkout, run these commands from the Pen repository root or pass `--schema PATH` to codegen.
 
@@ -246,7 +235,12 @@ For rejected builds, the CLI shows the plugin's diagnostic codes and messages wi
 
 Use `pen compile --watch --project DIR` to keep the compiler session open and rebuild the Wasm module after edits. The plugin reports dependencies through `session.watched`. The Linux launcher uses GNU find and sha256sum to check file metadata every 200 ms, excluding `.git`, `.pen` and the output file. One quiet interval triggers the next build. If the compiled bytes are unchanged, Pen validates the module and leaves the file and live player in place. Rejected edits leave the previous module in place. Stop with Ctrl+C. Restart after manifest changes or a compiler crash.
 
-Use `pen codegen --project DIR --rust FILE` to export the matching Rust host contract after generating the checkout’s language bindings. Add `--check` to verify both without writing. The CLI embeds the fixed `packets.rs` generated by `just sync-protocol` for its built-in schema. CI compares it to a fresh `pen-codegen` run. The shipping player excludes the Rust source. After editing the schema, regenerate the repository outputs and rebuild the CLI before exporting. Use `--schema` or `--out` separately from `--rust`.
+Use `just sync-protocol` to update the Goose host bindings and rebuild.
+Use `pen codegen --project DIR` to generate Squid bindings and `--check`
+to verify without writing. The bundled Squid adapter generates project
+events, sections and limits from the manifest and schema. An override may
+change limits. Keep the wire layout consistent with the bundled codecs.
+Other layouts require updating the templates in `bindings/` as well.
 
 The Goose VM calls `pen:plugin/codegen@0.4.0#generate` with the schema, the checkout’s protocol extensions and the compiler settings. The host passes compact JSON, preserving key order. Absent or null settings become `{}`. A missing protocol becomes `null`. The plugin decides what to generate and which obsolete paths to remove. The host checks the full list and copies the data before post-return. Use trusted projects and plugins. Generated outputs are checked as relative paths. Keep the output tree free of symlinks.
 
@@ -270,7 +264,10 @@ open an OS socket or reach a resolver.
 
 ### Checkout tools
 
-Use `pen tool NAME -- ARGS...` to run a trusted checkout’s own command. For example, `pen tool ink --project ../ink -- pack /var/tmp/ink-dist` uses the manifest and binary selected by `tools.ink` in Ink’s `pen.json`. These external tools use Cargo with the checkout’s lockfile. They receive their original standard streams and arguments, `PEN_PROJECT` and `PEN_EXECUTABLE`. The Pen runtime and shipping players have no Cargo dependency.
+Use `pen tool NAME -- ARGS...` for a trusted checkout. For example,
+`pen tool ink --project ../ink -- pack /var/tmp/ink-dist` runs the file named
+by `tools.ink.executable` relative to the project root. It receives the
+original streams and arguments, `PEN_PROJECT` and `PEN_EXECUTABLE`.
 
 ### Checking assets
 
@@ -365,7 +362,10 @@ own memory layout.
 
 An explicit file is resolved first from the current directory and then from the checkout root. The plugin chooses the entry, export prefix and expected result for each module using `pen:plugin/tests@0.4.0`. The runner checks compiler rejections, expected traps, Unit and Bool results and numeric check reports. Each test starts with fresh guest state. The per-test deadline defaults to 600 seconds. A timeout fails even an expected trap. The launcher runs independent modules with up to `--jobs N` workers and prints results in discovery order. The default is half the available CPUs, rounded down and limited to 1–8. Tests within a module run sequentially. The plugin builds modules through one compiler session per entry.
 
-In a trusted checkout, a successful full guest suite also runs the Cargo manifests listed in `tests.rust` in `pen.json`. These checks receive the same filter, thread count, `PEN_TEST_DEADLINE_SECONDS`, `PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. An explicit guest file skips this step. The manifests must resolve to files inside the checkout.
+After a full guest suite passes, Pen executes the project's `tests.native`
+files with `PEN_TEST_FILTER`, `PEN_TEST_JOBS`, `PEN_TEST_DEADLINE_SECONDS`,
+`PEN_TEST_PROJECT` and `PEN_EXECUTABLE`. Explicit guest files skip the native
+suite. Tool and test executables must resolve inside the checkout.
 
 `test-guest` and `test-squid` use the installed Goose wtime
 worker for a checkout with multiple test modules or a single module of
@@ -665,9 +665,7 @@ With the optional worker installed, `pen build --aot --game "$GAME" --out game.t
 On x86-64, the shipping player and `build --aot` guest both default to x86-64-v2. Use `build --cpu x86-64-v3` or, for Linux games, `build --cpu native` to compile the guest for a different CPU. This implies `--aot` and passes the preset to the x64 backend of `wtime-aot`. The chosen CPU must be supported by the machine that runs the package. Development sessions keep the compiler's native default.
 
 On Linux x86-64, install Zig before building the player to link the device
-helpers against a baseline Linux sysroot targeting glibc 2.28. For the
-extended WebGPU library (`--ray-query` or `--hdr`), install cargo-zigbuild
-as well. The build respects an explicit `CC` or Cargo target linker.
+helpers against a baseline Linux sysroot targeting glibc 2.28. The build respects an explicit `CC`.
 With the system compiler, the helpers can inherit your distribution's
 minimum CPU and glibc requirements. The `--cpu` option only changes the
 guest. To exercise complete packages on older CPU models, set
@@ -758,15 +756,11 @@ texels until the upload and returns only the format and dimensions.
 The host receives copied instance records for culling. Larger inputs,
 the software renderer and web players use the local decoders.
 
-For Vulkan pipeline caching, hardware ray queries and HDR on Linux, build with
-`just pen-goose --hdr --desktop` and run with `--gpu`. The `--ray-query`
-flag selects the same build. The [acceleration structure](platform/wgpu-ray-query.patch),
-[display](platform/wgpu-display.patch), [pipeline cache](platform/wgpu-cache.patch)
-and [WGSL validation](platform/wgpu-validation.patch) extensions keep the public
-wgpu-native v29.0.1.1 headers and link wgpu-core 30.0.1. Building that
-platform library requires Cargo, libclang, Git and patch. Cross-compiling
-it for ARM64 also needs the Rust target and an ARM linker or cargo-zigbuild.
-The ordinary `--gpu` build uses the release binary.
+The ordinary `--gpu` build uses the pinned wgpu-native release library.
+For hardware ray queries, HDR, WGSL checks and Vulkan pipeline caching on Linux,
+set `PEN_WGPU_NATIVE` to a compatible extension-enabled `libwgpu_native.so`.
+Then build with `just pen-goose --hdr --desktop` and run with `--gpu`.
+The `--ray-query` flag selects the same build.
 
 On a supported Vulkan adapter the extended device reuses Rust Pen's
 per-adapter pipeline cache in `$XDG_CACHE_HOME/pen/pipelines` (by default
@@ -948,7 +942,7 @@ Opaque materials with `"subsurface": true` use a two-pass, depth-aware diffusion
 Use the optional Pillow-based comparison to check a prebuilt bundle against Rust Pen. Supply a new directory to keep the screenshots, absolute difference image, logs and recordings. The command checks recording equality first and reports mean absolute RGB error in 8-bit levels. Add `--aot` to run the guest with the optional native guest worker. Use `--max-mean 0` to require exact RGB or `--gdev` for the 105-frame gameplay sequence.
 
 ```sh
-python3 pen-goose/tests/compare_render.py BUNDLE --rust-pen /path/to/pen --out /var/tmp/pen-comparison
+python3 pen-goose/tests/compare_render.py BUNDLE --reference-pen /path/to/pen --out /var/tmp/pen-comparison
 ```
 
 ### Baking lightmaps
@@ -1076,6 +1070,8 @@ To use a different page, put it beside the export and start from a user gesture.
 </script>
 ```
 
+For embedded players, set `options.autoplay` to start rendering before user activation. Audio resumes after a pointer or keyboard event.
+
 For separate game files, pass `game`, `manifest`, `catalog`, `assets`, `scene` or `devtools` paths as the second argument to `start`. Paths are relative to the page. Set `onDemandAssets: true` to let the Goose renderer request meshes, material files and their dependencies as needed. Audio assets are copied into the mixer at startup. The `qualify` option enables canvas inspection, including the same numeric developer requests as the guest console.
 
 To compare a game with `pen packets`, initialize the checks with the default export from `pen_web.js` and call `await qualify(game, scene, inputs)`. The first two arguments are byte arrays. Use an empty array of bytes for a game without a scene. The inputs are `Float32Array` packets. The result contains copied output packets followed by the final `GDEVSAVE` bytes. `qualify_frame` returns the frame diagnostic, `qualify_services` checks the simulation digest and `qualify_platform` exercises the browser devices. Node can initialize the synchronous checks with `initSync({module})` and the contents of `pen_web_bg.wasm`.
@@ -1104,7 +1100,7 @@ The web build produces three precompiled players. Each site ships its selected p
 
 Use `--web --gpu --web-compact` for automatic selection. It chooses the 2D WebGPU player when the catalog has no meshes, there is no scene file, and all 60 prefetch frames can draw without a 3D scene pass. Otherwise it keeps the full renderer. Later levels can have different needs. If a level requires a scene pass, the 2D player reports the missing capability and stops. A game with later 3D levels should select `web-3d` explicitly.
 
-The 2D player includes custom sprite shaders, tilemaps, layered shapes and screen-space lines. The full player adds meshes, scene filters, post-processing and 3D passes. Use a comma-separated feature list such as `--web-features render-2d,gamepad` to select a compatible player. An empty list selects the compact software build unless `--gpu` is set. Shared services remain in the binary. This selects among prebuilt players and does not compile custom Cargo features.
+The 2D player includes custom sprite shaders, tilemaps, layered shapes and screen-space lines. The full player adds meshes, scene filters, post-processing and 3D passes. Use a comma-separated feature list such as `--web-features render-2d,gamepad` to select a compatible player. An empty list selects the compact software build unless `--gpu` is set. Shared services remain in the binary. This selects among prebuilt players.
 
 The shared browser services include `file-saves`, `replay` and WebSocket viewing with `netplay`. As in Rust Pen, a page can use `?spectate=` but cannot join a game via `netRelay`. The `deferred-shaders` and `video` options select the full WebGPU player.
 
@@ -1330,7 +1326,7 @@ The Linux x86-64 suite checks two 40-frame scripted input digests from Rust Pen,
 To compare built games, pass one or both checkout paths. Add `--aot` to compare the compiled guest worker against Rust Pen. The test copies each guest and its assets into a temporary bundle, prints the executable and guest hashes, then checks every input and output file and the final snapshot. The tested revisions in [CONTINUE.md](../CONTINUE.md#goose-host-on-pr-5) matched all 120 scripted Gdev frames and 10 Wchair frames.
 
 ```sh
-python3 pen-goose/tests/compare_games.py --rust-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
+python3 pen-goose/tests/compare_games.py --reference-pen ~/.local/bin/pen --gdev ../gdev --wchair ../wchair
 ```
 
 ## Guest benchmarks
@@ -1346,7 +1342,7 @@ The JSON matches Rust Pen's format 1. The host loads the module once, starts a n
 
 ## Frame hashes and retained scenes
 
-Render packets must provide valid camera, lighting, fog, exposure and color settings even when a post effect is off. For instance, the light direction must be nonzero, fog height and noise scale must be positive, and the low exposure percentile must be below the high one. See the [Rust example guest](../examples/rust-guest/src/lib.rs) for a complete header.
+Render packets must provide valid camera, lighting, fog, exposure and color settings even when a post effect is off. For instance, the light direction must be nonzero, fog height and noise scale must be positive, and the low exposure percentile must be below the high one. See the [Gather guest](../examples/gather/game.goose) for a complete header.
 
 On a structural rejection Pen reports the field path, absolute lane, expected value and actual value. For example, a nonfinite blue channel in the clear color is reported at `header.clear.b`, lane 54. The diagnostic walk runs only after a packet fails validation.
 

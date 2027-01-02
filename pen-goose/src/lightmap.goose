@@ -66,9 +66,9 @@ fn bake_record(g: GpuFrame&, s: BakeScene&, result: u32[:]) -> bool {
         other[i] = g_texture(g,w,h,G_RGBA32F,output);
     }
     var code: u8[>..] = [];
-    code.append(embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl"));
+    code.append(embed_file("../shaders/tlas_traversal.wgsl"));
     code.append("\n");
-    code.append(embed_file("../../crates/pen-render/src/shaders/lightmap_bake.wgsl"));
+    code.append(embed_file("../shaders/lightmap_bake.wgsl"));
     let shader = g_shader(g,code);
     let trace = ray_stage(g,shader,"bake_lightmap",96,[G_BIND_UNIFORM,G_BIND_STORAGE,G_BIND_STORAGE,
                           G_BIND_STORAGE,G_BIND_STORAGE,G_BIND_FLOAT,G_BIND_FLOAT,G_RGBA32F,G_RGBA32F,G_RGBA32F],0);

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Package the Linux CLI, its matching player and the browser players.
-# Pass the plugin, a Squid checkout for the smoke test and an output directory.
+# Pass a Squid checkout for the smoke test and an output directory.
 set -euo pipefail
-plugin=$(realpath "${1:?expected a Squid Wasm plugin}")
-squid=$(realpath "${2:?expected a Squid checkout}")
-mkdir -p "${3:?expected an output directory}"
-dest=$(realpath "$3")
+squid=$(realpath "${1:?expected a Squid checkout}")
+mkdir -p "${2:?expected an output directory}"
+dest=$(realpath "$2")
 cd "$(dirname "$0")/../.."
 tests="$PWD/pen-goose/tests"
 out=pen-goose/out
@@ -23,7 +22,7 @@ fi
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/pen-release.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 bundle=$work/bundle
-mkdir -p "$bundle"/{plugins,browser}
+mkdir -p "$bundle/browser"
 # out/ also contains build caches, generated C and links into toolchain/.
 # Only ship runtime files. Keep each compiler beside its own ELF.
 install -m755 "$out"/{pen,pen-bin,play,player-bin,test-aot,pen-guest,pen-window,pen-window-gpu,pen-gpu,pen-socket,pen-access,pen-audio} "$bundle/"
@@ -36,7 +35,6 @@ ln -s test-compiler.d/wtime-aot "$bundle/test-compiler"
 install -m755 "$(realpath "$out/guest-compiler")" "$bundle/guest-compiler"
 install -m644 pen-goose/tools/{guest,native_c,portable,player_access,player_gpu,player_libs,webgpu_abi}.py "$bundle/"
 install -m644 "$out"/browser/{LICENSE,index.html,*.js,player.wasm,player_2d.wasm,player_compact.wasm,pen_web_bg.wasm} "$bundle/browser/"
-install -m644 "$plugin" "$bundle/plugins/squid.wasm"
 install -m644 LICENSE THIRD_PARTY_NOTICES.md pen-goose/LICENSE-* "$bundle/"
 git rev-parse HEAD > "$bundle/source-commit"
 
@@ -64,7 +62,7 @@ PYTHON
 "$pen" codegen --project demo --check
 "$pen" check --project demo
 "$pen" test-squid --project demo
-# Check that the shipped plugin and pinned compiler can run pure sparks
+# Check that the Squid adapter and pinned compiler can run pure sparks
 # on the Goose host without a squid:par.dispatch import.
 python3 - <<'PYTHON'
 import json

@@ -17,24 +17,21 @@ implementations and APIs rather than maintaining legacy compatibility.
 
 ## Development
 
-Use the checked-in Rust toolchain and the existing sibling checkouts. From Pen:
+The [Goose implementation](pen-goose/README.md) provides the CLI, runtime,
+browser host and Squid compiler adapter. The build uses goosew and wtime-aot.
+Build the compiler in the sibling Squid checkout to work on Squid projects.
 
 ```sh
-cargo build --locked --release -p pen
-cd plugins
-cargo build --locked --release --target wasm32-wasip2
+sh ../squid-lang/compiler-goose/build.sh --release
+bash pen-goose/build.sh --desktop --guest-aot --gpu --http
+bash pen-goose/build.sh --web
+pen-goose/out/pen test-squid --aot --project examples/bounce
 ```
 
-Build Squid's native development compiler as described in its handoff. Once the
-real Gdev main compiles, run from `../squid-lang`:
-
-```sh
-python3 scripts/storage_handoff/run_pen.py --launch
-```
-
-Require a successful real frame, trace and PNG; inspect the image. GPU checks
-run sequentially and headlessly. `just install` prepares a broader Steam,
-shipping-player and browser bundle and is optional for this first native frame.
+Use `just test` for the host suite. Its fixtures need Binaryen, WABT and Node.
+[Gather](examples/gather/README.md) shows a Goose guest and mod. Run GPU checks
+sequentially and headlessly. Inspect the screenshot and trace for real game
+checks. See the [tool reference](pen-goose/README.md) for platform dependencies.
 
 Preserve guest ABI **8**, session protocol **2**, copied numeric packets and
 explicit checkpoint/restore. A rejected presentation does not automatically roll

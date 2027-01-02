@@ -41,7 +41,7 @@ fn sky_tables(g: GpuFrame&, sky: PhysicalSky&, a: const f32[:], blank: u32) -> b
     let heights: u32[3] = [64,32,108];
     let first = sky.lut[0] == 0;
     if first {
-        let module = g_shader(g,embed_file("../../crates/pen-render/src/shaders/atmosphere_lut.wgsl"));
+        let module = g_shader(g,embed_file("../shaders/atmosphere_lut.wgsl"));
         let layout = g_id(g);
         g_words(g,[G_LAYOUT,layout,5,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_IMAGE,G_D2,0,
                    2,G_CS,G_BIND_IMAGE,G_D2,0,3,G_CS,G_BIND_SAMPLER,0,0,4,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F]);
@@ -72,7 +72,7 @@ fn sky_tables(g: GpuFrame&, sky: PhysicalSky&, a: const f32[:], blank: u32) -> b
 }
 
 fn cloud_shader(samples: u32, code: u8[>..]&) {
-    let shader = embed_file("../../crates/pen-render/src/shaders/clouds.wgsl");
+    let shader = embed_file("../shaders/clouds.wgsl");
     if samples == 1 { code.append(shader); return; }
     for line in split(shader,'\n') {
         if starts_with(line,"const DEPTH_SAMPLES:") { format(code,"const DEPTH_SAMPLES: i32 = ",samples,";\n"); }

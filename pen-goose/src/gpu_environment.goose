@@ -27,7 +27,7 @@ fn environment_init(g: GpuFrame&, env: GpuEnvironment&) {
     env.table_image = g_texture(g,1152,256,G_RGBA16F,G_TEX_DRAW|G_TEX_SAMPLE|G_TEX_UPLOAD);
     env.probes = g_buffer(g,MAX_PROBES*PROBE_FLOATS*4,G_BUF_STORAGE);
     // Split-sum BRDF integration is independent of the game's sky.
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/environment_table.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/environment_table.wgsl"));
     let pipeline = g_id(g);
     g_words(g,[G_PIPELINE,pipeline,shader]);
     g_blob(g,"vertex");
@@ -45,7 +45,7 @@ fn environment_filter(g: GpuFrame&, env: GpuEnvironment&, p: const f32[:]) {
     }
     if !changed { return; }
     if !env.ready {
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/environment_prefilter.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/environment_prefilter.wgsl"));
         let layout = g_id(g);
         g_words(g,[G_LAYOUT,layout,1,0,G_FS,G_BIND_UNIFORM,0,1]);
         env.pipeline = g_screen_pipeline(g,shader,layout,G_RGBA16F,1,G_REPLACE);

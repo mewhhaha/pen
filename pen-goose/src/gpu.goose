@@ -413,7 +413,7 @@ fn g_image_mips(g: GpuFrame&, texture_id: u32, format: u32, levels: i64) {
     }
     var pipeline = if format == G_SRGBA8 { g.mip_color } else { g.mip_data };
     if pipeline == 0 {
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/mipmaps.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/mipmaps.wgsl"));
         pipeline = g_screen_pipeline(g,shader,g.mip_layout,format,1,G_REPLACE);
         if format == G_SRGBA8 { g.mip_color = pipeline; } else { g.mip_data = pipeline; }
         g_words(g,[G_DROP,shader]);
@@ -717,10 +717,10 @@ fn g_display_copy(g: GpuFrame&) -> u32 {
             let layout = g_id(g);
             g.capture.decode_layout = layout;
             g_words(g,[G_LAYOUT,layout,2,0,G_FS,G_BIND_UNIFORM,0,0,1,G_FS,G_BIND_IMAGE,G_D2,0]);
-            let source = embed_file("../../crates/pen-render/src/shaders/decode.wgsl");
+            let source = embed_file("../shaders/decode.wgsl");
             let tag = "${fullscreen}";
             let at = find(source,tag);
-            let shader = g_shader(g,str(source[..at],embed_file("../../crates/pen-render/src/shaders/fullscreen.wgsl"),
+            let shader = g_shader(g,str(source[..at],embed_file("../shaders/fullscreen.wgsl"),
                                         source[at+tag.len..]));
             g.capture.decode_pipeline = g_screen_pipeline(g,shader,layout,fmt,1,G_REPLACE);
             g.capture.settings = g_buffer(g,16,G_BUF_UNIFORM);
@@ -738,7 +738,7 @@ fn g_display_copy(g: GpuFrame&) -> u32 {
         let layout = g_id(g);
         g.capture.capture_layout = layout;
         g_words(g,[G_LAYOUT,layout,2,0,G_CS,G_BIND_IMAGE,G_D2,0,1,G_CS,G_BIND_WRITE,G_D2,G_RGBA8]);
-        let source = embed_file("../../crates/pen/src/session/capture.wgsl");
+        let source = embed_file("../shaders/capture.wgsl");
         let shader = g_shader(g,str("const mode = ",mode,"u;\nconst white_nits: f32 = ",g.output_display.white,";\n",
                                     source[find(source,"@group")..]));
         g.capture.capture_pipeline = g_compute(g,shader,"main",[layout]);

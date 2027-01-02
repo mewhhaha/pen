@@ -180,7 +180,7 @@ def check_opus_streams(tmp):
     assets = game / "assets"
     assets.mkdir(parents=True)
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["tone.ogg"]}')
-    tone = (Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus").read_bytes()
+    tone = (Path(__file__).resolve().parents[2] / "pen-goose/tests/audio/tone.opus").read_bytes()
     voices = [[1, 0, 0, 0.45, -0.5, 1, 24000, 0, 1, 12.75, 0, 0],
               [2, 0, 0, 0.33, 0.25, 1.125, 24000, 0, 1, 0.234375, 0, 0]]
     packet = frame(voices=voices)

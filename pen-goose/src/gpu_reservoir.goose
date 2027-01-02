@@ -65,7 +65,7 @@ fn cache_prepare(g: GpuFrame&, c: RadianceCache&, eye: const f32[:], frame: u32,
     let first = c.params == 0;
     if first {
         if g.surfels { write_stderr("Pen: Gaussian surface cache enabled (131072 entries)\n"); }
-        let source = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
+        let source = embed_file("../shaders/sharc.wgsl");
         let shader = g_shader(g,source);
         let u = G_BIND_UNIFORM;
         let t = G_BIND_FLOAT;
@@ -81,7 +81,7 @@ fn cache_prepare(g: GpuFrame&, c: RadianceCache&, eye: const f32[:], frame: u32,
         // traversal and the cache do not compete for storage bindings.
         var code: u8[>..] = [];
         code.append(source[..find(source,"// __SHARC_ENTRYPOINTS__")]);
-        code.append(embed_file("../../crates/pen-render/src/shaders/restir_sharc.wgsl"));
+        code.append(embed_file("../shaders/restir_sharc.wgsl"));
         let aux = g_shader(g,code);
         let extra = [u,t,t,m,u,m,m,G_BIND_STORAGE,t];
         c.bounce = sample_pass(g,aux,"restir_gi_sharc_bounce",extra,[0,1,2,3,4,5,7]);
@@ -112,8 +112,8 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, indirect: bool) 
     let kinds = [u,traversal_binding(g.ray_query),s,s,s,t,t,t,t,s,s,t,o,s,s,m,o,s,s,m,o,u,u,t,G_RGBA32F,s,s,m,o,o,u,s,s];
     let pixels = (w as i64)*(h as i64);
     if r.shader == 0 {
-        let source = embed_file("../../crates/pen-render/src/shaders/restir.wgsl");
-        let cache = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
+        let source = embed_file("../shaders/restir.wgsl");
+        let cache = embed_file("../shaders/sharc.wgsl");
         var code: u8[>..] = [];
         code.append(traversal_source(g.ray_query));
         code.append("\n");
@@ -121,7 +121,7 @@ fn reservoir_init(g: GpuFrame&, r: Reservoirs&, w: u32, h: u32, indirect: bool) 
         code.append("\n");
         code.append(cache[..find(cache,"// __SHARC_LOOKUP__")]);
         code.append(embed_file("sharc_read.wgsl"));
-        code.append(embed_file("../../crates/pen-render/src/shaders/restir_specular.wgsl"));
+        code.append(embed_file("../shaders/restir_specular.wgsl"));
         code.append(embed_file("trace_shadows.wgsl"));
         r.shader = g_shader(g,code);
         r.uniform = g_buffer(g,288,G_BUF_UNIFORM);

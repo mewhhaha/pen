@@ -1,5 +1,7 @@
 # Android
 
+This page records a historical library build. Pen does not ship an Android player. The current [supported platforms](../pen-goose/README.md) use the Goose host.
+
 Where pen stands on Android (aarch64), checked on 2026-10-16 with
 `cargo clippy --target aarch64-linux-android -- -D warnings`; CI's `android`
 job runs the same with the runner image's NDK.

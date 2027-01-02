@@ -1,0 +1,12 @@
+  if packet.length == 0:
+    return @panic "missing generator path length"
+  let path_size = packet[0]
+  if path_size >= packet.length:
+    return @panic "invalid generator path length"
+  let path: #[U32] = #[]
+  let input_values: #[U32] = #[]
+  for i in 1 .. packet.length:
+    if i <= path_size:
+      path := @storage.push self packet[i]
+    else:
+      input_values := @storage.push self packet[i]

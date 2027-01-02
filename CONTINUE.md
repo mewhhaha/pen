@@ -2,6 +2,14 @@
 
 ## Current status
 
+The native CLI and player, language adapter and browser host live under
+`pen-goose/`. See [the build steps](README.md#development). Squid checkouts
+keep their existing `plugins.squid.run.squidc` grant. The direct Goose adapter
+uses the compiler's project service. Checkout tools and native tests now
+declare executables, as shown in [testing](docs/testing.md#library-checkouts-and-native-references).
+Older workspace and compiler-plugin build commands below record past candidates.
+
+
 Native `PEN_PROFILE_FRAMES` reports median and p95 timings for frame phases,
 synchronous submissions and individual GPU passes. See
 [the profiling notes](pen-goose/README.md)

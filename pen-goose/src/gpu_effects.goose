@@ -46,7 +46,7 @@ fn effects_blit(g: GpuFrame&, fx: GpuEffects&, image: u32) -> u32 {
         fx.blit_layout = g_id(g);
         g_words(g,[G_LAYOUT,fx.blit_layout,1,0,G_FS,G_BIND_IMAGE,G_D2,0]);
         var code: u8[>..] = [];
-        sampled_shader(g,embed_file("../../crates/pen-render/src/shaders/backdrop.wgsl"),1,code);
+        sampled_shader(g,embed_file("../shaders/backdrop.wgsl"),1,code);
         let shader = g_shader(g,code);
         fx.blit_pipeline = g_screen_pipeline(g,shader,fx.blit_layout,g.drawing,1,G_REPLACE);
     }
@@ -58,7 +58,7 @@ fn effects_sharpen(g: GpuFrame&, fx: GpuEffects&, strength: f32, blit: bool) {
         let layout = g_id(g);
         g_words(g,[G_LAYOUT,layout,3,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_IMAGE,G_D2,0,
                    2,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F]);
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/upscale_rcas.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/upscale_rcas.wgsl"));
         fx.sharpen = g_compute(g,shader,"rcas_sharpen",[layout]);
         fx.sharp_image = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_STORAGE);
         fx.sharp_uniform = g_buffer(g,16,G_BUF_UNIFORM);
@@ -76,7 +76,7 @@ fn effects_finish(g: GpuFrame&, fx: GpuEffects&, source: u32, depth: u32, p: con
         fx.fx_layout = g_id(g);
         g_words(g,[G_LAYOUT,fx.fx_layout,5,0,G_CS,G_BIND_UNIFORM,0,0,1,G_CS,G_BIND_IMAGE,G_D2,0,
                    2,G_CS,G_BIND_FLOAT,G_D2,0,3,G_CS,G_BIND_WRITE,G_D2,G_RGBA16F,4,G_CS,G_BIND_SAMPLER,0,0]);
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/post_fx.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/post_fx.wgsl"));
         fx.fx = g_compute(g,shader,"post_fx",[fx.fx_layout]);
         fx.fx_image = g_texture(g,g.width,g.height,G_RGBA16F,G_TEX_SAMPLE|G_TEX_STORAGE);
         fx.fx_uniform = g_buffer(g,144,G_BUF_UNIFORM);

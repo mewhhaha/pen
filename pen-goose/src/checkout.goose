@@ -32,24 +32,20 @@ fn checkout_tool(root: const u8[:], name: const u8[:], start: i64) -> bool {
     if !entry || !json_is_obj(entry) { return plugin_error(str("no tool ",name," in pen.json")); }
     var field .= entry.first;
     while field {
-        if field.key != "manifest" && field.key != "bin" { return plugin_error(str("unknown tool field ",field.key)); }
+        if field.key != "executable" { return plugin_error(str("unknown tool field ",field.key)); }
         field .= field.next;
     }
-    let file,m = json::as_string(json::member(entry,"manifest"));
-    let bin,b = json::as_string(json::member(entry,"bin"));
-    if !m || !b || bin.len == 0 || contains(bin,0) || bin[0] == '-' || !safe_relative(file) {
-        return plugin_error("expected a checkout-relative manifest and a binary name");
-    }
-    var manifest: u8[>..] = [];
-    if !resolve_path(str(root,"/",file),manifest) || !within_root(manifest,root) || !file_exists(manifest) {
-        return plugin_error("tool manifest must be inside the checkout");
+    let file,ok = json::as_string(json::member(entry,"executable"));
+    var executable: u8[>..] = [];
+    if !ok || !safe_relative(file) || !resolve_path(str(root,"/",file),executable) ||
+       !within_root(executable,root) || !file_exists(executable) {
+        return plugin_error("tool executable must be a file inside the checkout");
     }
     var pipe: u8[>..] = [];
     if !env("PEN_LAUNCH_PIPE",pipe) || pipe[..] != "1" { return plugin_error("use the pen launcher to run a tool"); }
-    child_request("cargo",1,1);
+    child_request("tool",1,1);
     pipe_field(root);
-    pipe_field(manifest);
-    pipe_field(bin);
+    pipe_field(executable);
     pipe_field(str(arg_count()-start));
     for i in start..arg_count() {
         var value: u8[>..] = [];

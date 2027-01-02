@@ -34,12 +34,12 @@ struct InsetTarget {
 }
 
 fn inset_init(g: GpuFrame&, ir: InsetRenderer&) {
-    let source = embed_file("../../crates/pen-render/src/shaders/composite.wgsl");
+    let source = embed_file("../shaders/composite.wgsl");
     let mark = "${tonedWgsl}";
     let pos = find(source,mark);
     var code: u8[>..] = [];
     code.append(source[0..pos]);
-    code.append(embed_file("../../crates/pen-render/src/shaders/toned.wgsl"));
+    code.append(embed_file("../shaders/toned.wgsl"));
     code.append(source[pos+mark.len..]);
     let shader = g_shader(g,code);
     ir.layout = g_id(g);

@@ -35,7 +35,7 @@ PY
 # CLI, browser and software player never import the native FFI declarations.
 cp "$here"/src/*.goose "$src/"
 cp "$here/platform/native/engine.goose" "$src/"
-cp "$here/../crates/pen-render/src/shaders/decode.wgsl" "$src/"
+cp "$here/shaders/decode.wgsl" "$src/"
 ln -sfn "$(realpath "$GOOSEW")" "$src/goosew"
 python3 "$here/tools/webgpu_abi.py" "$src/wgpu.h" "$here/src/gpu_native.goose" >"$src/webgpu_abi.goose"
 devices=(gpu_device)
@@ -46,7 +46,8 @@ if [[ $check_only == 1 ]]; then
   exit 0
 fi
 if ((ray_query)); then
-  bash "$here/platform/wgpu-ray-query.sh" "$cache" "$src" "$arch"
+  # Match the extension ABI provided by the caller's patched wgpu-native.
+  cp "${PEN_WGPU_NATIVE:?--ray-query needs PEN_WGPU_NATIVE pointing to a compatible libwgpu_native.so}" "$src/libwgpu_native.so"
 fi
 echo "pen-goose: building the WebGPU device with wgpu-native $version"
 native_c "$src/gpu_callbacks.goose" "$src/callbacks.c" "$opt_flag" --shared --standalone \

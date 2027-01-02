@@ -27,8 +27,8 @@ export async function play(canvas, options, message, ready) {
       throw new Error('Browser netplay relay is unavailable. Use ?spectate= for live viewing.');
     }
     audioContext = openSound();
-    if (qualify) {
-      // Unattended qualification may start before user activation.
+    if (qualify || options.autoplay) {
+      // Embedded autoplay and qualification may start before user activation.
       const resume = () => audioContext.resume().catch(() => {});
       for (const type of ['pointerdown', 'keydown']) {
         window.addEventListener(type, resume, {once: true, signal: listeners.signal});

@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 
-from test_pen_goose import PEN_GOOSE, find_rust_pen
+from test_pen_goose import PEN_GOOSE, find_reference_pen
 
 GDEV_SCRIPT = (
     "wait=30 console=7,0 wait=30 key=F2 wait=5 key=PageDown wait=2 "
@@ -55,18 +55,18 @@ def compare(rust, name, checkout, frames, script, aot):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rust-pen", type=Path, default=find_rust_pen())
+    parser.add_argument("--reference-pen", type=Path, default=find_reference_pen())
     parser.add_argument("--gdev", type=Path)
     parser.add_argument("--wchair", type=Path)
     parser.add_argument("--aot", action="store_true", help="compile the game in the Goose host")
     args = parser.parse_args()
-    if not args.rust_pen or not (args.gdev or args.wchair):
+    if not args.reference_pen or not (args.gdev or args.wchair):
         parser.error("provide a Rust pen executable and at least one built game checkout")
-    print(f"Rust {sha(args.rust_pen)}, Goose {sha(Path(PEN_GOOSE + '-bin'))}")
+    print(f"Rust {sha(args.reference_pen)}, Goose {sha(Path(PEN_GOOSE + '-bin'))}")
     if args.wchair:
-        compare(args.rust_pen, "wchair", args.wchair, 10, "", args.aot)
+        compare(args.reference_pen, "wchair", args.wchair, 10, "", args.aot)
     if args.gdev:
-        compare(args.rust_pen, "gdev", args.gdev, 120, GDEV_SCRIPT, args.aot)
+        compare(args.reference_pen, "gdev", args.gdev, 120, GDEV_SCRIPT, args.aot)
 
 
 if __name__ == "__main__":

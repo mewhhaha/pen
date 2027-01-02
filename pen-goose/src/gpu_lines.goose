@@ -143,7 +143,7 @@ fn line_prepare(g: GpuFrame&, lines: LinePass&, p: const f32[:], lay: const Pack
     if data.len == 0 { return false; }
     if lines.layout == 0 {
         lines.layout = g_id(g);
-        lines.shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/lines.wgsl"));
+        lines.shader = g_shader(g,embed_file("../shaders/lines.wgsl"));
         g_words(g,[G_LAYOUT,lines.layout,2,0,G_VS|G_FS,G_BIND_UNIFORM,0,0,1,G_VS,G_BIND_STORAGE,0,0]);
         lines.segments = g_id(g);
         for i in 2 {

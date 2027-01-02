@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang=en>
+<meta charset=utf-8>
+<meta name=viewport content="width=device-width, initial-scale=1">
+<title>Golden images</title>
+<style>
+:root { color-scheme: light dark; --page: #fafafa; --text: #1d1d1f; --muted: #5f6368; --card: #fff; --line: #d9d9de; --bad: #b3261e; --good: #1e7d3a; }
+@media (prefers-color-scheme: dark) { :root { --page: #161618; --text: #e8e8ea; --muted: #a0a0a8; --card: #202024; --line: #3a3a40; --bad: #f28b82; --good: #81c995; } }
+body { background: var(--page); color: var(--text); font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 1400px; padding: 16px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.shot { background: var(--card); border: 1px solid var(--line); border-radius: 8px; margin: 16px 0; padding: 12px 16px; }
+.shot h2 { font-size: 16px; margin: 0; }
+.shot p { color: var(--muted); margin: 4px 0 8px; }
+.status { font-weight: normal; margin-left: 8px; }
+.failing .status { color: var(--bad); }
+.passing .status, .accepted .status { color: var(--good); }
+.images { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+figure { margin: 0; }
+figure img { border: 1px solid var(--line); display: block; height: auto; width: 100%; }
+figcaption { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.none { align-items: center; aspect-ratio: 3 / 2; border: 1px dashed var(--line); color: var(--muted); display: flex; justify-content: center; }
+button { font: inherit; margin-top: 10px; padding: 4px 12px; }
+body.only-failing .passing { display: none; }
+</style>

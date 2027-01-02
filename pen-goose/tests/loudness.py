@@ -87,7 +87,7 @@ def check_loudness(tmp, pen, reference):
     assert "-23.0 LUFS" in run(noise)
     assert json.loads(noise.read_text())["nodes"] == recipe["nodes"]
     if Path(pen).with_name("pen-audio").is_file():
-        source = Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus"
+        source = Path(__file__).resolve().parents[2] / "pen-goose/tests/audio/tone.opus"
         opus = folder / "tone.ogg"
         opus.write_bytes(source.read_bytes())
         assert "-8.7 LUFS, -5.8 dBTP" in run(opus, "--normalize")

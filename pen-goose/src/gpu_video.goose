@@ -16,7 +16,7 @@ fn video_bind(g: GpuFrame&, v: VideoStream&) {
         g_words(g,[G_LAYOUT,layout,5,0,G_FS,G_BIND_IMAGE,G_D2,0,
                    1,G_FS,G_BIND_IMAGE,G_D2,0,2,G_FS,G_BIND_IMAGE,G_D2,0,
                    3,G_FS,G_BIND_SAMPLER,0,0,4,G_FS,G_BIND_UNIFORM,0,0]);
-        let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/yuv420_to_rgba.wgsl"));
+        let shader = g_shader(g,embed_file("../shaders/yuv420_to_rgba.wgsl"));
         let pipeline = g_id(g);
         g_words(g,[G_PIPELINE,pipeline,shader]);
         g_blob(g,"vs_main");

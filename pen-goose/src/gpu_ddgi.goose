@@ -142,7 +142,7 @@ struct IndirectLight {
 }
 
 fn indirect_init(g: GpuFrame&, d: IndirectLight&) {
-    let source = embed_file("../../crates/pen-render/src/shaders/ddgi.wgsl");
+    let source = embed_file("../shaders/ddgi.wgsl");
     var code: u8[>..] = [];
     code.append(traversal_source(g.ray_query));
     code.append("\n");

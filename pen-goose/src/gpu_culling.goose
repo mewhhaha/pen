@@ -35,7 +35,7 @@ fn cull_init(g: GpuFrame&, pass: CullPass&) {
     g_words(g,[G_LAYOUT,pass.layout,6,0,G_CS,G_BIND_UNIFORM,0,0,
                1,G_CS,G_BIND_STORAGE,0,0,2,G_CS,G_BIND_STORAGE,0,0,
                3,G_CS,G_BIND_MUTABLE,0,0,4,G_CS,G_BIND_MUTABLE,0,0,5,G_CS,G_BIND_FLOAT,G_D2,0]);
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/cull.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/cull.wgsl"));
     pass.pipeline = g_compute(g,shader,"main",[pass.layout]);
     pass.params = g_buffer(g,608*4,G_BUF_UNIFORM);
     pass.batches = g_id(g);

@@ -25,7 +25,7 @@ from services import make_guest, recorded_events
 from mesh import check_scene_sprites, check_filtering, check_material_views, moving_shadow, particle_fixture, world_fixture
 from video import check_video
 from images import VERTEX, check_images, shot_pixels
-from test_pen_goose import PEN_GOOSE, ensure_rust_guest_bundle, run
+from test_pen_goose import PEN_GOOSE, ensure_guest_bundle, run
 
 
 def check_profile(tmp):
@@ -469,7 +469,7 @@ def check_offline_wgsl(tmp, pen):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         tmp = Path(tmp)
-        bundle = Path(ensure_rust_guest_bundle(tmp)[0])
+        bundle = Path(ensure_guest_bundle(tmp)[0])
         check_profile(tmp)
         check_offline_wgsl(tmp, PEN_GOOSE)
         check_hdr(tmp, PEN_GOOSE, bundle)

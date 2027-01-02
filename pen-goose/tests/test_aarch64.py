@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from test_pen_goose import PEN_GOOSE, check_guest_memory, ensure_rust_guest_bundle
+from test_pen_goose import PEN_GOOSE, check_guest_memory, ensure_guest_bundle
 from player_packets import CAPTURE, compare_capture, packet_reference
 
 OUT = Path(PEN_GOOSE).parent
@@ -169,7 +169,7 @@ def desktop(tmp, bundle, runtime):
         assert failure.returncode, failure
         print("[PASS] ARM64 precompiled guest with no target compiler")
 
-    tone = (Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus").read_bytes()
+    tone = (Path(__file__).resolve().parents[2] / "pen-goose/tests/audio/tone.opus").read_bytes()
     message = struct.pack("<II", 3, len(tone)) + tone + bytes(4)
     samples = []
     for folder in (OUT, dest):
@@ -213,7 +213,7 @@ def desktop(tmp, bundle, runtime):
 
 
 def check(tmp):
-    bundle, _ = ensure_rust_guest_bundle(tmp)
+    bundle, _ = ensure_guest_bundle(tmp)
     archive = tmp / "arm.tar"
     dest = tmp / "shipping"
     dev = tmp / "development"

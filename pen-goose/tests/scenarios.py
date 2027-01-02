@@ -65,7 +65,7 @@ def check_scenarios(pen, directory):
     config = json.loads(manifest.read_text())
     config["plugins"] = {"sample": {"wasm": "compiler.wasm", "run": {"echo": "/bin/cat"}}}
     # A scenario always skips native reference tests.
-    config["tests"] = {"rust": ["deliberately-absent/Cargo.toml"]}
+    config["tests"] = {"native": ["deliberately-absent/test"]}
     manifest.write_text(json.dumps(config))
     subprocess.run(["wat2wasm", Path(__file__).with_name("compiler.wat"), "-o", root / "compiler.wasm"],
                    check=True)

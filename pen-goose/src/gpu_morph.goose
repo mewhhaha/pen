@@ -23,7 +23,7 @@ struct MorphPass {
 }
 
 fn morph_init(g: GpuFrame&, m: MorphPass&) {
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/morph.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/morph.wgsl"));
     m.layout = g_id(g);
     g_words(g,[G_LAYOUT,m.layout,5,0,G_CS,G_BIND_UNIFORM,0,0,
                1,G_CS,G_BIND_STORAGE,0,0,2,G_CS,G_BIND_STORAGE,0,0,

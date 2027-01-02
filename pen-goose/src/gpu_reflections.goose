@@ -170,8 +170,8 @@ fn probe_init(g: GpuFrame&, r: ReflectionMaps&, scene_layout: u32) {
     g_words(g,[G_TEXTURE,r.scratch,128,128,6,8,1,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW,G_CUBE,
                G_TEXTURE,r.cubes,128,128,48,6,1,G_RGBA16F,G_TEX_SAMPLE|G_TEX_DRAW,G_CUBES]);
     var source: u8[>..] = [];
-    source.append(embed_file("../../crates/pen-render/src/shaders/environment.wgsl"));
-    source.append(embed_file("../../crates/pen-render/src/shaders/probe_finalise.wgsl"));
+    source.append(embed_file("../shaders/environment.wgsl"));
+    source.append(embed_file("../shaders/probe_finalise.wgsl"));
     let finish = g_shader(g,source);
     let face = g_id(g);
     let down = g_id(g);
@@ -180,7 +180,7 @@ fn probe_init(g: GpuFrame&, r: ReflectionMaps&, scene_layout: u32) {
                G_LAYOUT,down,3,0,G_FS,G_BIND_UNIFORM,0,1,2,G_FS,G_BIND_IMAGE,G_D2,0,3,G_FS,G_BIND_SAMPLER,0,0,
                G_LAYOUT,filter,3,0,G_FS,G_BIND_UNIFORM,0,1,1,G_FS,G_BIND_IMAGE,G_CUBE,0,3,G_FS,G_BIND_SAMPLER,0,0]);
     r.finish = probe_pipeline(g,finish,"fragment",[scene_layout,face]);
-    let program = g_shader(g,embed_file("../../crates/pen-render/src/shaders/probe_filter.wgsl"));
+    let program = g_shader(g,embed_file("../shaders/probe_filter.wgsl"));
     r.down = probe_pipeline(g,program,"downsample",[down]);
     r.filter = probe_pipeline(g,program,"prefilter",[filter]);
     r.finish_group = g_id(g);

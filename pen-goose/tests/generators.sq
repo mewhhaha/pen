@@ -1,0 +1,20 @@
+import * as t from "std/test"
+import { Parameters, stage_light_slot, marker } from "../assets/salt.wgsl"
+import { specs } from "../assets/units.csv"
+
+test "stage0 wgsl and csv virtual modules execute in pen test-squid":
+  return t.run (func () =>
+    let p = $Parameters { clear: 0.25, active: true }
+    let count = specs.length
+    let hp0 = specs[0].hp
+    let hp1 = specs[1].hp
+    let spd1 = specs[1].speed
+    use t.holds "active" p.active
+    use t.eq "slot" 16 stage_light_slot
+    use t.near "marker" 0.0001 (-1.5) marker
+    use t.eq "unit count" 2 count
+    use t.eq "scout hp" 25 hp0
+    use t.eq "tank hp" 100 hp1
+    use t.near "tank speed" 0.0001 1.25 spd1
+    return ()
+  )

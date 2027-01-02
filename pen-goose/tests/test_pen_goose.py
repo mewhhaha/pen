@@ -197,50 +197,14 @@ def check_recent(pen, bundle, tmp):
     print("[PASS] multiple script files, timed replay across loads and return to live input")
 
 
-def ensure_rust_guest_bundle(tmp_dir):
-    rg_dir = os.path.join(REPO_ROOT, "examples", "rust-guest")
-    wasm_path = os.path.join(
-        rg_dir, "target", "wasm32-unknown-unknown", "release", "rust_guest.wasm"
-    )
-    mod_path = os.path.join(
-        rg_dir, "target", "wasm32-unknown-unknown", "release", "sticky_arrows.wasm"
-    )
-    if not (os.path.exists(wasm_path) and os.path.exists(mod_path)):
-        run(
-            [
-                "cargo",
-                "build",
-                "--release",
-                "--workspace",
-                "--lib",
-                "--target",
-                "wasm32-unknown-unknown",
-            ],
-            cwd=rg_dir,
-        )
-    bundle_dir = os.path.join(tmp_dir, "rust-guest")
-    os.makedirs(os.path.join(bundle_dir, "assets"), exist_ok=True)
-    shutil.copy2(wasm_path, os.path.join(bundle_dir, "game.wasm"))
-    assets_src = os.path.join(rg_dir, "assets")
-    for name in os.listdir(assets_src):
-        shutil.copy2(
-            os.path.join(assets_src, name), os.path.join(bundle_dir, "assets", name)
-        )
-    with open(os.path.join(bundle_dir, "game.json"), "w") as f:
-        json.dump({"name": "gather", "title": "Gather"}, f)
-    return bundle_dir, mod_path
+def ensure_guest_bundle(tmp_dir):
+    bundle = Path(tmp_dir) / "gather"
+    run([sys.executable, Path(REPO_ROOT) / "examples/gather/build.py", bundle])
+    return str(bundle), str(bundle / "sticky.wasm")
 
 
-def find_rust_pen():
-    candidates = [
-        os.path.join(REPO_ROOT, "target", "release", "pen"),
-        os.path.expanduser("~/.local/bin/pen"),
-        shutil.which("pen") or "",
-    ]
-    for c in candidates:
-        if c and os.path.isfile(c) and os.access(c, os.X_OK):
-            return c
-    return None
+def find_reference_pen():
+    return os.environ.get("PEN_REFERENCE")
 
 
 def make_test_glb(path):
@@ -539,7 +503,7 @@ def main():
         os.environ["XDG_DATA_HOME"] = os.path.join(tmp, "user-data")
         for variable in ("PEN_COLOR_FILTER", "PEN_TEXT_SCALE", "PEN_REDUCED_MOTION"):
             os.environ.pop(variable, None)
-        bundle_dir, mod_path = ensure_rust_guest_bundle(tmp)
+        bundle_dir, mod_path = ensure_guest_bundle(tmp)
         check_arguments(PEN_GOOSE, bundle_dir, tmp)
         check_development_paths(tmp, bundle_dir)
         game_wasm = os.path.join(bundle_dir, "game.wasm")
@@ -719,7 +683,7 @@ def main():
                 check_probe(PEN_GOOSE, Path(tmp) / "probe-aot", "--aot")
             check_materials(PEN_GOOSE, Path(tmp))
             check_slots(PEN_GOOSE, tmp)
-        check_patches(PEN_GOOSE, bundle_dir, tmp, find_rust_pen())
+        check_patches(PEN_GOOSE, bundle_dir, tmp, find_reference_pen())
 
         check_packets_and_bench(PEN_GOOSE, bundle_dir, tmp)
         check_packet_errors(PEN_GOOSE, tmp)
@@ -733,7 +697,7 @@ def main():
         assert "0 error(s)" in rc2.stdout
         print("[PASS] new + check")
         check_lints(tmp, run, PEN_GOOSE)
-        check_loudness(tmp, PEN_GOOSE, find_rust_pen())
+        check_loudness(tmp, PEN_GOOSE, find_reference_pen())
         check_adapter(tmp, run, PEN_GOOSE)
         check_edits(tmp, run, PEN_GOOSE)
         check_gameplay(tmp, PEN_GOOSE, run)
@@ -752,7 +716,7 @@ def main():
         mesh = json.load(open(os.path.join(glb_out, imp["meshes"][0]["mesh"])))
         assert len(mesh["positions"]) == 9 and mesh["indices"] == [0, 1, 2]
         assert imp["meshes"][0]["material"] == "tri_default.material.json"
-        check_scene_import(tmp, glb_path, PEN_GOOSE, find_rust_pen())
+        check_scene_import(tmp, glb_path, PEN_GOOSE, find_reference_pen())
         print("[PASS] gltf/glb import")
 
         # 10. Protocol codegen + --check
@@ -837,8 +801,8 @@ def main():
         replay = run([PEN_GOOSE, "run", bundle_dir, "--replay", str(report)])
         assert "frames=9 " in replay.stdout
         assert next(x for x in replay.stdout.split() if x.startswith("fnv1a=")) in (unpacked / "log.txt").read_text()
-        if find_rust_pen():
-            assert "9 frames" in run([find_rust_pen(), "report", str(report)]).stdout
+        if find_reference_pen():
+            assert "9 frames" in run([find_reference_pen(), "report", str(report)]).stdout
         damaged = bytearray(report.read_bytes())
         damaged[124] ^= 1
         report.write_bytes(damaged)
@@ -859,10 +823,10 @@ def main():
                 ["node", Path(__file__).with_name("test_sessions.mjs"), game_wasm, gp_dir, "", mapped], check=True
             )
 
-        rust_pen = find_rust_pen()
-        if rust_pen:
+        reference_pen = find_reference_pen()
+        if reference_pen:
             rp_dir = os.path.join(tmp, "packets-rust")
-            rp = run([rust_pen, "packets", rp_dir, "--game", bundle_dir, "--frames", "20"], check=False)
+            rp = run([reference_pen, "packets", rp_dir, "--game", bundle_dir, "--frames", "20"], check=False)
             if rp.returncode == 0:
                 for sub in ("input", "output"):
                     for i in range(20):
@@ -872,7 +836,7 @@ def main():
                 assert sha256_file(os.path.join(gp_dir, "native.snapshot")) == sha256_file(
                     os.path.join(rp_dir, "native.snapshot")
                 ), "native.snapshot parity mismatch"
-                print(f"[PASS] bit-exact 20/20 packet + snapshot parity vs Rust pen ({rust_pen})")
+                print(f"[PASS] bit-exact 20/20 packet + snapshot parity vs Rust pen ({reference_pen})")
 
         # Rust Pen 35a95eee at 1280x720. Keep the input oracle available without Rust Pen.
         mixed = (

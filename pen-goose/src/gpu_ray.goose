@@ -108,8 +108,8 @@ fn filter_init(g: GpuFrame&, f: VarianceFilter&, shader: u32, w: u32, h: u32, mu
 }
 
 fn ray_shader(g: GpuFrame&) -> u32 {
-    let source = embed_file("../../crates/pen-render/src/shaders/tlas_raytrace.wgsl");
-    let cache = embed_file("../../crates/pen-render/src/shaders/sharc.wgsl");
+    let source = embed_file("../shaders/tlas_raytrace.wgsl");
+    let cache = embed_file("../shaders/sharc.wgsl");
     var code: u8[>..] = [];
     code.append(traversal_source(g.ray_query));
     code.append("\n");
@@ -158,18 +158,18 @@ fn ray_init(g: GpuFrame&, r: RayLighting&, tier: i64) {
     r.lights = g_buffer(g,64*48,G_BUF_STORAGE);
     r.empty_cache = g_buffer(g,64,G_BUF_STORAGE|G_BUF_UNIFORM);
     r.cache_params = g_buffer(g,64,G_BUF_UNIFORM);
-    let sync = g_shader(g,embed_file("../../crates/pen-render/src/shaders/gbuf_sync.wgsl"));
+    let sync = g_shader(g,embed_file("../shaders/gbuf_sync.wgsl"));
     r.sync = ray_stage(g,sync,"sync_gbuf",96,[u,t,z,t,t,o,o,G_R32F],0);
     r.early_sync = ray_stage(g,sync,"sync_thin",96,[u,t,z,t,t,o,o,G_R32F],0);
     let trace = ray_shader(g);
     r.trace = ray_stage(g,trace,"trace_scene",208,[u,traversal_binding(g.ray_query),s,s,s,t,o,o,o,s,s,t,t,s,s,u],0);
-    let prep = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf_prep.wgsl"));
+    let prep = g_shader(g,embed_file("../shaders/svgf_prep.wgsl"));
     r.prep = ray_stage(g,prep,"prep",176,[u,t,o,o,o,t,t,t,t],0);
     r.early_prep = LightingStage { layout: r.prep.layout, pipeline: r.prep.pipeline,
                                    group: g_id(g), uniform: g_buffer(g,176,G_BUF_UNIFORM) };
-    r.shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/svgf.wgsl"));
+    r.shader = g_shader(g,embed_file("../shaders/svgf.wgsl"));
     filter_init(g,r.filter,r.shader,w,h,true);
-    let comp = g_shader(g,embed_file("../../crates/pen-render/src/shaders/rt_combined.wgsl"));
+    let comp = g_shader(g,embed_file("../shaders/rt_combined.wgsl"));
     r.composite = ray_stage(g,comp,"",32,[t,t,t,t,u,t,t,z],0);
     r.composite.pipeline = g_id(g);
     g_words(g,[G_PIPELINE,r.composite.pipeline,comp]);

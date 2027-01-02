@@ -31,7 +31,7 @@ fn particle_init(g: GpuFrame&, fx: ParticlePass&) {
     fx.params = g_id(g);
     fx.particles = g_id(g);
     g_words(g,[G_LAYOUT,fx.sim_layout,2,0,G_CS,G_BIND_STORAGE,0,0,1,G_CS,G_BIND_MUTABLE,0,0]);
-    let shader = g_shader(g,embed_file("../../crates/pen-render/src/shaders/particles.wgsl"));
+    let shader = g_shader(g,embed_file("../shaders/particles.wgsl"));
     fx.simulate = g_compute(g,shader,"simulate",[fx.sim_layout]);
     var pixels: u8[>..] = [];
     for y in 64 {
@@ -188,7 +188,7 @@ fn trail_shader(g: GpuFrame&, source: const u8[:], additive: bool) -> u32 {
     let b = find(source,blend);
     var code: u8[>..] = [];
     code.append(source[..a]);
-    code.append(embed_file("../../crates/pen-render/src/shaders/translucency.wgsl"));
+    code.append(embed_file("../shaders/translucency.wgsl"));
     code.append(source[a+marker.len..b]);
     code.append(if additive { "true" } else { "false" });
     code.append(source[b+blend.len..]);
@@ -211,8 +211,8 @@ fn trail_pipeline(g: GpuFrame&, fx: ParticlePass&, kind: i64, additive: bool, sa
                    16,all,G_BIND_IMAGE,G_D3,0,17,all,G_BIND_UNIFORM,0,0]);
     }
     var shader: u32 = 0;
-    if kind == 0 { shader = trail_shader(g,embed_file("../../crates/pen-render/src/shaders/particle_quads.wgsl"),additive); }
-    else { shader = trail_shader(g,embed_file("../../crates/pen-render/src/shaders/ribbons.wgsl"),additive); }
+    if kind == 0 { shader = trail_shader(g,embed_file("../shaders/particle_quads.wgsl"),additive); }
+    else { shader = trail_shader(g,embed_file("../shaders/ribbons.wgsl"),additive); }
     let id = g_id(g);
     fx.pipelines[slot] = id;
     g_words(g,[G_PIPELINE,id,shader]); g_blob(g,"vertex");

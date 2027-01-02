@@ -63,8 +63,6 @@ jobs:
       - name: Install build dependencies
         run: |
           bash scripts/ci-ubuntu.sh clang wabt libsdl2-2.0-0 libopusfile0 libvulkan1
-          rustup toolchain install --profile minimal
-          rustup target add wasm32-wasip2
       - uses: mlugg/setup-zig@v2
         with:
           version: '0.17.0'
@@ -80,9 +78,6 @@ jobs:
         run: |
           bash pen-goose/build.sh --desktop --gpu --guest-aot --http
           bash pen-goose/build.sh --web
-      - name: Build the Squid Wasm plugin
-        working-directory: plugins
-        run: cargo build --locked --release --target wasm32-wasip2
       - name: Check out the Squid compiler for the starter test
         uses: actions/checkout@v7
         with:
@@ -94,7 +89,7 @@ jobs:
         run: |
           sh .release-squid/compiler-goose/build.sh --release
           bash pen-goose/tools/release-linux.sh \
-            plugins/target/wasm32-wasip2/release/pen_plugin_squid.wasm .release-squid "$RUNNER_TEMP/dist"
+            .release-squid "$RUNNER_TEMP/dist"
       - name: Check that the notes are for this version
         run: |
           version=$(pen-goose/out/pen --version | cut -d' ' -f2)

@@ -55,7 +55,7 @@ struct CliOption {
     commands: const u8[:],
 }
 
-const CLI_OPTIONS: CliOption[131] = [
+const CLI_OPTIONS: CliOption[130] = [
     CliOption { name: "--help", commands: "*" },
     CliOption { name: "--version", commands: "*" },
     CliOption { name: "--verbose", commands: "run - compile check bench packets test build export test-guest test-squid diverge fuzz" },
@@ -91,7 +91,6 @@ const CLI_OPTIONS: CliOption[131] = [
     CliOption { name: "--network", commands: "build" },
     CliOption { name: "--assets-only", commands: "check" },
     CliOption { name: "--check", commands: "codegen" },
-    CliOption { name: "--rust", value: "FILE", commands: "codegen" },
     CliOption { name: "--out", value: "FILE", commands: "codegen" },
     CliOption { name: "--schema", value: "FILE", commands: "codegen" },
     CliOption { name: "--check", commands: "assets" },

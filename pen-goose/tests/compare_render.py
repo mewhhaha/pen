@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageStat
 
 from compare_games import GDEV_SCRIPT
-from test_pen_goose import PEN_GOOSE, find_rust_pen, sha256_file
+from test_pen_goose import PEN_GOOSE, find_reference_pen, sha256_file
 
 
 def measure(args, root):
@@ -17,7 +17,7 @@ def measure(args, root):
     print(f"guest {sha256_file(bundle / 'game.wasm')}", flush=True)
     records, pictures = [], []
     for name, runner, binary, command in (
-        ("rust", args.rust_pen, args.rust_pen, ["--game", bundle, "--headless"]),
+        ("rust", args.reference_pen, args.reference_pen, ["--game", bundle, "--headless"]),
         ("goose", args.goose, args.goose.with_name("pen-bin"), ["run", bundle, "--gpu"] + (["--aot"] if args.aot else [])),
     ):
         folder = root / name
@@ -54,7 +54,7 @@ def measure(args, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="directory with game.wasm and assets")
-    parser.add_argument("--rust-pen", type=Path, default=find_rust_pen())
+    parser.add_argument("--reference-pen", type=Path, default=find_reference_pen())
     parser.add_argument("--goose", type=Path, default=Path(PEN_GOOSE))
     parser.add_argument("--aot", action="store_true", help="use the native wtime-aot guest worker on the Goose side")
     parser.add_argument("--size", default="640x480")
@@ -64,8 +64,8 @@ if __name__ == "__main__":
     scripts.add_argument("--script", default="wait=4", help="input script before the final screenshot")
     scripts.add_argument("--gdev", action="store_true", help="use the Gdev gameplay script")
     args = parser.parse_args()
-    if not args.rust_pen:
-        parser.error("--rust-pen is required when the reference player is not installed")
+    if not args.reference_pen:
+        parser.error("--reference-pen is required when the reference player is not installed")
     if args.out:
         args.out.mkdir(parents=True)
         measure(args, args.out.resolve())

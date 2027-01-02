@@ -137,7 +137,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline-project", type=Path, required=True)
     parser.add_argument("--candidate-project", type=Path, required=True)
-    parser.add_argument("--pen", type=Path, default=Path("target/release/pen"))
+    parser.add_argument("--pen", type=Path, default=Path("pen-goose/out/pen"))
     parser.add_argument("--baseline-pen", type=Path, help="compare this host against --pen using the respective projects")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)

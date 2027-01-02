@@ -70,7 +70,7 @@ def check_movies(pen, tmp, gpu=False):
     # Ogg requests use the same decoder as desktop playback, interleaved
     # with readbacks when the WebGPU device shares the player's stream.
     (assets / "catalog.json").write_text('{"meshes":[],"materials":[],"sounds":["tone.ogg"]}')
-    src = Path(__file__).resolve().parents[2] / "crates/pen/src/audio/testdata/tone.opus"
+    src = Path(__file__).resolve().parents[2] / "pen-goose/tests/audio/tone.opus"
     (assets / "tone.ogg").write_bytes(src.read_bytes())
     sound = frame(sounds=[[0, 0, 1, 0, 1, 24000, 0]])
     make_frames(game, sound, frame())

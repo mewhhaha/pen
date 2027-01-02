@@ -51,8 +51,8 @@ struct RayPool {
 
 // All three lighting shaders use the same traversal and binding contract.
 fn traversal_source(hardware: bool) -> const u8[:] {
-    if hardware { return embed_file("../../crates/pen-render/src/shaders/tlas_traversal_hw.wgsl"); }
-    return embed_file("../../crates/pen-render/src/shaders/tlas_traversal.wgsl");
+    if hardware { return embed_file("../shaders/tlas_traversal_hw.wgsl"); }
+    return embed_file("../shaders/tlas_traversal.wgsl");
 }
 
 fn traversal_binding(hardware: bool) -> u32 {

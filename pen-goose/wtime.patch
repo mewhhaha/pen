@@ -1,17 +1,3 @@
-diff --git a/src/aot/a64_host.goose b/src/aot/a64_host.goose
-index aa9a2d8..ef7283b 100644
---- a/src/aot/a64_host.goose
-+++ b/src/aot/a64_host.goose
-@@ -730,7 +730,8 @@ fn a64_init_memory(a: A64Asm&, m: const wdec::Module&, trap: i64, library: bool,
-         let mem = m.memories[0];
-         let shift = mem.page_size_log2;
-         limit = if mem.index_type == wtype::IndexType.I64 {
--            if library { 1 << 44 } else { 1 << 36 }
-+            // Allow the native 288 GiB reservation for bounded memory64 modules.
-+            if library { 1 << 44 } else if mem.limits.has_max { 288 << 30 } else { 1 << 36 }
-         } else if shift == 0 { 0xffffffff } else { 4294967296 };
-         if mem.limits.has_max && mem.limits.max < (limit>>shift) { limit = mem.limits.max<<shift; }
-         if mem.limits.min > (limit>>shift) { return false; }
 diff --git a/src/aot/standalone_imports.goose b/src/aot/standalone_imports.goose
 index c1432b8..604b86d 100644
 --- a/src/aot/standalone_imports.goose
@@ -25,7 +11,7 @@ index c1432b8..604b86d 100644
      if name == "wt_snapshot" || name == "wt_snapshot_light" { return integer_result && (n == 1 || n == 2); }
      if name == "wt_lanes_open" || name == "wt_lanes_settle" || name == "wt_lanes_renew" || name == "wt_lanes_enter" || name == "wt_lanes_save" { return integer_result && n == 1; }
 diff --git a/src/aot/support/process.goose b/src/aot/support/process.goose
-index e5062d5..9370f41 100644
+index dec668b..2f7a001 100644
 --- a/src/aot/support/process.goose
 +++ b/src/aot/support/process.goose
 @@ -152,6 +152,23 @@ export fn gs_os_read_stdin(control: i64) {
@@ -128,7 +114,7 @@ index e5062d5..9370f41 100644
  extern fn file_buffer() -> i64;
  
 diff --git a/src/aot/x64_process.goose b/src/aot/x64_process.goose
-index 3d5feb6..f0bf6ce 100644
+index 11dd3ce..1ea55a2 100644
 --- a/src/aot/x64_process.goose
 +++ b/src/aot/x64_process.goose
 @@ -50,7 +50,7 @@ fn process_import(name: const u8[:]) -> bool {

@@ -158,9 +158,18 @@ fn restart_requested(device:const u8[:]) -> bool {
     return close_device(probe)==0 && trim(reply)=="restarted";
 }
 
-fn start_player() {
-    var dir = resource_dir();
+// The player's devices sit beside its executable. resource_dir names
+// Contents/Resources instead when the executable is in a macOS app.
+fn player_folder() -> u8[>..] {
+    var dir: u8[>..] = [];
+    if !current_program(dir) { write_stderr("cannot locate the player\n"); exit(1); }
     for i in dir.len { if dir[i]==92 { dir[i]='/'; } }
+    while dir.len>0 && dir[dir.len-1]!='/' { dir.pop(); }
+    return dir;
+}
+
+fn start_player() {
+    let dir = player_folder();
     let raw = host_args();
     if raw.len==4 && raw[1]=="--kernel-worker" {
         pool.child_root.append(raw[3]);

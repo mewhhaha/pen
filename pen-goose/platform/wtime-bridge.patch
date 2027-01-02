@@ -1,8 +1,8 @@
 diff --git a/src/aot/a64_codegen.goose b/src/aot/a64_codegen.goose
-index 2e57fb2..a18f684 100644
+index 664ad93..4173654 100644
 --- a/src/aot/a64_codegen.goose
 +++ b/src/aot/a64_codegen.goose
-@@ -2321,23 +2321,23 @@ fn a64_out_of_range(a: const A64Asm&, far: bool&) -> wtype::Error {
+@@ -2347,23 +2347,23 @@ fn a64_out_of_range(a: const A64Asm&, far: bool&) -> wtype::Error {
  }
  
  fn compile_aarch64_elf(m: const wdec::Module&, cdylib: bool, numbers: const u8[:], process: const u8[:], pgo: Pgo&, out: u8[>..]&, debug_info: bool = false, small: bool = false,
@@ -30,7 +30,7 @@ index 2e57fb2..a18f684 100644
      let can_guards = !cdylib && (platform.len == 0 || macos) && !spectre && m.imported_memories == 0
          && m.memories.len > 0 && !m.memories[0].shared && m.memories[0].page_size_log2 == 16;
      let implicit_g32 = can_guards && m.memories[0].index_type == wtype::IndexType.I32;
-@@ -2432,7 +2432,7 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
+@@ -2458,7 +2458,7 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
          }
      }
      for imp in m.imports {
@@ -39,7 +39,7 @@ index 2e57fb2..a18f684 100644
          let group = wdec::mod_slice(m,imp.module_span);
          if number_import(group,wdec::mod_slice(m,imp.name_span)) {
              if num_labels.len > 0 { continue; }
-@@ -2451,6 +2451,10 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
+@@ -2477,6 +2477,10 @@ fn compile_aarch64_pass(m: const wdec::Module&, cdylib: bool, numbers: const u8[
              }
              continue;
          }
@@ -51,7 +51,7 @@ index 2e57fb2..a18f684 100644
              a64_number_call(a,m,imp,num,num_labels,trap_lbl) { continue; }
          if extra_labels.len > 0 && wdec::mod_slice(m,imp.module_span) == "env" && host_import(wdec::mod_slice(m,imp.name_span)) &&
 diff --git a/src/aot/a64_process.goose b/src/aot/a64_process.goose
-index e577428..b913fa2 100644
+index 27c0857..be373f7 100644
 --- a/src/aot/a64_process.goose
 +++ b/src/aot/a64_process.goose
 @@ -268,6 +268,56 @@ fn a64_process_call(a: A64Asm&, m: const wdec::Module&, imp: wdec::ImportRec,
@@ -112,7 +112,7 @@ index e577428..b913fa2 100644
  // The guest must never be able to bind a private pointer or syscall.
  fn a64_process_syscall(a: A64Asm&, nr: u32, pointers: u32) {
 diff --git a/src/aot/x64_asm.goose b/src/aot/x64_asm.goose
-index 22e2f76..baecbb1 100644
+index 5a71c77..d19b167 100644
 --- a/src/aot/x64_asm.goose
 +++ b/src/aot/x64_asm.goose
 @@ -232,6 +232,7 @@ root struct X64Asm {
@@ -124,10 +124,10 @@ index 22e2f76..baecbb1 100644
      windows_abi: bool = false,
      tls_table: i64 = -1,
 diff --git a/src/aot/x64_codegen.goose b/src/aot/x64_codegen.goose
-index 9e8efb4..2af68fb 100644
+index 982cfda..2b2f623 100644
 --- a/src/aot/x64_codegen.goose
 +++ b/src/aot/x64_codegen.goose
-@@ -5881,7 +5881,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
+@@ -5991,7 +5991,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      support: const u8[:], process_lib: const u8[:], pgo: Pgo&?, out: u8[>..]&,
      direct_name: const u8[:], direct_code: const u8[:], spectre: bool, debug_info: bool = false, small: bool = false,
      pblobs: X64ParallelBlobs&? = null, pre_hr: const u64[:] = [], isa: i32 = 2,
@@ -136,7 +136,7 @@ index 9e8efb4..2af68fb 100644
      // The parallel workers validate the bodies that they compile.
      if !pblobs {
          let known = wval::require_widths(m);
-@@ -5890,7 +5890,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
+@@ -6000,7 +6000,7 @@ fn compile_x64_with_linker<Finish,Bind>(m: const wdec::Module&, cdylib: bool, gu
      let embedding = if object { cdylib } else { false };
      let library = cdylib && !embedding;
      let needs_sup = x64_needs_support(m, cdylib, embedding, library);
@@ -145,7 +145,7 @@ index 9e8efb4..2af68fb 100644
      let embedding_object = object;
      if embedding_object { a.windows_abi = embedding_object.windows; }
      // A private tool linker may supply a position-independent host prefix.
-@@ -6031,7 +6031,7 @@ fn compile_x64_with_labels<Finish,Bind>(
+@@ -6142,7 +6142,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      var numbers = SupportCode {};
      var wrappers: i64[>..] = [];
      for imp in m.imports {
@@ -154,7 +154,7 @@ index 9e8efb4..2af68fb 100644
              let e = x64_link_support(a, support, traps, exit_lbl, numbers, false, m, func_lbls, wrappers);
              if !wtype::err_is_ok(e) { return e; }
              break;
-@@ -6039,7 +6039,7 @@ fn compile_x64_with_labels<Finish,Bind>(
+@@ -6150,7 +6150,7 @@ fn compile_x64_with_labels<Finish,Bind>(
      }
  
      var has_process_lib = false;
@@ -164,16 +164,16 @@ index 9e8efb4..2af68fb 100644
              if wdec::mod_slice(m, imp.module_span) == "env" && process_import(wdec::mod_slice(m, imp.name_span)) {
                  has_process_lib = true;
 diff --git a/src/aot/x64_library.goose b/src/aot/x64_library.goose
-index 9a7e26c..c3f3925 100644
+index d1bc85a..ec0a2c1 100644
 --- a/src/aot/x64_library.goose
 +++ b/src/aot/x64_library.goose
-@@ -660,7 +660,8 @@ fn xl_new(a: X64Asm&, init: i64, manifest: i64, length: i64) {
+@@ -705,7 +705,8 @@ fn xl_new(a: X64Asm&, init: i64, manifest: i64, length: i64) {
      x64_mov_mr(a,true,R15,XL_USER,R12);
      x64_mov_mr(a,true,R15,XL_CALLBACK,R13);
      x64_mov_mr(a,true,R15,XL_LIMIT,R14);
--    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.implicit_guards { 131072 } else { 0 }));
+-    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.free_r13_r14 || a.implicit_guards { 131072 } else { 0 }));
 +    // Windows also delivers a demand-paging fault on the guest's stack.
-+    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.implicit_guards { 131072 } else if a.platform_call >= 0 { 65536 } else { 0 }));
++    x64_lea_disp(a,RAX,R15,XL_STACK_BASE + (if a.free_r13_r14 || a.implicit_guards { 131072 } else if a.platform_call >= 0 { 65536 } else { 0 }));
      x64_mov_mr(a,true,R15,XL_FLOOR,RAX);
      x64_map_counts(a);
      xl_switch(a,false);
